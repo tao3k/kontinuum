@@ -6,7 +6,7 @@
 ;;; (`std/contracts/profile-bundle-kdt-capability.ss`).
 ;;;
 ;;; Replaces the unsynchronized mutable `*profile-bundle-kdt-installer*` global
-;;; in `runtime/substrate-bridge/profile-bundle.ss` with Kontinuum's native
+;;; in `runtime/substrate-actuators/profile-bundle.ss` with Kontinuum's native
 ;;; `:clan/poo/mop` capability protocol docked downward by
 ;;; `runtime/inference-engine/plan-policy.ss`.
 ;;;

@@ -64,7 +64,7 @@
   (let ((chunk-sys  (%repeat-str "RULE: Preserve 0-ULP custody & fail-closed boundaries. " 8))
         (chunk-arch (%repeat-str "ARCH: C4 Stratified Spine + COW Arena + Byte-DFA. " 8))
         (chunk-mod1 (%repeat-str "MOD1: compiler/stratum-graph-kv/core.ss linearize+rebase. " 8))
-        (chunk-mod2 (%repeat-str "MOD2: server/emmu-kv-tiering-plane/graph-kv-serve.ss compaction+telemetry. " 8))
+        (chunk-mod2 (%repeat-str "MOD2: runtime/emmu-kv/features/kv-tiering-projection/graph-kv-serve.ss compaction+telemetry. " 8))
         (chunk-mod3 (%repeat-str "MOD3: runtime/residency/features/kv-disk-store/store.ss sha256-cartridge. " 8))
         (chunk-mod4 (%repeat-str "MOD4: csrc/core/hybrid_ssm.c gdn-cow-snapshot. " 8)))
     (list
@@ -114,7 +114,7 @@
     (let lp ((t 1) (active-turns '()) (prev-turn-id "spine-m4"))
       (when (<= t n-turns)
         (let* ((git-status (string-append "GIT_STATUS_T" (number->string t)
-                                          ": modified=server/emmu-kv-tiering-plane/graph-kv-serve.ss +"
+                                          ": modified=runtime/emmu-kv/features/kv-tiering-projection/graph-kv-serve.ss +"
                                           (number->string (* t 13)) "L"))
                (is-compact? (or (= t 5) (= t 9)))
                (turn-id (if is-compact?

@@ -18,11 +18,11 @@
         :tao3k/kontinuum/std/pipelines/objects
         :tao3k/kontinuum/std/algorithms/turn-quiescent-config-governor
         :tao3k/kontinuum/server/wire/http-json
-        :tao3k/kontinuum/server/http-plane/features/short-circuit/bridge
+        :tao3k/kontinuum/server/http-plane/features/short-circuit/handler
         :tao3k/kontinuum/runtime/residency/features/frontier-governance/coordinator
         :tao3k/kontinuum/runtime/emmu-kv/features/short-circuit-serving/engine
-        :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge
-        :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/pipeline)
+        :tao3k/kontinuum/runtime/residency/features/epistemic-serving/serving
+        :tao3k/kontinuum/runtime/residency/features/epistemic-serving/pipeline)
 
 (export
   live-serving-spine-closure-spec-test

@@ -24,8 +24,8 @@
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/kernel/ring-buffer/objects
         "../../objects.ss"
-        (prefix-in "../superblock-tape-bridge/types.ss" stb-t.)
-        (prefix-in "../superblock-tape-bridge/objects.ss" stb.)
+        (prefix-in "../superblock-tape-binding/types.ss" stb-t.)
+        (prefix-in "../superblock-tape-binding/objects.ss" stb.)
         "./types.ss")
 
 (export

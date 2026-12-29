@@ -14,7 +14,7 @@
 (import :std/test
         (only-in :std/list/list filter)
         (only-in :std/source this-source-path)
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/memory-bench-adapter
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/pyramidal-monoid-directory-router
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-contract

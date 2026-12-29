@@ -10,7 +10,7 @@
 ;;; and `docs/30-39-architecture/31.01-six-layer-pure-scheme-and-poo-mop-foundation.org`.
 ;;;
 ;;; Exposes 4 composable IoC routes (routed via `emmu-unified-serving-plane.ss`
-;;; and Island-2 of `server/delta-strata/microkernel-serving.ss`):
+;;; and Island-2 of `server/http-plane/features/microkernel-gateway/microkernel-serving.ss`):
 ;;;   - `POST /v1/emmu/sessions/resumable-wave`
 ;;;   - `POST /v1/emmu/sessions/resumable-wave/resume`
 ;;;   - `POST /v1/emmu/sessions/silicon-bank/reap`

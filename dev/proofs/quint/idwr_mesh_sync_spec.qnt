@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
-// Namespace: server/idwr-mesh
+// Namespace: server/http-plane/features/cluster-gateway
 // Feature:   idwr-mesh-sync-convergence
 //
 // Strictly bounded fine-grained multi-Actor concurrent interleaving model for

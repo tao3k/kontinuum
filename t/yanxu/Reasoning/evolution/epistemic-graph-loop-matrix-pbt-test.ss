@@ -12,7 +12,7 @@
         :tao3k/kontinuum/runtime/inference-engine/device-evaluator
         :tao3k/kontinuum/std/testing/operator-bench
         :tao3k/kontinuum/reasoning/evidence/store
-        :tao3k/kontinuum/reasoning/lineage/causal-lineage-bridge
+        :tao3k/kontinuum/reasoning/lineage/causal-lineage-projection
         :tao3k/kontinuum/kernel/tile-crucible/s-tile-lang-joint-arena-spec
         :tao3k/kontinuum/kernel/tile-crucible/s-tile-lang-shannon-metal-spec
         :tao3k/kontinuum/kernel/tile-crucible/s-tile-lang-operator-specs
@@ -695,15 +695,15 @@
       ;; 14a. S4 streaming FP32 working set (67.1 MiB > 4 MiB cache cap):
       ;;      149 GB/s -> 99.33%, 154.42 GB/s -> 100.0% (dram-memory-bound, ZERO cliff!).
       (let* ((s4-spec STileJointMetalTwoStageArenaSpec.)
-             (t-low   (.call s4-spec roofline-tier 58720256 67125248 149.0))
-             (t-high  (.call s4-spec roofline-tier 58720256 67125248 154.42))
-             (u-low   (.call s4-spec hierarchical-roofline-pct 58720256 67125248 450.5 149.0))
-             (u-high  (.call s4-spec hierarchical-roofline-pct 58720256 67125248 434.7 154.42))
+             (t-low   (.call s4-spec physical-channel-tier 58720256 67125248 149.0))
+             (t-high  (.call s4-spec physical-channel-tier 58720256 67125248 154.42))
+             (u-low   (.call s4-spec hierarchical-channel-pct 58720256 67125248 450.5 149.0))
+             (u-high  (.call s4-spec hierarchical-channel-pct 58720256 67125248 434.7 154.42))
              ;; 14b. Cache-resident kernel (2 MiB <= 4 MiB cache cap): monotone across 149 -> 154.42 GB/s!
-             (c-t1    (.call s4-spec roofline-tier 1048576 2097152 149.0))
-             (c-t2    (.call s4-spec roofline-tier 1048576 2097152 154.42))
-             (c-u1    (.call s4-spec hierarchical-roofline-pct 1048576 2097152 14.0 149.0))
-             (c-u2    (.call s4-spec hierarchical-roofline-pct 1048576 2097152 13.5 154.42))
+             (c-t1    (.call s4-spec physical-channel-tier 1048576 2097152 149.0))
+             (c-t2    (.call s4-spec physical-channel-tier 1048576 2097152 154.42))
+             (c-u1    (.call s4-spec hierarchical-channel-pct 1048576 2097152 14.0 149.0))
+             (c-u2    (.call s4-spec hierarchical-channel-pct 1048576 2097152 13.5 154.42))
              ;; 14c. Full loop with `enable-ceiling-halt?: #t` on S4-like 154.42 GB/s kernel halts `theoretical-ceiling-verified`!
              (s4-mock
                (.o (:: @ [OperatorVerificationSpec.])
@@ -1037,8 +1037,8 @@
       ;; 20a. Calibrated `STileSoftmaxMetalSpec.` (`cache-capacity-bytes = 16 MiB`) classifies
       ;;      8 MiB Softmax at 224 GB/s as `l2-cache-super-dram` (< 55% of 450 GB/s), NOT 100% DRAM!
       (let* ((sm-spec STileSoftmaxMetalSpec.)
-             (tier    (.call sm-spec roofline-tier 5242880 8388608 224.05))
-             (hpct    (.call sm-spec hierarchical-roofline-pct 5242880 8388608 37.44 224.05)))
+             (tier    (.call sm-spec physical-channel-tier 5242880 8388608 224.05))
+             (hpct    (.call sm-spec hierarchical-channel-pct 5242880 8388608 37.44 224.05)))
         (check (.@ sm-spec cache-capacity-bytes) => 16777216)
         (check tier => 'l2-cache-super-dram)
         (check (fl< hpct 55.0) => #t)))

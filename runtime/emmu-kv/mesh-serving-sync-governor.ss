@@ -10,7 +10,7 @@
 ;;; (`atomic`, `mutex-guard`), reusing `runtime/emmu-kv/serving-lifecycle-governor.ss`
 ;;; with zero C/FFI, zero `Any`, and strict `RUNTIME_IMPORTS_SERVER = 0`.
 ;;;
-;;; Unifies synchronization across all twenty-one `server/idwr-mesh/` modules:
+;;; Unifies synchronization across all twenty-one `server/http-plane/features/cluster-gateway/` modules:
 ;;;   1. Escape-safe one-shot owned locks (`mesh-with-owned-lock`) closing GPU/state
 ;;;      double-unlocks, continuation-reentry locks, and delimited-escape deadlocks.
 ;;;   2. Wait-free atomic monotonic sequence counters (`mesh-atomic-seq`).

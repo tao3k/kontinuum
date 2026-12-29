@@ -12,7 +12,7 @@
         :tao3k/kontinuum/std/contracts/ascent-effect-capability
         :tao3k/kontinuum/std/contracts/causal-expert-analyzer-capability
         :tao3k/kontinuum/std/lease/emmu-slab-arena
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter
         :tao3k/kontinuum/runtime/wavefront/expert-trigger
         :tao3k/kontinuum/runtime/inference-engine/model-objects
         :tao3k/kontinuum/runtime/inference-engine/forward-kernels

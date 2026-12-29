@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
-// Quint specification for `server/delta-strata/rest.ss`:
+// Quint specification for `server/http-plane/features/microkernel-gateway/rest.ss`:
 // Sealed 8-route O(1) REST dispatch table, pre-interned zero-alloc error JSON LUT,
 // 413 body-size guard, fail-closed invalid JSON and nonempty identifier checks,
 // and loopback server parameter validation.

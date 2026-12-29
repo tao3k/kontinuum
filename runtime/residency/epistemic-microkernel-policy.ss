@@ -20,7 +20,7 @@
                  gdn-u32-low)
         (only-in :tao3k/kontinuum/runtime/residency/subspace-vocab-wavefront
                  compute-subspace-bpat-savings)
-        (only-in :tao3k/kontinuum/runtime/residency/latent-thought-graft-bridge
+        (only-in :tao3k/kontinuum/runtime/residency/latent-thought-graft-sync
                  compute-handoff-tax-savings)
         (only-in :tao3k/kontinuum/runtime/residency/lookahead-moe-routing-probe
                  +lookahead-cpu-slack-us+

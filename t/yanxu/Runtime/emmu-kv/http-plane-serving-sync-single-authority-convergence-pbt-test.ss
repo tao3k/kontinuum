@@ -27,7 +27,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/serving-lifecycle-governor/objects
         :tao3k/kontinuum/runtime/emmu-kv/resumable-silicon-bank
         :tao3k/kontinuum/runtime/emmu-kv/audit-chain-policy-reload
-        :tao3k/kontinuum/runtime/emmu-kv/distributed-protocol-bridge
+        :tao3k/kontinuum/runtime/emmu-kv/distributed-protocol-codec
         :tao3k/kontinuum/runtime/emmu-kv/distributed-handoff-mesh
         :tao3k/kontinuum/runtime/emmu-kv/federated-quorum-reconciler
         :tao3k/kontinuum/runtime/residency/topology-governor
@@ -43,7 +43,7 @@
         :tao3k/kontinuum/server/http-plane/emmu-federated-reconciler-serving
         :tao3k/kontinuum/server/http-plane/emmu-topology-governor-serving
         :tao3k/kontinuum/server/http-plane/emmu-federated-bloom-serving
-        :tao3k/kontinuum/server/http-plane/causal-abduction-bridge
+        :tao3k/kontinuum/server/http-plane/causal-abduction-handler
         :tao3k/kontinuum/server/http-plane/decision-collapse-coordinator
         :tao3k/kontinuum/reasoning/temporal-causality/causal-ir-kernel
         :tao3k/kontinuum/reasoning/temporal-causality/causal-dag-planner

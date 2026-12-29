@@ -21,10 +21,10 @@
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/std/algorithms/diamond-suffix-salvage
         :tao3k/kontinuum/server/wire/http-json
-        :tao3k/kontinuum/server/http-plane/features/short-circuit/bridge
-        :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge
+        :tao3k/kontinuum/server/http-plane/features/short-circuit/handler
+        :tao3k/kontinuum/runtime/residency/features/epistemic-serving/serving
         :tao3k/kontinuum/runtime/residency/features/spec-tree-actors/actors
-        :tao3k/kontinuum/server/speculative-plane/draft-provider)
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/draft-provider)
 
 (export unified-post-bandwidth-http-serving-test)
 

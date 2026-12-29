@@ -12,8 +12,8 @@
 ;;;   - `runtime/inference-engine/tensor-wire-codec.ss`
 ;;;   - `runtime/residency/features/oopp-effect-handlers/handlers.ss`
 ;;;   - `runtime/residency/features/oopp-effect-handlers/hybrid-wave.ss`
-;;;   - `server/idwr-mesh/standard-serving-state.ss`
-;;;   - `server/idwr-mesh/packstore-daemon-lifecycle.ss`
+;;;   - `server/http-plane/features/cluster-gateway/standard-serving-state.ss`
+;;;   - `server/http-plane/features/cluster-gateway/packstore-daemon-lifecycle.ss`
 
 (import :std/sync/atomic
         (only-in :std/encoding/json/util read-json json->alist)

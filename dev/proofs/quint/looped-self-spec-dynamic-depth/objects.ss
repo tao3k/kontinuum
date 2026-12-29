@@ -33,7 +33,7 @@
                    "kernel/tile-pipeline/features/unary-quant-ast/unary-quant-alg-ast.ss"
                    "csrc/backends/metal/metal_frontier_fusion.m"
                    "csrc/formats/gguf.c"
-                   "server/speculative-plane/self-spec.ss")
+                   "server/scheduler-plane/features/speculative-cascade/self-spec.ss")
     quint-spec: "dev/proofs/quint/looped-self-spec-dynamic-depth/looped_self_spec_dynamic_depth.qnt"
     quint-adversarial: "dev/proofs/quint/looped-self-spec-dynamic-depth/looped_self_spec_dynamic_depth_adversarial.qnt"
     quint-invariant: "invAll"

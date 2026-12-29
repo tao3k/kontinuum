@@ -3,6 +3,6 @@
 
 package ServerIdwrMeshZerocopyHeadSafety {
   requirement <'REQ-SERVER-IDWR-MESH-ZEROCOPY-HEAD-01'> ServerIdwrMeshZerocopyHeadSafety {
-    doc /* server/idwr-mesh/zerocopy-head-and-breath.ss eagerly materializes ZeroCopyEmbdHead., guards closed handles with acquire/release atomic ordering, validates NEON wavefront, shortlist, and spine-breathe u32vector stride bounds fail-closed, and uses unboxed fixnum/flonum hot loops. */
+    doc /* server/http-plane/features/cluster-gateway/zerocopy-head-and-breath.ss eagerly materializes ZeroCopyEmbdHead., guards closed handles with acquire/release atomic ordering, validates NEON wavefront, shortlist, and spine-breathe u32vector stride bounds fail-closed, and uses unboxed fixnum/flonum hot loops. */
   }
 }

@@ -20,15 +20,15 @@
         :tao3k/kontinuum/runtime/residency/features/kv-slice-worker/worker
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
-        :tao3k/kontinuum/server/speculative-plane/spec-verify
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/spec-verify
         :tao3k/kontinuum/runtime/residency/features/pareto-kdt-governor/governor
         :tao3k/kontinuum/runtime/residency/features/scheduler-credit/credit
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
-        :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge
+        :tao3k/kontinuum/runtime/residency/features/epistemic-serving/serving
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/runtime/epistemic-collapse/features/sampler-config/engine
-        :tao3k/kontinuum/server/http-plane/features/short-circuit/bridge)
+        :tao3k/kontinuum/server/http-plane/features/short-circuit/handler)
 
 (export slice-residency-governor-test)
 

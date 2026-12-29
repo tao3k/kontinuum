@@ -8,7 +8,7 @@
 ;;;            the single-authority persistent actor worker pool.
 ;;;
 ;;; Worker actors are placed on the host performance lane through
-;;; `runtime/substrate-bridge/host-os-probe` at pool start, so no serving-plane
+;;; `runtime/substrate-actuators/host-os-probe` at pool start, so no serving-plane
 ;;; adapter is needed. Strictly ZERO server imports, ZERO raw mutexes.
 
 (import :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool

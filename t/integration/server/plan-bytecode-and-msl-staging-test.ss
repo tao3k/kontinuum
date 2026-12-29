@@ -23,8 +23,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :std/test
         :tao3k/kontinuum/compiler/graph-ir/plan-bytecode
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/msl-staging
-        :tao3k/kontinuum/runtime/evolution/device-eval-bridge
-        :tao3k/kontinuum/server/epistemic-plane/dag-compiler
+        :tao3k/kontinuum/runtime/evolution/device-eval-adapter
+        :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/dag-compiler
         :tao3k/kontinuum/runtime/residency/features/kernel-staging/staging)
 
 (export plan-bytecode-and-msl-staging-test)

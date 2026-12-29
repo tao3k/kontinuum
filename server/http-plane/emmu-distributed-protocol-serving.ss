@@ -7,7 +7,7 @@
 ;;;   Probe & Cloud Control-Plane Convergence.
 ;;;
 ;;; Reuses the canonical declarative `json-proto` protocol registry
-;;; (`server/idwr-mesh/protocol-registry.ss`) and binds it directly to live
+;;; (`server/http-plane/features/cluster-gateway/protocol-registry.ss`) and binds it directly to live
 ;;; EMMU Silicon controllers (`ADR-0132..0136`), exposing ONE unified cloud
 ;;; distributed protocol interface on `microkernel-serving.ss` / `unified-http-listener.ss`:
 ;;;   - `GET  /v1/protocols`              (unified json-proto discovery, 6+ profiles)
@@ -21,7 +21,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/graceful-drain-checkpoint
         :tao3k/kontinuum/runtime/emmu-kv/observability-quota-drain
         :tao3k/kontinuum/runtime/emmu-kv/audit-chain-policy-reload
-        :tao3k/kontinuum/runtime/emmu-kv/distributed-protocol-bridge
+        :tao3k/kontinuum/runtime/emmu-kv/distributed-protocol-codec
         :tao3k/kontinuum/runtime/emmu-kv/serving-lifecycle-governor
         :tao3k/kontinuum/runtime/emmu-kv/features/protocol-registry/registry
         :tao3k/kontinuum/server/http-plane/emmu-durable-checkpoint-serving

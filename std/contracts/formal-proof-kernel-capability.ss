@@ -7,7 +7,7 @@
 ;;;
 ;;; Exposes Kontinuum's in-process zero-serialization formal proof microkernel
 ;;; capability (`FormalProofKernelCap.`) across all pure-Scheme planes
-;;; (docked by `:tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter`).
+;;; (docked by `:tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter`).
 ;;;
 ;;; Fast-Dispatch Symbiosis:
 ;;;   - Validates every registered capability against `:clan/poo`

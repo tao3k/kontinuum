@@ -30,9 +30,9 @@
         :tao3k/kontinuum/runtime/residency/features/oopp-effect-handlers/handlers
         :tao3k/kontinuum/runtime/residency/features/oopp-effect-handlers/hybrid-wave
         :tao3k/kontinuum/runtime/residency/features/policy-timeline/timeline
-        :tao3k/kontinuum/server/delta-strata/rest
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/rest
         :tao3k/kontinuum/runtime/residency/features/delta-strata-control/control-plane
-        :tao3k/kontinuum/runtime/residency/features/oopp-wave-bridge/bridge
+        :tao3k/kontinuum/runtime/residency/features/oopp-wave-sync/wave-sync
         :std/sync/atomic)
 
 (export delta-strata-rest-and-sse-abort-e2e-test)

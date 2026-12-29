@@ -14,7 +14,7 @@
                  default-think-trap-governor-iface)
         (only-in :tao3k/kontinuum/runtime/residency/features/think-continuation-trap/trap
                  run-governed-think-loop!)
-        :tao3k/kontinuum/server/epistemic-plane/thought-graph-transducer-plane
+        :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/thought-graph-transducer-plane
         :tao3k/kontinuum/server/http-plane/jepa-duplex-serving
         :tao3k/kontinuum/server/http-plane/weave-compound-autotuner-ingress
         :tao3k/kontinuum/server/http-plane/weave-policy-pipeline-ingress

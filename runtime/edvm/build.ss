@@ -68,4 +68,7 @@
         "online-jepa-epistemic-plasticity"
         "jepa-causal-landmark-session"
         "jepa-closed-loop-speculative-plasticity"
-        "interface")))
+        "interface"
+        "features/model-orchestration/types"
+        "features/model-orchestration/objects"
+        "features/model-orchestration/interface")))

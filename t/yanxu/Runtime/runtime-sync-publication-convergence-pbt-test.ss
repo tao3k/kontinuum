@@ -9,7 +9,7 @@
 ;;; Microbenchmark & Escape-Safety Suite verifying runtime-wide zero-raw-mutex
 ;;; convergence and atomic publication (`REQ-RSPC-1..6`):
 ;;;   - Wait-free acquire/release `active-substrate-caps` stability and O-const
-;;;     read latency (`runtime/substrate-bridge/substrate-bridge.ss`).
+;;;     read latency (`runtime/substrate-actuators/substrate-bridge.ss`).
 ;;;   - Wait-free monotonic `atomic-fxbox` temp-file sequence allocation and
 ;;;     atomic dual-slot poison-immune checkpoint rotation
 ;;;     (`runtime/emmu-kv/durable-checkpoint-codec.ss`, `durable-streaming-checkpoint.ss`).

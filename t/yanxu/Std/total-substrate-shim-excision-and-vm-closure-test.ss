@@ -17,7 +17,7 @@
 ;;;   3. Tier-1 `std/lease/host-os-probe` provides cached telemetry & thread QoS
 ;;;      directly from `std/lease/` and obeys `with-total-hermetic-world`
 ;;;      isolation with zero OS subprocess forks.
-;;;   4. Exact 5-file positive allowlist in `runtime/substrate-bridge/`
+;;;   4. Exact 5-file positive allowlist in `runtime/substrate-actuators/`
 ;;;      (`blind-gpu-device-adapter.ss`, `build.ss`, `interface.ss`, `objects.ss`,
 ;;;      `types.ss`) and physical excision of all 18 redundant shims.
 
@@ -75,7 +75,7 @@
           (lambda ()
             (check (host-os-process-rss-bytes 12345) => (* 65536 1024))))))
 
-    (test-case "4. Positive 7-file tri-pillar allowlist in runtime/substrate-bridge (all 18 shims excised)"
+    (test-case "4. Positive 7-file tri-pillar allowlist in runtime/substrate-actuators (all 18 shims excised)"
       (let ((expected '("blind-gpu-device-adapter.ss"
                         "blind-interconnect-adapter.ss"
                         "blind-proof-kernel-adapter.ss"
@@ -83,7 +83,7 @@
                         "interface.ss"
                         "objects.ss"
                         "types.ss"))
-            (actual   (directory-files "runtime/substrate-bridge")))
+            (actual   (directory-files "runtime/substrate-actuators")))
         (check (length actual) => 7)
         (check (andmap (lambda (f) (if (member f expected) #t #f)) actual) => #t)
         (check (andmap (lambda (f) (if (member f actual) #t #f)) expected) => #t)))))

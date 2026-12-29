@@ -5,8 +5,8 @@
 // Feature:   compiler-control-plane-sync-convergence
 //
 // Bounded multi-actor concurrent interleaving model for Kontinuum's five-tree
-// zero-raw-mutex convergence (`compiler/`, `server/continuation-plane/`,
-// `server/delimited-control/`, `server/epistemic-plane/`, `server/scheduler-plane/`).
+// zero-raw-mutex convergence (`compiler/`, `server/scheduler-plane/features/continuation-session/`,
+// `server/http-plane/features/delimited-gateway/`, `server/actor-protocol/features/epistemic-control/`, `server/scheduler-plane/`).
 //
 // Strictly complementary to `dev/proofs/lean/CompilerControlPlaneSyncSafety.lean`:
 //   - Group A: Live-evolution `admit-candidate-envelope!` with exception/escape

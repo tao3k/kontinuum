@@ -41,35 +41,35 @@
         :tao3k/kontinuum/runtime/residency/features/kv-tiering/tiering
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
         :tao3k/kontinuum/server/wire/spec-pipeline
-        :tao3k/kontinuum/server/speculative-plane/self-spec
-        :tao3k/kontinuum/server/speculative-plane/mode-selector
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/self-spec
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/mode-selector
         :tao3k/kontinuum/server/wire/hw-calibration
-        :tao3k/kontinuum/server/epistemic-plane/think-convergence-plane
-        :tao3k/kontinuum/server/epistemic-plane/dfa-tools
-        :tao3k/kontinuum/server/epistemic-plane/multi-choice
+        :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/think-convergence-plane
+        :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/dfa-tools
+        :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/multi-choice
         :tao3k/kontinuum/server/scheduler-plane/causal-dispatch
         :tao3k/kontinuum/runtime/residency/features/online-cut-policy/policy
-        :tao3k/kontinuum/server/speculative-plane/runtime-profile
-        :tao3k/kontinuum/server/epistemic-plane/dag-compiler
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/runtime-profile
+        :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/dag-compiler
         :tao3k/kontinuum/runtime/residency/features/kernel-staging/staging
         :tao3k/kontinuum/runtime/continuation/features/dual-slot-pipeline/pipeline
         :tao3k/kontinuum/runtime/residency/features/pareto-kdt-governor/governor
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache
-        :tao3k/kontinuum/server/continuation-plane/continuation-vm
+        :tao3k/kontinuum/server/scheduler-plane/features/continuation-session/continuation-vm
         :tao3k/kontinuum/server/http-plane/tile-crucible-serving
         :tao3k/kontinuum/server/http-plane/metrics-routes
-        :tao3k/kontinuum/server/http-plane/features/short-circuit/bridge
+        :tao3k/kontinuum/server/http-plane/features/short-circuit/handler
         :tao3k/kontinuum/server/http-plane/jepa-duplex-serving
         :tao3k/kontinuum/server/http-plane/jepa-cluster-ingress
-        :tao3k/kontinuum/server/http-plane/whitebox-thinking-ingress
+        (prefix-in :tao3k/kontinuum/server/http-plane/features/mcone-serving/interface mcone-srv.)
         :tao3k/kontinuum/server/http-plane/epistemic-cascade-router
-        :tao3k/kontinuum/server/epistemic-plane/thought-graph-transducer-plane
+        :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/thought-graph-transducer-plane
         :tao3k/kontinuum/server/http-plane/features/turn-span-compiler/compiler
-        :tao3k/kontinuum/server/continuation-plane/device-span-wave-actuator
-        :tao3k/kontinuum/server/http-plane/features/decision-head/bridge
+        :tao3k/kontinuum/server/scheduler-plane/features/continuation-session/device-span-wave-actuator
+        :tao3k/kontinuum/server/http-plane/features/decision-head/handler
         :tao3k/kontinuum/server/http-plane/features/residency-bootstrap/bootstrap
-        :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge
+        :tao3k/kontinuum/runtime/residency/features/epistemic-serving/serving
         :tao3k/kontinuum/server/scheduler-plane/scheduler-core
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
@@ -79,7 +79,7 @@
         :tao3k/kontinuum/compiler/program-ir/core
         :tao3k/kontinuum/compiler/contract-decoder/tool-call-compiler
         :tao3k/kontinuum/reasoning/evidence/store
-        :tao3k/kontinuum/runtime/evolution/device-eval-bridge
+        :tao3k/kontinuum/runtime/evolution/device-eval-adapter
         :tao3k/kontinuum/runtime/config/active-snapshot
         :tao3k/kontinuum/reasoning/temporal-causality/objects
         :tao3k/kontinuum/reasoning/decision-head/decision-head
@@ -223,8 +223,8 @@
                       zero-gpu-only?: #t))
                (.call arb record-zero-gpu-rescue!)
                #t)
-              ((and (whitebox-thinking-request-enabled? obj)
-                    (try-serve-openai-whitebox-thinking-request!
+              ((and (mcone-srv.whitebox-thinking-request-enabled? obj)
+                    (mcone-srv.try-serve-openai-whitebox-thinking-request!
                       resp obj is-chat? stream? rid s.model-name
                       zero-gpu-only?: #t))
                (.call arb record-zero-gpu-rescue!)
@@ -439,8 +439,8 @@
                                              make-sse-span-emitter-iface sse-emitter-flushed-watermark))
                                       (when enable-thinking? (detach-req-thinking-governance! req-id #f))
                                       (destroy-owned-dfa! cdfa dfa-owned?))
-                                     ((and (whitebox-thinking-request-enabled? eff-obj)
-                                           (try-serve-openai-whitebox-thinking-request!
+                                     ((and (mcone-srv.whitebox-thinking-request-enabled? eff-obj)
+                                           (mcone-srv.try-serve-openai-whitebox-thinking-request!
                                              resp eff-obj is-chat? stream? req-id s.model-name))
                                       (when enable-thinking? (detach-req-thinking-governance! req-id #f))
                                       (destroy-owned-dfa! cdfa dfa-owned?))

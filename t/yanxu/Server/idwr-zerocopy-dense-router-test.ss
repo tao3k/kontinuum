@@ -15,7 +15,7 @@
         :tao3k/kontinuum/runtime/wavefront/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire
         :tao3k/kontinuum/runtime/wavefront/features/spine-lda-wavefront/wavefront
-        :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/zerocopy-head-and-breath
         :tao3k/kontinuum/runtime/wavefront/features/dense-router/router)
 
 (def (alist-ref a k)

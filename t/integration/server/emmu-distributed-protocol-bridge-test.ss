@@ -7,16 +7,16 @@
 ;;; Interop (`cluster-router-policy.ss`) + Zero Cross-Tenant Residency Leakage +
 ;;; Graceful Drain Failover (`is_sleeping=true` / `503`) + Anti-Deadlock Drain
 ;;; Handoff & SHA-256 Audit Verification + 8-Thread Actor-Fanout Concurrency Test
-;;; for ADR-0139 (`Runtime.emmu +distributed-protocol-bridge`).
+;;; for ADR-0139 (`Runtime.emmu +distributed-protocol`).
 
 (import :std/test
         (only-in :clan/poo/object .ref)
         :tao3k/kontinuum/runtime/emmu-kv/graceful-drain-checkpoint
         :tao3k/kontinuum/runtime/emmu-kv/observability-quota-drain
         :tao3k/kontinuum/runtime/emmu-kv/audit-chain-policy-reload
-        :tao3k/kontinuum/runtime/emmu-kv/distributed-protocol-bridge
+        :tao3k/kontinuum/runtime/emmu-kv/distributed-protocol-codec
         :tao3k/kontinuum/runtime/emmu-kv/features/protocol-registry/registry
-        :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/cluster-router-policy
         :tao3k/kontinuum/server/http-plane/emmu-durable-checkpoint-serving
         :tao3k/kontinuum/server/http-plane/emmu-graceful-drain-serving
         :tao3k/kontinuum/server/http-plane/emmu-observability-quota-serving
@@ -27,10 +27,10 @@
         :tao3k/kontinuum/runtime/residency/features/cartridge-plane/bank
         :tao3k/kontinuum/runtime/residency/features/trap-syscall/table
         :tao3k/kontinuum/runtime/residency/features/lookahead-prefetch/coordinator
-        :tao3k/kontinuum/server/delta-strata/epistemic-microkernel
-        :tao3k/kontinuum/server/delta-strata/async-microkernel-wave
-        :tao3k/kontinuum/server/delta-strata/microkernel-serving
-        :tao3k/kontinuum/server/delta-strata/unified-http-listener)
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/epistemic-microkernel
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/async-microkernel-wave
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/microkernel-serving
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/unified-http-listener)
 
 (export emmu-distributed-protocol-bridge-test)
 

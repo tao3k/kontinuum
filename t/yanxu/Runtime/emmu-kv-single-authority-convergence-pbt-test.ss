@@ -5,7 +5,7 @@
 ;;; Property-based, O(1) complexity, micro-benchmark, and Actor-Fanout verification
 ;;; for Single-Authority EMMU-KV Convergence across `runtime/emmu-kv/` engines
 ;;; (`emmu-slab-arena`, `tier-dram-bank`, `delc-zero-trust-ensemble`,
-;;; `delc-right-affine-algebra`) and thin `server/emmu-kv-tiering-plane/` adapters.
+;;; `delc-right-affine-algebra`) and thin `runtime/emmu-kv/features/kv-tiering-projection/` adapters.
 
 (import :std/test
         :std/sync/atomic
@@ -23,6 +23,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-planner/types
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-planner/objects
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-planner/interface
+        (except-in :tao3k/kontinuum/runtime/emmu-kv/features/kv-planner/interface Feature)
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/residency/features/kv-slice-worker/worker
         :tao3k/kontinuum/runtime/residency/features/kv-tiering/tiering

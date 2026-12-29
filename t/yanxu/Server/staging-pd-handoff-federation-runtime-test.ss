@@ -45,7 +45,7 @@
                  host-ensemble-keystore-close!)
         :tao3k/kontinuum/std/contracts/blind-interconnect-port-capability
         :tao3k/kontinuum/std/algorithms/byzantine-epistemic-mesh
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-interconnect-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-interconnect-adapter
         :tao3k/kontinuum/runtime/emmu-kv/staging-kv-codec
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
@@ -54,13 +54,13 @@
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/records
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
         :tao3k/kontinuum/server/wire/metrics-hooks
-        :tao3k/kontinuum/server/epistemic-plane/features/bucket-zero-gossip/objects
+        :tao3k/kontinuum/server/actor-protocol/features/bucket-zero-gossip/objects
         :tao3k/kontinuum/server/actor-protocol/engine-actor
         :tao3k/kontinuum/server/actor-protocol/cluster-placement
         :tao3k/kontinuum/server/actor-protocol/pd-handoff
         :tao3k/kontinuum/server/actor-protocol/serve-ensemble
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/objects
-        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/shannon-roofline-policy
+        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/shannon-channel-policy
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/ensemble-wire-adapter
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/pd-staging-handoff
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/tri-backend-controller

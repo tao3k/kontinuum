@@ -35,7 +35,7 @@
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
-        :tao3k/kontinuum/server/speculative-plane/spec-batch
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/spec-batch
         :tao3k/kontinuum/server/scheduler-plane/cadence-evolution-bootstrap)
 
 (export emmu-vm-live-actuator-and-drift-ttl-e2e-test)

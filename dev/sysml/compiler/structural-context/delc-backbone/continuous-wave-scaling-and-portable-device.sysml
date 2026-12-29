@@ -10,7 +10,7 @@ package KontinuumDelcContinuousWaveScalingAndPortableDevice {
         doc /* REQ-DELC-68: Replaces the 65536/24576/12288 step cliffs and 4.4x
              * gamma cliff with continuous 1-Lipschitz hardware wave-cap scaling
              * over all H >= 64 MiB and P >= 1; normalizes all 10 remaining
-             * vendor-locked portable files/features in runtime/ and server/idwr-mesh/;
+             * vendor-locked portable files/features in runtime/ and server/http-plane/features/cluster-gateway/;
              * cleans 79 redundant ZeroLegacy/Live/Wave formal & fixture filenames.
              */
     }

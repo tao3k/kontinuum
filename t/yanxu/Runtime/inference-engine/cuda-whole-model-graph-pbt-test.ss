@@ -19,7 +19,7 @@
         (only-in :tao3k/kontinuum/runtime/inference-engine/cuda-resident-whole-model-graph
                  +cuda-copy-mmap-async-mask+ +cuda-copy-sync-wait-event-flag+
                  cuda-async-stream-copy-layer! cuda-stream-wait-copy-event!)
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/blind-gpu-device-adapter
+        (only-in :tao3k/kontinuum/runtime/substrate-actuators/blind-gpu-device-adapter
                  dock-blind-gpu-device-capability!)
         (only-in :tao3k/kontinuum/std/contracts/blind-gpu-device-capability
                  blind-gpu-dev-create blind-gpu-dev-close!

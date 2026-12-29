@@ -11,7 +11,7 @@
 (export Feature)
 
 (.def Feature
-  requires: '(budget-envelope)
+  requires: '(causal-stability/budget-envelope)
   implied-modules: '()
   refine: EnableNoveltyConservationFeature
   contract: NoveltyConservationFeatureContract)

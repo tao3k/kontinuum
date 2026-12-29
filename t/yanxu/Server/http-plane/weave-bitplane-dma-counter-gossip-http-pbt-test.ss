@@ -9,7 +9,7 @@
 (import :std/test
         (only-in :clan/poo/object .@ .call .o .mix)
         :tao3k/kontinuum/std/contracts/formal-proof-kernel-capability
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter
         :tao3k/kontinuum/kernel/tile-crucible/s-tile-lang-crystallize
         :tao3k/kontinuum/kernel/tile-crucible/s-tile-lang-operator-specs
         :tao3k/kontinuum/runtime/edvm/micro-quantum-pareto-governor

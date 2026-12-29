@@ -22,7 +22,7 @@
         (only-in :tao3k/kontinuum/std/lease/emmu-slab-arena
                  emmu-arena-create emmu-seq-create emmu-seq-release-all! emmu-arena-destroy!)
         (only-in :tao3k/kontinuum/runtime/edvm/interface Edvm)
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter
         :tao3k/kontinuum/runtime/inference-engine/model-objects
         :tao3k/kontinuum/runtime/inference-engine/forward-kernels
         :tao3k/kontinuum/runtime/edvm/intent-moe-residency

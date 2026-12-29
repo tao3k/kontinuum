@@ -17,7 +17,7 @@
 ;;;   Total: 289/289 (T=1) & 433/433 (T=3) Norm+Hadamard dispatches/token!
 
 (import :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/msl-staging
-        :tao3k/kontinuum/runtime/evolution/device-eval-bridge)
+        :tao3k/kontinuum/runtime/evolution/device-eval-adapter)
 
 (export main)
 

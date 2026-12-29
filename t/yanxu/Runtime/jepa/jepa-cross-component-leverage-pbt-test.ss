@@ -16,7 +16,7 @@
         (only-in :clan/poo/object .@)
         (only-in :clan/poo/type element?)
         :tao3k/kontinuum/std/contracts/formal-proof-kernel-capability
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter
         :tao3k/kontinuum/std/lease/emmu-slab-arena
         :tao3k/kontinuum/runtime/jepa/types
         :tao3k/kontinuum/runtime/jepa/quotient-manifold

@@ -141,13 +141,13 @@
         (check (MeshEmmuCacheIface-contract-admitted?
                  iface 0 1 8 4 2 2 2 1 0 1 2 0 1 4 2 0 0 256 256 16384) => #f)))
 
-    (test-case "all six superseded server/idwr-mesh files deleted with zero forwarding shims"
+    (test-case "all six superseded server/http-plane/features/cluster-gateway files deleted with zero forwarding shims"
       (for-each
         (lambda (rel)
           (check (not (file-exists? rel)) => #t))
-        '("server/idwr-mesh/gguf-tokenizer.ss"
-          "server/idwr-mesh/scheme-wavefront-runtime.ss"
-          "server/idwr-mesh/spine-lda-wavefront.ss"
-          "server/idwr-mesh/scheme-core-schedulers.ss"
-          "server/idwr-mesh/scheme-pingpong-lfu.ss"
-          "server/idwr-mesh/mesh-emmu-cache.ss")))))
+        '("server/http-plane/features/cluster-gateway/gguf-tokenizer.ss"
+          "server/http-plane/features/cluster-gateway/scheme-wavefront-runtime.ss"
+          "server/http-plane/features/cluster-gateway/spine-lda-wavefront.ss"
+          "server/http-plane/features/cluster-gateway/scheme-core-schedulers.ss"
+          "server/http-plane/features/cluster-gateway/scheme-pingpong-lfu.ss"
+          "server/http-plane/features/cluster-gateway/mesh-emmu-cache.ss")))))

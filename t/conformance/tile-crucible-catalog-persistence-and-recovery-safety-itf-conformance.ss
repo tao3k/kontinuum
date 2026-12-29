@@ -20,7 +20,7 @@
         :tao3k/kontinuum/kernel/tile-crucible/crystallize
         :tao3k/kontinuum/kernel/tile-crucible/llm-feedback
         :tao3k/kontinuum/kernel/tile-crucible/hardware-calibration
-        :tao3k/kontinuum/kernel/tile-crucible/platform-bridge
+        :tao3k/kontinuum/kernel/tile-crucible/platform-adaptation
         :tao3k/kontinuum/kernel/tile-crucible/catalog-persistence)
 
 (include "conformance-funflow-runner.ss")

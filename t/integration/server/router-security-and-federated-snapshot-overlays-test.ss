@@ -15,7 +15,7 @@
 ;;;                    routes), and `200 OK` on exact non-empty bearer match.
 ;;;   - REQ-JPROTO-33: Lossless 3-hop child POO delta overlays for `REQ-IDWR-101`
 ;;;                    (`cluster-router-snapshot-overlay.json`: 22 -> 27 -> 31 entries,
-;;;                    32 live) and `ADR-0145` (`protocol-bridge-reconcile-overlay.json`:
+;;;                    32 live) and `ADR-0145` (`protocol-reconcile-overlay.json`:
 ;;;                    10 -> 15 -> 19 entries, 16 primary / 3 fallback / 15 orders),
 ;;;                    4-way pairwise disjoint bridge dispatch predicates
 ;;;                    (`handoff`, `quorum`, `reconcile`, `protocol`), zero hardcoded
@@ -31,17 +31,17 @@
         :std/encoding/json
         (only-in :clan/poo/object .call .ref)
         :tao3k/kontinuum/runtime/residency/serving-manifest-proto
-        :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
-        :tao3k/kontinuum/server/idwr-mesh/cluster-router-epp
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-http-router
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/cluster-router-epp
         :tao3k/kontinuum/server/http-plane/emmu-unified-serving-plane
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
         :tao3k/kontinuum/runtime/residency/features/cartridge-plane/bank
         :tao3k/kontinuum/runtime/residency/features/lookahead-prefetch/coordinator
         :tao3k/kontinuum/runtime/residency/features/trap-syscall/table
-        :tao3k/kontinuum/server/delta-strata/epistemic-microkernel
-        :tao3k/kontinuum/server/delta-strata/async-microkernel-wave
-        :tao3k/kontinuum/server/delta-strata/microkernel-serving
-        :tao3k/kontinuum/server/delta-strata/unified-http-listener
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/epistemic-microkernel
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/async-microkernel-wave
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/microkernel-serving
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/unified-http-listener
         "./manifest-contract-test-kit.ss")
 
 (export router-security-and-federated-snapshot-overlays-test)
@@ -263,8 +263,8 @@
       ;; Parent & intermediate JSON overlays remain pure delta manifests without mutating bases
       (let ((r-base (read-json-file "runtime/residency/manifests/cluster-router-surface.json"))
             (r-ov2  (read-json-file "runtime/residency/manifests/cluster-router-snapshot-overlay.json"))
-            (b-base (read-json-file "runtime/residency/manifests/distributed-protocol-bridge.json"))
-            (b-ov2  (read-json-file "runtime/residency/manifests/protocol-bridge-reconcile-overlay.json")))
+            (b-base (read-json-file "runtime/residency/manifests/distributed-protocol.json"))
+            (b-ov2  (read-json-file "runtime/residency/manifests/protocol-reconcile-overlay.json")))
         (check (length (hash-get r-base "routes")) => 22)
         (check (hash-key? r-ov2 "routes") => #f)
         (check (hash-get r-ov2 "extends") => "cluster-router-epp-surface-rollout")
@@ -326,7 +326,7 @@
         (check (>= (hash-get bc "order_constraint_count") 15) => #t)
         (check (hash-get bc "order_constraints_ok") => #t))
       ;; 1:1 cross-parity against upstream `cluster-state-snapshot.json` (REQ-IDWR-101)
-      (let ((ss (read-json-file "server/idwr-mesh/protocols/cluster-state-snapshot.json")))
+      (let ((ss (read-json-file "server/http-plane/features/cluster-gateway/protocols/cluster-state-snapshot.json")))
         (check (proto-cluster-router-route-lookup "GET" (hash-get ss "verify-endpoint")) => 'admin-bearer)
         (check (proto-cluster-router-route-lookup "POST" (hash-get ss "verify-endpoint")) => #f)
         (for-each
@@ -344,7 +344,7 @@
              => 32)
       (check (str-contains? (proto-format-cli-router-usage) "--state-file") => #t)
       ;; 1:1 cross-parity against upstream `kontinuum-emmu-federated-reconciler.json` (ADR-0145)
-      (let* ((fr  (read-json-file "server/idwr-mesh/protocols/kontinuum-emmu-federated-reconciler.json"))
+      (let* ((fr  (read-json-file "server/http-plane/features/cluster-gateway/protocols/kontinuum-emmu-federated-reconciler.json"))
              (rts (hash-get fr "routes"))
              (ord (proto-protocol-bridge-routes))
              (prim-n (hash-get (proto-protocol-bridge-surface-summary) "primary_count"))
@@ -387,8 +387,8 @@
           (check (sexp-file-has-string-prefix-literal? sf "/v1/protocols/handoff/") => #f)
           (check (sexp-file-has-string-literal? sf "/v1/protocols/negotiate") => #f)
           (check (sexp-file-has-string-literal? sf "/v1/protocols/load") => #f))
-        '("server/delta-strata/microkernel-serving.ss"
-          "server/delta-strata/unified-http-listener.ss"
+        '("server/http-plane/features/microkernel-gateway/microkernel-serving.ss"
+          "server/http-plane/features/microkernel-gateway/unified-http-listener.ss"
           "server/http-plane/emmu-unified-serving-plane.ss"))
       ;; Live Yuanxu Server topological closure includes `serving-manifest-proto`
       (let* ((libs (sexp-resolve-server-lib-order))
@@ -438,14 +438,14 @@
 
     (test-case "REQ-JPROTO-34..35: 58 canonical zero-digit JSON prototypes (0 orphans) & modularity gate"
       ;; S-exp import check: zero `:clan/poo/mop` across canonical lean codec & manifest modules
-      (check (file-exists? "server/idwr-mesh/protocol-json-proto.ss") => #f)
+      (check (file-exists? "server/http-plane/features/cluster-gateway/protocol-json-proto.ss") => #f)
       (for-each
         (lambda (f) (check (sexp-file-imports-mop? f) => #f))
         '("profiles/inference/json-proto-codec.ss"
           "profiles/inference/spec-profile.ss"
           "profiles/inference/concurrency-core.ss"
           "runtime/residency/serving-manifest-proto.ss"
-          "server/idwr-mesh/cluster-router-epp.ss"))
+          "server/http-plane/features/cluster-gateway/cluster-router-epp.ss"))
       ;; Comment-invariant AST scan across all canonical owners (0 orphans)
       (let-values (((m-js p-js i-js all) (sexp-scan-canonical-json-protos)))
         (let* ((hyg         (audit-repo-modularity-hygiene))
@@ -457,7 +457,7 @@
                (top-srv-ss  (hash-get hyg "top_srv_ss"))
                (top-bin     (hash-get hyg "top_bin"))
                (exe-slots   (hash-get hyg "exe_slots"))
-               (rtr-loc     (count-file-lines "server/idwr-mesh/cluster-router-epp.ss"))
+               (rtr-loc     (count-file-lines "server/http-plane/features/cluster-gateway/cluster-router-epp.ss"))
                (max-loc     (hash-get hyg "max_server_loc")))
           (check (>= (length m-js) 16) => #t)
           (check (length m-js) => (hash-get hyg "manifest_disk_jsons"))

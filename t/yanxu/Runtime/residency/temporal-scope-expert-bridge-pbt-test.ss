@@ -17,7 +17,7 @@
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-elements-sexpr-search
         :tao3k/kontinuum/runtime/wavefront/expert-trigger
         :tao3k/kontinuum/runtime/wavefront/temporal-scope-choice-engine
-        :tao3k/kontinuum/runtime/residency/epistemic-temporal-scope-expert-bridge)
+        :tao3k/kontinuum/runtime/residency/epistemic-temporal-scope-expert-sync)
 
 (export temporal-scope-expert-bridge-pbt-test)
 

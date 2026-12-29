@@ -12,7 +12,7 @@
 ;;;     silicon hardware actuators (Metal/MSL/MPS, ARM SIMD/I8MM/NEON/AMX, mmap).
 
 (import (only-in :clan/poo/object .o object?)
-        (only-in :tao3k/kontinuum/runtime/emmu-kv/distributed-protocol-bridge
+        (only-in :tao3k/kontinuum/runtime/emmu-kv/distributed-protocol-codec
                  distributed-protocol-bridge-caps)
         (only-in :tao3k/kontinuum/runtime/emmu-kv/distributed-handoff-mesh
                  distributed-handoff-mesh-caps)

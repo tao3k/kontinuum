@@ -20,10 +20,10 @@
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/runtime/residency/features/layer-stream-coherency/layer-slice-continuation
-        :tao3k/kontinuum/server/speculative-plane/spec-verify
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/spec-verify
         :tao3k/kontinuum/runtime/emmu-kv/features/prompt-prefix-cache/cache
-        :tao3k/kontinuum/server/speculative-plane/self-spec
-        :tao3k/kontinuum/server/speculative-plane/self-spec-coalesced)
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/self-spec
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/self-spec-coalesced)
 
 (export stage14-spec-slice-amortization-test)
 

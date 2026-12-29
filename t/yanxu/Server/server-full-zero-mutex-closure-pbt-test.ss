@@ -26,7 +26,7 @@
         :tao3k/kontinuum/runtime/concurrency/features/actor-continuation-lane/lane
         :tao3k/kontinuum/runtime/epistemic-collapse/features/bitplane-fastweight/types
         :tao3k/kontinuum/runtime/epistemic-collapse/features/bitplane-fastweight/mop
-        :tao3k/kontinuum/server/speculative-plane/mode-selector
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/mode-selector
         :tao3k/kontinuum/server/http-plane/causal-ir-serving-state
         :tao3k/kontinuum/runtime/residency/features/incremental-witness/witness
         :tao3k/kontinuum/runtime/residency/features/cartridge-plane/bank)

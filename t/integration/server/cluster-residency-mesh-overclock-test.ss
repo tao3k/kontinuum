@@ -33,7 +33,7 @@
         :tao3k/kontinuum/runtime/residency/host-load-balancer
         :tao3k/kontinuum/runtime/residency/cluster-overclock-planner
         :tao3k/kontinuum/runtime/residency/features/expert-mesh/directory
-        :tao3k/kontinuum/runtime/residency/features/expert-mesh/bridge)
+        :tao3k/kontinuum/runtime/residency/features/expert-mesh/mesh-sync)
 
 (export cluster-residency-mesh-overclock-test)
 

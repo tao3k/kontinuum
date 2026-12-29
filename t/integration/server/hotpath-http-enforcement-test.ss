@@ -23,13 +23,13 @@
         (only-in :clan/poo/object .o .@ .+ .call .mix)
         :std/sync/atomic
         :tao3k/kontinuum/runtime/residency/cadence-orchestrator
-        :tao3k/kontinuum/server/epistemic-plane/dag-compiler
+        :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/dag-compiler
         :tao3k/kontinuum/runtime/residency/features/pareto-kdt-governor/governor
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/epoch-burst-decoder
         :tao3k/kontinuum/runtime/wavefront/features/gguf-tokenizer/tokenizer
-        :tao3k/kontinuum/server/idwr-mesh/worker-session
-        :tao3k/kontinuum/server/delimited-control/control-plane
-        :tao3k/kontinuum/server/delimited-control/http-sse
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/worker-session
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/control-plane
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/http-sse
         :tao3k/kontinuum/models/mtl-graph/registry)
 
 (def (must cond msg . args)

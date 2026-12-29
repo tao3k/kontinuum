@@ -24,11 +24,11 @@
         :tao3k/kontinuum/runtime/residency/features/span-serving-actors/actor
         :tao3k/kontinuum/runtime/residency/features/hole-dag-actors/actor
         :tao3k/kontinuum/server/actor-protocol/serving-convergence-actor
-        :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge
+        :tao3k/kontinuum/runtime/residency/features/epistemic-serving/serving
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/server/wire/epistemic-wire-codec
-        "features/short-circuit/bridge.ss"
+        "features/short-circuit/handler.ss"
         "./epistemic-cascade-telemetry.ss"
         "./epistemic-cascade-turns.ss")
 

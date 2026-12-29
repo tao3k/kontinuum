@@ -18,4 +18,4 @@
                bitplane-dma-engine-admissible?:  [ProcedureType]
                bitplane-dma-supported-features:  [ProcedureType]
                resolve-backend-shannon-channel:  [ProcedureType])
-       sealed: #t))
+       identity: 'kernel/bitplane-dma/scope))

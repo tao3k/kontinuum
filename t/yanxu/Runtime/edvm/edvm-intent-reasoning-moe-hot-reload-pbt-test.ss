@@ -13,7 +13,7 @@
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/contracts/shannon-channel
         :tao3k/kontinuum/std/contracts/formal-proof-kernel-capability
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter
         :tao3k/kontinuum/std/lease/emmu-slab-arena
         :tao3k/kontinuum/runtime/edvm/types
         :tao3k/kontinuum/runtime/edvm/interface

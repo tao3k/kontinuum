@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
-// Namespace: server/idwr-mesh
+// Namespace: server/http-plane/features/cluster-gateway
 // Feature:   idwr-mesh-sync-convergence
 //
 // Structural SysML v2 requirements for Kontinuum's `Server.idwr-mesh` plane
@@ -12,7 +12,7 @@ package KontinuumIdwrMeshSyncConvergence {
   private import ScalarValues::*;
 
   requirement def IdwrMeshZeroRawMutexRepoClosureReq {
-    doc /* REQ-IMSC-1: Every executable Scheme module under `server/idwr-mesh/`
+    doc /* REQ-IMSC-1: Every executable Scheme module under `server/http-plane/features/cluster-gateway/`
            and across all nineteen repository trees MUST contain zero raw
            `mutex-lock!` and zero raw `mutex-unlock!` calls, converging directly
            onto native `:std/sync/mutex-guard` and `:std/sync/atomic` with zero
@@ -68,7 +68,7 @@ package KontinuumIdwrMeshSyncConvergence {
   }
 
   part def IdwrMeshSyncArchitecture {
-    attribute namespace : String = "server/idwr-mesh";
+    attribute namespace : String = "server/http-plane/features/cluster-gateway";
     attribute feature   : String = "idwr-mesh-sync-convergence";
     attribute leanSpec  : String = "dev/proofs/lean/IdwrMeshSyncSafety.lean";
     attribute quintSpec : String = "dev/proofs/quint/idwr_mesh_sync_spec.qnt";

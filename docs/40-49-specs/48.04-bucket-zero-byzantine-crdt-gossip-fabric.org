@@ -19,7 +19,7 @@
 :SDD_VIEWPOINT: protocol
 :SDD_PARENT: [[id:kont-adr-0008][58.01 Distributed Federation & Formal Verification Decisions]]
 :SYSML_PACKAGE: KontinuumBucketZeroByzantineCrdtGossipFabric
-:IMPL_INTERFACE: server/epistemic-plane/features/bucket-zero-gossip/objects.ss::BucketZeroGossipExports
+:IMPL_INTERFACE: server/actor-protocol/features/bucket-zero-gossip/objects.ss::BucketZeroGossipExports
 :SETTLEMENT_FIXTURE: dev/proofs/lean/UniversalStagingRingFabricSafety.lean
 :FORMAL_SCOPE: hybrid-disjoint
 :LEAN_PROOF: dev/proofs/lean/UniversalStagingRingFabricSafety.lean
@@ -34,8 +34,8 @@
 - PEER_SECTION :: [[file:48.05-macos-tb5-librdma-staging-fabric.org::#jd-48-05-10][48.05.10 macOS TB5 librdma Fabric]]
 - PEER_SECTION :: [[file:48.06-linux-rocev2-infiniband-libibverbs-fabric.org::#jd-48-06-10][48.06.10 Linux RoCEv2 & InfiniBand Fabric]]
 - PEER_SECTION :: [[file:48.07-huawei-ascend-davinci-p2p-hixl-fabric.org::#jd-48-07-10][48.07.10 Huawei Ascend DaVinci P2P Fabric]]
-- CODE_CONTRACT :: [[file:../../server/epistemic-plane/features/bucket-zero-gossip/objects.ss::BucketZeroGossipExports][BucketZeroGossipExports]]
-- CODE_CONTRACT :: [[file:../../server/epistemic-plane/byzantine-gossip-plane.ss::admit-server-gossip-capsule!][admit-server-gossip-capsule!]]
+- CODE_CONTRACT :: [[file:../../server/actor-protocol/features/bucket-zero-gossip/objects.ss::BucketZeroGossipExports][BucketZeroGossipExports]]
+- CODE_CONTRACT :: [[file:../../server/actor-protocol/features/bucket-zero-gossip/byzantine-gossip-plane.ss::admit-server-gossip-capsule!][admit-server-gossip-capsule!]]
 - LEAN_THEOREM :: [[file:../../dev/proofs/lean/UniversalStagingRingFabricSafety.lean][UniversalStagingRingFabricSafety.lean]]
 - QUINT_PROJECTION :: [[file:../../dev/proofs/lean/QuintProjection/FabricMixinBase.lean][FabricMixinBase.lean]]
 :END:
@@ -105,7 +105,7 @@ E-core staging verification MUST reject any capsule with =risk_lcb_mnats > 105=,
 :CUSTOM_ID: jd-48-04-40
 :END:
 
-- Implementation Modules: [[file:../../std/algorithms/byzantine-epistemic-mesh.ss::ByzantinePcmPacketContract][byzantine-epistemic-mesh.ss]], [[file:../../server/epistemic-plane/features/bucket-zero-gossip/objects.ss][bucket-zero-gossip/objects.ss]], [[file:../../server/epistemic-plane/features/bucket-zero-gossip/plane-bridge.ss][bucket-zero-gossip/plane-bridge.ss]], [[file:../../server/actor-protocol/features/staging-transport/federation-gossip-cadence.ss][federation-gossip-cadence.ss]], [[file:../../server/actor-protocol/features/staging-transport/ensemble-control-actor.ss][ensemble-control-actor.ss]]
+- Implementation Modules: [[file:../../std/algorithms/byzantine-epistemic-mesh.ss::ByzantinePcmPacketContract][byzantine-epistemic-mesh.ss]], [[file:../../server/actor-protocol/features/bucket-zero-gossip/objects.ss][bucket-zero-gossip/objects.ss]], [[file:../../server/actor-protocol/features/bucket-zero-gossip/gossip-plane.ss][bucket-zero-gossip/gossip-plane.ss]], [[file:../../server/actor-protocol/features/staging-transport/federation-gossip-cadence.ss][federation-gossip-cadence.ss]], [[file:../../server/actor-protocol/features/staging-transport/ensemble-control-actor.ss][ensemble-control-actor.ss]]
 - Settlement Fixture: [[file:../../dev/proofs/lean/UniversalStagingRingFabricSafety.lean][UniversalStagingRingFabricSafety.lean]]
 - SysML v2 Model: [[file:../../dev/sysml/compiler/structural-context/delc-backbone/bucket-zero-byzantine-crdt-gossip-fabric.sysml][bucket-zero-byzantine-crdt-gossip-fabric.sysml]]
 - LeanPoo POO Quint Projection: [[file:../../dev/proofs/lean/QuintProjection/UniversalStagingRingFabricSpec.lean][UniversalStagingRingFabricSpec.lean]]

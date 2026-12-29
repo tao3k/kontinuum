@@ -37,7 +37,7 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/topic-expert-lifecycle
                  topic-lifecycle-hydrate-sediment!
                  topic-lifecycle-save-sediment!)
-        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-bridge
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-coupling
                  trace-jit-model-fingerprint-from-graph)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
                  coerce-information-certificate
@@ -48,7 +48,7 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-graph-search-index
         :tao3k/kontinuum/runtime/inference-context/features/pyramidal-index/silicon-index
         "epistemic-session-warmup.ss"
-        "epistemic-chat-ics-bridge.ss"
+        "epistemic-chat-ics-session.ss"
         "epistemic-chat-ics-emmu-kv-store.ss"
         "epistemic-chat-emmu-kv-gdn-chain.ss"
         "holographic-branch-kv-packstore.ss"

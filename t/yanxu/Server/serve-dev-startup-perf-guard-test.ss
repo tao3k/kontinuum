@@ -13,10 +13,10 @@
 ;;;   3. On-demand `graph-pipeline-profile` resolution (`active-graph-pipeline-profile`).
 ;;;   4. Subprocess cold `load-module` `.o1` fan-out, forbidden-import & latency
 ;;;      budgets for:
-;;;        - `server/delimited-control/serve`          (uniq_o1 <= 450, < 2500 ms, 0 GPU/parser/shader)
-;;;        - `server/idwr-mesh/moe-worker-main`        (uniq_o1 <= 650, < 2500 ms, 0 parser/shader)
+;;;        - `server/http-plane/features/delimited-gateway/serve`          (uniq_o1 <= 450, < 2500 ms, 0 GPU/parser/shader)
+;;;        - `server/http-plane/features/cluster-gateway/moe-worker-main`        (uniq_o1 <= 650, < 2500 ms, 0 parser/shader)
 ;;;        - `server/wire/features/route-dispatch/objects` (uniq_o1 <= 750, 0 gerbil-ascent, < 4000 ms)
-;;;        - `server/delimited-control/cli`            (0 models/mtl-graph, 0 shader-ast, < 15000 ms)
+;;;        - `server/http-plane/features/delimited-gateway/cli`            (0 models/mtl-graph, 0 shader-ast, < 15000 ms)
 
 (import :std/test
         :std/misc/process
@@ -45,7 +45,7 @@
                  make-host-uma-weight-profile)
         (only-in :tao3k/kontinuum/profiles/platforms/objects
                  active-machine-profile)
-        (only-in :tao3k/kontinuum/server/delimited-control/serve parse-delimited-serve-args)
+        (only-in :tao3k/kontinuum/server/http-plane/features/delimited-gateway/serve parse-delimited-serve-args)
         (only-in :tao3k/kontinuum/runtime/residency/features/idwr-nodecode-collapse/strategy-codec
                  slot-collapse-strategy?
                  slot-dfa-strategy?
@@ -119,7 +119,7 @@
         (check (slot-dfa-strategy? nc) => #f)))
 
     (test-case "SD-3: Coordinator serve entrypoint cold load <= 450 loose .o1, 0-MB-GPU (0 mtl/shader), < 3500ms"
-      (let* ((res (%probe-cold-module-load "tao3k/kontinuum/server/delimited-control/serve"))
+      (let* ((res (%probe-cold-module-load "tao3k/kontinuum/server/http-plane/features/delimited-gateway/serve"))
              (ms  (list-ref res 0))
              (o1  (list-ref res 1))
              (mtl (list-ref res 2))
@@ -130,7 +130,7 @@
         (check (< ms 3500) => #t)))
 
     (test-case "SD-4: Worker worker-process cold load <= 650 loose .o1, < 5000ms"
-      (let* ((res (%probe-cold-module-load "tao3k/kontinuum/server/idwr-mesh/worker-process"))
+      (let* ((res (%probe-cold-module-load "tao3k/kontinuum/server/http-plane/features/cluster-gateway/worker-process"))
              (ms  (list-ref res 0))
              (o1  (list-ref res 1)))
         (check (<= o1 650) => #t)
@@ -148,7 +148,7 @@
         (check (< ms 4000) => #t)))
 
     (test-case "SD-6: Coordinator full cli maintains 0-GPU & 0-shader-AST isolation"
-      (let* ((res (%probe-cold-module-load "tao3k/kontinuum/server/delimited-control/cli"))
+      (let* ((res (%probe-cold-module-load "tao3k/kontinuum/server/http-plane/features/delimited-gateway/cli"))
              (ms  (list-ref res 0))
              (mtl (list-ref res 2))
              (tp  (list-ref res 4)))
@@ -197,8 +197,8 @@
     (test-case "SD-12: Live E2E Coordinator serve.ss -> Worker moe-worker-main boot, /health & non-hanging fault containment"
       (let* ((hport (+ 58900 (modulo (inexact->exact (floor (* (host-clock-now-s) 1000))) 400)))
              (expr  (string-append
-                      "(begin (load-module \"tao3k/kontinuum/server/delimited-control/serve\") "
-                      "((eval (quote tao3k/kontinuum/server/delimited-control/serve#main)) \"serve\" \""
+                      "(begin (load-module \"tao3k/kontinuum/server/http-plane/features/delimited-gateway/serve\") "
+                      "((eval (quote tao3k/kontinuum/server/http-plane/features/delimited-gateway/serve#main)) \"serve\" \""
                       (number->string hport) "\"))"))
              (t0    (host-clock-now-s))
              (proc  (host-process-spawn (%resolve-gxi-bin)

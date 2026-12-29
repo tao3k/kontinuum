@@ -6,9 +6,9 @@
 ;;; Composes ALL THREE Beyond-PolyStrata runtime subsystems live across Gambit Actor-Fanout:
 ;;;   1. SRFI-230 Lock-Free Packed CAS Dual-Slot Async Pipeline (`server/scheduler-plane/dual-slot-pipeline.ss`)
 ;;;      + Supervised Lane-A GPU Actor & Lane-B Prep/Retire Actor
-;;;   2. Predictive 3-Tier Router-Lookahead MoE Strata Cache (`server/emmu-kv-tiering-plane/moe-strata-cache.ss`)
+;;;   2. Predictive 3-Tier Router-Lookahead MoE Strata Cache (`runtime/emmu-kv/features/kv-tiering-projection/moe-strata-cache.ss`)
 ;;;      + `MoE-Lookahead-Actor`
-;;;   3. Depth-Parallel Zero-Clone Speculative Tree (`server/speculative-plane/spec-tree-actors.ss`)
+;;;   3. Depth-Parallel Zero-Clone Speculative Tree (`server/scheduler-plane/features/speculative-cascade/spec-tree-actors.ss`)
 ;;;      + 4-Worker `Spec-Tree-Actor-Pool` + SRFI-226 Deep Algebraic Effects
 
 (import
@@ -22,7 +22,7 @@
         :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache
         :tao3k/kontinuum/runtime/residency/features/spec-tree-actors/actors
         :tao3k/kontinuum/runtime/epistemic-collapse/speculative-draft-engine
-        :tao3k/kontinuum/server/speculative-plane/draft-provider
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/draft-provider
         :tao3k/kontinuum/runtime/continuation/features/dual-slot-pipeline/pipeline)
 
 (export stage19-dual-slot-trinity-pipeline-test)

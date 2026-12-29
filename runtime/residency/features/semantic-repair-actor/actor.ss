@@ -17,7 +17,7 @@
 ;;;      resubmit (`client-resubmits = 0`) across mid-stream semantic rollbacks.
 ;;;   2. True SRFI-226 delimited prompt (`with-unified-checkpoint-prompt` /
 ;;;      `abort-unified-checkpoint-prompt`) unwinding speculative decode branches.
-;;;   3. Unified Checkpoint boundary (`server/emmu-kv-tiering-plane/checkpoint-protocol.ss`) uniting
+;;;   3. Unified Checkpoint boundary (`runtime/emmu-kv/features/kv-tiering-projection/checkpoint-protocol.ss`) uniting
 ;;;      continuation prompt tag, KV cursor + pending token, Byte-DFA state,
 ;;;      sampler state, fact revision/generation, and monotonic output cursor.
 ;;;      Prefix COW fork copies 0 KV tensor bytes with `O(prefix_blocks)` block-ID

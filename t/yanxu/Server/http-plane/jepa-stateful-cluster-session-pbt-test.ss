@@ -31,7 +31,7 @@
         :tao3k/kontinuum/router/endogenous-substrate/objects
         :tao3k/kontinuum/router/weave-fabric/types
         :tao3k/kontinuum/router/weave-fabric/jepa-epistemic-affinity
-        :tao3k/kontinuum/server/idwr-mesh/weave-epistemic-gateway
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/weave-epistemic-gateway
         :tao3k/kontinuum/server/http-plane/jepa-cluster-session-registry
         :tao3k/kontinuum/server/http-plane/jepa-cluster-ingress
         :tao3k/kontinuum/server/http-plane/epistemic-cascade-router

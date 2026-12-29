@@ -25,7 +25,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/federated-quorum-reconciler
         :tao3k/kontinuum/runtime/residency/topology-governor
         :tao3k/kontinuum/runtime/emmu-kv/federated-bloom-inventory
-        :tao3k/kontinuum/runtime/emmu-kv/distributed-protocol-bridge
+        :tao3k/kontinuum/runtime/emmu-kv/distributed-protocol-codec
         :tao3k/kontinuum/runtime/emmu-kv/resumable-silicon-bank
         :tao3k/kontinuum/runtime/emmu-kv/streaming-silicon-fabric)
 

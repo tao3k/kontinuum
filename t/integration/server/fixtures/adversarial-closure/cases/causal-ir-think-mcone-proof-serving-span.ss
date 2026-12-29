@@ -19,8 +19,8 @@
         :tao3k/kontinuum/runtime/residency/features/hole-dag-actors/effects
         :tao3k/kontinuum/std/lease/objects
         :tao3k/kontinuum/runtime/residency/features/hole-dag-actors/actor
-        :tao3k/kontinuum/server/delimited-control/proof-ledger
-        :tao3k/kontinuum/server/delimited-control/session-timeline
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/proof-ledger
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/session-timeline
         :tao3k/kontinuum/server/http-plane/emmu-unified-serving-plane
         :tao3k/kontinuum/server/http-plane/features/turn-span-compiler/compiler
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing

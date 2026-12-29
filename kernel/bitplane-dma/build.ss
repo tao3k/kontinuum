@@ -30,9 +30,9 @@
         "features/spec-tree-wave-lowering/types"
         "features/spec-tree-wave-lowering/objects"
         "features/spec-tree-wave-lowering/interface"
-        "features/superblock-tape-bridge/types"
-        "features/superblock-tape-bridge/objects"
-        "features/superblock-tape-bridge/interface"
+        "features/superblock-tape-binding/types"
+        "features/superblock-tape-binding/objects"
+        "features/superblock-tape-binding/interface"
         "features/multi-layer-superblock-stitcher/types"
         "features/multi-layer-superblock-stitcher/objects"
         "features/multi-layer-superblock-stitcher/interface")))

@@ -44,14 +44,14 @@
                  host-ensemble-keystore-close!)
         :tao3k/kontinuum/std/contracts/blind-interconnect-port-capability
         :tao3k/kontinuum/std/algorithms/byzantine-epistemic-mesh
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-interconnect-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-interconnect-adapter
         :tao3k/kontinuum/runtime/concurrency/credit-stock
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
-        :tao3k/kontinuum/server/epistemic-plane/features/bucket-zero-gossip/objects
+        :tao3k/kontinuum/server/actor-protocol/features/bucket-zero-gossip/objects
         :tao3k/kontinuum/server/actor-protocol/cluster-placement
         :tao3k/kontinuum/server/actor-protocol/pd-handoff
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/objects
-        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/shannon-roofline-policy
+        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/shannon-channel-policy
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/nm-async-scheduler
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/ensemble-wire-adapter
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/pd-staging-handoff
@@ -61,7 +61,7 @@
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/federation-session
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/hardware-capability-probe
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/ensemble-control-actor
-        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/cluster-staging-bridge)
+        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/cluster-staging-tx)
 
 (export staging-physical-route-and-live-failover-test)
 

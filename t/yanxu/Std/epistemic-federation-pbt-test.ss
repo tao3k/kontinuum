@@ -20,10 +20,10 @@
         (only-in :tao3k/kontinuum/std/contracts/blind-interconnect-port-capability
                  +interconnect-status-uc-dropped+
                  with-blind-interconnect-port-capability)
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/blind-interconnect-adapter
+        (only-in :tao3k/kontinuum/runtime/substrate-actuators/blind-interconnect-adapter
                  make-native-blind-interconnect-port-capability
                  dock-blind-interconnect-port-capability!)
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
+        (only-in :tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter
                  install-native-leanpoo-proof-kernel-capability!)
         :tao3k/kontinuum/std/algorithms/epistemic-federation
         :tao3k/kontinuum/runtime/edvm/sgpt-plasticity

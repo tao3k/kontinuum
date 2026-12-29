@@ -41,7 +41,7 @@
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-babel-gql-compressor
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-metadata-ssot
         "epistemic-chat-ics-emmu-kv-store.ss"
-        "holographic-corouting-bridge.ss"
+        "holographic-corouting-coupling.ss"
         "epistemic-chat-org-gql-mcone.ss"
         "epistemic-chat-org-babel-gql.ss")
 
@@ -68,7 +68,7 @@
 ;; `HolographicCoRoutingBridge.`'s wait-free `holographic-signature-store` (`Plane 0`)
 ;; BEFORE Turn 1 executes (zero sidecars, zero warmup turns!).
 (def (epistemic-chat-org-hydrate-meta-to-bridge!
-       (hbr : holographic-corouting-bridge)
+       (hbr : holographic-corouting-coupling)
        (org-text : :string)
        tenant: (tenant (make-default-ics-tenant-scope))
        source-id: (source-id : :string := "session/org-meta-ssot.org")
@@ -78,14 +78,14 @@
        codec: (codec OrgMetadataSsot.)) => ics-org-hydration-receipt
   (let* ((scn   (or scanned-opt (org-scan-projection-document org-text)))
          (secs  (or live-sections-opt (ics-extract-org-element-sections-from-scanned scn source-id)))
-         (mfp   (holographic-corouting-bridge-model-fingerprint hbr))
+         (mfp   (holographic-corouting-coupling-model-fingerprint hbr))
          (tid   (ics-tenant-scope-domain-id tenant))
          (dtag  (ics-tenant-domain-tag-u32 tenant))
          (hrec  (ics-org-hydrate-certified-metadata
                   scn secs mfp tid dtag
                   caller-cert: caller-cert
                   codec: codec))
-         (store (holographic-corouting-bridge-holo-store hbr)))
+         (store (holographic-corouting-coupling-holo-store hbr)))
     (for-each
       (lambda (entry)
         (let ((sig (cadr entry)))
@@ -95,10 +95,10 @@
     hrec))
 
 (def (%collect-live-bridge-sigs-by-section
-       (hbr : holographic-corouting-bridge)
+       (hbr : holographic-corouting-coupling)
        (dtag : :fixnum)
        (mfp : :integer))
-  (let* ((store (holographic-corouting-bridge-holo-store hbr))
+  (let* ((store (holographic-corouting-coupling-holo-store hbr))
          (st    (atomic-box-ref (holographic-signature-store-state-box store) (memory-order acquire)))
          (sigs  (vector-ref st 0))
          (ht    (make-hash-table)))
@@ -120,7 +120,7 @@
 ;; `.org` `:PROPERTIES:` drawers via `orgize`'s parser-verified `org-edit-upsert-properties`.
 ;; Returns `(values ok? reason updated-org persisted-section-ids zero-tok? zero-dred?)`.
 (def (epistemic-chat-org-persist-turn-meta!
-       (hbr : holographic-corouting-bridge)
+       (hbr : holographic-corouting-coupling)
        (org-text : :string)
        (bgraph-opt : :t)
        (projected-specs : :list)
@@ -133,7 +133,7 @@
        codec: (codec OrgMetadataSsot.))
   (let* ((tid       (ics-tenant-scope-domain-id tenant))
          (dtag      (ics-tenant-domain-tag-u32 tenant))
-         (mfp       (holographic-corouting-bridge-model-fingerprint hbr))
+         (mfp       (holographic-corouting-coupling-model-fingerprint hbr))
          (scn-pre   (org-scan-projection-document org-text))
          (pre-secs  (ics-extract-org-element-sections-from-scanned scn-pre source-id))
          (pre-ht    (let ((ht (make-hash-table)))
@@ -245,9 +245,9 @@
   (let* ((scn-in  (org-scan-projection-document org-text))
          (in-secs (ics-extract-org-element-sections-from-scanned scn-in source-id))
          ;; 1. Turn-0/1 Cold-Start Hydration directly from canonical `.org` (`Theorems OM-3a..3c`)!
-         (hrec    (and hydrate? (holographic-corouting-bridge? holo-br-opt)
+         (hrec    (and hydrate? (holographic-corouting-coupling? holo-br-opt)
                        (epistemic-chat-org-hydrate-meta-to-bridge!
-                         (:- holo-br-opt holographic-corouting-bridge)
+                         (:- holo-br-opt holographic-corouting-coupling)
                          org-text
                          tenant: tenant
                          source-id: source-id
@@ -277,7 +277,7 @@
                     upsert-results-map: upsert-map)))
     (if (or (not (org-babel-gql-mcone-turn-report-admitted? brep))
             (not persist?)
-            (not (holographic-corouting-bridge? holo-br-opt)))
+            (not (holographic-corouting-coupling? holo-br-opt)))
       (make-org-metadata-ssot-turn-report
         (org-babel-gql-mcone-turn-report-admitted? brep)
         (org-babel-gql-mcone-turn-report-reason brep)
@@ -308,7 +308,7 @@
                                       ",hydrated=" (number->string (if hrec (ics-org-hydration-receipt-hydrated-count hrec) 0)))))
         (let-values (((ok-p why-p upd-org pids z-tok? z-dred?)
                       (epistemic-chat-org-persist-turn-meta!
-                        (:- holo-br-opt holographic-corouting-bridge)
+                        (:- holo-br-opt holographic-corouting-coupling)
                         base-org
                         (ics-babel-gql-compression-receipt-babel-graph crec)
                         (ics-babel-gql-compression-receipt-projected-specs crec)

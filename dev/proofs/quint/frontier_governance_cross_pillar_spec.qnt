@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
 // Namespace: frontier_governance_cross_pillar_spec
-// Target Scheme Namespace: :tao3k/kontinuum/server/epistemic-plane/frontier-governance
+// Target Scheme Namespace: :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/frontier-governance
 //                          :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-pipeline
 // Feature: Unified Post-Bandwidth Cross-Pillar Epistemic Frontier Governance Coordinator
 //          enforcing causal-rewind silicon & residual epoch fences, zero-censorship

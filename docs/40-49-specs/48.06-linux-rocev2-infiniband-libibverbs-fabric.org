@@ -33,8 +33,8 @@
 - PEER_SPEC :: [[file:48.05-macos-tb5-librdma-staging-fabric.org::#jd-48-05-10][48.05.10 macOS TB5 librdma Fabric]]
 - PEER_SPEC :: [[file:48.07-huawei-ascend-davinci-p2p-hixl-fabric.org::#jd-48-07-10][48.07.10 Huawei Ascend DaVinci P2P Fabric]]
 - CODE_CONTRACT :: [[file:../../server/actor-protocol/features/staging-transport/objects.ss::staging-transport-send-capsule!][staging-transport-send-capsule!]]
-- CODE_CONTRACT :: [[file:../../runtime/substrate-bridge/blind-interconnect-adapter.ss::DefaultBlindInterconnectPortCap.][DefaultBlindInterconnectPortCap.]]
-- CODE_CONTRACT :: [[file:../../std/contracts/roofline.ss::RooflineContractMixin.][RooflineContractMixin.]]
+- CODE_CONTRACT :: [[file:../../runtime/substrate-actuators/blind-interconnect-adapter.ss::DefaultBlindInterconnectPortCap.][DefaultBlindInterconnectPortCap.]]
+- CODE_CONTRACT :: [[file:../../std/contracts/shannon-channel.ss::PhysicalChannelBoundaryMixin.][PhysicalChannelBoundaryMixin.]]
 - LEAN_THEOREM :: [[file:../../dev/proofs/lean/FabricBackendsAndOneshotSafety.lean][FabricBackendsAndOneshotSafety.lean]]
 - QUINT_PROJECTION :: [[file:../../dev/proofs/lean/QuintProjection/FabricMixinBase.lean][FabricMixinBase.lean]]
 :END:

@@ -36,13 +36,14 @@
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
         :tao3k/kontinuum/runtime/emmu-kv/interface
         :tao3k/kontinuum/runtime/emmu-kv/features/mesh-serving-sync-governor/interface
+        (except-in :tao3k/kontinuum/runtime/emmu-kv/features/mesh-serving-sync-governor/interface Feature)
         :tao3k/kontinuum/runtime/emmu-kv/features/mesh-serving-sync-governor/objects
         :tao3k/kontinuum/runtime/emmu-kv/features/protocol-registry/registry
         :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/cluster
         :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/tenant-health
         :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/traffic
-        :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle
-        :tao3k/kontinuum/server/idwr-mesh/controlplane-protocol-base)
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/packstore-daemon-lifecycle
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/controlplane-protocol-base)
 
 ;; ============================================================================
 ;; 1. Std.Testing Algorithm Spec (PBT Properties, O-const Law & Microbenchmark)

@@ -12,10 +12,10 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/exact-lmhead-pruner
                  exact-lmhead-pruner-for-prog exact-lmhead-pruner-create
                  exact-lmhead-pruner-warmup-psos! exact-lmhead-pruner-unregister-prog!)
-        (only-in "../../trace-jit-wave-bridge.ss"
+        (only-in "../../trace-jit-wave-coupling.ss"
                  trace-jit-wave-bridge? trace-jit-bridge-set-eos-ids!
                  trace-jit-bridge-set-cjk-flags-fn! trace-jit-bridge-flush-tail!)
-        (only-in "../../epistemic-context-wave-bridge.ss"
+        (only-in "../../epistemic-context-wave-coupling.ss"
                  create-epistemic-context-wave-bridge epistemic-context-wave-bridge?
                  epistemic-context-bridge-begin-turn!
                  epistemic-context-bridge-set-thought-delimiters!

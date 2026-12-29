@@ -18,9 +18,9 @@
 ;;;      `profiles/`, `compiler/`, `kernel/`, `models/`, `reasoning/`,
 ;;;      `runtime/`, `router/`, `server/`), ZERO `csrc/ffi` imports are permitted except
 ;;;      the three symmetric blind substrate adapters:
-;;;        - `runtime/substrate-bridge/blind-gpu-device-adapter.ss`
-;;;        - `runtime/substrate-bridge/blind-interconnect-adapter.ss`
-;;;        - `runtime/substrate-bridge/blind-proof-kernel-adapter.ss`
+;;;        - `runtime/substrate-actuators/blind-gpu-device-adapter.ss`
+;;;        - `runtime/substrate-actuators/blind-interconnect-adapter.ss`
+;;;        - `runtime/substrate-actuators/blind-proof-kernel-adapter.ss`
 ;;;   5. Zero umbrella `csrc/ffi` or build-time `shader-bundle*` imports in server specs.
 
 (export assert-pure-scheme-control-plane-boundary!
@@ -230,10 +230,10 @@
                                            (number->string n-files) " > 4")
                             leaks)))))
     ;; 4. Tri-blind-edge FFI confinement across ALL 8 production planes:
-    ;;    only the three symmetric `runtime/substrate-bridge/` adapters may import `csrc/ffi`.
-    (let ((ffi-adapter-allowlist '("runtime/substrate-bridge/blind-gpu-device-adapter.ss"
-                                   "runtime/substrate-bridge/blind-interconnect-adapter.ss"
-                                   "runtime/substrate-bridge/blind-proof-kernel-adapter.ss")))
+    ;;    only the three symmetric `runtime/substrate-actuators/` adapters may import `csrc/ffi`.
+    (let ((ffi-adapter-allowlist '("runtime/substrate-actuators/blind-gpu-device-adapter.ss"
+                                   "runtime/substrate-actuators/blind-interconnect-adapter.ss"
+                                   "runtime/substrate-actuators/blind-proof-kernel-adapter.ss")))
       (for-each
         (lambda (plane)
           (%for-each-ss (string-append srcdir "/" plane) plane
@@ -250,6 +250,43 @@
                               (set! leaks (cons (string-append "FFI_BOUNDARY_VIOLATION: " rel) leaks))))
                           (lp))))))))))
         '("std" "profiles" "compiler" "kernel" "models" "reasoning" "runtime" "router" "server")))
+    ;; 4b. Topological plane layering: lower pure-Scheme planes must never import upward.
+    (let ((forbidden-upward
+            '(("std"       . ("profiles" "compiler" "kernel" "models" "reasoning" "runtime" "router" "server"))
+              ("compiler"  . ("models" "reasoning" "runtime" "router" "server"))
+              ("kernel"    . ("models" "reasoning" "runtime" "router" "server"))
+              ("profiles"  . ("models" "reasoning" "runtime" "router" "server"))
+              ("reasoning" . ("runtime" "router" "server"))
+              ("models"    . ("router" "server"))
+              ("runtime"   . ("router" "server"))
+              ("router"    . ("server")))))
+      (for-each
+        (lambda (plane)
+          (let ((up-entry (assoc plane forbidden-upward)))
+            (when up-entry
+              (%for-each-ss (string-append srcdir "/" plane) plane
+                (lambda (full rel)
+                  (call-with-input-file full
+                    (lambda (p)
+                      (let lp ()
+                        (let ((ln (read-line p)))
+                          (unless (eof-object? ln)
+                            (let ((cl (%strip-comment ln)))
+                              (for-each
+                                (lambda (up)
+                                  (let ((pat (string-append ":tao3k/kontinuum/" up "/")))
+                                    (when (and (%sub-contains? cl pat)
+                                               (not (%sub-contains? cl "\"")))
+                                      (set! leaks (cons (string-append "UPWARD_LAYER_IMPORT(" plane "->" up "): " rel) leaks)))))
+                                (cdr up-entry)))
+                            (lp)))))))))))
+        '("std" "profiles" "compiler" "kernel" "models" "reasoning" "runtime" "router" "server")))
+    ;; 4c. Positive `Server` Yuanxu 4-module boundary: `server/` hosts ONLY
+    ;;     `wire`, `actor-protocol`, `scheduler-plane`, and `http-plane`.
+    (set! leaks
+      (%check-entries (string-append srcdir "/server") "server"
+                      '("actor-protocol" "http-plane" "scheduler-plane" "wire")
+                      #t #f "UNALLOWLISTED_SERVER_MODULE" leaks))
     ;; 5. Anti-Hardcoding Checklist & Core Ownership Guard (`Theorems 112, 117`):
     ;;    mechanically audits BOTH `memory-bench/` AND core `org-gql-context`
     ;;    epistemic/projector modules against:

@@ -27,12 +27,12 @@
         :tao3k/kontinuum/reasoning/temporal-causality/causal-dag-planner
         :tao3k/kontinuum/reasoning/temporal-causality/causal-abduction-loop
         :tao3k/kontinuum/reasoning/temporal-causality/causal-cert-verifier
-        :tao3k/kontinuum/reasoning/lineage/causal-lineage-bridge
+        :tao3k/kontinuum/reasoning/lineage/causal-lineage-projection
         :tao3k/kontinuum/reasoning/temporal-causality/features/declarative-operator/types
         :tao3k/kontinuum/reasoning/temporal-causality/features/declarative-operator/objects
         :tao3k/kontinuum/server/http-plane/features/causal-operator/types
-        :tao3k/kontinuum/server/http-plane/features/causal-operator/objects
-        :tao3k/kontinuum/server/http-plane/causal-abduction-bridge)
+        (except-in :tao3k/kontinuum/server/http-plane/features/causal-operator/interface Feature)
+        :tao3k/kontinuum/server/http-plane/causal-abduction-handler)
 
 (def (%assert! cond? msg)
   (unless cond?

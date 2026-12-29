@@ -18,7 +18,7 @@
         :tao3k/kontinuum/std/ops/control-ops
         :tao3k/kontinuum/std/ops/hash-ops
         :tao3k/kontinuum/std/contracts/blind-interconnect-port-capability
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-interconnect-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-interconnect-adapter
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/emmu-kv/features/lockfree-arena-directory/objects
         :tao3k/kontinuum/runtime/emmu-kv/staging-kv-codec
@@ -685,7 +685,7 @@
                (string-append
                  "(import :tao3k/kontinuum/std/ops/binary-cursor-ops "
                  "        :tao3k/kontinuum/std/contracts/blind-interconnect-port-capability "
-                 "        :tao3k/kontinuum/runtime/substrate-bridge/blind-interconnect-adapter "
+                 "        :tao3k/kontinuum/runtime/substrate-actuators/blind-interconnect-adapter "
                  "        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime "
                  "        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/ensemble-wire-adapter "
                  "        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/batch-stream) "

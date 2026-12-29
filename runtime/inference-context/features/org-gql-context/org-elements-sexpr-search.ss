@@ -41,7 +41,7 @@
                  org-scan-projection-document)
         :tao3k/kontinuum/reasoning/temporal-causality/causal-ir-kernel
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-mvcc-sexpr-interlock
-        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-world-bridge
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-world-projection
         "./org-contract.ss"
         "./org-babel-graph.ss"
         "./org-babel-gql-compressor.ss"
@@ -49,7 +49,7 @@
 
 (export
   (import: :tao3k/kontinuum/reasoning/temporal-causality/epistemic-mvcc-sexpr-interlock)
-  (import: :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-world-bridge)
+  (import: :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-world-projection)
   (struct-out ics-org-sexpr-extracted-doc)
   (struct-out ics-org-sexpr-interlock-receipt)
   ics-mvcc-tagged-slab-digest

@@ -8,7 +8,7 @@
   "spec": "dev/proofs/quint/efficiency_ceiling_halting_and_circuit_breaker_safety_spec.qnt",
   "main": "efficiency_ceiling_halting_and_circuit_breaker_safety_spec",
   "sources": [
-    "std/contracts/roofline.ss",
+    "std/contracts/shannon-channel.ss",
     "reasoning/evolution/features/optimizer/pareto-frontier.ss",
     "reasoning/evolution/features/optimizer/causal-context.ss",
     "reasoning/evolution/features/optimizer/provenance-chain.ss",

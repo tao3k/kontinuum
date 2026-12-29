@@ -3,14 +3,14 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; FunFlow + `Std.Testing` Conformance Oracle for
-;;; `server/idwr-mesh/controlplane-protocol-base.ss`.
+;;; `server/http-plane/features/cluster-gateway/controlplane-protocol-base.ss`.
 
 (import :std/sync/threads
         :std/misc/ports
         (only-in :std/encoding/json/util read-json)
         (only-in :clan/poo/object .def .call .@)
         :tao3k/kontinuum/std/testing/conformance-funflow
-        :tao3k/kontinuum/server/idwr-mesh/controlplane-protocol-base)
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/controlplane-protocol-base)
 
 (include "conformance-funflow-runner.ss")
 
@@ -25,7 +25,7 @@
 
 (.def (ServerIdwrMeshControlplaneBaseSafetySpec. @ ConformanceFunflowSpec.)
   target-name:          "server-idwr-mesh-controlplane-base-safety"
-  source-path:          "server/idwr-mesh/controlplane-protocol-base.ss"
+  source-path:          "server/http-plane/features/cluster-gateway/controlplane-protocol-base.ss"
   boundary-probe-id:    "server-idwr-mesh-controlplane-base-safety:bounds"
   concurrency-probe-id: "server-idwr-mesh-controlplane-base-safety:p8-storm"
 

@@ -7,7 +7,7 @@
 ;;;      `Qwen4MoeMxfp4ModelProfile.`, `Qwen4MoeSpecProfile.`, zero redundant
 ;;;      `inference-profiles` namespace) + `+spec-policy-hybrid-ssm-moe+`
 ;;;      derivation (`max-w <= 6`) via `profiles/inference/spec-profile.ss`.
-;;;   2. `server/speculative-plane/runtime-profile.ss` frontier lookahead hook registration
+;;;   2. `server/scheduler-plane/features/speculative-cascade/runtime-profile.ss` frontier lookahead hook registration
 ;;;      (`register-frontier-lookahead-hook!`) firing cleanly on live frontier
 ;;;      proposals without breaking architectural boundaries.
 ;;;   3. Live main-engine `qwen4_moe` GGUF (`Q4_0`/`MXFP4`) + Safetensors
@@ -48,9 +48,9 @@
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/server/wire/spec-pipeline
         :tao3k/kontinuum/runtime/residency/features/spec-tree-actors/actors
-        :tao3k/kontinuum/server/speculative-plane/draft-provider
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/draft-provider
         :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache
-        :tao3k/kontinuum/server/speculative-plane/runtime-profile
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/runtime-profile
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers)
 
 (export qwen4-moe-serve-and-reasoning-e2e-test)
@@ -202,7 +202,7 @@
         (check (validate-spec-policy! low-s (.@ q4 ssm-slot-bytes)) => #t)
         (check (> (spec-policy-digest-fnv64 derived 22 1) 0) => #t)))
 
-    (test-case "2. server/speculative-plane/runtime-profile.ss frontier lookahead hook fires cleanly"
+    (test-case "2. server/scheduler-plane/features/speculative-cascade/runtime-profile.ss frontier lookahead hook fires cleanly"
       (reset-server-runtime-profile!)
       (reset-draft-provider-metrics!)
       (let-values (((st tok m a eng bctx bctx-pf radix) (%mk-moe-hook-env)))

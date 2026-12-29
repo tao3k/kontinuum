@@ -29,7 +29,7 @@
                    "profiles/inference/objects.ss"
                    "profiles/inference/types.ss"
                    "profiles/inference/interface.ss"
-                   "server/speculative-plane/runtime-profile.ss"
+                   "server/scheduler-plane/features/speculative-cascade/runtime-profile.ss"
                    "models/spec/objects.ss"
                    "models/hybrid-ssm/objects.ss"
                    "kernel/tile-pipeline/features/msl-staging/tile-algebra.ss"

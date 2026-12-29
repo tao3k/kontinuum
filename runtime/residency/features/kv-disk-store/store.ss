@@ -16,7 +16,9 @@
         :std/sync/concurrent
         :tao3k/kontinuum/std/ops/atomic-cell-ops
         :tao3k/kontinuum/std/lease/dispatch-residency-governor
-        (only-in :clan/poo/object .call)
+        (only-in :clan/poo/object .o .call)
+        (only-in :tao3k/kontinuum/runtime/emmu-kv/features/kv-tiering-projection/types
+                 register-server-emmu-kv-disk-driver!)
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         (only-in :tao3k/kontinuum/std/ops/clock now-s)
@@ -853,3 +855,6 @@
 
 (def (make-kv-disk-store-iface)
   (KvDiskStoreIface (make-kv-disk-store-adapter)))
+
+(register-server-emmu-kv-disk-driver!
+  (.o disk-metrics: kv-disk-store-metrics))

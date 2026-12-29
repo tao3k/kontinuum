@@ -10,9 +10,9 @@
         :std/interface
         (only-in :clan/poo/object .o .@)
         (only-in :clan/poo/type element?)
-        :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/types
-        :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/objects
-        (rename-in :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/interface
+        :tao3k/kontinuum/runtime/residency/features/epistemic-serving/types
+        :tao3k/kontinuum/runtime/residency/features/epistemic-serving/objects
+        (rename-in :tao3k/kontinuum/runtime/residency/features/epistemic-serving/interface
                    (Feature EpistemicServingBridgeFeature))
         :tao3k/kontinuum/runtime/residency/features/online-cut-policy/types
         :tao3k/kontinuum/runtime/residency/features/online-cut-policy/objects
@@ -104,8 +104,8 @@
           "server/scheduler-plane/epistemic-bridge.ss"
           "server/scheduler-plane/epistemic-pipeline.ss"
           "server/scheduler-plane/online-cut-policy.ss"
-          "server/continuation-plane/layer-stream-coherency.ss"
-          "server/speculative-plane/spec-egress-broker.ss"
+          "server/scheduler-plane/features/continuation-session/layer-stream-coherency.ss"
+          "server/scheduler-plane/features/speculative-cascade/spec-egress-broker.ss"
           "server/compute-plane/kernel-staging.ss"
           "server/compute-plane/quant-dispatch.ss"
           "server/compute-plane/device-stratum-actuator.ss"

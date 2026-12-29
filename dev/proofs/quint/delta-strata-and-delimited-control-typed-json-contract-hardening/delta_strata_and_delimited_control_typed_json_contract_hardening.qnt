@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
 // Quint state-machine model for ADR-0170 (REQ-JPROTO-71..75):
-// Fail-closed typed JSON contract hardening across all server/delta-strata/
-// HTTP dispatchers and server/delimited-control/http-sse.ss.
+// Fail-closed typed JSON contract hardening across all server/http-plane/features/microkernel-gateway/
+// HTTP dispatchers and server/http-plane/features/delimited-gateway/http-sse.ss.
 
 module delta_strata_and_delimited_control_typed_json_contract_hardening {
 

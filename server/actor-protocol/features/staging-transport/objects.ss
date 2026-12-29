@@ -495,4 +495,4 @@
       (staging-transport-publish-sigma-cut! := staging-transport-publish-sigma-cut!) (staging-transport-recover-sigma-cut := staging-transport-recover-sigma-cut)
       (staging-transport-harvest-quantum! := staging-transport-harvest-quantum!) (staging-transport-stats := staging-transport-stats)))
 (force-object StagingTransportExports)
-(def (EnableStagingTransport (inherited :~ object?)) (let ((obj (.o (:: self inherited) (staging-transport := StagingTransportExports)))) (force-object obj) obj))
+(def (EnableStagingTransport (inherited :~ object?)) (.o (:: self inherited) (staging-transport := StagingTransportExports)))

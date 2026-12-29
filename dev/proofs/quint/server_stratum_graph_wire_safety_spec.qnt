@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
-// Quint specification for `server/delimited-control/stratum-graph-wire.ss`:
+// Quint specification for `server/http-plane/features/delimited-gateway/stratum-graph-wire.ss`:
 // Bounded context_graph compilation (<= 256 nodes), O(1) wire-format LUT (3 formats),
 // duplicate node-id rejection, and 0% DReD bleed enforcement.
 

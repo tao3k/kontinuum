@@ -10,11 +10,11 @@
 (import :std/test
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
         :tao3k/kontinuum/reasoning/temporal-causality/think-deduction
-        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-ascent-bridge
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-ascent-coupling
         :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-lemma-capsule
         :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-byzantine-capsule-mesh
-        :tao3k/kontinuum/server/epistemic-plane/thought-graph-transducer-plane
-        :tao3k/kontinuum/server/epistemic-plane/byzantine-gossip-plane
+        :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/thought-graph-transducer-plane
+        :tao3k/kontinuum/server/actor-protocol/features/bucket-zero-gossip/byzantine-gossip-plane
         :tao3k/kontinuum/server/http-plane/byzantine-gossip-wire-serving
         :tao3k/kontinuum/server/http-plane/emmu-unified-serving-plane)
 

@@ -15,7 +15,7 @@
         "./hardware-timing.ss"
         "./wave-timing.ss"
         "./residency-tier-timing.ss"
-        "./platform-bridge.ss"
+        "./platform-adaptation.ss"
         "./presets.ss"
         "./hardware-calibration.ss"
         "./catalog-persistence.ss"
@@ -40,7 +40,7 @@
   (import: "./hardware-timing.ss")
   (import: "./wave-timing.ss")
   (import: "./residency-tier-timing.ss")
-  (import: "./platform-bridge.ss")
+  (import: "./platform-adaptation.ss")
   (import: "./presets.ss")
   (import: "./hardware-calibration.ss")
   (import: "./catalog-persistence.ss")

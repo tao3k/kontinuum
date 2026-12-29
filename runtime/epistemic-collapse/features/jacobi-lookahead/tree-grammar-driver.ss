@@ -30,7 +30,7 @@
         "../../eagle-tree-draft-engine.ss"
         (only-in "../../dflash-config-and-taps.ss" dflash-aligned-verify-cap)
         (only-in "../../dflash-governance-policy.ss" lmhead-shortlist-cert-admissible? dflash-shortlist-prewarm-admissible? dflash-b1-t1-calibration-mode)
-        "../../dflash-block-drafter.ss" "../../speculative-roi-gate.ss" "../../trace-jit-wave-bridge.ss" "../../epistemic-context-wave-bridge.ss"
+        "../../dflash-block-drafter.ss" "../../speculative-roi-gate.ss" "../../trace-jit-wave-coupling.ss" "../../epistemic-context-wave-coupling.ss"
         "../structural-grammar/types.ss" "../structural-grammar/engine.ss" "../structural-grammar/streaming-ast-drafter.ss"
         (only-in "../structural-grammar/core-ir.ss" soft-shadow-bypass-dflash-admissible?)
         "types.ss" "engine.ss" "device-driver.ss" "draft-federation-arbiter.ss" "collapse-frontier-cache.ss" "suffix-tree-drafter.ss"

@@ -24,6 +24,7 @@
                make-fabric-peer-transfer:                          [ProcedureType]
                router-schedule-tri-fabric-with-vocab-epilogue!:    [ProcedureType]
                router-recertify-epistemic-fabric-policy!:          [ProcedureType])
+       identity: 'router/epistemic-fabric-scheduler/scope
        sealed: #t))
 
 (defstruct fabric-peer-transfer-spec

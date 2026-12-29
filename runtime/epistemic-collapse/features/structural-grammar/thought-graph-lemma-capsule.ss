@@ -39,7 +39,7 @@
         :tao3k/kontinuum/reasoning/temporal-causality/think-deduction
         "thought-graph-ast.ss"
         "thought-graph-fold.ss"
-        "thought-graph-ascent-bridge.ss"
+        "thought-graph-ascent-coupling.ss"
         "thought-graph-wy-fold.ss"
         "thought-graph-mcone-actor.ss" :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))

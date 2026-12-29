@@ -24,7 +24,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/graceful-drain-checkpoint
         :tao3k/kontinuum/runtime/emmu-kv/observability-quota-drain
         :tao3k/kontinuum/runtime/emmu-kv/audit-chain-policy-reload
-        :tao3k/kontinuum/runtime/emmu-kv/distributed-protocol-bridge
+        :tao3k/kontinuum/runtime/emmu-kv/distributed-protocol-codec
         :tao3k/kontinuum/runtime/emmu-kv/distributed-handoff-mesh
         :tao3k/kontinuum/runtime/emmu-kv/serving-lifecycle-governor
         :tao3k/kontinuum/runtime/emmu-kv/features/protocol-registry/registry

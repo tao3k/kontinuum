@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Pure branch-complete PBT for Closed-Loop Entropy-to-Certificate Bridge
-;;; (`runtime/wavefront/entropy-certificate-bridge.ss`).
+;;; (`runtime/wavefront/entropy-certificate-sync.ss`).
 
 (import :std/test
         (only-in :clan/poo/object .@)
@@ -12,7 +12,7 @@
         :tao3k/kontinuum/runtime/epistemic-attention/entropy-certificate-governor
         :tao3k/kontinuum/runtime/wavefront/holographic-moe-corouter
         :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
-        :tao3k/kontinuum/runtime/wavefront/entropy-certificate-bridge
+        :tao3k/kontinuum/runtime/wavefront/entropy-certificate-sync
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/turn-cert-observer
         :std/sync/atomic)
 

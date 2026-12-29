@@ -17,15 +17,15 @@
 
 (import :std/sync/atomic
         "./types.ss"
-        (only-in :clan/poo/object .def)
+        (only-in :clan/poo/object .def .@)
         (only-in :clan/poo/mop .defmethod)
         :tao3k/kontinuum/std/cache/objects
         :tao3k/kontinuum/std/telemetry/objects
+        (only-in :tao3k/kontinuum/std/contracts/model-lifecycle-capability
+                 model-loop-passes model-ssm-decoupled)
         :tao3k/kontinuum/runtime/emmu-kv/fabric-residency-governor
-        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
-        :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export store-subblock-prompt-prefix!
@@ -107,36 +107,37 @@
   (atomic-fxbox-set! *sb-pressure-suppressions* 0 (memory-order release))
   (void))
 
-(def (%subblock-req-eligible? (req : gen-req)) => :boolean
-  (using (r req :- gen-req)
-    (and (not r.disable-sharing?)
-         (not r.contract)
-         (not r.dfa)
-         (not r.bitset)
-         (not (req-needs-host-sampler? r))
-         (null? r.stop-seqs)
-         (not r.verify-logits?)
-         (fx>= r.plen 2))))
+(def (%subblock-req-eligible? req) => :boolean
+  (let ((lens (active-subblock-serving-record-lens)))
+    (if ((.@ lens req-eligible?) req) #t #f)))
 
-(def (%subblock-scope-tag (st : server-state) (req : gen-req)) => :string
-  (using ((s st :- server-state)
-          (r req :- gen-req))
+(def (%subblock-scope-tag st req) => :string
+  (let* ((lens  (active-subblock-serving-record-lens))
+         (model ((.@ lens st-model) st))
+         (dgemm ((.@ lens st-det-gemm) st))
+         (gov   ((.@ lens req-gov) req))
+         (pkey  ((.@ lens req-producer-key) req)))
     (string-append
-      (kv-scope-composite-scope-key r.gov) "|"
-      r.producer-key "|"
-      (number->string (c-kont-model-loop-passes s.model)) "|"
-      (number->string s.deterministic-gemm))))
+      (kv-scope-composite-scope-key gov) "|"
+      pkey "|"
+      (number->string (model-loop-passes model)) "|"
+      (number->string dgemm))))
 
-(def (%subblock-cache-key (st : server-state) (req : gen-req)) => :string
-  (using ((s st :- server-state)
-          (r req :- gen-req))
+(def (%subblock-cache-key st req) => :string
+  (let* ((lens  (active-subblock-serving-record-lens))
+         (model ((.@ lens st-model) st))
+         (dgemm ((.@ lens st-det-gemm) st))
+         (gov   ((.@ lens req-gov) req))
+         (pkey  ((.@ lens req-producer-key) req))
+         (phash ((.@ lens req-phash) req))
+         (plen  ((.@ lens req-plen) req)))
     (string-append
-      (kv-scope-composite-scope-key r.gov) "|"
-      r.producer-key "|"
-      (number->string r.phash) "|"
-      (number->string r.plen) "|"
-      (number->string (c-kont-model-loop-passes s.model)) "|"
-      (number->string s.deterministic-gemm))))
+      (kv-scope-composite-scope-key gov) "|"
+      pkey "|"
+      (number->string phash) "|"
+      (number->string plen) "|"
+      (number->string (model-loop-passes model)) "|"
+      (number->string dgemm))))
 
 (def (%pvec-prefix-equal? (prefix : :vector) (full : :vector) (n : :fixnum)) => :boolean
   (if (or (fx< (vector-length prefix) n)
@@ -164,71 +165,77 @@
 
 ;;; Capture an immutable O(1) COW post-prefill snapshot right after J2 fused
 ;;; final-token prefill when `plen` is sub-block or unaligned to `tokens-per-block`.
-(def (store-subblock-prompt-prefix! (st : server-state) (req : gen-req)
-                                    (first-tok : :fixnum) (eos : :fixnum))
+(def (store-subblock-prompt-prefix! st req (first-tok : :fixnum) (eos : :fixnum))
   => :void
-  (using ((s st :- server-state)
-          (r req :- gen-req))
-    (let* ((tpb (fxmax 1 s.tokens-per-block))
-           (unaligned? (or (fx< r.plen tpb)
-                           (not (fx= (fxmodulo r.plen tpb) 0)))))
-      (when (and unaligned?
-                 (%subblock-req-eligible? r)
-                 r.seq
-                 (fx= r.prefill-pos r.plen)
-                 (fx>= first-tok 0)
-                 (not (fx= first-tok eos)))
-        (let-values (((adm? madm? plvl) (fabric-residency-state)))
-          (let ((now (%prefix-now-ms)))
-            (if (not (fabric-residency-subblock-store-admissible? adm? madm? plvl))
-              ;; Suppress new HBM COW forks and actively sweep unpinned snapshots
-              ;; under high pressure (`lvl >= 2`) or breaker OPEN!
-              (begin
-                (atomic-fxbox-fetch-add! *sb-pressure-suppressions* 1 (memory-order relaxed))
-                (fabric-residency-governor-record-subblock-suppression!)
-                (cache-store-sweep-expired! %sb-cache-store now #t idle-ttl-ms: 0))
-              (let* ((ssm-dec? (fx= (c-kont-model-ssm-decoupled s.model) 1))
-                     (ssm-cap  (if ssm-dec? (emmu-arena-ssm-capacity s.arena) 0))
-                     (ssm-live (if ssm-dec? (emmu-arena-ssm-live-slots s.arena) 0))
-                     (ssm-free (fxmax 0 (fx- ssm-cap ssm-live)))
-                     (raw-cap  (if (and ssm-dec? (fx<= ssm-cap 7)) 1 2))
-                     (max-cap  (fabric-residency-subblock-cap raw-cap adm? madm? plvl))
-                     (key      (%subblock-cache-key s r))
-                     (existing (cache-store-lookup-entry! %sb-cache-store key now)))
-                (cond
-                 (existing (void))
-                 ((and (fx> max-cap 0)
-                       (or (not ssm-dec?) (fx>= ssm-free 3)))
-                  (let trim ((steps 0))
-                    (when (and (fx< steps max-cap)
-                               (fx>= (cache-store-live-count %sb-cache-store) max-cap))
-                      ;; Bounded trim (M35d): halt immediately if 0 evictable victims exist (all pinned).
-                      (when (fx> (cache-store-evict-lru! %sb-cache-store now 1) 0)
-                        (trim (fx+ steps 1)))))
-                  (let ((forked (emmu-seq-fork r.seq)))
-                    (when forked
-                      (let ((pclone (make-vector r.plen 0)))
-                        (let cp ((i 0))
-                          (when (fx< i r.plen)
-                            (vector-set! pclone i (vector-ref r.pvec i))
-                            (cp (fx+ i 1))))
-                        (let ((tag (%subblock-scope-tag s r)))
-                          (unless (cache-store-insert!
-                                    %sb-cache-store key tag
-                                    (subblock-prefix-entry key tag pclone r.plen first-tok forked)
-                                    now 0 0 auto-evict?: #t)
-                            (emmu-seq-release-all! forked))))))))))))))
+  (let* ((lens  (active-subblock-serving-record-lens))
+         (tpb   (fxmax 1 (:- ((.@ lens st-tpb) st) :fixnum)))
+         (plen  (:- ((.@ lens req-plen) req) :fixnum))
+         (rseq  ((.@ lens req-seq) req))
+         (ppos  (:- ((.@ lens req-prefill-pos) req) :fixnum))
+         (pvec  (:- ((.@ lens req-pvec) req) :vector))
+         (model ((.@ lens st-model) st))
+         (arena ((.@ lens st-arena) st))
+         (unaligned? (or (fx< plen tpb)
+                         (not (fx= (fxmodulo plen tpb) 0)))))
+    (when (and unaligned?
+               (%subblock-req-eligible? req)
+               rseq
+               (fx= ppos plen)
+               (fx>= first-tok 0)
+               (not (fx= first-tok eos)))
+      (let-values (((adm? madm? plvl) (fabric-residency-state)))
+        (let ((now (%prefix-now-ms)))
+          (if (not (fabric-residency-subblock-store-admissible? adm? madm? plvl))
+            ;; Suppress new HBM COW forks and actively sweep unpinned snapshots
+            ;; under high pressure (`lvl >= 2`) or breaker OPEN!
+            (begin
+              (atomic-fxbox-fetch-add! *sb-pressure-suppressions* 1 (memory-order relaxed))
+              (fabric-residency-governor-record-subblock-suppression!)
+              (cache-store-sweep-expired! %sb-cache-store now #t idle-ttl-ms: 0))
+            (let* ((ssm-dec? (fx= (model-ssm-decoupled model) 1))
+                   (ssm-cap  (if ssm-dec? (emmu-arena-ssm-capacity arena) 0))
+                   (ssm-live (if ssm-dec? (emmu-arena-ssm-live-slots arena) 0))
+                   (ssm-free (fxmax 0 (fx- ssm-cap ssm-live)))
+                   (raw-cap  (if (and ssm-dec? (fx<= ssm-cap 7)) 1 2))
+                   (max-cap  (fabric-residency-subblock-cap raw-cap adm? madm? plvl))
+                   (key      (%subblock-cache-key st req))
+                   (existing (cache-store-lookup-entry! %sb-cache-store key now)))
+              (cond
+               (existing (void))
+               ((and (fx> max-cap 0)
+                     (or (not ssm-dec?) (fx>= ssm-free 3)))
+                (let trim ((steps 0))
+                  (when (and (fx< steps max-cap)
+                             (fx>= (cache-store-live-count %sb-cache-store) max-cap))
+                    ;; Bounded trim (M35d): halt immediately if 0 evictable victims exist (all pinned).
+                    (when (fx> (cache-store-evict-lru! %sb-cache-store now 1) 0)
+                      (trim (fx+ steps 1)))))
+                (let ((forked (emmu-seq-fork rseq)))
+                  (when forked
+                    (let ((pclone (make-vector plen 0)))
+                      (let cp ((i 0))
+                        (when (fx< i plen)
+                          (vector-set! pclone i (vector-ref pvec i))
+                          (cp (fx+ i 1))))
+                      (let ((tag (%subblock-scope-tag st req)))
+                        (unless (cache-store-insert!
+                                  %sb-cache-store key tag
+                                  (subblock-prefix-entry key tag pclone plen first-tok forked)
+                                  now 0 0 auto-evict?: #t)
+                          (emmu-seq-release-all! forked)))))))))))))
     (void)))
 
 ;;; Longest strict prefix extension lookup (`e.plen < r.plen`) inside the
 ;;; bounded `Std.Cache` store, using atomic `cache-store-find-and-pin!` so
 ;;; `emmu-seq-fork` executes strictly under a live pin (`0` TOCTOU UAF, M35d).
-(def (lookup-subblock-prefix-extension! (st : server-state) (req : gen-req) (now : :integer))
-  (using ((s st :- server-state)
-          (r req :- gen-req))
-    (if (or r.disable-sharing? (fx= (cache-store-live-count %sb-cache-store) 0) (fx<= r.plen 2))
+(def (lookup-subblock-prefix-extension! st req (now : :integer))
+  (let* ((lens (active-subblock-serving-record-lens))
+         (dis? ((.@ lens req-disable-sharing?) req))
+         (plen (:- ((.@ lens req-plen) req) :fixnum))
+         (pvec (:- ((.@ lens req-pvec) req) :vector)))
+    (if (or dis? (fx= (cache-store-live-count %sb-cache-store) 0) (fx<= plen 2))
       (values #f 0)
-      (let* ((tag (%subblock-scope-tag s r))
+      (let* ((tag (%subblock-scope-tag st req))
              (pinned-ce
                (cache-store-find-and-pin!
                  %sb-cache-store
@@ -237,9 +244,9 @@
                      (if (subblock-prefix-entry? p)
                        (using (e p :- subblock-prefix-entry)
                          (if (and e.seq
-                                  (fx< e.plen r.plen)
+                                  (fx< e.plen plen)
                                   (string=? e.scope-tag tag)
-                                  (%pvec-prefix-equal? e.pvec r.pvec e.plen))
+                                  (%pvec-prefix-equal? e.pvec pvec e.plen))
                            e.plen
                            0))
                        0)))
@@ -268,11 +275,13 @@
 
 ;;; Lookup an exact-token sub-block post-prefill COW snapshot using atomic
 ;;; `cache-store-lookup-and-pin!` so `emmu-seq-fork` cannot race eviction (M35d).
-(def (lookup-subblock-prompt-prefix! (st : server-state) (req : gen-req) (now : :integer))
-  (using ((s st :- server-state)
-          (r req :- gen-req))
-    (if (and (%subblock-req-eligible? r) (fx> r.max-tokens 1))
-      (let* ((key (%subblock-cache-key s r))
+(def (lookup-subblock-prompt-prefix! st req (now : :integer))
+  (let* ((lens     (active-subblock-serving-record-lens))
+         (max-toks (:- ((.@ lens req-max-tokens) req) :fixnum))
+         (plen     (:- ((.@ lens req-plen) req) :fixnum))
+         (pvec     (:- ((.@ lens req-pvec) req) :vector)))
+    (if (and (%subblock-req-eligible? req) (fx> max-toks 1))
+      (let* ((key (%subblock-cache-key st req))
              (pinned-ce (cache-store-lookup-and-pin! %sb-cache-store key now)))
         (if (not pinned-ce)
           (values #f -1)
@@ -285,15 +294,15 @@
                 (if (and (subblock-prefix-entry? payload)
                          (using (e payload :- subblock-prefix-entry)
                            (and e.seq
-                                (fx= e.plen r.plen)
-                                (%pvec-exact-equal? e.pvec r.pvec r.plen))))
+                                (fx= e.plen plen)
+                                (%pvec-exact-equal? e.pvec pvec plen))))
                   (using (e payload :- subblock-prefix-entry)
                     (let ((forked (emmu-seq-fork e.seq))
                           (ftok   e.first-tok))
                       (cache-store-unpin-entry! %sb-cache-store pinned-ce)
                       (if forked
                         (begin
-                          (telemetry-sink-record-slot! (%sb-saved-sink) +sb-saved-slot+ r.plen)
+                          (telemetry-sink-record-slot! (%sb-saved-sink) +sb-saved-slot+ plen)
                           (values forked ftok))
                         (values #f -1))))
                   (begin

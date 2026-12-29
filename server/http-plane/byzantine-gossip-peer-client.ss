@@ -34,7 +34,7 @@
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-lemma-capsule
                  +tier-c-cross-silicon-eps-milli+)
         :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-byzantine-capsule-mesh
-        :tao3k/kontinuum/server/epistemic-plane/byzantine-gossip-plane
+        :tao3k/kontinuum/server/actor-protocol/features/bucket-zero-gossip/byzantine-gossip-plane
         :tao3k/kontinuum/server/http-plane/byzantine-gossip-wire-serving
         :tao3k/kontinuum/server/http-plane/trace-jit-gossip-wire
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing

@@ -82,6 +82,6 @@
     (test-case "4. Retired server files are physically deleted"
       (for-each
         (lambda (p) (check (file-exists? p) => #f))
-        '("server/epistemic-plane/probationary-distiller.ss"
-          "server/emmu-kv-tiering-plane/lineage-pool.ss"
-          "server/emmu-kv-tiering-plane/prompt-prefix-cache.ss")))))
+        '("server/actor-protocol/features/epistemic-control/probationary-distiller.ss"
+          "runtime/emmu-kv/features/kv-tiering-projection/lineage-pool.ss"
+          "runtime/emmu-kv/features/kv-tiering-projection/prompt-prefix-cache.ss")))))

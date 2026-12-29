@@ -37,12 +37,12 @@
         :tao3k/kontinuum/runtime/residency/features/hole-dag-actors/actor
         :tao3k/kontinuum/runtime/residency/features/bitplane-fastweight-actors/actor
         :tao3k/kontinuum/server/actor-protocol/serving-convergence-actor
-        :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge
-        :tao3k/kontinuum/server/epistemic-plane/substrate-wave-actuator
-        :tao3k/kontinuum/server/continuation-plane/device-span-wave-actuator
+        :tao3k/kontinuum/runtime/residency/features/epistemic-serving/serving
+        :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/substrate-wave-actuator
+        :tao3k/kontinuum/server/scheduler-plane/features/continuation-session/device-span-wave-actuator
         :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/server/wire/epistemic-wire-codec
-        "../short-circuit/bridge.ss"
+        "../short-circuit/handler.ss"
         "../../epistemic-cascade-router.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability host-transport-buffered-writer-flush! host-transport-buffered-writer-write))
 

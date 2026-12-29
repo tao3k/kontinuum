@@ -18,7 +18,7 @@
 (import (only-in :clan/poo/object .@ .call .ref .slot?)
         (prefix-in :tao3k/agentic-ai-lab/modules/graph-engine/interface ge.)
         :tao3k/kontinuum/std/testing/operator-bench
-        :tao3k/kontinuum/reasoning/lineage/causal-lineage-bridge
+        :tao3k/kontinuum/reasoning/lineage/causal-lineage-projection
         "types.ss"
         "causal-context.ss"
         "constraint-revision.ss"

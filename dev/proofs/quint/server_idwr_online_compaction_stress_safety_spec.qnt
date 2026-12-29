@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
-// Quint specification for `server/idwr-mesh/online-compaction-stress.ss`:
+// Quint specification for `server/http-plane/features/cluster-gateway/online-compaction-stress.ss`:
 // Fail-closed TCP port range (1..65535), strict u32 metric domain validation,
 // zero-leak multi-tenant REQ-IDWR-83 admission invariants, and pre-interned
 // dual-tenant prompt corpora.

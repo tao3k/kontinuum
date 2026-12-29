@@ -29,7 +29,7 @@
         "./hardware-timing.ss"
         "./wave-timing.ss"
         "./residency-tier-timing.ss"
-        "./platform-bridge.ss"
+        "./platform-adaptation.ss"
         "./hardware-calibration.ss"
         "./catalog-persistence.ss")
 

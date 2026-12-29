@@ -22,9 +22,9 @@
 (import :std/test
         (only-in :clan/poo/object .o .ref)
         (only-in :clan/poo/type element?)
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/blind-interconnect-adapter
+        (only-in :tao3k/kontinuum/runtime/substrate-actuators/blind-interconnect-adapter
                  dock-blind-interconnect-port-capability!)
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
+        (only-in :tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter
                  install-native-leanpoo-proof-kernel-capability!)
         :tao3k/kontinuum/std/algorithms/holographic-corouting-evolution
         (only-in :tao3k/kontinuum/std/algorithms/sgpt-page-table

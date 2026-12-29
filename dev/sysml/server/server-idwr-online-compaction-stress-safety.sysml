@@ -9,7 +9,7 @@ package ServerIdwrOnlineCompactionStressSafety {
            4-prompt dual-tenant corpora. */
   }
   part def OnlineCompactionStress {
-    attribute sourceModule = "server/idwr-mesh/online-compaction-stress.ss";
+    attribute sourceModule = "server/http-plane/features/cluster-gateway/online-compaction-stress.ss";
     attribute quintSpec = "dev/proofs/quint/server_idwr_online_compaction_stress_safety_spec.qnt";
     attribute leanProof = "dev/proofs/lean/LineagePrefixGeometry.lean";
     attribute tenantCorpusCount = 4;

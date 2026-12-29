@@ -30,9 +30,9 @@
                  holographic-moe-corouter? holographic-moe-corouter-stats)
         (only-in :tao3k/kontinuum/runtime/wavefront/logit-entropy-sensor
                  logit-entropy-sensor? logit-entropy-sensor-stats)
-        (only-in :tao3k/kontinuum/runtime/wavefront/entropy-certificate-bridge
+        (only-in :tao3k/kontinuum/runtime/wavefront/entropy-certificate-sync
                  entropy-certificate-bridge? entropy-certificate-bridge-stats)
-        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-bridge
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-coupling
                  trace-jit-wave-bridge? trace-jit-bridge-stats)
         (only-in :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
                  graph-tape-encoder? graph-tape-encoder-cache-hits graph-tape-encoder-cache-misses)

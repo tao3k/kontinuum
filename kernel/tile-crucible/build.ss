@@ -19,7 +19,7 @@
         "hardware-timing"
         "wave-timing"
         "residency-tier-timing"
-        "platform-bridge"
+        "platform-adaptation"
         "presets"
         "hardware-calibration"
         "catalog-persistence"

@@ -22,7 +22,7 @@
         :tao3k/kontinuum/runtime/inference-context/features/temporal-residency/interface
         :tao3k/kontinuum/runtime/inference-context/features/pyramidal-index/objects
         :tao3k/kontinuum/runtime/inference-context/system
-        :tao3k/kontinuum/runtime/residency/epistemic-temporal-scope-expert-bridge)
+        :tao3k/kontinuum/runtime/residency/epistemic-temporal-scope-expert-sync)
 
 (export temporal-scope-residency-feature-pbt-test)
 

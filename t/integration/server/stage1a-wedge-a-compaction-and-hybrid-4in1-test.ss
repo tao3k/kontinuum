@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Actor-Fanout Server Unit Suite: ADR-0052 Stage I-A — Wedge A Foundation
-;;;   1. Live `server/emmu-kv-tiering-plane/graph-kv-serve.ss` C4 Stratified Tail Compaction GC,
+;;;   1. Live `runtime/emmu-kv/features/kv-tiering-projection/graph-kv-serve.ss` C4 Stratified Tail Compaction GC,
 ;;;      fail-closed Spine-drop rejection (mutex-deadlock-free), exact
 ;;;      `prefix_char_reuse_pct` & `tail_compactions` telemetry.
 ;;;   2. Live `server/wire/route-contract.ss` ingress validation of `compact_tail` /
@@ -22,10 +22,10 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
         :tao3k/kontinuum/runtime/residency/features/kv-disk-store/store
-        :tao3k/kontinuum/server/epistemic-plane/dfa-tools
+        :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/dfa-tools
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/draft-staging
-        :tao3k/kontinuum/server/speculative-plane/spec-verify)
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/spec-verify)
 
 (export stage1a-wedge-a-compaction-and-hybrid-4in1-test)
 

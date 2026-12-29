@@ -11,7 +11,7 @@
         (only-in :clan/poo/type element?)
         :tao3k/kontinuum/std/contracts/protocols
         :tao3k/kontinuum/std/contracts/formal-proof-kernel-capability
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter
         :tao3k/kontinuum/runtime/jepa/quotient-manifold
         :tao3k/kontinuum/runtime/jepa/duplex-provenance
         :tao3k/kontinuum/runtime/jepa/action-rollout-planner

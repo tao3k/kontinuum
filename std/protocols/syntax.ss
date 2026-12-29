@@ -233,7 +233,7 @@
         (unless (and (object? refined) (.slot? refined slot-name))
           (error "def-feature-assembly: Feature `refine` did not attach declared slot" host-name slot-name))
         (let ((out (.o (:: self refined) (enabled-features := next))))
-          (force-object out)
+          (without-observation (lambda () (force-object out)))
           out)))))
 
 (def (feature-assembly-enabled-list host) => :list

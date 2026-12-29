@@ -27,7 +27,7 @@
                  make-producer-digest
                  evidence-store-seal!
                  evidence-store-count)
-        (only-in :tao3k/kontinuum/reasoning/lineage/causal-lineage-bridge
+        (only-in :tao3k/kontinuum/reasoning/lineage/causal-lineage-projection
                  causal-lineage-session?
                  causal-lineage-session-estore
                  causal-lineage-session-immortal-bans

@@ -34,7 +34,7 @@
                  cuda-stream-wait-copy-event!)
         (only-in :tao3k/kontinuum/runtime/inference-engine/execution-engine
                  cuda-available)
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/blind-gpu-device-adapter
+        (only-in :tao3k/kontinuum/runtime/substrate-actuators/blind-gpu-device-adapter
                  dock-blind-gpu-device-capability!)
         (only-in :tao3k/kontinuum/std/contracts/blind-gpu-device-capability
                  blind-gpu-dev-create blind-gpu-dev-close!

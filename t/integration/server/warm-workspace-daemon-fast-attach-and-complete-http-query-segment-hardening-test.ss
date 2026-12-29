@@ -20,7 +20,7 @@
         :tao3k/kontinuum/server/http-plane/emmu-distributed-protocol-serving
         :tao3k/kontinuum/server/http-plane/emmu-federated-bloom-serving
         :tao3k/kontinuum/server/http-plane/emmu-unified-serving-plane
-        :tao3k/kontinuum/server/delimited-control/http-agent-routes
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/http-agent-routes
         :tao3k/kontinuum/t/integration/server/manifest-contract-test-kit)
 
 (export warm-workspace-daemon-fast-attach-and-complete-http-query-segment-hardening-test)
@@ -225,7 +225,7 @@
 
     (test-case "ADR-0169 Repo-Wide Structural & Hygiene Gate"
       (let* ((silent-cnt (%count-silent-int-defs "server/http-plane"))
-             (agent-txt  (%read-text "server/delimited-control/http-agent-routes.ss"))
+             (agent-txt  (%read-text "server/http-plane/features/delimited-gateway/http-agent-routes.ss"))
              (build-loc  (%file-loc "build.ss"))
              (res-files  (list-files-recursive "runtime/residency" ".ss"))
              (srv-files  (list-files-recursive "server" ".ss"))

@@ -37,8 +37,8 @@
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/runtime/residency/features/span-serving-actors/actor
         :tao3k/kontinuum/server/actor-protocol/serving-convergence-actor
-        :tao3k/kontinuum/server/delimited-control/gateway-dynamic-config
-        :tao3k/kontinuum/server/delimited-control/http-sse)
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/gateway-dynamic-config
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/http-sse)
 
 (def %asap-bench-hw (probe-adaptive-actor-hardware))
 (def %asap-bench-sup (start-adaptive-actor-supervisor! hardware-sample: %asap-bench-hw))

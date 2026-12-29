@@ -22,11 +22,11 @@
         :tao3k/kontinuum/profiles/config/objects
         :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/server/wire/epistemic-wire-codec
-        :tao3k/kontinuum/server/http-plane/features/short-circuit/bridge
+        :tao3k/kontinuum/server/http-plane/features/short-circuit/handler
         :tao3k/kontinuum/runtime/evolution/features/probationary-distiller/types
         :tao3k/kontinuum/runtime/evolution/features/probationary-distiller/distiller
         :tao3k/kontinuum/runtime/emmu-kv/features/short-circuit-serving/engine
-        :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge)
+        :tao3k/kontinuum/runtime/residency/features/epistemic-serving/serving)
 
 (export wave14-staged-wire-codec-and-autoseal-test)
 

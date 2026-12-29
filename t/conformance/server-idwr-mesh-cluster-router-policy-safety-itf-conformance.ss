@@ -3,22 +3,22 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; FunFlow + `Std.Testing` Conformance Oracle for
-;;; `server/idwr-mesh/cluster-router-policy.ss`.
+;;; `server/http-plane/features/cluster-gateway/cluster-router-policy.ss`.
 
 (import :std/sync/threads
         :std/misc/ports
         :std/encoding/json
-        (only-in :tao3k/kontinuum/server/idwr-mesh/mesh-http-router http-str-find-sub)
+        (only-in :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-http-router http-str-find-sub)
         (only-in :std/encoding/json/util read-json)
         (only-in :clan/poo/object .def .o .+)
         :tao3k/kontinuum/std/testing/conformance-funflow
-        :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy)
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/cluster-router-policy)
 
 (include "conformance-funflow-runner.ss")
 
 (.def (ServerIdwrMeshClusterRouterPolicySpec. @ ConformanceFunflowSpec.)
   target-name:          "server-idwr-mesh-cluster-router-policy-safety"
-  source-path:          "server/idwr-mesh/cluster-router-policy.ss"
+  source-path:          "server/http-plane/features/cluster-gateway/cluster-router-policy.ss"
   boundary-probe-id:    "server-idwr-mesh-cluster-router-policy-safety:bounds"
   concurrency-probe-id: "server-idwr-mesh-cluster-router-policy-safety:p8-storm"
   attack-probe-id:      "server-idwr-mesh-cluster-router-policy-safety:attack:bad-port-or-status-oob"

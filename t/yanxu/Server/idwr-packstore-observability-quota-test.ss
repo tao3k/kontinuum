@@ -15,13 +15,13 @@
 ;;;        with exact per-tenant cluster map, 4-metric Darwin audit, PackStore & signal state.
 
 (import :std/sync/atomic (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-http-router
         :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-cache/cache
-        :tao3k/kontinuum/server/idwr-mesh/paged-multiturn-bank
-        :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle
-        :tao3k/kontinuum/server/idwr-mesh/packstore-observability-quota
-        :tao3k/kontinuum/server/idwr-mesh/mesh-gateway
-        (only-in :tao3k/kontinuum/server/idwr-mesh/idwr-mesh-serve
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/paged-multiturn-bank
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/packstore-daemon-lifecycle
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/packstore-observability-quota
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-gateway
+        (only-in :tao3k/kontinuum/server/http-plane/features/cluster-gateway/idwr-mesh-serve
                  parse-idwr-mesh-serve-args))
 
 (def QWEN-GGUF  ".cache/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf")

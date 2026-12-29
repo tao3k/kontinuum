@@ -1,5 +1,5 @@
 {
-  "name": "entropy-certificate-bridge",
+  "name": "entropy-certificate-sync",
   "extends": [
     "native-gxtest",
     "ics-spec",
@@ -8,7 +8,7 @@
   ],
   "main": "ics_entropy_certified_slc_corouting_spec",
   "sources": [
-    "runtime/wavefront/entropy-certificate-bridge.ss"
+    "runtime/wavefront/entropy-certificate-sync.ss"
   ],
   "implArgs": [
     "t/yanxu/Runtime/entropy-certificate-bridge-pure-pbt-test.ss"

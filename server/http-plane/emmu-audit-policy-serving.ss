@@ -7,7 +7,7 @@
 ;;;   Trail & Async-Signal-Safe POSIX SIGHUP Zero-Downtime Policy Hot-Reload.
 ;;;
 ;;; Exposes 4 composable IoC routes (routed via `emmu-unified-serving-plane.ss`,
-;;; Island-2 of `server/delta-strata/microkernel-serving.ss`, and live loopback
+;;; Island-2 of `server/http-plane/features/microkernel-gateway/microkernel-serving.ss`, and live loopback
 ;;; TCP/HTTP1.1 `unified-http-listener.ss`):
 ;;;   - `POST /v1/emmu/audit/append`
 ;;;   - `GET /v1/emmu/audit/verify`

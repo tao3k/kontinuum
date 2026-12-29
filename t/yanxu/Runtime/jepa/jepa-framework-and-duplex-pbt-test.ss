@@ -17,7 +17,7 @@
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/runtime/jepa/world-contracts
         :tao3k/kontinuum/std/contracts/formal-proof-kernel-capability
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter
         :tao3k/kontinuum/std/algorithms/si-plasticity-morphism
         :tao3k/kontinuum/std/algorithms/holographic-corouting-evolution
         :tao3k/kontinuum/runtime/edvm/types

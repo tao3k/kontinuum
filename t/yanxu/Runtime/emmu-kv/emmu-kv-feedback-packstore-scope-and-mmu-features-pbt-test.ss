@@ -180,10 +180,10 @@
       (for-each
         (lambda (legacy-path)
           (check (file-exists? legacy-path) => #f))
-        '("server/idwr-mesh/elastic-wavefront-moe.ss"
-          "server/idwr-mesh/ascent-spine-migration.ss"
-          "server/idwr-mesh/mesh-emmu-feedback.ss"
-          "server/idwr-mesh/packstore-integrity-guard.ss"
+        '("server/http-plane/features/cluster-gateway/elastic-wavefront-moe.ss"
+          "server/http-plane/features/cluster-gateway/ascent-spine-migration.ss"
+          "server/http-plane/features/cluster-gateway/mesh-emmu-feedback.ss"
+          "server/http-plane/features/cluster-gateway/packstore-integrity-guard.ss"
           "server/actor-protocol/idwr-scheme-emmu-scope.ss"
           "server/actor-protocol/epistemic-mmu.ss"
           "server/actor-protocol/epistemic-mmu-frame.ss"

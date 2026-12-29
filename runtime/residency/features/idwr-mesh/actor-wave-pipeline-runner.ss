@@ -102,7 +102,7 @@
                  beyond-transformer-session-stats)
         (only-in "./worker-acceleration-telemetry.ss"
                  worker-set-live-beyond-transformer-stats!)
-        (only-in :tao3k/kontinuum/runtime/wavefront/entropy-certificate-bridge
+        (only-in :tao3k/kontinuum/runtime/wavefront/entropy-certificate-sync
                  entropy-certificate-bridge?
                  entropy-certificate-bridge-set-async-deferred!
                  entropy-certificate-bridge-drain-deferred!)

@@ -25,7 +25,7 @@
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/materializer
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-gql-jump
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/residency-resonance
-        :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-bridge)
+        :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-session)
 
 (export epistemic-chat-ics-bridge-pbt-test)
 

@@ -16,7 +16,7 @@
 ;;;
 ;;; Architecture:
 ;;;   1. Single Shared-Prefix Prefill (`prompt-prefills = 1`, `reprefilled-prompt-tokens = 0`)
-;;;      followed by a Unified Checkpoint (`server/emmu-kv-tiering-plane/checkpoint-protocol.ss`) and
+;;;      followed by a Unified Checkpoint (`runtime/emmu-kv/features/kv-tiering-projection/checkpoint-protocol.ss`) and
 ;;;      zero-KV-copy COW fork (`O(prefix_blocks)` block-ID/refcount metadata copy)
 ;;;      into K concurrent branches.
 ;;;   2. All active branches execute together in ONE GPU batch wave (`B = active_branches`).

@@ -3,7 +3,7 @@
 
 package KontinuumSingleAuthorityAtomicServerState {
     doc /* Structural contract for Single-Authority Atomic Server State & Legacy
-           Shadow-Box Excision across `server/delimited-control/` and `server/idwr-mesh/`. */
+           Shadow-Box Excision across `server/http-plane/features/delimited-gateway/` and `server/http-plane/features/cluster-gateway/`. */
 
     private import ScalarValues::*;
 

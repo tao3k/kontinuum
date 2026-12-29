@@ -67,6 +67,9 @@ sync-lean-deps: (_dispatch "sync-lean-deps")
 build-leanpoo-ffi: (_dispatch "build-leanpoo-ffi")
 
 [group('proofs')]
+verify-lean-scheme-equivalence: (_dispatch "lean-scheme-equivalence")
+
+[group('proofs')]
 verify-formal *args: (_dispatch "formal" args)
 
 [group('proofs')]

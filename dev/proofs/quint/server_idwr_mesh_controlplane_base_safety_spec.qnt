@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
-// Quint Specification for `server/idwr-mesh/controlplane-protocol-base.ss`:
+// Quint Specification for `server/http-plane/features/cluster-gateway/controlplane-protocol-base.ss`:
 // O(1) HTTP status-line LUT, fail-closed reload path traversal/control-char
 // rejection, and single-pass validated Prometheus metric emission.
 

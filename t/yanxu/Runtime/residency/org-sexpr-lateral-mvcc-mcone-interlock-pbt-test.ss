@@ -15,7 +15,7 @@
         :tao3k/kontinuum/reasoning/temporal-causality/causal-dag-planner
         :tao3k/kontinuum/reasoning/temporal-causality/causal-abduction-loop
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-mvcc-sexpr-interlock
-        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-world-bridge
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-world-projection
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-contract
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-elements-sexpr-search
         :tao3k/kontinuum/runtime/residency/epistemic-chat-mvcc-mcone-interlock)

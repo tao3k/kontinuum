@@ -3,19 +3,19 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Property-Based & Adversarial Verification Suite for Online White-Box
-;;; Thinking Serving Ingress (`server/http-plane/whitebox-thinking-ingress.ss`).
+;;; Thinking Serving Ingress (`server/http-plane/features/mcone-serving/ingress.ss`).
 
 (import :std/test
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/runtime/emmu-kv/types
-        :tao3k/kontinuum/models/mtl-graph/whitebox-repulsion-session
-        :tao3k/kontinuum/models/mtl-graph/features/mcone/types
-        :tao3k/kontinuum/server/http-plane/whitebox-thinking-ingress)
+        (prefix-in :tao3k/kontinuum/models/mtl-graph/interface mg.)
+        (except-in :tao3k/kontinuum/models/mtl-graph/features/mcone/interface Feature)
+        (except-in :tao3k/kontinuum/server/http-plane/features/mcone-serving/interface Feature))
 
 (export whitebox-thinking-ingress-pbt-test)
 
 (def whitebox-thinking-ingress-pbt-test
-  (test-suite "server/http-plane/whitebox-thinking-ingress-pbt"
+  (test-suite "server/http-plane/features/mcone-serving/ingress-pbt"
 
     (test-case "automatic L0 short-circuit, warm cache hit, DRed anti-zombie retraction, and zero-mutation miss"
       (reset-whitebox-thinking-ingress-metrics!)

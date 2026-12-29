@@ -19,7 +19,7 @@
         (only-in :tao3k/kontinuum/std/algorithms/byzantine-epistemic-mesh
                  byzantine-epistemic-mesh byzantine-epistemic-mesh?
                  byzantine-mesh-revocation-epoch byzantine-mesh-revoke-epoch!)
-        (only-in :tao3k/kontinuum/server/epistemic-plane/features/bucket-zero-gossip/objects
+        (only-in :tao3k/kontinuum/server/actor-protocol/features/bucket-zero-gossip/objects
                  bucket-zero-gossip-state bucket-zero-gossip-state?
                  bucket-zero-advance-revocation-epoch!)
         (only-in :tao3k/kontinuum/kernel/ring-buffer/features/staging-arena/objects

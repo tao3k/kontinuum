@@ -7,14 +7,14 @@
 ;;;      `staging-ensemble-wire-transport` (16 peers -> `0..9` fast UC ring,
 ;;;      `10..15` zero-error IP deflection, raw-slab header framing, `recycle-rx-slab!`,
 ;;;      disconnect hook, fail-closed rejection).
-;;;   2. Live POO C4 `StagingShannonRooflinePolicy.` (`RateDistortionContractMixin.` +
+;;;   2. Live POO C4 `StagingShannonChannelPolicy.` (`RateDistortionContractMixin.` +
 ;;;      `RooflineContractMixin.`) across all 4 entropy strata (1x / 5x / 10x / 19x),
 ;;;      margin-guarded fail-closed snap, Law-3 risk gate, and all 4 hardware backend
 ;;;      profiles (Local SHM, Apple TB5, Linux RoCEv2, Ascend HIXL) roofline dispatch.
 ;;;   3. Live 120Hz `vsync-pre-wave-guard` + `staging-vsync-harvest-quantum!` budget
 ;;;      clamping (safe headroom `>= 5333 us`, tight headroom `< 5333 us` -> `<= 8`,
 ;;;      closed guard -> `0`).
-;;;   4. Live `byzantine-gossip-plane` + `bucket-zero-gossip/plane-bridge` integration:
+;;;   4. Live `byzantine-gossip-plane` + `bucket-zero-gossip/gossip-plane` integration:
 ;;;      live mesh bitset -> Bucket-0 4 KiB `KWAV` frame -> staging TX -> remote plane
 ;;;      admission -> monotonic CRDT bitwise-OR join + 100% `peer-votes` ignored in
 ;;;      128B `still`-slab telemetry + Law-3 (`risk=106`) Fail-Closed 0-byte Plane A
@@ -25,17 +25,17 @@
         :std/sync/atomic
         (only-in :clan/poo/object .@ .call)
         :tao3k/kontinuum/std/contracts/blind-interconnect-port-capability
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-interconnect-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-interconnect-adapter
         :tao3k/kontinuum/kernel/ring-buffer/features/staging-arena/objects
         :tao3k/kontinuum/runtime/concurrency/features/oneshot-io-ticket/objects
         :tao3k/kontinuum/runtime/residency/features/frontier-governance/vsync-guard
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/algorithms/byzantine-epistemic-mesh
         :tao3k/kontinuum/reasoning/evolution/transport-interface
-        :tao3k/kontinuum/server/epistemic-plane/features/bucket-zero-gossip/objects
-        :tao3k/kontinuum/server/epistemic-plane/features/bucket-zero-gossip/plane-bridge
+        :tao3k/kontinuum/server/actor-protocol/features/bucket-zero-gossip/objects
+        :tao3k/kontinuum/server/actor-protocol/features/bucket-zero-gossip/gossip-plane
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/objects
-        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/shannon-roofline-policy
+        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/shannon-channel-policy
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/ensemble-wire-adapter)
 
 (export staging-ensemble-gossip-vsync-test)
@@ -171,17 +171,17 @@
         (check (staging-framing-plan-admitted-by-law3? p-rej) => #f))
       ;; Hardware roofline evaluation:
       ;; Apple TB5 (10 GB/s peak): at 9.2 GB/s achieved -> dram-memory-bound, headroom 0.08 < 0.20 -> 'coalesce-batch.
-      (let ((d-tb5 (staging-roofline-evaluate StagingAppleTb5Policy. 1000 4096 10.0 9.2)))
-        (check (staging-roofline-decision-tier d-tb5) => 'dram-memory-bound)
-        (check (staging-roofline-decision-dispatch-mode d-tb5) => 'coalesce-batch))
+      (let ((d-tb5 (staging-channel-evaluate StagingAppleTb5Policy. 1000 4096 10.0 9.2)))
+        (check (staging-channel-decision-tier d-tb5) => 'dram-memory-bound)
+        (check (staging-channel-decision-dispatch-mode d-tb5) => 'coalesce-batch))
       ;; Ascend HIXL (200 GB/s peak): at 40 GB/s achieved -> dram-memory-bound, headroom 0.80 >= 0.20 -> 'direct-post.
-      (let ((d-asc (staging-roofline-evaluate StagingAscendHixlPolicy. 1000 4096 10.0 40.0)))
-        (check (staging-roofline-decision-tier d-asc) => 'dram-memory-bound)
-        (check (staging-roofline-decision-dispatch-mode d-asc) => 'direct-post))
+      (let ((d-asc (staging-channel-evaluate StagingAscendHixlPolicy. 1000 4096 10.0 40.0)))
+        (check (staging-channel-decision-tier d-asc) => 'dram-memory-bound)
+        (check (staging-channel-decision-dispatch-mode d-asc) => 'direct-post))
       ;; Compute-ridge: high AI (> ridge point) -> 'direct-post.
-      (let ((d-cmp (staging-roofline-evaluate StagingLocalShmPolicy. 100000000 4096 10.0 5.0)))
-        (check (staging-roofline-decision-tier d-cmp) => 'compute-ridge)
-        (check (staging-roofline-decision-dispatch-mode d-cmp) => 'direct-post)))
+      (let ((d-cmp (staging-channel-evaluate StagingLocalShmPolicy. 100000000 4096 10.0 5.0)))
+        (check (staging-channel-decision-tier d-cmp) => 'compute-ridge)
+        (check (staging-channel-decision-dispatch-mode d-cmp) => 'direct-post)))
 
     (test-case "3. 120Hz VSync Guard + Staging Harvest Quantum Budget Clamping"
       (dock-blind-interconnect-port-capability!)

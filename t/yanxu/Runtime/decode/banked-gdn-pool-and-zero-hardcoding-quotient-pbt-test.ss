@@ -18,7 +18,7 @@
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/runtime/wavefront/banked-gdn-pool
         :tao3k/kontinuum/runtime/epistemic-collapse/canonical-quotient-verifier
-        :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-bridge
+        :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-coupling
         :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/draft-federation-arbiter
         :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/suffix-tree-drafter)
 

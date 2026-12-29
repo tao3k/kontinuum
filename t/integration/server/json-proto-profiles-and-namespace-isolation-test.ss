@@ -35,10 +35,10 @@
         :tao3k/kontinuum/runtime/residency/features/cartridge-plane/bank
         :tao3k/kontinuum/runtime/residency/features/lookahead-prefetch/coordinator
         :tao3k/kontinuum/runtime/residency/features/trap-syscall/table
-        :tao3k/kontinuum/server/delta-strata/epistemic-microkernel
-        :tao3k/kontinuum/server/delta-strata/async-microkernel-wave
-        :tao3k/kontinuum/server/delta-strata/microkernel-serving
-        :tao3k/kontinuum/server/delta-strata/unified-http-listener
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/epistemic-microkernel
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/async-microkernel-wave
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/microkernel-serving
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/unified-http-listener
         :tao3k/kontinuum/server/http-plane/kontinuum
         "./manifest-contract-test-kit.ss")
 
@@ -189,9 +189,9 @@
       (check (proto-cluster-router-route-lookup "GET" "/v1/protocols/openai-responses-v1") => 'none)
       (check (proto-cluster-router-route-lookup "GET" "/v1/protocols/") => #f)
       (check (proto-cluster-router-route-lookup "GET" "/v1/protocols/../../admin/cluster/nodes") => #f)
-      ;; Cross-parity against upstream `server/idwr-mesh/protocols/cluster-router-policy.json`
+      ;; Cross-parity against upstream `server/http-plane/features/cluster-gateway/protocols/cluster-router-policy.json`
       (let* ((opts (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
-             (txt  (call-with-input-file "server/idwr-mesh/protocols/cluster-router-policy.json"
+             (txt  (call-with-input-file "server/http-plane/features/cluster-gateway/protocols/cluster-router-policy.json"
                      (lambda (p) (read-line p #f))))
              (pol  (string->json txt opts)))
         (check (and (proto-cluster-router-route-lookup "GET" (hash-get pol "health-endpoint")) #t) => #t)

@@ -7,7 +7,7 @@
 ;;; (`models/mtl-graph/mcone-beam-rollout.ss`).
 
 (import :std/test
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter
         :tao3k/kontinuum/models/mtl-graph/mcone-tree-promotion
         :tao3k/kontinuum/models/mtl-graph/mcone-beam-rollout)
 

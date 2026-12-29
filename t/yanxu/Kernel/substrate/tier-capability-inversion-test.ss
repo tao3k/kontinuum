@@ -20,7 +20,7 @@
         :tao3k/kontinuum/kernel/substrate/types
         :tao3k/kontinuum/kernel/substrate/objects
         :tao3k/kontinuum/kernel/tile-crucible/hardware-timing
-        :tao3k/kontinuum/kernel/tile-crucible/platform-bridge
+        :tao3k/kontinuum/kernel/tile-crucible/platform-adaptation
         :tao3k/kontinuum/kernel/tile-crucible/catalog-persistence)
 
 (export tier-capability-inversion-test)

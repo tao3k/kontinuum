@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
-// Quint specification for `server/delta-strata/incremental-witness.ss`:
+// Quint specification for `server/http-plane/features/microkernel-gateway/incremental-witness.ss`:
 // Fail-closed route matching, body-size DoS ceiling, single-pass snapshot
 // reference validation (zero control chars / `..` traversal), and pre-serialized
 // error payload sealing for `POST /v1/timelines/diff-snapshots`.

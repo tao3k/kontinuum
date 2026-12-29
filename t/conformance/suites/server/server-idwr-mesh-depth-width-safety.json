@@ -4,7 +4,7 @@
   "spec": "dev/proofs/quint/server_idwr_mesh_depth_width_safety_spec.qnt",
   "main": "server_idwr_mesh_depth_width_safety_spec",
   "sources": [
-    "server/idwr-mesh/depth-width-wavefront.ss"
+    "server/http-plane/features/cluster-gateway/depth-width-wavefront.ss"
   ],
   "fault": {
     "anchor": "unsafeObserved' = if (tot <= 0 or minE < 0 or minE > tot or thresh < 0 or thresh > 1000 or resL < 0 or resL > tot or not(fin)) true else unsafeObserved,",

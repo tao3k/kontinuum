@@ -31,7 +31,7 @@
         :tao3k/kontinuum/std/algorithms/byzantine-epistemic-mesh
         :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-lemma-capsule
         :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-byzantine-capsule-mesh
-        :tao3k/kontinuum/server/epistemic-plane/byzantine-gossip-plane
+        :tao3k/kontinuum/server/actor-protocol/features/bucket-zero-gossip/byzantine-gossip-plane
         (only-in :tao3k/kontinuum/server/wire/route-contract
                  +rc-max-u32+ rc-opt-exact-int)
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing :std/sync/atomic)

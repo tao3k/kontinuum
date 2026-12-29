@@ -12,17 +12,10 @@
         (prefix-in "./features/speculative-loop-veto/objects.ss" sv.)
         (prefix-in "./features/novelty-conservation/objects.ss" nc.)
         (prefix-in "./features/scoped-endorser/objects.ss" se.)
-        (prefix-in "./features/wavefront-bridge/objects.ss" wb.)
-        (prefix-in "./features/cjk-stability/objects.ss" cjk.)
-        (rename-in "./features/budget-envelope/interface.ss" (Feature BudgetEnvelopeFeature))
-        (rename-in "./features/phase-governor/interface.ss" (Feature PhaseGovernorFeature))
-        (rename-in "./features/speculative-loop-veto/interface.ss" (Feature SpeculativeLoopVetoFeature))
-        (rename-in "./features/novelty-conservation/interface.ss" (Feature NoveltyConservationFeature))
-        (rename-in "./features/scoped-endorser/interface.ss" (Feature ScopedEndorserFeature))
-        (rename-in "./features/wavefront-bridge/interface.ss" (Feature WavefrontBridgeFeature))
-        (rename-in "./features/cjk-stability/interface.ss" (Feature CjkStabilityFeature)))
+        (prefix-in "./features/wavefront-stability/objects.ss" wb.)
+        (prefix-in "./features/cjk-stability/objects.ss" cjk.))
 
-(export CausalStability DynamicalStability)
+(export CausalStability)
 
 (.def CausalStability
   identity: 'causal-stability
@@ -53,12 +46,10 @@
                           wavefront-bridge:     wb.DynamicalStabilityWavefrontBridge.
                           cjk-stability:        cjk.CjkStability.
                           module:               DynamicalStabilityModule.)))
-  features: (.o budget-envelope:       BudgetEnvelopeFeature
-                phase-governor:        PhaseGovernorFeature
-                speculative-loop-veto: SpeculativeLoopVetoFeature
-                novelty-conservation:  NoveltyConservationFeature
-                scoped-endorser:       ScopedEndorserFeature
-                wavefront-bridge:      WavefrontBridgeFeature
-                cjk-stability:         CjkStabilityFeature))
-
-(def DynamicalStability CausalStability)
+  features: '(budget-envelope
+              phase-governor
+              speculative-loop-veto
+              novelty-conservation
+              scoped-endorser
+              wavefront-stability
+              cjk-stability))

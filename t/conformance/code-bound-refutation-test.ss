@@ -37,8 +37,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/branch-steal-table
         :tao3k/kontinuum/runtime/emmu-kv/tier-dram-bank
         :tao3k/kontinuum/runtime/emmu-kv/tier-disk-store
-        :tao3k/kontinuum/server/idwr-mesh/cluster-router-epp-scoring
-        :tao3k/kontinuum/server/idwr-mesh/cluster-router-epp-state
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/cluster-router-epp-scoring
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/cluster-router-epp-state
         :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :tao3k/kontinuum/runtime/emmu-kv/epoch-continuation-ring
         :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena

@@ -14,8 +14,8 @@
         :tao3k/kontinuum/std/algorithms/vocab-bitset
         :tao3k/kontinuum/std/algorithms/si-plasticity-morphism
         :tao3k/kontinuum/std/algorithms/epistemic-federation
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-interconnect-adapter
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-interconnect-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter
         :tao3k/kontinuum/runtime/inference-engine/model-objects
         :tao3k/kontinuum/runtime/inference-engine/forward-kernels
         :tao3k/kontinuum/runtime/inference-engine/execution-engine

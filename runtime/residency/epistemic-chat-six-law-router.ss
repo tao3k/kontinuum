@@ -34,7 +34,7 @@
         :tao3k/kontinuum/runtime/inference-context/features/kv-hit-lattice/cross-layer-allocator
         :tao3k/kontinuum/runtime/inference-context/features/pyramidal-index/silicon-index
         :tao3k/kontinuum/runtime/residency/epistemic-chat-session
-        :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-bridge)
+        :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-session)
 
 (export
   (struct-out six-law-staged-layer-route)

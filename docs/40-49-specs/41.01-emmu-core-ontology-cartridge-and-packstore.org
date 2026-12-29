@@ -51,7 +51,7 @@ Content-addressed PackStore and Tier-3 Cartridge extents MUST maintain SHA-256 /
 | =runtime/emmu-kv/emmu-slab-arena.ss= | pt-seg CoW arena, branch-steal lifecycle & sole-owner SSM borrow | 550L |
 | =runtime/emmu-kv/emmu-slab-storage.ss= | Dual-superblock zero-copy slab persistence & seqlock directory | 550L |
 | =runtime/emmu-kv/tier-dram-bank.ss= | Tier-2 DRAM offload/restore & striped TCP AEAD transport | 500L |
-| =server/delimited-control/checkpoint.ss= | Delimited-control checkpoints & five anti-trap firewalls | 450L |
+| =server/http-plane/features/delimited-gateway/checkpoint.ss= | Delimited-control checkpoints & five anti-trap firewalls | 450L |
 
 Consolidated SysML v2 packages governed by this settled specification:
 - =KontinuumEmmuAntiTrapFirewalls=
@@ -375,8 +375,8 @@ Mechanized formal proofs (Lean 4 & Quint) and live implementation/test anchors c
 - [[file:../../runtime/emmu-kv/emmu-slab-arena.ss][emmu-slab-arena.ss]]
 - [[file:../../runtime/emmu-kv/emmu-slab-storage.ss][emmu-slab-storage.ss]]
 - [[file:../../runtime/emmu-kv/tier-dram-bank.ss][tier-dram-bank.ss]]
-- [[file:../../server/delimited-control/checkpoint.ss][checkpoint.ss]]
-- [[file:../../server/delimited-control/features/crash-recovery/interface.ss][interface.ss]]
+- [[file:../../server/http-plane/features/delimited-gateway/checkpoint.ss][checkpoint.ss]]
+- [[file:../../server/http-plane/features/delimited-gateway/features/crash-recovery/interface.ss][interface.ss]]
 - [[file:../../std/algorithms/content-packstore.ss][content-packstore.ss]]
 - [[file:../../std/algorithms/residency-vm.ss][residency-vm.ss]]
 - [[file:../../t/integration/server/fanout-tier3-disk-and-cuda-mla-q8-test.ss][fanout-tier3-disk-and-cuda-mla-q8-test.ss]]

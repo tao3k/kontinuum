@@ -72,7 +72,7 @@
                  cjk-trace-jit-maxwell-admit? cjk-trace-jit-tier-create
                  cjk-trace-jit-tier-set-flags-fn! cjk-trace-jit-tier-seed-prompt!
                  cjk-trace-jit-tier-harvest-ring! cjk-trace-jit-tier-peek)
-        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-bridge
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-coupling
                  create-trace-jit-wave-bridge trace-jit-bridge-set-cjk-flags-fn!
                  trace-jit-bridge-seed-tokens! trace-jit-bridge-peek-chain!
                  trace-jit-bridge-observe-committed!)

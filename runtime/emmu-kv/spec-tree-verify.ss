@@ -8,7 +8,7 @@
 ;;; 100% Model-Agnostic & Parameterized: tree size `K in [1, 16]`, GDN head count,
 ;;; `dk`/`dv` (multiples of 8 up to 256), and hybrid layer schedules are all runtime
 ;;; Scheme parameters — zero hardcoded model names or layer counts.
-;;; Layer Rank 2 (strictly above `runtime/substrate-bridge` [1] and C Substrate [0]).
+;;; Layer Rank 2 (strictly above `runtime/substrate-actuators` [1] and C Substrate [0]).
 
 (import
         :tao3k/kontinuum/std/contracts/host-os-probe-port-capability

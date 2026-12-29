@@ -15,30 +15,30 @@
 ;;;      `baseline_reprefill_tokens`, `n_layers`), `/v1/serving/head-bank/{reap,trim}`,
 ;;;      `/v1/cartridges/compose`, `/v1/wavefront/subspace-plan`, `/v1/adapters/*`,
 ;;;      and `/v1/timelines/*`.
-;;;   4. Static hygiene gate across `server/delta-strata/` and `server/delimited-control/http-sse.ss`.
+;;;   4. Static hygiene gate across `server/http-plane/features/microkernel-gateway/` and `server/http-plane/features/delimited-gateway/http-sse.ss`.
 
 (import :std/test
         :std/misc/ports
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate)
         :tao3k/kontinuum/server/wire/route-contract
-        :tao3k/kontinuum/server/delta-strata/cartridge-plane
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/cartridge-plane
         :tao3k/kontinuum/runtime/residency/features/cartridge-plane/bank
-        :tao3k/kontinuum/server/delta-strata/subspace-wavefront
-        :tao3k/kontinuum/server/delta-strata/trap-syscall
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/subspace-wavefront
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/trap-syscall
         :tao3k/kontinuum/runtime/residency/features/trap-syscall/table
-        :tao3k/kontinuum/server/delta-strata/lookahead-plane
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/lookahead-plane
         :tao3k/kontinuum/runtime/residency/features/lookahead-prefetch/coordinator
-        :tao3k/kontinuum/server/delta-strata/lookahead-http
-        :tao3k/kontinuum/server/delta-strata/epistemic-microkernel
-        :tao3k/kontinuum/server/delta-strata/async-microkernel-wave
-        :tao3k/kontinuum/server/delta-strata/microkernel-serving
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/lookahead-http
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/epistemic-microkernel
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/async-microkernel-wave
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/microkernel-serving
         :tao3k/kontinuum/runtime/residency/features/subspace-head-bank/bank
         :tao3k/kontinuum/runtime/residency/features/subspace-head-bank/governor
-        :tao3k/kontinuum/server/delta-strata/unified-http-listener
-        :tao3k/kontinuum/server/delta-strata/rest
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/unified-http-listener
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/rest
         :tao3k/kontinuum/runtime/residency/features/delta-strata-control/control-plane
         :tao3k/kontinuum/runtime/residency/features/policy-timeline/timeline
-        :tao3k/kontinuum/server/delta-strata/timeline-binding)
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/timeline-binding)
 
 (export delta-strata-and-delimited-control-typed-json-contract-hardening-test)
 
@@ -343,17 +343,17 @@
                => 400)))
 
     (test-case "REQ-JPROTO-75: static hygiene gate on delta-strata, http-sse & line budgets"
-      (let* ((sse-txt (%read-text "server/delimited-control/http-sse.ss"))
-             (ds-files '("server/delta-strata/microkernel-serving.ss"
-                         "server/delta-strata/async-microkernel-wave.ss"
-                         "server/delta-strata/epistemic-microkernel.ss"
-                         "server/delta-strata/lookahead-http.ss"
-                         "server/delta-strata/trap-syscall.ss"
-                         "server/delta-strata/unified-http-listener.ss"
-                         "server/delta-strata/cartridge-plane.ss"
-                         "server/delta-strata/subspace-wavefront.ss"
-                         "server/delta-strata/rest.ss"
-                         "server/delta-strata/timeline-binding.ss"))
+      (let* ((sse-txt (%read-text "server/http-plane/features/delimited-gateway/http-sse.ss"))
+             (ds-files '("server/http-plane/features/microkernel-gateway/microkernel-serving.ss"
+                         "server/http-plane/features/microkernel-gateway/async-microkernel-wave.ss"
+                         "server/http-plane/features/microkernel-gateway/epistemic-microkernel.ss"
+                         "server/http-plane/features/microkernel-gateway/lookahead-http.ss"
+                         "server/http-plane/features/microkernel-gateway/trap-syscall.ss"
+                         "server/http-plane/features/microkernel-gateway/unified-http-listener.ss"
+                         "server/http-plane/features/microkernel-gateway/cartridge-plane.ss"
+                         "server/http-plane/features/microkernel-gateway/subspace-wavefront.ss"
+                         "server/http-plane/features/microkernel-gateway/rest.ss"
+                         "server/http-plane/features/microkernel-gateway/timeline-binding.ss"))
              (unchecked-cnt
                (let lp ((fs ds-files) (acc 0))
                  (if (null? fs)

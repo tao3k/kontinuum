@@ -53,8 +53,8 @@
         :tao3k/kontinuum/runtime/residency/features/kv-slice-worker/worker
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
         :tao3k/kontinuum/runtime/residency/features/pareto-kdt-governor/governor
-        :tao3k/kontinuum/server/continuation-plane/prefill-coalescer
-        :tao3k/kontinuum/server/speculative-plane/self-spec-core
+        :tao3k/kontinuum/server/scheduler-plane/features/continuation-session/prefill-coalescer
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/self-spec-core
         :tao3k/kontinuum/server/actor-protocol/serve-ensemble
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))

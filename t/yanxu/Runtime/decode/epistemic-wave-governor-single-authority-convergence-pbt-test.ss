@@ -32,7 +32,7 @@
         :tao3k/kontinuum/runtime/wavefront/features/epistemic-wave-governor/interface
         :tao3k/kontinuum/runtime/emmu-kv/tree
         :tao3k/kontinuum/runtime/emmu-kv/objects
-        :tao3k/kontinuum/reasoning/lineage/causal-lineage-bridge)
+        :tao3k/kontinuum/reasoning/lineage/causal-lineage-projection)
 
 (export EpistemicWaveGovernorSpec.
         epistemic-wave-governor-pbt-test

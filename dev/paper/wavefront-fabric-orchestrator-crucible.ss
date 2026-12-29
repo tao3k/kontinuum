@@ -17,7 +17,7 @@
         (only-in :tao3k/kontinuum/std/contracts/protocols engine-contract-admissible?)
         (only-in :tao3k/kontinuum/std/contracts/formal-proof-kernel-capability
                  with-formal-proof-kernel-capability)
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
+        (only-in :tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter
                  make-native-leanpoo-proof-kernel-capability
                  leanpoo-make-u64-table)
         (only-in :tao3k/kontinuum/std/algorithms/vocab-quotient-index

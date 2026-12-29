@@ -4,8 +4,8 @@
   "main": "cluster_router_epp_sync_lifecycle_spec",
   "maxSteps": 25,
   "sources": [
-    "server/idwr-mesh/cluster-router-epp-state.ss",
-    "server/idwr-mesh/cluster-router-epp-scoring.ss"
+    "server/http-plane/features/cluster-gateway/cluster-router-epp-state.ss",
+    "server/http-plane/features/cluster-gateway/cluster-router-epp-scoring.ss"
   ],
   "implArgs": [
     "t/conformance/cluster-router-epp-itf-conformance.ss"

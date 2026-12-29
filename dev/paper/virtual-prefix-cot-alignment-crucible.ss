@@ -17,14 +17,14 @@
 
 (import :tao3k/kontinuum/std/contracts/formal-proof-kernel-capability
         :tao3k/kontinuum/std/lease/emmu-slab-arena
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter
         :tao3k/kontinuum/runtime/inference-engine/model-objects
         :tao3k/kontinuum/runtime/inference-engine/forward-row-scratch
         :tao3k/kontinuum/runtime/inference-engine/block-isolated-kv-attention
         :tao3k/kontinuum/runtime/inference-engine/virtual-prefix-cot-align
         :tao3k/kontinuum/runtime/inference-engine/forward-kernels
-        :tao3k/kontinuum/server/epistemic-plane/think-convergence-plane
-        :tao3k/kontinuum/server/epistemic-plane/cot-virtual-prefix-plane)
+        :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/think-convergence-plane
+        :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/cot-virtual-prefix-plane)
 
 (export run-live-virtual-prefix-cot-alignment-crucible!)
 

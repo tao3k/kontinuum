@@ -13,7 +13,7 @@
 ;;;     gxi t/yanxu/Server/idwr-epistemic-pipeline-test.ss qwen35b
 ;;;     gxi t/yanxu/Server/idwr-epistemic-pipeline-test.ss gemma26b
 
-(import :tao3k/kontinuum/server/idwr-mesh/epistemic-pipeline)
+(import :tao3k/kontinuum/server/http-plane/features/cluster-gateway/epistemic-pipeline)
 
 (def (%r2 x) (/ (round (* 100.0 x)) 100.0))
 

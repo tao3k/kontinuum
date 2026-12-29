@@ -50,7 +50,7 @@
         :tao3k/kontinuum/runtime/residency/features/kv-slice-worker/worker
         :tao3k/kontinuum/server/scheduler-plane/cadence-evolution-bootstrap
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
-        :tao3k/kontinuum/runtime/residency/features/expert-mesh/bridge
+        :tao3k/kontinuum/runtime/residency/features/expert-mesh/mesh-sync
         :tao3k/kontinuum/server/actor-protocol/serve-ensemble)
 
 (export heterogeneous-federated-utility-e2e-test)

@@ -20,7 +20,7 @@
         (only-in :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-feature-assembly
                  FullRtWorkerFeatures. full-rt-feature-enabled?)
         :tao3k/kontinuum/runtime/config/features/policy-envelope/objects
-        (only-in :tao3k/kontinuum/server/idwr-mesh/gateway-feature-assembly
+        (only-in :tao3k/kontinuum/server/http-plane/features/cluster-gateway/gateway-feature-assembly
                  IdwrMeshGatewayFeatures.))
 
 (export causal-anti-collapse-pbt-test)

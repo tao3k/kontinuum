@@ -7,7 +7,7 @@
 ;;; `BackwardSearch` attack trace `dev/proofs/attacks/global-poo-slot-double-release-attack.json`
 ;;; directly to the REAL production Gerbil modules:
 ;;;   - `runtime/emmu-kv/mesh-serving-sync-governor.ss`
-;;;   - `server/idwr-mesh/packstore-daemon-lifecycle.ss`
+;;;   - `server/http-plane/features/cluster-gateway/packstore-daemon-lifecycle.ss`
 ;;;   - `std/protocols/objects.ss`
 ;;;   - `reasoning/evolution/wave-window-meter.ss`
 
@@ -22,7 +22,7 @@
         :tao3k/kontinuum/std/protocols/objects
         :tao3k/kontinuum/reasoning/evolution/wave-window-meter
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
-        :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle)
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/packstore-daemon-lifecycle)
 
 (include "itf-harness.ss")
 

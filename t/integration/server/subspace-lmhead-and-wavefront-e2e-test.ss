@@ -33,7 +33,7 @@
         :tao3k/kontinuum/runtime/residency/features/subspace-wavefront/objects
         (rename-in :tao3k/kontinuum/runtime/residency/features/subspace-wavefront/interface
                    (Feature SubspaceWavefrontFeature))
-        :tao3k/kontinuum/server/delta-strata/subspace-wavefront)
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/subspace-wavefront)
 
 (export subspace-lmhead-and-wavefront-e2e-test)
 

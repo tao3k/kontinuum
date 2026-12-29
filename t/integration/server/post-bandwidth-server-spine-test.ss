@@ -24,7 +24,7 @@
         :tao3k/kontinuum/std/algorithms/epistemic-governor
         :tao3k/kontinuum/runtime/epistemic-collapse/features/epistemic-frame-scheduler/scheduler
         :tao3k/kontinuum/runtime/residency/features/frontier-governance/coordinator
-        :tao3k/kontinuum/server/speculative-plane/draft-provider)
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/draft-provider)
 
 (export post-bandwidth-server-spine-test)
 

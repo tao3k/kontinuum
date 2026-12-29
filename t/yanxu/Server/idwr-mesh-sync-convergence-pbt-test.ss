@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: server/idwr-mesh
+;;; Namespace: server/http-plane/features/cluster-gateway
 ;;; Feature:   idwr-mesh-sync-convergence
 ;;;
 ;;; Fast zero-GPU `Std.Testing` property, O-const complexity, microbenchmark,
@@ -20,17 +20,17 @@
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
-        (only-in :tao3k/kontinuum/server/idwr-mesh/objects formal-requirements)
+        (only-in :tao3k/kontinuum/server/http-plane/features/cluster-gateway/objects formal-requirements)
         :tao3k/kontinuum/runtime/wavefront/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/cluster
         :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/traffic
         :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/tenant-health
-        :tao3k/kontinuum/server/idwr-mesh/controlplane-protocol-base
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/controlplane-protocol-base
         :tao3k/kontinuum/runtime/emmu-kv/features/protocol-registry/registry
-        :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle
-        :tao3k/kontinuum/server/idwr-mesh/distributed-cache-affinity
-        :tao3k/kontinuum/server/idwr-mesh/packstore-ratelimit-audit
-        :tao3k/kontinuum/server/idwr-mesh/packstore-tenant-auth-policy)
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/packstore-daemon-lifecycle
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/distributed-cache-affinity
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/packstore-ratelimit-audit
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/packstore-tenant-auth-policy)
 
 (def (%make-mock-gw tag)
   (let ((lc (make-gateway-lifecycle-state (string-append "/tmp/kont-imsc-" tag ".pack") -1)))

@@ -43,10 +43,10 @@
         :tao3k/kontinuum/runtime/residency/features/idwr-context-folding/context-folding
         :tao3k/kontinuum/runtime/residency/features/idwr-natural-fork/natural-fork
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/runtime-module-graph
-        :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker-client
-        :tao3k/kontinuum/server/idwr-mesh/features/runtime-graph-admin/objects
-        :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-routes
-        :tao3k/kontinuum/server/delimited-control/gateway-dynamic-config)
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/remote-moe-worker-client
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/features/runtime-graph-admin/objects
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-gateway-routes
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/gateway-dynamic-config)
 
 (export prefill-roofline-and-decode-velocity-pbt-test)
 
@@ -595,15 +595,15 @@
                                         '(32768 24576 19200 6144 4096 200000 4608)) => '())
         (check (scan-file-for-forbidden "runtime/residency/features/idwr-tape-prewarm/tape-prewarm.ss"
                                         '(32768 24576 19200 6144 200000 4608)) => '())
-        (check (scan-file-for-forbidden "server/idwr-mesh/mesh-gateway-routes.ss"
+        (check (scan-file-for-forbidden "server/http-plane/features/cluster-gateway/mesh-gateway-routes.ss"
                                         '(32768 24576 19200 6144 200000 4608)) => '())
-        (check (scan-file-for-forbidden "server/idwr-mesh/features/runtime-graph-admin/objects.ss"
+        (check (scan-file-for-forbidden "server/http-plane/features/cluster-gateway/features/runtime-graph-admin/objects.ss"
                                         '(32768 24576 19200 6144 4096 200000 4608)) => '())
-        (check (scan-file-for-forbidden "server/idwr-mesh/features/dynamic-config-admin/objects.ss"
+        (check (scan-file-for-forbidden "server/http-plane/features/cluster-gateway/features/dynamic-config-admin/objects.ss"
                                         '(32768 24576 19200 6144 200000 4608)) => '())
-        (check (scan-file-for-forbidden "server/idwr-mesh/features/emmu-admin/objects.ss"
+        (check (scan-file-for-forbidden "server/http-plane/features/cluster-gateway/features/emmu-admin/objects.ss"
                                         '(32768 24576 19200 6144 200000 4608)) => '())
-        (check (scan-file-for-forbidden "server/idwr-mesh/worker-process.ss"
+        (check (scan-file-for-forbidden "server/http-plane/features/cluster-gateway/worker-process.ss"
                                         '(32768 24576 19200 6144 200000 4608)) => '())
         (check (scan-file-for-forbidden "runtime/epistemic-collapse/dflash-config-and-taps.ss"
                                         '(32768 24576 19200 6144 200000 4608)) => '())
@@ -613,29 +613,29 @@
                                         '(32768 24576 19200 6144 200000 4608)) => '())
         (check (scan-file-for-forbidden "runtime/wavefront/features/elastic-wavefront-moe/residency-stratum-policy.ss"
                                         '(32768 24576 19200 6144 200000 4608)) => '())
-        (check (scan-file-for-forbidden "server/idwr-mesh/remote-moe-worker-client.ss"
+        (check (scan-file-for-forbidden "server/http-plane/features/cluster-gateway/remote-moe-worker-client.ss"
                                         '(32768 24576 19200 6144 200000 4608)) => '())
-        (check (scan-file-for-forbidden "server/idwr-mesh/worker-session.ss"
+        (check (scan-file-for-forbidden "server/http-plane/features/cluster-gateway/worker-session.ss"
                                         '(32768 24576 19200 6144 200000 4608)) => '())
-        (check (scan-file-for-forbidden "server/idwr-mesh/remote-moe-worker.ss"
+        (check (scan-file-for-forbidden "server/http-plane/features/cluster-gateway/remote-moe-worker.ss"
                                         '(32768 24576 19200 6144 200000 4608)) => '())
-        (check (scan-file-for-forbidden "server/delimited-control/http-agent-routes.ss"
+        (check (scan-file-for-forbidden "server/http-plane/features/delimited-gateway/http-agent-routes.ss"
                                         '(32768 24576 19200 6144 200000 4608)) => '())
-        (check (scan-file-for-forbidden "server/delimited-control/http-sse.ss"
+        (check (scan-file-for-forbidden "server/http-plane/features/delimited-gateway/http-sse.ss"
                                         '(32768 24576 19200 6144 200000 4608)) => '())
-        (check (scan-file-for-forbidden "server/delimited-control/control-plane.ss"
+        (check (scan-file-for-forbidden "server/http-plane/features/delimited-gateway/control-plane.ss"
                                         '(32768 24576 19200 6144 4096 200000 4608)) => '())
-        (check (scan-file-for-forbidden "server/delimited-control/streaming.ss"
+        (check (scan-file-for-forbidden "server/http-plane/features/delimited-gateway/streaming.ss"
                                         '(32768 24576 19200 6144 200000 4608)) => '())
-        (check (scan-file-for-forbidden "server/delimited-control/resilient-search.ss"
+        (check (scan-file-for-forbidden "server/http-plane/features/delimited-gateway/resilient-search.ss"
                                         '(32768 24576 19200 6144 200000 4608)) => '())
-        (check (scan-file-for-forbidden "server/delimited-control/checkpoint.ss"
+        (check (scan-file-for-forbidden "server/http-plane/features/delimited-gateway/checkpoint.ss"
                                         '(32768 24576 19200 6144 200000 4608)) => '())
-        (check (scan-file-for-forbidden "server/delimited-control/dag-auto-merge.ss"
+        (check (scan-file-for-forbidden "server/http-plane/features/delimited-gateway/dag-auto-merge.ss"
                                         '(32768 24576 19200 6144 200000 4608)) => '())
-        (check (scan-file-for-forbidden "server/delimited-control/session-timeline-store.ss"
+        (check (scan-file-for-forbidden "server/http-plane/features/delimited-gateway/session-timeline-store.ss"
                                         '(32768 24576 19200 6144 200000 4608)) => '())
-        (check (scan-file-for-forbidden "server/delimited-control/cli.ss"
+        (check (scan-file-for-forbidden "server/http-plane/features/delimited-gateway/cli.ss"
                                         '(32768 24576 19200 6144 200000 4608)) => '())
         (check (scan-file-for-forbidden "std/lease/hybrid-compute-offload-router.ss"
                                         '(32768 24576 19200 6144 200000 60000 4608)) => '())
@@ -729,7 +729,7 @@
 
     (test-case "Round-13: Server-Purity AST Gate, Runtime HTTP-Leak Elimination, Shared Feature Reuse & DFlash Softcap Cutoff (RED-NEG-PRDV-66A..69A)"
       ;; 1. Static Source-AST HTTP Server Core Purity Gate (`RED-NEG-PRDV-66A`):
-      ;;    `server/idwr-mesh/mesh-gateway-routes.ss` MUST NOT directly import runtime-module-graph,
+      ;;    `server/http-plane/features/cluster-gateway/mesh-gateway-routes.ss` MUST NOT directly import runtime-module-graph,
       ;;    dynamic-config, std/protocols/syntax, or host-os-probe-port-capability!
       (let* ((read-forms
                (lambda (rel-path)
@@ -750,7 +750,7 @@
                           (else a))))
                      ((pair? node) (walk (cdr node) (walk (car node) acc)))
                      (else acc)))))
-             (gw-imps (collect-import-syms (read-forms "server/idwr-mesh/mesh-gateway-routes.ss")))
+             (gw-imps (collect-import-syms (read-forms "server/http-plane/features/cluster-gateway/mesh-gateway-routes.ss")))
              (any-imp-has?
                (lambda (imps needle)
                  (let lp ((xs imps))
@@ -763,20 +763,20 @@
         (check (any-imp-has? gw-imps "tao3k/kontinuum/runtime/") => #f)
         (check (any-imp-has? gw-imps "std/protocols/syntax") => #f)
         (check (any-imp-has? gw-imps "host-os-probe-port-capability") => #f)
-        (check (any-imp-has? gw-imps "server/idwr-mesh/features/dynamic-config-admin/objects") => #t)
-        (check (any-imp-has? gw-imps "server/idwr-mesh/features/emmu-admin/objects") => #t)
+        (check (any-imp-has? gw-imps "server/http-plane/features/cluster-gateway/features/dynamic-config-admin/objects") => #t)
+        (check (any-imp-has? gw-imps "server/http-plane/features/cluster-gateway/features/emmu-admin/objects") => #t)
         ;; 1b. Total 5-File HTTP Server Core Purity AST Gate (`RED-NEG-PRDV-79A`):
         ;;     ALL FOUR `Server.DelimitedControl` HTTP core files MUST also have ZERO `:tao3k/kontinuum/runtime/` imports!
         (for-each
           (lambda (rel-path)
             (let ((imps (collect-import-syms (read-forms rel-path))))
               (check (any-imp-has? imps "tao3k/kontinuum/runtime/") => #f)))
-          '("server/delimited-control/http-sse.ss"
-            "server/delimited-control/http-agent-routes.ss"
-            "server/delimited-control/http-session-routes.ss"
-            "server/delimited-control/http-proof-routes.ss"))
-        (let ((sse-imps (collect-import-syms (read-forms "server/delimited-control/http-sse.ss"))))
-          (check (any-imp-has? sse-imps "server/delimited-control/features/http-sse/objects") => #t))
+          '("server/http-plane/features/delimited-gateway/http-sse.ss"
+            "server/http-plane/features/delimited-gateway/http-agent-routes.ss"
+            "server/http-plane/features/delimited-gateway/http-session-routes.ss"
+            "server/http-plane/features/delimited-gateway/http-proof-routes.ss"))
+        (let ((sse-imps (collect-import-syms (read-forms "server/http-plane/features/delimited-gateway/http-sse.ss"))))
+          (check (any-imp-has? sse-imps "server/http-plane/features/delimited-gateway/features/http-sse/objects") => #t))
         ;; 2. Static Source-AST Runtime Domain HTTP-Purity Gate (`RED-NEG-PRDV-67A`):
         ;;    `runtime/residency/features/idwr-mesh/runtime-module-graph.ss` MUST NOT define/export
         ;;    `idwr-plan->json-hash` or embed HTTP status codes `422` / `503`!

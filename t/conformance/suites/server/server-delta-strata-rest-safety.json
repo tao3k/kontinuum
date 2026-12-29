@@ -4,7 +4,7 @@
   "spec": "dev/proofs/quint/server_delta_strata_rest_safety_spec.qnt",
   "main": "server_delta_strata_rest_safety_spec",
   "sources": [
-    "server/delta-strata/rest.ss"
+    "server/http-plane/features/microkernel-gateway/rest.ss"
   ],
   "fault": {
     "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",

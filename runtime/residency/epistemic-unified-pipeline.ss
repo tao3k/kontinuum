@@ -44,21 +44,21 @@
         :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
         :tao3k/kontinuum/runtime/wavefront/device-program
         :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
-        :tao3k/kontinuum/runtime/epistemic-collapse/epistemic-context-wave-bridge
-        :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-bridge
+        :tao3k/kontinuum/runtime/epistemic-collapse/epistemic-context-wave-coupling
+        :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-coupling
         :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/device-driver
         :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/tree-grammar-driver
         :tao3k/kontinuum/runtime/inference-context/features/graphar-sediment/org-mrr-graphar-sediment
         :tao3k/kontinuum/runtime/inference-context/features/graphar-sediment/org-mrr-graphar-disk-store
         :tao3k/kontinuum/runtime/inference-context/features/graphar-sediment/emmu-kv-disk-accelerator-port
         "epistemic-chat-session.ss"
-        "epistemic-chat-ics-bridge.ss"
+        "epistemic-chat-ics-session.ss"
         "epistemic-chat-ics-emmu-kv.ss"
         "epistemic-chat-causal-cut.ss"
         "epistemic-chat-memory-evolution.ss"
         "epistemic-chat-sedimentation.ss"
         "epistemic-chat-certified-holographic.ss"
-        "epistemic-chat-mcone-bridge.ss")
+        "epistemic-chat-mcone-session.ss")
 
 (export
   +unified-accel-bundle-spine-key+

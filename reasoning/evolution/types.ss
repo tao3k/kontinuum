@@ -37,8 +37,7 @@
                evolution-engine-admit!:
                [(.cc Function. inputs: [ReasoningEvolutionEngineType ReasoningEvolutionHashType] outputs: [ReasoningEvolutionHashType])]
                reasoning-sync-governor: [Object optional: #t])
-       identity: 'reasoning-evolution/scope
-       sealed: #t))
+       identity: 'reasoning-evolution/scope))
 
 ;; Eagerly materialize all concrete POO type descriptors for lock-free multicore checks.
 (force-object ReasoningEvolutionEngineType)

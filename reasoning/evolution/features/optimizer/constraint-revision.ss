@@ -32,7 +32,7 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-graph-query-engine
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-memory-belief-revision
         :tao3k/kontinuum/reasoning/evidence/store
-        :tao3k/kontinuum/reasoning/lineage/causal-lineage-bridge
+        :tao3k/kontinuum/reasoning/lineage/causal-lineage-projection
         "types.ss"
         "causal-context.ss")
 

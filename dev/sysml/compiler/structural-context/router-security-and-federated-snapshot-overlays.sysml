@@ -3,7 +3,7 @@ package KontinuumRouterSecurityAndFederatedSnapshotOverlays {
 
   doc /* ADR-0147 (REQ-JPROTO-31..35):
        * - Audit F24 closure: hardened single-segment prefix-item matching across
-       *   Island-2, Island-3, and server/idwr-mesh/cluster-router-epp.ss.
+       *   Island-2, Island-3, and server/http-plane/features/cluster-gateway/cluster-router-epp.ss.
        * - Audit F25 closure: fail-closed admin bearer authorization when
        *   admin-token is absent (#f) or empty ("").
        * - Lossless 3-hop child POO delta overlays for REQ-IDWR-101 (snapshot)

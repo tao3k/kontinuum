@@ -23,8 +23,11 @@
 ;;; Strictly ZERO `Any` / `:t` types.
 
 (import :std/interface
+        (only-in :clan/poo/object .o)
         :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :tao3k/kontinuum/runtime/emmu-kv/delc-zero-trust-ensemble
+        (only-in :tao3k/kontinuum/runtime/emmu-kv/features/kv-tiering-projection/types
+                 register-server-emmu-kv-tiering-driver!)
         :std/sync/atomic
         :tao3k/kontinuum/std/ops/atomic-cell-ops
         :std/sync/atom
@@ -634,3 +637,11 @@
 
 (def (make-kv-tiering-iface)
   (KvTieringIface (make-kv-tiering-adapter)))
+
+(register-server-emmu-kv-tiering-driver!
+  (.o hint-prefetch!:    kv-tiering-hint-prefetch!
+      drive-prefetches!: drive-async-prefetches!
+      offload-cold!:     offload-cold-kv-for-headroom!
+      restore-to-hbm!:   restore-pinned-entry-to-hbm!
+      admit-headroom!:   admit-headroom-check!
+      tiering-metrics:   kv-tiering-metrics))

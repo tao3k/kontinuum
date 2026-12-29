@@ -25,7 +25,7 @@
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/draft-staging
         :tao3k/kontinuum/runtime/residency/features/batch-prep-lanes/batch-prep
-        :tao3k/kontinuum/server/epistemic-plane/dag-compiler)
+        :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/dag-compiler)
 
 (export fanout-tokenizer-and-q2t-test)
 

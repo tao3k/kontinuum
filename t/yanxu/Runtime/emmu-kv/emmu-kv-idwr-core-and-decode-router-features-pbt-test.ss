@@ -211,8 +211,8 @@
       (for-each
         (lambda (rel)
           (check (file-exists? rel) => #f))
-        '("server/idwr-mesh/predictive-pager.ss"
-          "server/idwr-mesh/spectral-basis.ss"
-          "server/idwr-mesh/scheme-tensor-abi.ss"
-          "server/idwr-mesh/zerocopy-dense-router.ss"
-          "server/idwr-mesh/scheme-expert-planner.ss")))))
+        '("server/http-plane/features/cluster-gateway/predictive-pager.ss"
+          "server/http-plane/features/cluster-gateway/spectral-basis.ss"
+          "server/http-plane/features/cluster-gateway/scheme-tensor-abi.ss"
+          "server/http-plane/features/cluster-gateway/zerocopy-dense-router.ss"
+          "server/http-plane/features/cluster-gateway/scheme-expert-planner.ss")))))

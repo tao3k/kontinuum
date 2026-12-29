@@ -9,7 +9,7 @@
 (import :std/test
         :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/runtime/edvm/relational-motif-solver
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter
         :tao3k/kontinuum/models/mtl-graph/whitebox-repulsion-session
         :tao3k/kontinuum/models/mtl-graph/mcone-tree-promotion)
 

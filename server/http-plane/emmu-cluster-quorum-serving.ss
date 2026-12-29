@@ -19,13 +19,13 @@
                  make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/emmu-kv/cluster-quorum-failover
         :tao3k/kontinuum/runtime/emmu-kv/distributed-handoff-mesh
-        :tao3k/kontinuum/runtime/emmu-kv/distributed-protocol-bridge
+        :tao3k/kontinuum/runtime/emmu-kv/distributed-protocol-codec
         :tao3k/kontinuum/runtime/emmu-kv/audit-chain-policy-reload
         :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/server/http-plane/emmu-audit-policy-serving
         :tao3k/kontinuum/server/http-plane/emmu-distributed-protocol-serving
         :tao3k/kontinuum/server/http-plane/emmu-distributed-handoff-serving
-        :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/cluster-router-policy
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address))
 

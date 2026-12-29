@@ -7,7 +7,7 @@
 ;;; (`t/yanxu/Models/mtl-graph/mcone-zero-seed-frontier-pbt-test.ss`).
 
 (import :std/test
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter
         :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/models/mtl-graph/mcone-zero-seed-frontier)
 

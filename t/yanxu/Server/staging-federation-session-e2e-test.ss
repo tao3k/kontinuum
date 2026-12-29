@@ -12,7 +12,7 @@
         :std/sync/atomic
         (only-in :tao3k/kontinuum/kernel/ring-buffer/features/staging-arena/objects
                  staging-bucket-frame-bytes)
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/blind-interconnect-adapter
+        (only-in :tao3k/kontinuum/runtime/substrate-actuators/blind-interconnect-adapter
                  dock-blind-interconnect-port-capability!)
         (only-in :tao3k/kontinuum/std/algorithms/byzantine-epistemic-mesh
                  byzantine-epistemic-mesh
@@ -20,11 +20,11 @@
                  byzantine-epistemic-mesh-word-count
                  byzantine-epistemic-mesh-bitset-u32
                  byzantine-mesh-revocation-epoch)
-        (only-in :tao3k/kontinuum/server/epistemic-plane/features/bucket-zero-gossip/objects
+        (only-in :tao3k/kontinuum/server/actor-protocol/features/bucket-zero-gossip/objects
                  bucket-zero-gossip-state
                  create-bucket-zero-gossip-state
                  bucket-zero-gossip-state-rev-epoch-af)
-        (only-in :tao3k/kontinuum/server/epistemic-plane/features/bucket-zero-gossip/plane-bridge
+        (only-in :tao3k/kontinuum/server/actor-protocol/features/bucket-zero-gossip/gossip-plane
                  bucket-zero-pack-mesh-bitset-frame!)
         (only-in :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
                  emmu-arena-create emmu-arena-destroy! emmu-arena-live-blocks
@@ -94,7 +94,7 @@
                   (list arena-path ready-path child-src))
         (call-with-output-file child-src
           (lambda (port)
-            (display "(import :tao3k/kontinuum/runtime/substrate-bridge/blind-interconnect-adapter\n" port)
+            (display "(import :tao3k/kontinuum/runtime/substrate-actuators/blind-interconnect-adapter\n" port)
             (display "        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/pd-staging-handoff\n" port)
             (display "        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/federation-session)\n" port)
             (display "(dock-blind-interconnect-port-capability!)\n" port)

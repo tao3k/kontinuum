@@ -5,8 +5,8 @@
 ;;; Yuanxu Feature descriptor for `(decode +structural-cone-spec)`.
 
 (import (only-in :clan/poo/object .def .o)
-        "types.ss"
-        "objects.ss")
+        "./types.ss"
+        "./objects.ss")
 
 (export Feature)
 

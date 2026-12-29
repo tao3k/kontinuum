@@ -6,7 +6,7 @@
 ;;; (`std/contracts/substrate-residency-port-capability.ss`).
 ;;;
 ;;; Decouples `models/` and `server/` from direct imports of
-;;; `runtime/substrate-bridge/{sparse-expert-residency,dispatch-residency-governor,
+;;; `runtime/substrate-actuators/{sparse-expert-residency,dispatch-residency-governor,
 ;;; slice-residency-governor,memory-floor-governor,hybrid-compute-offload-router}`
 ;;; by defining 5 orthogonal wait-free CLOS-MOP capability slices with
 ;;; pure-Scheme hermetic virtual defaults and full `with-*-capability` scoping:

@@ -10,8 +10,8 @@
   "sources": [
     "std/contracts/blind-interconnect-port-capability.ss",
     "kernel/ring-buffer/features/staging-arena/objects.ss",
-    "runtime/substrate-bridge/blind-interconnect-adapter.ss",
-    "server/epistemic-plane/features/bucket-zero-gossip/objects.ss",
+    "runtime/substrate-actuators/blind-interconnect-adapter.ss",
+    "server/actor-protocol/features/bucket-zero-gossip/objects.ss",
     "server/actor-protocol/features/staging-transport/objects.ss"
   ],
   "implArgs": [

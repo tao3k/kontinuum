@@ -14,7 +14,7 @@
 ;;;                    `cluster-router-surface.json` (22 entries / 23 live routes)
 ;;;                    and `cluster-state-handoff-surface.json` (6 entries incl.
 ;;;                    `/v1/cluster/state/evict`), with live read-only 1:1 cross-
-;;;                    parity against `server/idwr-mesh/protocols/*.json`.
+;;;                    parity against `server/http-plane/features/cluster-gateway/protocols/*.json`.
 ;;;   - REQ-JPROTO-23: Plane-1 `profiles/inference/headroom-overclock.ss` 4 zero-
 ;;;                    digit L1 JSON prototypes (13 dtype byte-rates + base/moe/
 ;;;                    dense presets, ratio sum = 100, `.bind`/`.allocate`/`.derive`,
@@ -38,10 +38,10 @@
         :tao3k/kontinuum/runtime/residency/features/cartridge-plane/bank
         :tao3k/kontinuum/runtime/residency/features/lookahead-prefetch/coordinator
         :tao3k/kontinuum/runtime/residency/features/trap-syscall/table
-        :tao3k/kontinuum/server/delta-strata/epistemic-microkernel
-        :tao3k/kontinuum/server/delta-strata/async-microkernel-wave
-        :tao3k/kontinuum/server/delta-strata/microkernel-serving
-        :tao3k/kontinuum/server/delta-strata/unified-http-listener
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/epistemic-microkernel
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/async-microkernel-wave
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/microkernel-serving
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/unified-http-listener
         "./manifest-contract-test-kit.ss")
 
 (export handoff-mesh-and-policy-json-proto-test)
@@ -109,7 +109,7 @@
       (check (proto-protocol-bridge-route-lookup "GET" "/v1/protocols/foo" #f) => 'none)
       (check (proto-protocol-bridge-route-lookup "GET" "/v1/protocols/a/b" #f) => #f)
       ;; Cross-parity with read-only upstream `kontinuum-emmu-handoff-mesh.json`
-      (let* ((hm  (read-json-file "server/idwr-mesh/protocols/kontinuum-emmu-handoff-mesh.json"))
+      (let* ((hm  (read-json-file "server/http-plane/features/cluster-gateway/protocols/kontinuum-emmu-handoff-mesh.json"))
              (rts (hash-get hm "routes")))
         (check (length rts) => 4)
         (for-each
@@ -124,8 +124,8 @@
           (check (sexp-file-has-string-prefix-literal? sf "/v1/protocols/handoff/") => #f)
           (check (sexp-file-has-string-literal? sf "/v1/protocols/negotiate") => #f)
           (check (sexp-file-has-string-literal? sf "/v1/protocols/load") => #f))
-        '("server/delta-strata/microkernel-serving.ss"
-          "server/delta-strata/unified-http-listener.ss"
+        '("server/http-plane/features/microkernel-gateway/microkernel-serving.ss"
+          "server/http-plane/features/microkernel-gateway/unified-http-listener.ss"
           "server/http-plane/emmu-unified-serving-plane.ss"))
       ;; Live loopback TCP listener check on all 4 ADR-0141 handoff routes + /v1/serving/protos
       (let* ((env  (%make-test-env))
@@ -191,7 +191,7 @@
         (check (hash-get sh "get_count") => 2)
         (check (hash-get sh "total_live_routes") => 6))
       ;; REQ-IDWR-98 protocol JSON cross-parity
-      (let ((hr (read-json-file "server/idwr-mesh/protocols/cluster-health-rebalance.json")))
+      (let ((hr (read-json-file "server/http-plane/features/cluster-gateway/protocols/cluster-health-rebalance.json")))
         (for-each
           (lambda (k)
             (let ((ep (hash-get hr k)))
@@ -224,7 +224,7 @@
         (check (hash-get (.call ext-router .summary) "manifest_entries") => (fx+ base-n 1))
         (check (hash-get (.call ClusterRouterSurfaceProfile. .summary) "manifest_entries") => base-n))
       ;; REQ-IDWR-99 protocol JSON cross-parity
-      (let ((tg (read-json-file "server/idwr-mesh/protocols/cluster-traffic-governance.json")))
+      (let ((tg (read-json-file "server/http-plane/features/cluster-gateway/protocols/cluster-traffic-governance.json")))
         (for-each
           (lambda (k)
             (let ((ep (hash-get tg k)))
@@ -366,7 +366,7 @@
       ;; All 3 legacy forwarding shims purged (`ADR-0152`, `ADR-0155`, `ADR-0161`); sole canonical Plane-1 codec
       (check (file-exists? "runtime/residency/json-proto-codec.ss") => #f)
       (check (file-exists? "models/mtl-graph/json-proto.ss") => #f)
-      (check (file-exists? "server/idwr-mesh/protocol-json-proto.ss") => #f)
+      (check (file-exists? "server/http-plane/features/cluster-gateway/protocol-json-proto.ss") => #f)
       (check (procedure? record-defaults) => #t)
       (check (procedure? record-extend) => #t)
       (check (procedure? json-proto-file) => #t)

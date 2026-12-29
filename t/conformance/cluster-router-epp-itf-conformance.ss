@@ -5,8 +5,8 @@
 ;;; Executable ITF differential conformance oracle bridging Quint specification
 ;;; `dev/proofs/quint/cluster_router_epp_sync_lifecycle_spec.qnt` directly to
 ;;; REAL production Gerbil modules:
-;;;   - `server/idwr-mesh/cluster-router-epp-state.ss`
-;;;   - `server/idwr-mesh/cluster-router-epp-scoring.ss`
+;;;   - `server/http-plane/features/cluster-gateway/cluster-router-epp-state.ss`
+;;;   - `server/http-plane/features/cluster-gateway/cluster-router-epp-scoring.ss`
 ;;;
 ;;; Replays every Quint-generated ITF trace against a live `cluster-router-epp`
 ;;; instance (`owner-capacity: 4`, 3 backends), asserts exact state equality
@@ -19,8 +19,8 @@
         :std/misc/ports
         :std/sync/atomic
         (only-in :clan/poo/object .@ .ref)
-        :tao3k/kontinuum/server/idwr-mesh/cluster-router-epp-scoring
-        :tao3k/kontinuum/server/idwr-mesh/cluster-router-epp-state)
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/cluster-router-epp-scoring
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/cluster-router-epp-state)
 
 (def (jref obj key)
   (cond

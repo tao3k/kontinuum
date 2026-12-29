@@ -18,4 +18,4 @@
   (.cc (Record OoppProto.:              [Object]
                oopp-engine-admissible?: [ProcedureType]
                oopp-supported-features: [ProcedureType])
-       sealed: #t))
+       identity: 'oopp/scope))

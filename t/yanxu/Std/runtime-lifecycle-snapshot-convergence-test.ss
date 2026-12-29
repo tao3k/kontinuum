@@ -20,9 +20,9 @@
         :tao3k/kontinuum/runtime/wavefront/features/compute-dag-installer/installer
         :tao3k/kontinuum/runtime/residency/features/kv-disk-store/store
         :tao3k/kontinuum/runtime/concurrency/features/worker-io-lane/lane
-        :tao3k/kontinuum/server/speculative-plane/mode-selector
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/mode-selector
         :tao3k/kontinuum/server/http-plane/causal-ir-serving-state
-        :tao3k/kontinuum/server/continuation-plane/prefill-coalescer
+        :tao3k/kontinuum/server/scheduler-plane/features/continuation-session/prefill-coalescer
         (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+ +u32-mask+ fnv64-mix-u32))
 
 (export runtime-lifecycle-snapshot-convergence-test)

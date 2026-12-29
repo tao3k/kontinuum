@@ -22,7 +22,7 @@
         :tao3k/kontinuum/server/wire/http-json
         (only-in :tao3k/kontinuum/server/wire/features/token-codec/objects decode-token-list gen-ids-hit-stop-tail?)
         :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
-        :tao3k/kontinuum/server/speculative-plane/spec-wave-cascade)
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/spec-wave-cascade)
 
 (export spec-cascade-neon-ngram-and-stop-tail-test)
 

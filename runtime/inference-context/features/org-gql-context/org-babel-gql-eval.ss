@@ -10,24 +10,18 @@
         (only-in :std/list/list filter)
         (only-in :std/string/misc string-trim)
         (only-in :orgize/languages/org/modules/org-edit/func
-                 format-org-babel-results
-                 make-org-section-spec
-                 org-edit-append-section
-                 org-edit-upsert-babel-results
-                 org-apply-edit)
+                 format-org-babel-results make-org-section-spec org-edit-append-section
+                 org-edit-upsert-babel-results org-apply-edit)
         (only-in :gerbil-parser/languages/gql/parser parse-gql)
         (only-in :tao3k/agentic-ai-lab/modules/query/semantic/org-native-projection-scan
                  org-scan-projection-document)
         (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-gql-org-translator
-                 gql-strip-code-fences
-                 gql-str-prefix-ci?)
+                 gql-strip-code-fences gql-str-prefix-ci?)
         (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-multilingual-structural-atoms
                  epistemic-normalize-multilingual-key)
         (only-in "./gql-ast-contract-validator.ss"
-                 ics-gql-deterministic-auto-repair
-                 ics-gql-ast-parse-diagnostics)
-        (only-in "./org-contract.ss"
-                 ics-extract-org-element-sections-from-scanned)
+                 ics-gql-deterministic-auto-repair ics-gql-ast-parse-diagnostics)
+        (only-in "./org-contract.ss" ics-extract-org-element-sections-from-scanned)
         "./org-babel-graph.ss"
         "./open-ontology-gql-contract.ss")
 

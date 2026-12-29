@@ -18,5 +18,5 @@
     'wire/token-codec-feature
     'token-codec
     'token-codec
-    'runtime-tokenizer-wire-bridge
+    'runtime-tokenizer-wire-codec
     required-export-slot: 'encode-to-vector))

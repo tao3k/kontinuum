@@ -12,7 +12,7 @@
         :std/test
         :std/os/pid
         :tao3k/kontinuum/profiles/inference/weight-binding-core
-        :tao3k/kontinuum/server/speculative-plane/runtime-profile)
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/runtime-profile)
 
 (export model-profile-binding-loader-test)
 

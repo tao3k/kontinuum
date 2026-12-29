@@ -17,7 +17,7 @@
         :tao3k/kontinuum/std/decoding/features/concept-quotient/objects
         :tao3k/kontinuum/kernel/s-tile-lang/objects
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/vocab-quotient-lmhead-tiles
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter
         :tao3k/kontinuum/runtime/edvm/objects
         :tao3k/kontinuum/runtime/wavefront/exact-lmhead-pruner)
 

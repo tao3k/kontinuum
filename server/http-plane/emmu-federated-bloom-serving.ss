@@ -22,7 +22,7 @@
                  proto-protocol-bridge-role-path?)
         :tao3k/kontinuum/runtime/emmu-kv/federated-bloom-inventory
         :tao3k/kontinuum/runtime/residency/topology-governor
-        :tao3k/kontinuum/runtime/emmu-kv/distributed-protocol-bridge
+        :tao3k/kontinuum/runtime/emmu-kv/distributed-protocol-codec
         :tao3k/kontinuum/runtime/emmu-kv/serving-lifecycle-governor
         :tao3k/kontinuum/server/http-plane/emmu-audit-policy-serving
         :tao3k/kontinuum/server/http-plane/emmu-distributed-protocol-serving
@@ -30,7 +30,7 @@
         (only-in :tao3k/kontinuum/server/wire/route-contract
                  +rc-max-u32+ +rc-max-u64+ +rc-max-ts-ms+ +rc-max-port+
                  rc-opt-exact-int rc-any-invalid?)
-        :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/cluster-router-policy
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address))
 

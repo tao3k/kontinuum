@@ -18,10 +18,10 @@
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime :std/test
         :std/os/pid
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
-        :tao3k/kontinuum/server/epistemic-plane/dfa-tools
+        :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/dfa-tools
         :tao3k/kontinuum/runtime/residency/features/spec-tree-actors/actors
-        :tao3k/kontinuum/server/speculative-plane/draft-provider
-        :tao3k/kontinuum/server/speculative-plane/spec-verify)
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/draft-provider
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/spec-verify)
 
 (export dfa-jump-forward-and-symbolic-draft-test)
 

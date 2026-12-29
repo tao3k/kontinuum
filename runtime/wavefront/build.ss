@@ -39,7 +39,7 @@
         (gxc: "features/elastic-wavefront-moe/residency-stratum-policy"
               (extra-inputs: ("runtime/wavefront/features/elastic-wavefront-moe/specs/residency-stratum-default.json")))
         (gxc: "features/elastic-wavefront-moe/inram-strided-policy"
-              (extra-inputs: ("runtime/wavefront/features/elastic-wavefront-moe/specs/inram-strided-roofline-default.json")))
+              (extra-inputs: ("runtime/wavefront/features/elastic-wavefront-moe/specs/inram-strided-shannon-default.json")))
         "features/epistemic-wave-governor/types"
         "features/expert-planner/types"
         "features/expert-planner/planner"
@@ -121,7 +121,7 @@
         "layer-residency-pipeline"
         "pre-wired-expert-slab-driver-core"
         "pre-wired-expert-slab-driver"
-        "entropy-certificate-bridge"
+        "entropy-certificate-sync"
         "expert-overlay-loader"
         "expert-residency-handoff"
         "lineage-expert-hot-reloader"

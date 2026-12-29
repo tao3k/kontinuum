@@ -298,7 +298,7 @@
          "runtime/jepa/world-contracts.ss" "runtime/jepa/speculative-causal-contracts.ss" "runtime/jepa/closed-loop-epoch-contracts.ss"
          "runtime/jepa/hierarchical-plastic-world.ss" "runtime/jepa/speculative-draft-quotient.ss" "runtime/jepa/causal-premise-rollout.ss"
          "runtime/jepa/pyramidal-landmark-tree.ss" "runtime/inference-context/features/org-gql-context/jepa-pyramidal-dred-memory.ss"
-         "server/speculative-plane/jepa-speculative-cascade.ss" "server/speculative-plane/closed-loop-jepa-tree-serving.ss"
+         "server/scheduler-plane/features/speculative-cascade/jepa-speculative-cascade.ss" "server/scheduler-plane/features/speculative-cascade/closed-loop-jepa-tree-serving.ss"
          "server/http-plane/jepa-cluster-session-eviction.ss" "server/http-plane/jepa-cluster-session-registry.ss"
          "server/http-plane/jepa-cluster-ingress.ss" "server/http-plane/weave-subturn-pareto-forest-ingress.ss"
          "server/http-plane/weave-progressive-failover-ingress.ss" "server/http-plane/weave-spacetime-cartridge-ingress.ss"
@@ -313,12 +313,12 @@
          "router/progressive-cut-failover/cegar-bitplane-codec.ss" "router/progressive-cut-failover/objects.ss"
          "router/spacetime-cartridge-governor/spacetime-think-ops.ss" "router/spacetime-cartridge-governor/objects.ss"
          "router/causal-clause-bitplane-governor/clause-bitplane-ops.ss" "router/causal-clause-bitplane-governor/objects.ss"
-         "server/idwr-mesh/weave-epistemic-gateway.ss" "server/idwr-mesh/weave-pareto-forest-governor.ss"
+         "server/http-plane/features/cluster-gateway/weave-epistemic-gateway.ss" "server/http-plane/features/cluster-gateway/weave-pareto-forest-governor.ss"
          "reasoning/temporal-causality/think-convergence-governor.ss" "reasoning/temporal-causality/think-stagnation-and-branch-governor.ss"
          "runtime/inference-engine/block-isolated-kv-attention.ss" "runtime/inference-engine/virtual-prefix-cot-align.ss"
          "runtime/inference-engine/ssm-cot-clean-checkpoint.ss" "runtime/inference-engine/tiled-online-attention.ss" "runtime/inference-engine/tiled-causal-gqa-chunk.ss" "runtime/inference-engine/batch-causal-prefill.ss" "runtime/inference-engine/batch-causal-ssm.ss" "runtime/inference-engine/metal-resident-kernels-ast.ss" "runtime/inference-engine/metal-resident-attention-ast.ss" "runtime/inference-engine/metal-resident-executor.ss" "runtime/inference-engine/metal-resident-superblocks.ss" "runtime/inference-engine/metal-resident-kv-mirror.ss" "runtime/inference-engine/metal-resident-whole-model.ss"
          "runtime/residency/features/kv-disk-store/cot-span-sidecar.ss"
-         "server/epistemic-plane/think-convergence-plane.ss" "server/epistemic-plane/cot-virtual-prefix-plane.ss"
+         "server/actor-protocol/features/epistemic-control/think-convergence-plane.ss" "server/actor-protocol/features/epistemic-control/cot-virtual-prefix-plane.ss"
          "kernel/bitplane-dma/objects.ss" "kernel/bitplane-dma/interface.ss"
          "kernel/bitplane-dma/features/super32-scatter-gather/scatter-gather-dma.ss"
          "kernel/bitplane-dma/features/cxl-ub-chained-dma/chained-dma.ss"
@@ -326,7 +326,7 @@
          "router/disaggregated-failover/objects.ss"
          "kernel/bitplane-dma/features/wavefront-epilogue-lowering/wavefront-lowering.ss"
          "kernel/bitplane-dma/features/spec-tree-wave-lowering/objects.ss"
-         "kernel/bitplane-dma/features/superblock-tape-bridge/objects.ss"
+         "kernel/bitplane-dma/features/superblock-tape-binding/objects.ss"
          "kernel/bitplane-dma/features/multi-layer-superblock-stitcher/objects.ss"
          "router/wavefront-fabric-orchestrator/objects.ss"
          "router/spec-forest-risk-governor/objects.ss"
@@ -339,6 +339,6 @@
          "server/http-plane/weave-spec-forest-risk-ingress.ss"
          "server/http-plane/weave-compound-autotuner-ingress.ss"
          "server/http-plane/weave-policy-pipeline-ingress.ss"
-         "runtime/substrate-bridge/blind-proof-kernel-adapter.ss"]
+         "runtime/substrate-actuators/blind-proof-kernel-adapter.ss"]
         ["MICRO_QUANTUM_0COPY" "OESTM_SINGLE_FLIGHT" "HOLO_OVERLAP_DOMINANT" "LEANPOO_C3_SELECTIVE_RECERT"]))
     federation-ideas))

@@ -27,7 +27,7 @@
         :tao3k/kontinuum/runtime/residency/active-dram-fabric
         :tao3k/kontinuum/runtime/residency/dram-compositional-frame-fabric
         :tao3k/kontinuum/runtime/residency/dram-tier-cascade-coordinator
-        :tao3k/kontinuum/runtime/residency/device-shadow-anchor-bridge
+        :tao3k/kontinuum/runtime/residency/device-shadow-anchor-sync
         :tao3k/kontinuum/runtime/residency/dual-track-orchestrator
         (only-in :tao3k/kontinuum/std/contracts/substrate-residency-port-capability
                  substrate-hybrid-make-offload-router

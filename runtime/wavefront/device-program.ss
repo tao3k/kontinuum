@@ -19,7 +19,7 @@
                  make-gpu-prog-staging-capability
                  register-gpu-prog-staging-capability!)
         :tao3k/kontinuum/std/contracts/blind-gpu-device-capability
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/blind-gpu-device-adapter
+        (only-in :tao3k/kontinuum/runtime/substrate-actuators/blind-gpu-device-adapter
                  dock-blind-gpu-device-capability!)
         (only-in :tao3k/kontinuum/std/contracts/execution-platform-port-capability
                  active-execution-platform)

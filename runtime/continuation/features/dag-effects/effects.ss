@@ -6,7 +6,7 @@
 ;;; for Policy-Bound DAG Merges (`runtime/continuation/features/dag-effects/effects.ss`,
 ;;; architectural contract x architectural contract x formal contract).
 ;;;
-;;; Strictly ZERO new C / Metal / CUDA lines; ZERO edits to `server/delimited-control/`.
+;;; Strictly ZERO new C / Metal / CUDA lines; ZERO edits to `server/http-plane/features/delimited-gateway/`.
 ;;; Decouples verification & epistemic winner scoring from timeline mutation via
 ;;; two composable SRFI-226 algebraic effects:
 ;;;   1. `'dag/verify-branch`      `(list branch-id tip-cut meta)` -> `#t | #f`

@@ -18,9 +18,9 @@
 ;;;        the remaining 16 tokens + `16x` Cold `PLE` (`16 + 16 = 32/32` tokens,
 ;;;        `32x` Cold `PLE`, `nan = 0`, `REQ-IDWR-32 = #t`).
 
-(import :tao3k/kontinuum/server/idwr-mesh/worker-session
-        :tao3k/kontinuum/server/delimited-control/control-plane
-        :tao3k/kontinuum/server/delimited-control/checkpoint)
+(import :tao3k/kontinuum/server/http-plane/features/cluster-gateway/worker-session
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/control-plane
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/checkpoint)
 
 (def (must cond msg . args)
   (unless cond (apply error (cons (string-append "ASSERT-FAIL: " msg) args))))

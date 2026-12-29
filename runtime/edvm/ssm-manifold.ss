@@ -12,7 +12,15 @@
 
 (import (only-in :tao3k/kontinuum/std/ops/tensor-ops matvec-f32!)
         :tao3k/kontinuum/std/lease/emmu-slab-arena
-        :tao3k/kontinuum/runtime/inference-engine/model-objects
+        (only-in :tao3k/kontinuum/std/contracts/model-lifecycle-capability
+                 model-prop model-n-layers model-hidden-dim
+                 model-ssm-n-heads model-ssm-head-k-dim model-ssm-head-v-dim
+                 model-ssm-conv-kernel model-ssm-snapshot-bytes
+                 layer-weights-ssm-wqkv layer-weights-ssm-wz
+                 layer-weights-ssm-wa layer-weights-ssm-wb
+                 layer-weights-ssm-conv-w layer-weights-ssm-a-bias
+                 layer-weights-ssm-a-scale layer-weights-ssm-norm-w
+                 layer-weights-wo)
         "./manifold-state.ss"
         "./ssm-algebra.ss")
 

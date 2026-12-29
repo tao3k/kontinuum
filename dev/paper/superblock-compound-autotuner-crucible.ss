@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Live End-to-End Neural Crucibles for:
-;;;   1. `Kernel.bitplane-dma` (`+superblock-tape-bridge`) `768B` (`3 x 256B`)
+;;;   1. `Kernel.bitplane-dma` (`+superblock-tape-binding`) `768B` (`3 x 256B`)
 ;;;      `GpuTapeOps.` `1-CB` Zero-Barrier Superblock Command-Tape Bridge
 ;;;      (`command_buffers == 1`, `host_sync_barriers == 0`, `spill == 0B`, `G_Tape > 3.5x`),
 ;;;   2. `Router.compound-shannon-autotuner` x `O(1)` `Server.HttpPlane` Data-Driven
@@ -16,7 +16,7 @@
         (only-in :tao3k/kontinuum/std/contracts/protocols engine-contract-admissible?)
         (only-in :tao3k/kontinuum/std/contracts/formal-proof-kernel-capability
                  with-formal-proof-kernel-capability)
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
+        (only-in :tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter
                  make-native-leanpoo-proof-kernel-capability
                  leanpoo-make-u64-table)
         (only-in :tao3k/kontinuum/std/algorithms/vocab-quotient-index
@@ -28,9 +28,9 @@
         (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/wavefront-epilogue-lowering/wavefront-lowering wfl.)
         (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/spec-tree-wave-lowering/types stw-t.)
         (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/spec-tree-wave-lowering/objects stw.)
-        (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/superblock-tape-bridge/types stb-t.)
-        (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/superblock-tape-bridge/objects stb.)
-        (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/superblock-tape-bridge/interface stb-i.)
+        (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/superblock-tape-binding/types stb-t.)
+        (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/superblock-tape-binding/objects stb.)
+        (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/superblock-tape-binding/interface stb-i.)
         :tao3k/kontinuum/router/compound-shannon-autotuner/types
         :tao3k/kontinuum/router/compound-shannon-autotuner/objects
         (prefix-in :tao3k/kontinuum/router/compound-shannon-autotuner/interface csa-i.)
@@ -120,7 +120,7 @@
                            (fx= (stb-t.superblock-command-tape-plan-tape-byte-length tp-m) 768)
                            (not (stb-t.superblock-command-tape-plan-admitted? tp-bd))
                            stb-rec? (fx= stb-pend #b00010) (fx= stb-cach 4)
-                           (http-weave-mode-registered? 'weave-superblock-tape-bridge)
+                           (http-weave-mode-registered? 'weave-superblock-tape-binding)
                            (equal? fr1 "stop") (eq? (hash-ref meta1 "admitted" #f) #t)
                            (> stb-gain 3.5)))
                      (csa-ok?

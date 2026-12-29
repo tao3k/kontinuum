@@ -18,9 +18,9 @@
 ;;;          - Branch C (`qwen-40L+PLE`): hot-swaps (`reclaimed >= 400 MiB`), survives
 ;;;            to full 16 tokens + `16x` Cold `PLE` (`11.52 GB` Shard-2, `active_big == 1`).
 
-(import :tao3k/kontinuum/server/idwr-mesh/worker-session
-        :tao3k/kontinuum/server/delimited-control/control-plane
-        :tao3k/kontinuum/server/delimited-control/resilient-search)
+(import :tao3k/kontinuum/server/http-plane/features/cluster-gateway/worker-session
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/control-plane
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/resilient-search)
 
 (def (must cond msg . args)
   (unless cond (apply error (cons (string-append "ASSERT-FAIL: " msg) args))))

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
-// Namespace: server/delimited-control
+// Namespace: server/http-plane/features/delimited-gateway
 // Feature:   delimited-control-dynamic-config-sync
 //
 // Structural SysML v2 requirements for Kontinuum's `Server.delimited-control`
@@ -14,7 +14,7 @@ package KontinuumDelimitedControlDynamicConfigSync {
 
   requirement def DelimitedControlDynamicModelsCatalogReq {
     doc /* REQ-DCDC-1: `GET /v1/models` and all model/slot routing across
-           `server/delimited-control/` (`http-sse.ss`, `http-agent-routes.ss`,
+           `server/http-plane/features/delimited-gateway/` (`http-sse.ss`, `http-agent-routes.ss`,
            `http-session-routes.ss`, `http-proof-routes.ss`) MUST resolve
            served models dynamically from the gateway's active POO
            `DynamicConfiguration` `models` domain (`Profiles.Config` +
@@ -23,7 +23,7 @@ package KontinuumDelimitedControlDynamicConfigSync {
   }
 
   requirement def DelimitedControlAdminConfigRoutesFailClosedReq {
-    doc /* REQ-DCDC-2: `server/delimited-control/http-sse.ss` MUST bridge
+    doc /* REQ-DCDC-2: `server/http-plane/features/delimited-gateway/http-sse.ss` MUST bridge
            `GET/POST /v1/admin/config/*` directly to `make-dynamic-config-http-dispatch`,
            enforce fail-closed `403 Forbidden` Bearer token authorization when
            an `admin-token` is configured, and atomically publish a refreshed
@@ -33,7 +33,7 @@ package KontinuumDelimitedControlDynamicConfigSync {
 
   requirement def DelimitedControlWaitFreeHealthTelemetrySummaryReq {
     doc /* REQ-DCDC-3: `GET /health` and `GET /v1/telemetry` in
-           `server/delimited-control/` MUST expose a wait-free `dynamic_config`
+           `server/http-plane/features/delimited-gateway/` MUST expose a wait-free `dynamic_config`
            summary (`mounted`, `active_gen`, `default_model_id`,
            `active_model_count`, `active_models`, `bundle_digest`, `doctor_ok`)
            and read all gateway counters and lifecycle flags via native
@@ -71,7 +71,7 @@ package KontinuumDelimitedControlDynamicConfigSync {
   }
 
   part def DelimitedControlGatewayConfigPlane {
-    attribute planeName : String = "server/delimited-control";
+    attribute planeName : String = "server/http-plane/features/delimited-gateway";
     attribute zeroHardcodedModelsRoute : Boolean = true;
     attribute zeroRawMutexOps : Boolean = true;
     attribute atomicSnapshotPublish : Boolean = true;

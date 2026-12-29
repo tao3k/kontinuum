@@ -7,7 +7,7 @@
 ;;;
 ;;; Decouples all `runtime/` control planes (`runtime/emmu-kv/`,
 ;;; `runtime/residency/`, `runtime/wave-compiler/`) from direct imports of
-;;; `runtime/substrate-bridge/substrate-bridge.ss`, eliminating every
+;;; `runtime/substrate-actuators/substrate-bridge.ss`, eliminating every
 ;;; non-substrate import of `substrate-bridge` in one shot.
 ;;;
 ;;; Single Source of Truth for `substrate-caps` (FNV-64-signed 48-byte

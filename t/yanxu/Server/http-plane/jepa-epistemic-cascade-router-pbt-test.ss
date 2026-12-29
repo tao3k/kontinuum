@@ -28,7 +28,7 @@
         :tao3k/kontinuum/runtime/edvm/online-jepa-epistemic-plasticity
         :tao3k/kontinuum/router/endogenous-substrate/objects
         :tao3k/kontinuum/router/weave-fabric/types
-        :tao3k/kontinuum/server/idwr-mesh/weave-epistemic-gateway
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/weave-epistemic-gateway
         :tao3k/kontinuum/server/http-plane/jepa-duplex-serving
         :tao3k/kontinuum/server/http-plane/jepa-cluster-ingress
         :tao3k/kontinuum/server/http-plane/epistemic-cascade-router

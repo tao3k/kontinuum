@@ -7,7 +7,7 @@
 ;;; AR-8, AR-9` in `runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy.ss`).
 ;;;
 ;;; Bound 1-to-1 with:
-;;;   - JSON Prototype: `./specs/inram-strided-roofline-default.json`
+;;;   - JSON Prototype: `./specs/inram-strided-shannon-default.json`
 ;;;   - Lean 4 Proof:   `dev/proofs/lean/Wavefront/InRamStridedAndDflashRooflineSafety.lean`
 ;;;   - Quint Spec:     `dev/proofs/quint/wavefront_inram_strided_and_dflash_roofline_spec.qnt`
 ;;;
@@ -541,7 +541,7 @@
 
 (def WavefrontInRamStridedDefaultJson
   (json-proto WavefrontInRamStridedContract
-              "./specs/inram-strided-roofline-default.json"))
+              "./specs/inram-strided-shannon-default.json"))
 
 (.def (WavefrontInRamStridedPolicy. @ [WavefrontInRamStridedDefaultJson]))
 (force-object WavefrontInRamStridedPolicy.)

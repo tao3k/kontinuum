@@ -10,16 +10,16 @@
 (import :tao3k/kontinuum/runtime/emmu-kv/cluster-quorum-failover
         :tao3k/kontinuum/runtime/emmu-kv/distributed-handoff-mesh
         :tao3k/kontinuum/runtime/emmu-kv/graceful-drain-checkpoint
-        :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/cluster-router-policy
         :tao3k/kontinuum/server/http-plane/emmu-distributed-handoff-serving
         :tao3k/kontinuum/server/http-plane/emmu-cluster-quorum-serving
         :tao3k/kontinuum/runtime/residency/features/cartridge-plane/bank
         :tao3k/kontinuum/runtime/residency/features/trap-syscall/table
         :tao3k/kontinuum/runtime/residency/features/lookahead-prefetch/coordinator
-        :tao3k/kontinuum/server/delta-strata/epistemic-microkernel
-        :tao3k/kontinuum/server/delta-strata/async-microkernel-wave
-        :tao3k/kontinuum/server/delta-strata/microkernel-serving
-        :tao3k/kontinuum/server/delta-strata/unified-http-listener
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/epistemic-microkernel
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/async-microkernel-wave
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/microkernel-serving
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/unified-http-listener
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing)
 
 (def (%now-us)

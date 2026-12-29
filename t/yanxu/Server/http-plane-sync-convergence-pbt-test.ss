@@ -22,13 +22,13 @@
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
         :tao3k/kontinuum/std/algorithms/epistemic-decision-collapse
-        :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge
-        (only-in :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/state
+        :tao3k/kontinuum/runtime/residency/features/epistemic-serving/serving
+        (only-in :tao3k/kontinuum/runtime/residency/features/epistemic-serving/state
                  %epistemic-notify-fact-observers!)
         :tao3k/kontinuum/reasoning/temporal-causality/causal-ir-kernel
         :tao3k/kontinuum/reasoning/temporal-causality/causal-dag-planner
         :tao3k/kontinuum/runtime/emmu-kv/resumable-silicon-bank
-        :tao3k/kontinuum/runtime/emmu-kv/distributed-protocol-bridge
+        :tao3k/kontinuum/runtime/emmu-kv/distributed-protocol-codec
         :tao3k/kontinuum/runtime/emmu-kv/distributed-handoff-mesh
         :tao3k/kontinuum/runtime/emmu-kv/federated-quorum-reconciler
         :tao3k/kontinuum/runtime/residency/topology-governor
@@ -46,7 +46,7 @@
         :tao3k/kontinuum/server/http-plane/emmu-federated-reconciler-serving
         :tao3k/kontinuum/server/http-plane/emmu-topology-governor-serving
         :tao3k/kontinuum/server/http-plane/emmu-federated-bloom-serving
-        :tao3k/kontinuum/server/http-plane/causal-abduction-bridge
+        :tao3k/kontinuum/server/http-plane/causal-abduction-handler
         :tao3k/kontinuum/server/http-plane/decision-collapse-coordinator)
 
 (def %hpsc-tmp-root "/tmp/kontinuum-hpsc-pbt-test")

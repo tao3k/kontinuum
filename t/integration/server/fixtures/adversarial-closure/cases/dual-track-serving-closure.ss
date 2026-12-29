@@ -32,7 +32,7 @@
         :tao3k/kontinuum/runtime/residency/features/residency-guard/adaptive-circuit-breaker
         :tao3k/kontinuum/runtime/residency/features/residency-guard/dual-track-residency-plan
         :tao3k/kontinuum/runtime/residency/features/residency-guard/single-active-track-switcher
-        :tao3k/kontinuum/runtime/residency/device-shadow-anchor-bridge
+        :tao3k/kontinuum/runtime/residency/device-shadow-anchor-sync
         :tao3k/kontinuum/runtime/residency/dual-track-orchestrator
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard

@@ -10,7 +10,7 @@
         (only-in :clan/poo/number Integer)
         :tao3k/kontinuum/std/contracts/types
         (only-in :tao3k/kontinuum/profiles/platforms/types MachineProfileContract)
-        (only-in "device-eval-bridge.ss" evolution-engine?)
+        (only-in "device-eval-adapter.ss" evolution-engine?)
         (only-in "quiescent-catalog-swap.ss"
                  quiescent-catalog-coordinator?
                  CatalogEpochSnapshotContract

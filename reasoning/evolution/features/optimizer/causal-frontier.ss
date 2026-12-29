@@ -27,7 +27,7 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-graph-query-engine
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-memory-belief-revision
         :tao3k/kontinuum/reasoning/evidence/store
-        :tao3k/kontinuum/reasoning/lineage/causal-lineage-bridge
+        :tao3k/kontinuum/reasoning/lineage/causal-lineage-projection
         "types.ss"
         "pareto-frontier.ss"
         "causal-context.ss")
@@ -467,8 +467,8 @@
             ("active_incumbent_lat_us" inc-us)
             ("active_incumbent_tail_us" inc-tl)
             ("ceiling_regime" (symbol->string (classify-operator-ceiling-regime spec inc-rep)))
-            ("roofline_tier" (symbol->string (.call spec roofline-tier flops inc-b inc-bw)))
-            ("hier_roofline_pct" (.call spec hierarchical-roofline-pct flops inc-b inc-us inc-bw))
+            ("roofline_tier" (symbol->string (.call spec physical-channel-tier flops inc-b inc-bw)))
+            ("hier_roofline_pct" (.call spec hierarchical-channel-pct flops inc-b inc-us inc-bw))
             ("shannon_gain" (.call spec shannon-compression-gain unf-b inc-b))
             ("shannon_super_roofline_mult" (.call spec shannon-super-roofline-multiplier unf-b inc-b inc-bw pk-bw))
             ("shannon_channel_eff_pct" (.call spec shannon-channel-efficiency-pct h-min inc-b))

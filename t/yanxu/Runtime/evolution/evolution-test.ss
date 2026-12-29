@@ -5,7 +5,7 @@
 ;;; Yuanxu qualification test for `Runtime.evolution`.
 (import
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime :std/test
-        "../../../../runtime/evolution/device-eval-bridge.ss")
+        "../../../../runtime/evolution/device-eval-adapter.ss")
 (export evolution-test)
 
 (def +valid-rmsnorm-msl+

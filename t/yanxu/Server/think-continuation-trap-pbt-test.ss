@@ -15,6 +15,7 @@
         :tao3k/kontinuum/runtime/continuation/features/think-trap/governor
         :tao3k/kontinuum/runtime/continuation/features/think-trap/objects
         (prefix-in :tao3k/kontinuum/runtime/continuation/features/think-trap/interface tt-feat-)
+        (prefix-in :tao3k/kontinuum/runtime/continuation/features/think-trap/interface tt-feat-)
         :tao3k/kontinuum/runtime/residency/features/think-continuation-trap/trap
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/serving-regime-mop/engine
                  make-sync-buffer-span-emitter-iface)

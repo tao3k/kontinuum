@@ -8,7 +8,7 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      '("device-eval-bridge"
+      '("device-eval-adapter"
         "features/probationary-distiller/distiller"
         "features/probationary-distiller/interface"
         "features/probationary-distiller/objects"

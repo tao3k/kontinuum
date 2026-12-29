@@ -5,8 +5,8 @@
 ;;; Executable ITF differential conformance oracle bridging Quint specification
 ;;; `dev/proofs/quint/mesh_gateway_sync_lifecycle_spec.qnt` directly to the REAL
 ;;; production Gerbil modules:
-;;;   - `server/idwr-mesh/mesh-gateway-state.ss`
-;;;   - `server/idwr-mesh/mesh-gateway-codec.ss`
+;;;   - `server/http-plane/features/cluster-gateway/mesh-gateway-state.ss`
+;;;   - `server/http-plane/features/cluster-gateway/mesh-gateway-codec.ss`
 
 (import (only-in :std/encoding/json/util read-json json->alist)
         :std/misc/ports
@@ -17,8 +17,8 @@
                  make-completion-fifo-gate)
         (only-in :tao3k/kontinuum/runtime/config/dynamic-config
                  make-dynamic-config-runtime)
-        :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-codec
-        :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-state)
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-gateway-codec
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-gateway-state)
 
 (include "itf-harness.ss")
 

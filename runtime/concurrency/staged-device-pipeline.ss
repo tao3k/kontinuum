@@ -33,6 +33,7 @@
         (only-in :clan/poo/object .def .o .@ object? force-object)
         (only-in :tao3k/kontinuum/std/ops/clock now-s)
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!)
+        :tao3k/kontinuum/std/contracts/staged-pipeline-port-capability
         (only-in :tao3k/kontinuum/std/lease/actor-staging-dispatch-law actor-staging-worker-fanout)
         "ws-steal-pool.ss"
         "features/actor-continuation-lane/lane.ss")
@@ -45,20 +46,6 @@
   run-parallel-ws-items!
   run-cooperative-actor-wave-mux!
   staged-device-pipeline-sealed?)
-
-(defstruct staged-pipeline-receipt
-  ((count                 : :fixnum)
-   (workers-used          : :fixnum)
-   (execution-mode        : :symbol)
-   (wall-ms               : :flonum)
-   (sum-prepare-ms        : :flonum)
-   (sum-execute-ms        : :flonum)
-   (parallel-speedup      : :flonum)
-   (max-concurrent-device : :fixnum)
-   (results               : :vector))
-  transparent: #t
-  final: #t
-  id: tao3k/kontinuum#staged-pipeline-receipt)
 
 (def (%items->vector items) => :vector
   (cond
@@ -360,6 +347,16 @@
                                      yield-reasons: (.@ self yield-reasons))))
 
 (force-object StagedDevicePipeline.)
+
+(register-staged-pipeline-port-capability!
+  (make-staged-pipeline-port-capability
+    'runtime-chase-lev-staged-device-pipeline
+    dual-stage-fn:
+    (lambda (items prepare-fn execute-fn max-w)
+      (run-staged-device-pipeline! items prepare-fn execute-fn max-workers: max-w))
+    parallel-items-fn:
+    (lambda (items work-fn max-w)
+      (run-parallel-ws-items! items work-fn max-workers: max-w))))
 
 (def (staged-device-pipeline-sealed?) => :boolean
   (if (object? StagedDevicePipeline.) #t #f))

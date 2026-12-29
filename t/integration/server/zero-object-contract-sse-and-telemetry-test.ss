@@ -13,7 +13,7 @@
 ;;;      `write-sse-meta-chunk!`, `write-sse-keepalive!`, `write-sse-done!`),
 ;;;      including oversized >8 KiB fail-closed fallback.
 ;;;   3. Native `:clan/poo/type` `Record` contract positive & negative checks
-;;;      across refactored `profiles/`, `runtime/`, and `server/delimited-control/`.
+;;;      across refactored `profiles/`, `runtime/`, and `server/http-plane/features/delimited-gateway/`.
 ;;;   4. 128B `Std.Telemetry` still-slab & CLOS-MOP `policy-append` Prometheus
 ;;;      verification for Lanes A/B/C, `runtime-profile`, `online-profile-tuner`,
 ;;;      and `build-std-telemetry-prometheus-metrics`.
@@ -37,7 +37,7 @@
         :tao3k/kontinuum/profiles/inference/concurrency-core
         :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/runtime/emmu-kv/objects
-        (only-in :tao3k/kontinuum/server/delimited-control/features/http-sse/types
+        (only-in :tao3k/kontinuum/server/http-plane/features/delimited-gateway/features/http-sse/types
                  FeatureContract)
         :tao3k/kontinuum/server/wire/epistemic-wire-codec
         :tao3k/kontinuum/server/wire/http-json
@@ -45,7 +45,7 @@
         :tao3k/kontinuum/runtime/concurrency/features/worker-io-lane/lane
         :tao3k/kontinuum/runtime/concurrency/features/actor-continuation-lane/lane
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
-        :tao3k/kontinuum/server/speculative-plane/runtime-profile
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/runtime-profile
         :tao3k/kontinuum/server/scheduler-plane/online-profile-tuner)
 
 (export wave-a-live-sse-spec-test
@@ -269,7 +269,7 @@
                '("runtime/concurrency/features/worker-io-lane/lane.ss"
                  "runtime/concurrency/features/actor-continuation-lane/lane.ss"
                  "runtime/concurrency/features/actor-executor/executor.ss"
-                 "server/speculative-plane/runtime-profile.ss"
+                 "server/scheduler-plane/features/speculative-cascade/runtime-profile.ss"
                  "server/scheduler-plane/online-profile-tuner.ss"))
              (fx-hits
                (filter (lambda (p)

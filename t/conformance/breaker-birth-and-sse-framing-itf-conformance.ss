@@ -8,7 +8,7 @@
 ;;;   - Real SSOT policy: `std/algorithms/breaker-birth-and-sse-framing-policy.ss`
 ;;;   - Real Host-Probed Circuit Breaker: `runtime/residency/features/residency-guard/adaptive-circuit-breaker.ss`
 ;;;   - Real Worker Begin-Chat Bridge: `runtime/residency/features/idwr-span-stream/span-stream.ss`
-;;;   - Real Gateway HTTP SSE Handler: `server/delimited-control/http-sse.ss`
+;;;   - Real Gateway HTTP SSE Handler: `server/http-plane/features/delimited-gateway/http-sse.ss`
 ;;;
 ;;; Modes:
 ;;;   1. ITF batch replay:
@@ -97,7 +97,7 @@
                 (str-contains? src "circuit-breaker-refresh-host-telemetry!"))))))
 
 (def (source-sse-defers-200-until-first-token?)
-  (let ((p "server/delimited-control/http-sse.ss"))
+  (let ((p "server/http-plane/features/delimited-gateway/http-sse.ss"))
     (and (file-exists? p)
          (let* ((src    (read-file-string p))
                 (idx-fn (str-index-of src "(def (%handle-sse-chat!"))

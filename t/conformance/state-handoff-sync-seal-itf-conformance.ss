@@ -5,9 +5,9 @@
 ;;; Executable ITF differential conformance oracle bridging Quint specification
 ;;; `dev/proofs/quint/state_handoff_sync_seal_spec.qnt` directly to the REAL
 ;;; production Gerbil modules:
-;;;   - `server/idwr-mesh/state-handoff-state.ss`
-;;;   - `server/idwr-mesh/state-handoff-routes.ss`
-;;;   - `server/idwr-mesh/state-handoff-codec.ss`
+;;;   - `server/http-plane/features/cluster-gateway/state-handoff-state.ss`
+;;;   - `server/http-plane/features/cluster-gateway/state-handoff-routes.ss`
+;;;   - `server/http-plane/features/cluster-gateway/state-handoff-codec.ss`
 ;;;
 ;;; Replays every Quint-generated ITF trace against a live gateway lifecycle
 ;;; controller through the real HTTP route dispatcher (`state-handoff-try-http-route!`),
@@ -20,11 +20,11 @@
         :std/misc/ports
         :std/sync/atomic
         (only-in :clan/poo/object .o .@)
-        :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
-        :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle
-        :tao3k/kontinuum/server/idwr-mesh/state-handoff-codec
-        :tao3k/kontinuum/server/idwr-mesh/state-handoff-state
-        :tao3k/kontinuum/server/idwr-mesh/state-handoff-routes)
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-http-router
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/packstore-daemon-lifecycle
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/state-handoff-codec
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/state-handoff-state
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/state-handoff-routes)
 
 (def (jref obj key)
   (cond

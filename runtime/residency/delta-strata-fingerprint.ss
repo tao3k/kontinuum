@@ -6,7 +6,7 @@
 ;;; Partitioning (`runtime/residency/delta-strata-fingerprint.ss`, ADR-0099 x ADR-0105).
 ;;;
 ;;; Strictly ZERO new C / Metal / CUDA lines; ZERO `server/` imports (`RUNTIME_IMPORTS_SERVER=0`).
-;;; Extracted from `server/delta-strata-rest.ss` to keep control-plane modules slim and
+;;; Extracted from `server/http-plane/features/microkernel-gateway-rest.ss` to keep control-plane modules slim and
 ;;; to share canonical IEEE-754 binary32 FNV-64 weight digests across runtime & server.
 ;;;
 ;;; Sub-layer KV/GDN causal classification (`post-kv-delta-target?`):

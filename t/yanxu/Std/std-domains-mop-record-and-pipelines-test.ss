@@ -17,7 +17,7 @@
 ;;;                       `TelemetrySinkIface` + `MetricCollectorIface`,
 ;;;                       `with-telemetry-sink` tail-capability emission,
 ;;;                       `policy-append` Prometheus aggregation
-;;;   - `Std.Pipelines` + Live `server/epistemic-plane/epistemic-decode-bridge`
+;;;   - `Std.Pipelines` + Live `server/actor-protocol/features/epistemic-control/epistemic-decode-bridge`
 ;;;   - Hygienic `Std.Testing` PBT, `O(1)` complexity law & zero-GC micro-bench.
 
 (import :std/test
@@ -43,7 +43,7 @@
         :tao3k/kontinuum/std/pipelines/types
         :tao3k/kontinuum/std/pipelines/objects
         :tao3k/kontinuum/std/pipelines/interface
-        :tao3k/kontinuum/runtime/residency/features/epistemic-bridge/bridge)
+        :tao3k/kontinuum/runtime/residency/features/epistemic-coupling/coupling)
 
 (export std-domains-mop-record-and-pipelines-test)
 

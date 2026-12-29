@@ -7,7 +7,7 @@
 ;;;   & Async-Signal-Safe OS Signal Auto-Drain.
 ;;;
 ;;; Exposes 5 composable IoC routes (routed via `emmu-unified-serving-plane.ss`,
-;;; Island-2 of `server/delta-strata/microkernel-serving.ss`, and live loopback
+;;; Island-2 of `server/http-plane/features/microkernel-gateway/microkernel-serving.ss`, and live loopback
 ;;; TCP/HTTP1.1 + strict SSE `unified-http-listener.ss`):
 ;;;   - `GET  /v1/emmu/healthz`
 ;;;   - `GET  /v1/emmu/readyz`

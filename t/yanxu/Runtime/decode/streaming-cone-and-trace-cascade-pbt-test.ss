@@ -20,10 +20,10 @@
         (only-in :clan/poo/object .o .@)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/runtime/epistemic-collapse/epistemic-trace-jit
-        :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-bridge
+        :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-coupling
         :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-schema-mcone-compiler
         :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-cone-frontends
-        :tao3k/kontinuum/runtime/residency/epistemic-chat-mcone-bridge)
+        :tao3k/kontinuum/runtime/residency/epistemic-chat-mcone-session)
 
 (export streaming-cone-and-trace-cascade-pbt-test)
 

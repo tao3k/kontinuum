@@ -16,7 +16,7 @@
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/std/algorithms/epistemic-tlb-slab
         :tao3k/kontinuum/runtime/epistemic-collapse/features/epistemic-frame-scheduler/scheduler
-        :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge)
+        :tao3k/kontinuum/runtime/residency/features/epistemic-serving/serving)
 
 (export seqlock-lineage-and-live-bridge-test)
 

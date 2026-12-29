@@ -27,10 +27,10 @@
         :tao3k/kontinuum/runtime/residency/features/span-serving-actors/effects
         :tao3k/kontinuum/runtime/residency/features/hole-dag-actors/effects
         :tao3k/kontinuum/runtime/residency/features/bitplane-fastweight-actors/effects
-        :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge
+        :tao3k/kontinuum/runtime/residency/features/epistemic-serving/serving
         :tao3k/kontinuum/runtime/epistemic-collapse/features/kbp-bilinear-decoder/decoder
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
-        :tao3k/kontinuum/server/epistemic-plane/substrate-wave-actuator
+        :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/substrate-wave-actuator
         :tao3k/kontinuum/runtime/concurrency/features/actor-dispatch-pool/pool
         :tao3k/kontinuum/runtime/residency/features/span-serving-actors/actor
         :tao3k/kontinuum/runtime/residency/features/hole-dag-actors/actor

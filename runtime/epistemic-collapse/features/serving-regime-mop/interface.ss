@@ -5,8 +5,8 @@
 ;;; Yuanxu Feature descriptor for `(decode +serving-regime-mop)`.
 
 (import (only-in :clan/poo/object .def .o)
-        "types.ss"
-        "objects.ss")
+        "./types.ss"
+        "./objects.ss")
 
 (export Feature)
 

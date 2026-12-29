@@ -17,7 +17,7 @@
         :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-emmu-kv-store
         :tao3k/kontinuum/runtime/residency/epistemic-chat-emmu-kv-gdn-chain
         :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-emmu-kv
-        :tao3k/kontinuum/runtime/residency/holographic-corouting-bridge
+        :tao3k/kontinuum/runtime/residency/holographic-corouting-coupling
         :tao3k/kontinuum/runtime/residency/epistemic-chat-org-gql-mcone)
 
 (export org-gql-holo-mcone-multiwave-pbt-test)
@@ -104,7 +104,7 @@
              (moe  (%build-synth-moe-prog 6 32 4))
              (cr-d (holographic-moe-corouter-discover! prog certificate: BoundedKlCert.))
              (cr-m (holographic-moe-corouter-discover! moe certificate: BoundedKlCert.))
-             (hbr  (open-holographic-corouting-bridge prog-opt: moe moe-corouter-opt: cr-m))
+             (hbr  (open-holographic-corouting-coupling prog-opt: moe moe-corouter-opt: cr-m))
              (t-a  (make-default-ics-tenant-scope domain-id: "tenant/alpha"))
              (t-b  (make-default-ics-tenant-scope domain-id: "tenant/beta")))
         (dynamic-wind

@@ -15,7 +15,7 @@
         (only-in :clan/poo/type element?)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/contracts/formal-proof-kernel-capability
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter
         :tao3k/kontinuum/runtime/edvm/types
         :tao3k/kontinuum/runtime/edvm/silicon-channel
         :tao3k/kontinuum/runtime/edvm/shannon-channel-ablation

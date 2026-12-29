@@ -11,7 +11,7 @@
         :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/runtime/wave-compiler/gdn-chunk-wave-compiler
         :tao3k/kontinuum/runtime/emmu-kv/wave-executor
-        :tao3k/kontinuum/server/speculative-plane/spec-batch)
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/spec-batch)
 
 (export emmu-native-wave-exec-test)
 

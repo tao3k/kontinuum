@@ -45,11 +45,11 @@
         :tao3k/kontinuum/runtime/residency/emmu-slab-demotion-governor
         :tao3k/kontinuum/runtime/residency/features/oopp-effect-handlers/handlers
         :tao3k/kontinuum/runtime/residency/features/oopp-effect-handlers/hybrid-wave
-        :tao3k/kontinuum/server/delta-strata/rest
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/rest
         :tao3k/kontinuum/runtime/residency/features/delta-strata-control/control-plane
-        :tao3k/kontinuum/runtime/residency/features/oopp-wave-bridge/bridge
+        :tao3k/kontinuum/runtime/residency/features/oopp-wave-sync/wave-sync
         :tao3k/kontinuum/runtime/residency/features/policy-timeline/timeline
-        :tao3k/kontinuum/server/delta-strata/timeline-binding
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/timeline-binding
         :tao3k/kontinuum/runtime/continuation/features/dag-effects/effects
         :std/sync/atomic)
 

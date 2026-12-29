@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
-// Quint specification for `server/idwr-mesh/standard-serving-codec.ss`:
+// Quint specification for `server/http-plane/features/cluster-gateway/standard-serving-codec.ss`:
 // Fail-closed response-ID / cache-key / token-bound firewall, zero-alloc
 // ASCII model-family canonicalization, and O(1) RFC 8594 deprecation LUT.
 

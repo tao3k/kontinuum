@@ -6,7 +6,7 @@
 ;;; Feature: Declarative `Std.Testing` PBT, complexity, benchmark, and adversarial
 ;;;          cross-pillar verification suite for the unified eight-engine Still-Slab
 ;;;          `Server.epistemic-plane` Frontier Governance Coordinator
-;;;          (`server/epistemic-plane/frontier-governance.ss`) and its live
+;;;          (`server/actor-protocol/features/epistemic-control/frontier-governance.ss`) and its live
 ;;;          `EpistemicBridgeServingPipeline.` stage (`FrontierGovernanceStage.`).
 
 (import :std/test
@@ -19,8 +19,8 @@
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/runtime/residency/features/frontier-governance/coordinator
-        :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge
-        :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/pipeline)
+        :tao3k/kontinuum/runtime/residency/features/epistemic-serving/serving
+        :tao3k/kontinuum/runtime/residency/features/epistemic-serving/pipeline)
 
 (export frontier-governance-cross-pillar-spec-test
         frontier-governance-cross-pillar-pbt-test)

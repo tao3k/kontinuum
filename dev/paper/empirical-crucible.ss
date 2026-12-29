@@ -13,7 +13,7 @@
         :tao3k/kontinuum/std/algorithms/si-plasticity-morphism
         :tao3k/kontinuum/std/algorithms/epistemic-federation
         :tao3k/kontinuum/std/algorithms/holographic-corouting-evolution
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter
         :tao3k/kontinuum/runtime/edvm/holographic-evolution
         :tao3k/kontinuum/runtime/edvm/objects
         :tao3k/kontinuum/runtime/edvm/latent-loop-controller

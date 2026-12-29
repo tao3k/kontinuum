@@ -30,13 +30,13 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/cross-backend-ast
         :tao3k/kontinuum/profiles/inference/runtime-core
         :tao3k/kontinuum/profiles/platforms/macos-apple-silicon
-        :tao3k/kontinuum/runtime/evolution/device-eval-bridge
+        :tao3k/kontinuum/runtime/evolution/device-eval-adapter
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
-        :tao3k/kontinuum/server/speculative-plane/runtime-profile
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/runtime-profile
         :tao3k/kontinuum/server/scheduler-plane/online-profile-tuner
         :tao3k/kontinuum/runtime/residency/features/kernel-staging/staging)
 

@@ -28,6 +28,7 @@
         "features/http-framework/types"
         "features/http-framework/objects"
         "features/http-framework/interface"
+        "func"
         "types"
         "objects"
         "interface")))

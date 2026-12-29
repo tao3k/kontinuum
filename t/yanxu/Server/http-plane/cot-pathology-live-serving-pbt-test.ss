@@ -18,7 +18,7 @@
         :tao3k/kontinuum/runtime/inference-engine/forward-row-scratch
         :tao3k/kontinuum/runtime/inference-engine/block-isolated-kv-attention
         :tao3k/kontinuum/runtime/inference-engine/forward-kernels
-        :tao3k/kontinuum/server/epistemic-plane/think-convergence-plane
+        :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/think-convergence-plane
         :tao3k/kontinuum/server/wire/spec-decode-step)
 
 (export cot-pathology-live-serving-pbt-test)

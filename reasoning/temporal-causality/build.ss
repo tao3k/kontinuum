@@ -47,7 +47,7 @@
         "epistemic-topology-kv-tiered-eviction-policy"
         "epistemic-cross-turn-prefix-reload-policy"
         "epistemic-merkle-range-hydration-policy"
-        "epistemic-causal-world-bridge"
+        "epistemic-causal-world-projection"
         "causal-cert-verifier"
         "context-ledger"
         "think-risk-semiring"

@@ -11,7 +11,7 @@ Manages the full local server lifecycle for both Kontinuum serving backends:
   - `kontinuum-serve` (AOT binary or Actor-Fanout `serve-dev` via `gxi`):
       Full autoregressive OpenAI chat/completions for dense & hybrid-SSM models
       (`openjev-4b`, `openjev-4b-mxfp4`, `openjev-4b-ptq1`, `3b`, `0.5b`, `27b`).
-  - `idwr-sse` (`server/delimited-control/cli.ss serve`):
+  - `idwr-sse` (`server/http-plane/features/delimited-gateway/cli.ss serve`):
       0-MB-GPU Coordinator + isolated MoE Worker OS process (`active_big <= 1`)
       serving `qwen4-35b-a3b` (40L + Cold PLE) and `gemma-4-26b-a4b` (30L Q4_0)
       with live `/model <id>` switching and `/v1/telemetry`.
@@ -478,8 +478,8 @@ class ManagedServer:
             gxi = str(self.toolchain_home / "bin" / "gxi")
             expr = (
                 '(begin '
-                '(load-module "tao3k/kontinuum/server/delimited-control/serve") '
-                '((eval (quote tao3k/kontinuum/server/delimited-control/serve#main)) '
+                '(load-module "tao3k/kontinuum/server/http-plane/features/delimited-gateway/serve") '
+                '((eval (quote tao3k/kontinuum/server/http-plane/features/delimited-gateway/serve#main)) '
                 f'"serve" "{self.port}" "--config-dir" {json.dumps(config_dir)} '
                 f'"--model-root" {json.dumps(models_root)}))'
             )

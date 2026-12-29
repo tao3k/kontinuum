@@ -3,7 +3,7 @@
 //
 // Namespace: KontinuumFrontierGovernanceCrossPillar
 // Feature: Structural contract for unified Post-Bandwidth live frontier governance
-//          (`server/epistemic-plane/frontier-governance.ss`) and serving pipeline
+//          (`server/actor-protocol/features/epistemic-control/frontier-governance.ss`) and serving pipeline
 //          composition (`server/scheduler-plane/post-bandwidth-live-pipeline.ss`),
 //          wiring all eight verified Still-Slab / Still-Bitset `Std.Algorithms`
 //          engines under triple-epoch causal-rewind / Godelian fencing, zero-GC

@@ -14,7 +14,7 @@
         :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/tree-grammar-driver
         :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/device-driver
         :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
-        :tao3k/kontinuum/runtime/wavefront/entropy-certificate-bridge)
+        :tao3k/kontinuum/runtime/wavefront/entropy-certificate-sync)
 
 (export live-governance-sunk-cost-tri-parity-tau-step-pbt-test)
 

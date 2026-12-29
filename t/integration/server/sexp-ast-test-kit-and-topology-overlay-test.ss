@@ -12,7 +12,7 @@
 ;;;   - REQ-JPROTO-43: 3-module `serving-manifest-{verify,index,proto}` split
 ;;;     headroom (`<= 300L / 620L / 680L`), dual `< 800L` residency & server gates,
 ;;;     and 4-module AST topological order in `dev/build-kontinuum.ss`.
-;;;   - REQ-JPROTO-44: 4-hop `ADR-0148` `protocol-bridge-topology-overlay.json`
+;;;   - REQ-JPROTO-44: 4-hop `ADR-0148` `protocol-topology-overlay.json`
 ;;;     via `extra-bridge-role-buckets`, 13-route single-source projection in
 ;;;     `runtime/emmu-kv/topology-governor.ss`, zero duplicate `/v1/protocols/`
 ;;;     literals or fallback branches across all 3 server hot-path files, and
@@ -29,10 +29,10 @@
         :tao3k/kontinuum/runtime/residency/features/cartridge-plane/bank
         :tao3k/kontinuum/runtime/residency/features/lookahead-prefetch/coordinator
         :tao3k/kontinuum/runtime/residency/features/trap-syscall/table
-        :tao3k/kontinuum/server/delta-strata/epistemic-microkernel
-        :tao3k/kontinuum/server/delta-strata/async-microkernel-wave
-        :tao3k/kontinuum/server/delta-strata/microkernel-serving
-        :tao3k/kontinuum/server/delta-strata/unified-http-listener
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/epistemic-microkernel
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/async-microkernel-wave
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/microkernel-serving
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/unified-http-listener
         :tao3k/kontinuum/server/http-plane/emmu-unified-serving-plane
         "./manifest-contract-test-kit.ss")
 
@@ -169,7 +169,7 @@
             (sr (.call DistributedProtocolBridgeReconcileProfile. .summary))
             (st (.call DistributedProtocolBridgeTopologyProfile. .summary))
             (sa (proto-protocol-bridge-surface-summary))
-            (ov (read-json-file "runtime/residency/manifests/protocol-bridge-topology-overlay.json")))
+            (ov (read-json-file "runtime/residency/manifests/protocol-topology-overlay.json")))
         (check (hash-key? ov "routes") => #f)
         (check (hash-get ov "extends") => "distributed-protocol-bridge-reconcile")
         (check (length (hash-get ov "extra-routes")) => 4)
@@ -196,7 +196,7 @@
         (check (>= (hash-get sa "manifest_entries") 23) => #t)
         (check (hash-get sa "order_constraints_ok") => #t))
       ;; 1:1 parity against upstream `kontinuum-emmu-topology-governor.json`
-      (let* ((tg  (read-json-file "server/idwr-mesh/protocols/kontinuum-emmu-topology-governor.json"))
+      (let* ((tg  (read-json-file "server/http-plane/features/cluster-gateway/protocols/kontinuum-emmu-topology-governor.json"))
              (rts (hash-get tg "routes"))
              (ord (proto-protocol-bridge-routes))
              (pfx-idx (route-index-of ord "/v1/protocols/")))
@@ -254,8 +254,8 @@
           (check (sexp-file-has-symbol? sf 'emmu-distributed-control-path-group) => #f)
           (check (sexp-file-has-symbol? sf 'emmu-distributed-control-route-lookup) => #f)
           (check (sexp-file-has-symbol? sf 'emmu-distributed-control-primary-route?) => #f))
-        '("server/delta-strata/microkernel-serving.ss"
-          "server/delta-strata/unified-http-listener.ss"
+        '("server/http-plane/features/microkernel-gateway/microkernel-serving.ss"
+          "server/http-plane/features/microkernel-gateway/unified-http-listener.ss"
           "server/http-plane/emmu-unified-serving-plane.ss"))
       ;; Live loopback TCP on unified serving listener (`port: 0`)
       (let* ((env  (%make-test-env))

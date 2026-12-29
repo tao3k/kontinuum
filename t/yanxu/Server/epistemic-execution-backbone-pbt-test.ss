@@ -6,7 +6,7 @@
 ;;; Feature:   Declarative `Std.Testing` PBT, O(1) complexity law, benchmark,
 ;;;            and Actor-Fanout `-:p4` lock-free seqlock verification suite for
 ;;;            `runtime/emmu-kv/epistemic-arena.ss` and
-;;;            `server/epistemic-plane/epistemic-execution-backbone.ss`.
+;;;            `server/actor-protocol/features/epistemic-control/epistemic-execution-backbone.ss`.
 
 (import :std/test
         :std/sync/atomic

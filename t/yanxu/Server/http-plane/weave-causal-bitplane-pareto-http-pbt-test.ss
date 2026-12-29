@@ -10,7 +10,7 @@
         :tao3k/kontinuum/std/contracts/formal-proof-kernel-capability
         :tao3k/kontinuum/std/lease/emmu-slab-arena
         :tao3k/kontinuum/std/algorithms/sgpt-page-table
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter
         :tao3k/kontinuum/kernel/tile-schedule/superwave-dispatch-planner
         :tao3k/kontinuum/kernel/tile-crucible/s-tile-lang-crystallize
         :tao3k/kontinuum/kernel/tile-crucible/s-tile-lang-operator-specs

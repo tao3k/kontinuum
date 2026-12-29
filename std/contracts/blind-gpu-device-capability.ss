@@ -13,7 +13,7 @@
 ;;;   - `UnregisteredBlindGpuDeviceCap.` specializes authentic CLOS multi-dispatch
 ;;;     `(capability-invoke (cap (prototype UnregisteredBlindGpuDeviceCap.)) (op (eql ...)) args)`
 ;;;     to fail-closed sentinels (`#f`, `(void)`, `-1`) with zero physical mutation.
-;;;   - Strictly ONE edge adapter (`runtime/substrate-bridge/blind-gpu-device-adapter.ss`)
+;;;   - Strictly ONE edge adapter (`runtime/substrate-actuators/blind-gpu-device-adapter.ss`)
 ;;;     docks the live C/FFI hardware actuator onto this port; tests and simulators
 ;;;     inject 100% pure-Scheme virtual devices via `with-blind-gpu-device-capability`.
 ;;;

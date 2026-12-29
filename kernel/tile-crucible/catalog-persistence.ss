@@ -34,7 +34,7 @@
         "./crystallize.ss"
         "./hardware-timing.ss"
         "./hardware-calibration.ss"
-        "./platform-bridge.ss"
+        "./platform-adaptation.ss"
         "./presets.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-path-expand host-storage-rename-file))
 

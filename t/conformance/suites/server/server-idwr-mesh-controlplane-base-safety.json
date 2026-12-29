@@ -4,7 +4,7 @@
   "spec": "dev/proofs/quint/server_idwr_mesh_controlplane_base_safety_spec.qnt",
   "main": "server_idwr_mesh_controlplane_base_safety_spec",
   "sources": [
-    "server/idwr-mesh/controlplane-protocol-base.ss"
+    "server/http-plane/features/cluster-gateway/controlplane-protocol-base.ss"
   ],
   "fault": {
     "anchor": "unsafeObserved' = if (code < 200 or code > 503 or not(known) or not(pathOk) or not(metOk)) true else unsafeObserved,",

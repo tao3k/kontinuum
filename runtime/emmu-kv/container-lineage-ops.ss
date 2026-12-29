@@ -681,7 +681,7 @@
 (def (vpt-megawave-cap-mask)
   (if (eq? (host-os-port-kind) 'macos) 15 3))
 
-;; czw/e2e/tpr/erw-cap-mask imported from runtime/substrate-bridge/host-os-probe
+;; czw/e2e/tpr/erw-cap-mask imported from runtime/substrate-actuators/host-os-probe
 
 (def (cgw-cap-mask)
   (if (eq? (host-os-port-kind) 'macos) 31 24))

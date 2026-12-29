@@ -10,16 +10,16 @@
 ;;; zero-raw-mutex convergence (`REQ-CCMS-1..6`):
 ;;;   - Wait-free `:std/sync/atomic` DCL Datalog program caches and owned-mutex
 ;;;     memo tables (`compiler/stratum-graph-kv/ascent-engine.ss`,
-;;;     `server/continuation-plane/continuation-demand-ascent.ss`,
-;;;     `server/delimited-control/ascent-workflow-planner.ss`).
+;;;     `server/scheduler-plane/features/continuation-session/continuation-demand-ascent.ss`,
+;;;     `server/http-plane/features/delimited-gateway/ascent-workflow-planner.ss`).
 ;;;   - Atomic CAS-OR cone-mask invalidation (zero lost bits) and wait-free
 ;;;     `acquire`/`release` immutable rule-vector publication
-;;;     (`server/epistemic-plane/symbolic-fastweight-store.ss`).
-;;;   - Owned-mutex table serialization (`server/speculative-plane/mode-selector.ss`),
+;;;     (`server/actor-protocol/features/epistemic-control/symbolic-fastweight-store.ss`).
+;;;   - Owned-mutex table serialization (`server/scheduler-plane/features/speculative-cascade/mode-selector.ss`),
 ;;;     fail-closed Pareto KDT custody & wait-free atomic temp nonces
 ;;;     (`server/scheduler-plane/pareto-kdt-governor.ss`,
-;;;     `server/delimited-control/checkpoint.ss`), and `REQ-CCMS-1..6` registry
-;;;     coverage (`server/idwr-mesh/objects.ss`).
+;;;     `server/http-plane/features/delimited-gateway/checkpoint.ss`), and `REQ-CCMS-1..6` registry
+;;;     coverage (`server/http-plane/features/cluster-gateway/objects.ss`).
 
 (export CompilerControlPlaneSyncSpec.
         compiler-control-plane-sync-convergence-pbt-test
@@ -37,13 +37,13 @@
         :tao3k/kontinuum/runtime/concurrency/continuation-registry
         :tao3k/kontinuum/runtime/continuation/features/demand-ascent/engine
         :tao3k/kontinuum/runtime/residency/features/ascent-policy-cone/workflow-planner
-        :tao3k/kontinuum/server/delimited-control/checkpoint
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/checkpoint
         :tao3k/kontinuum/runtime/epistemic-collapse/features/bitplane-fastweight/types
         :tao3k/kontinuum/runtime/epistemic-collapse/features/bitplane-fastweight/mop
         :tao3k/kontinuum/runtime/epistemic-collapse/features/bitplane-fastweight/store
-        :tao3k/kontinuum/server/speculative-plane/mode-selector
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/mode-selector
         :tao3k/kontinuum/runtime/residency/features/pareto-kdt-governor/governor
-        :tao3k/kontinuum/server/idwr-mesh/objects)
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/objects)
 
 (def %bench-fw-iface
   (let-values (((iface _raw) (make-symbolic-fastweight-store-iface)))
@@ -199,7 +199,7 @@
         (check (pareto-kdt-admit-candidate! tbl 0 2 4096 #t 250) => #t)
         (check (pareto-kdt-switch-custody! tbl #t) => #t)))
 
-    (test-case "REQ-CCMS-1..6 registered in server/idwr-mesh/objects.ss"
+    (test-case "REQ-CCMS-1..6 registered in server/http-plane/features/cluster-gateway/objects.ss"
       (for-each
         (lambda (req)
           (check (and (member req formal-requirements) #t) => #t))

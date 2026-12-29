@@ -8,7 +8,7 @@ package KontinuumIdwrSchemeBpeTokenizer {
          *   1. ZERO C tokenizer FFI bindings (`c-kont-idwr-tok-*` == 0), ZERO
          *      `kont_abi.h` include, ZERO `kont_tokenizer_t` pointer type, and ZERO
          *      `kont_idwr_tok_*_shim` declarations in `csrc/ffi-idwr-emmu.ss`.
-         *   2. Idiomatic Gerbil 0.19 Standard Library Codec (`server/idwr-mesh/gguf-tokenizer.ss`,
+         *   2. Idiomatic Gerbil 0.19 Standard Library Codec (`server/http-plane/features/cluster-gateway/gguf-tokenizer.ss`,
          *      `scheme-gguf-index.ss`, `scheme-tensor-abi.ss`): uses `:std/io` buffered
          *      file reader, `:std/vector/u8vector` native LE integer/float readers,
          *      native C-backed `make-hash-table` / `make-hash-table-eqv`, and built-in

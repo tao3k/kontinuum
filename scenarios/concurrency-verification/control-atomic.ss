@@ -5,8 +5,7 @@
 ;;; High-concurrency delimited control (`:std/control`) and atomic one-shot
 ;;; (`:std/sync/atomic`) stress scenarios and upstream conformance probes.
 
-(import 
-        "../../runtime/concurrency/objects.ss"
+(import "../../runtime/concurrency/objects.ss"
         "../../runtime/continuation/funcs.ss"
         "../../runtime/continuation/objects.ss"
         "./types.ss")
@@ -14,7 +13,6 @@
         probe-oneshot-barrier-precheck
         control-atomic-params-valid?
         control-atomic-report-admitted?
-        barrier-precheck-verdict-valid?
         control-atomic-sealed?)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -32,9 +30,6 @@
 (def (control-atomic-params-valid? contenders cow-branches) => :boolean
   (and (fixnum? contenders) (fx>= contenders 1) (fx<= contenders +ca-max-contenders+)
        (fixnum? cow-branches) (fx>= cow-branches 1) (fx<= cow-branches +ca-max-cow-branches+)))
-
-(def (barrier-precheck-verdict-valid? v) => :boolean
-  (and (symbol? v) (hash-key? +ca-barrier-verdicts+ v)))
 
 (def (control-atomic-report-admitted? rep) => :boolean
   (and (control-atomic-report? rep)

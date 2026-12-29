@@ -31,14 +31,14 @@
                  byzantine-epistemic-mesh
                  byzantine-epistemic-mesh?
                  byzantine-mesh-revocation-epoch)
-        (only-in :tao3k/kontinuum/server/epistemic-plane/features/bucket-zero-gossip/objects
+        (only-in :tao3k/kontinuum/server/actor-protocol/features/bucket-zero-gossip/objects
                  bucket-zero-gossip-state
                  bucket-zero-gossip-state?
                  bucket-zero-gossip-state-bitset-u32
                  bucket-zero-gossip-state-word-count
                  bucket-zero-gossip-state-rev-epoch-af
                  bucket-zero-pack-crdt-frame!)
-        (only-in :tao3k/kontinuum/server/epistemic-plane/features/bucket-zero-gossip/plane-bridge
+        (only-in :tao3k/kontinuum/server/actor-protocol/features/bucket-zero-gossip/gossip-plane
                  bucket-zero-pack-mesh-bitset-frame!)
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
         "./nm-async-scheduler.ss"

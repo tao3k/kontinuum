@@ -313,7 +313,7 @@
 
     (test-case "REQ-JPROTO-81 & 85: first-class Ascent build cohort and structural invariants gate"
       (let* ((ap-build (%read-all-text "server/actor-protocol/build.ss"))
-             (ds-build (%read-all-text "server/delta-strata/build.ss"))
+             (ds-build (%read-all-text "server/http-plane/features/microkernel-gateway/build.ss"))
              (promoted '("idwr-mesh-actor" "idwr-formal-oracles"
                          "idwr-triplane-tx" "idwr-nested-triplane"))
              (converged-rt '("runtime/residency/features/idwr-mesh/engine-mesh.ss"
@@ -325,7 +325,7 @@
              (init-src (%read-all-text "init.ss"))
              (has-cone? (and (rc-string-contains? init-src "+ascent-policy-cone")
                              (file-exists? "runtime/residency/features/ascent-policy-cone/cone.ss")
-                             (not (file-exists? "server/delta-strata/ascent-policy-cone.ss"))))
+                             (not (file-exists? "server/http-plane/features/microkernel-gateway/ascent-policy-cone.ss"))))
              (build-loc (length (%read-all-lines "build.ss")))
              (bare-sc   (%count-bare-sc '("compiler" "profiles" "runtime" "server")))
              (max-res   (%max-loc "runtime/residency"))

@@ -8,11 +8,11 @@
 ;;;   (`/v1/fork`, `/v1/hibernate`, `/v1/resume`) in the 0-MB-GPU Coordinator.
 
 (import :std/sync/atomic (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/server/idwr-mesh/worker-session
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/worker-session
         :tao3k/kontinuum/runtime/wavefront/features/gguf-tokenizer/tokenizer
-        :tao3k/kontinuum/server/delimited-control/control-plane
-        :tao3k/kontinuum/server/delimited-control/gateway-dynamic-config
-        :tao3k/kontinuum/server/delimited-control/http-sse)
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/control-plane
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/gateway-dynamic-config
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/http-sse)
 
 (def (%str-contains? hay needle)
   (let ((hn (string-length hay))

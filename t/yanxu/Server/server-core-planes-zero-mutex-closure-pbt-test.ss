@@ -7,9 +7,9 @@
 ;;;
 ;;; Fast zero-GPU PBT, O(1) complexity, microbenchmark, POO projection, and
 ;;; multi-Actor Actor-Fanout verification suite for zero-mutex closure across
-;;; `server/emmu-kv-tiering-plane/`, `server/continuation-plane/`,
-;;; `server/speculative-plane/`, per-request egress/invalidation lifecycle,
-;;; and `server/delimited-control/`.
+;;; `runtime/emmu-kv/features/kv-tiering-projection/`, `server/scheduler-plane/features/continuation-session/`,
+;;; `server/scheduler-plane/features/speculative-cascade/`, per-request egress/invalidation lifecycle,
+;;; and `server/http-plane/features/delimited-gateway/`.
 
 (import :std/test
         :gerbil/runtime/thread
@@ -23,22 +23,22 @@
         :tao3k/kontinuum/std/testing/macros
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/runtime/emmu-kv/objects
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/emmu-kv-server-plane
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/features/emmu-kv-projection/types
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/features/emmu-kv-projection/objects
+        :tao3k/kontinuum/runtime/emmu-kv/features/kv-tiering-projection/emmu-kv-server-plane
+        :tao3k/kontinuum/runtime/emmu-kv/features/kv-tiering-projection/types
+        :tao3k/kontinuum/runtime/emmu-kv/features/kv-tiering-projection/objects
         :tao3k/kontinuum/runtime/residency/features/memory-governor-policy/policy
         :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/residency/features/layer-stream-coherency/coherency
-        :tao3k/kontinuum/server/speculative-plane/spec-wave-cascade
-        :tao3k/kontinuum/server/speculative-plane/self-spec
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/spec-wave-cascade
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/self-spec
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/records
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/egress-mailbox
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/req-lifecycle
-        :tao3k/kontinuum/server/delimited-control/proof-ledger
-        :tao3k/kontinuum/server/delimited-control/session-timeline-dag
-        :tao3k/kontinuum/server/delimited-control/session-timeline-store
-        :tao3k/kontinuum/server/delimited-control/http-sse)
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/proof-ledger
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/session-timeline-dag
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/session-timeline-store
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/http-sse)
 
 (export server-core-planes-zero-mutex-core-spec-test
         server-core-planes-zero-mutex-closure-pbt-test)
@@ -57,7 +57,8 @@
     '() 0 (make-atomic-fxbox 0) #f '() 0
     #f #f '() #f
     (default-kv-scope "1:0:1:16") ""
-    0 #f #f #f))
+    0 #f #f #f
+    #f 0 #f 0 #f '#() 0 #f))
 
 (define-algorithm-spec ServerCorePlanesZeroMutexSpec. [AlgorithmVerificationSpec.]
   (engine: ServerCorePlanesZeroMutexEngine.)

@@ -8,10 +8,7 @@
         (prefix-in "objects.ss" impl.)
         (prefix-in "model-objects.ss" mdl.)
         (prefix-in "execution-engine.ss" eng.)
-        (prefix-in "bpe-tokenizer.ss" tok.)
-        (rename-in "./features/execution-policy/interface.ss" (Feature ExecutionPolicyFeature))
-        (rename-in "./features/execution-residency/interface.ss" (Feature ExecutionResidencyFeature))
-        (rename-in "./features/engine-state-index/interface.ss" (Feature EngineStateIndexFeature)))
+        (prefix-in "bpe-tokenizer.ss" tok.))
 (export InferenceEngine)
 
 (.def InferenceEngine
@@ -38,6 +35,4 @@
           batch-ctx-create: eng.batch-ctx-create
           tok-load: tok.tok-load
           tok-create-synthetic-bpe: tok.tok-create-synthetic-bpe))
-  features: (.o execution-policy: ExecutionPolicyFeature
-                execution-residency: ExecutionResidencyFeature
-                engine-state-index: EngineStateIndexFeature))
+  features: '(execution-policy execution-residency engine-state-index))

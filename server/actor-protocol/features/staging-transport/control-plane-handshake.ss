@@ -41,12 +41,12 @@
                  byzantine-epistemic-mesh-word-count
                  byzantine-mesh-revocation-epoch
                  byzantine-mesh-revoke-epoch!)
-        (only-in :tao3k/kontinuum/server/epistemic-plane/features/bucket-zero-gossip/objects
+        (only-in :tao3k/kontinuum/server/actor-protocol/features/bucket-zero-gossip/objects
                  bucket-zero-gossip-state
                  bucket-zero-gossip-state?
                  bucket-zero-gossip-state-rev-epoch-af
                  bucket-zero-advance-revocation-epoch!)
-        (only-in :tao3k/kontinuum/server/epistemic-plane/features/bucket-zero-gossip/plane-bridge
+        (only-in :tao3k/kontinuum/server/actor-protocol/features/bucket-zero-gossip/gossip-plane
                  bucket-zero-pack-mesh-bitset-frame!)
         "./ensemble-wire-adapter.ss"
         "./pd-staging-handoff.ss"

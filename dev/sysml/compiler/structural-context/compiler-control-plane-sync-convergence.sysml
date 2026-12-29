@@ -5,8 +5,8 @@
 // Feature:   compiler-control-plane-sync-convergence
 //
 // Structural SysML v2 requirements for Kontinuum's five-tree zero-raw-mutex
-// convergence across `compiler/`, `server/continuation-plane/`,
-// `server/delimited-control/`, `server/epistemic-plane/`, and
+// convergence across `compiler/`, `server/scheduler-plane/features/continuation-session/`,
+// `server/http-plane/features/delimited-gateway/`, `server/actor-protocol/features/epistemic-control/`, and
 // `server/scheduler-plane/` (all 15 residual raw-mutex files, 53 raw ops -> 0)
 // directly onto native `:std/sync/{atomic,mutex-guard,completion}`.
 
@@ -26,8 +26,8 @@ package KontinuumCompilerControlPlaneSyncConvergence {
 
   requirement def WaitFreeDatalogDclAndContinuationEscapeSafetyReq {
     doc /* REQ-CCMS-2: `compiler/stratum-graph-kv/ascent-engine.ss`,
-           `server/continuation-plane/continuation-demand-ascent.ss`, and
-           `server/delimited-control/ascent-workflow-planner.ss` MUST replace all
+           `server/scheduler-plane/features/continuation-session/continuation-demand-ascent.ss`, and
+           `server/http-plane/features/delimited-gateway/ascent-workflow-planner.ss` MUST replace all
            four unsynchronized bare-`set!` Datalog program caches
            (`%live-c4-datalog-prog`, `%cont-ascent-prog`, `%wf-sched-prog`,
            `%wf-front-prog`) with `:std/sync/atomic` `atomic-box` (`acquire`/`release`)
@@ -37,7 +37,7 @@ package KontinuumCompilerControlPlaneSyncConvergence {
   }
 
   requirement def FastWeightCasOrInvalidationAndSnapshotReq {
-    doc /* REQ-CCMS-3: `server/epistemic-plane/symbolic-fastweight-store.ss` MUST
+    doc /* REQ-CCMS-3: `server/actor-protocol/features/epistemic-control/symbolic-fastweight-store.ss` MUST
            replace its non-atomic read-OR-store on `inv-cone-box` with an atomic
            CAS-OR loop (`atomic-fxbox-compare-and-swap!` `acquire-release`) so
            concurrent cone invalidators never drop bits, MUST publish immutable
@@ -46,29 +46,29 @@ package KontinuumCompilerControlPlaneSyncConvergence {
   }
 
   requirement def ModeSelectorTableAndCondvarOwnedGuardReq {
-    doc /* REQ-CCMS-4: `server/speculative-plane/mode-selector.ss` MUST serialize
+    doc /* REQ-CCMS-4: `server/scheduler-plane/features/speculative-cascade/mode-selector.ss` MUST serialize
            `get-req-mode-state!`, `cleanup-req-mode-state!`, and
            `reset-mode-selector-stats!` consistently under native
            `with-owned-mutex-wait` (eliminating unlocked concurrent hash-table
-           mutation); `server/epistemic-plane/multi-choice.ss` and
+           mutation); `server/actor-protocol/features/epistemic-control/multi-choice.ss` and
            `server/scheduler-plane/serve-types.ss` MUST converge queue enqueue
            and condvar wakeups onto `with-owned-mutex-wait` + `%cv-signal!` /
-           `%cv-broadcast!`; `server/epistemic-plane/dfa-tools.ss` and
-           `server/delimited-control/http-sse.ss` MUST guard DFA cache ownership
+           `%cv-broadcast!`; `server/actor-protocol/features/epistemic-control/dfa-tools.ss` and
+           `server/http-plane/features/delimited-gateway/http-sse.ss` MUST guard DFA cache ownership
            transfer and admission serialization via `with-owned-mutex-wait`. */
   }
 
   requirement def FiveTreeZeroRawMutexAndWaitFreeNonceClosureReq {
-    doc /* REQ-CCMS-5: `server/delimited-control/dag-auto-merge.ss`,
-           `server/delimited-control/checkpoint.ss`, and
+    doc /* REQ-CCMS-5: `server/http-plane/features/delimited-gateway/dag-auto-merge.ss`,
+           `server/http-plane/features/delimited-gateway/checkpoint.ss`, and
            `server/scheduler-plane/pareto-kdt-governor.ss` MUST allocate atomic
            temp-file nonces via wait-free `:std/sync/atomic` `atomic-fxbox+/fetch!`;
            custom raw lock macros in `pareto-kdt-governor.ss`,
            `epistemic-execution-backbone.ss`, and `post-bandwidth-bridge-state.ss`
            MUST converge directly onto native `with-owned-mutex-wait`, achieving
            strictly zero raw `mutex-lock!` and zero raw `mutex-unlock!` across
-           all five trees (`compiler/`, `server/continuation-plane/`,
-           `server/delimited-control/`, `server/epistemic-plane/`, and
+           all five trees (`compiler/`, `server/scheduler-plane/features/continuation-session/`,
+           `server/http-plane/features/delimited-gateway/`, `server/actor-protocol/features/epistemic-control/`, and
            `server/scheduler-plane/`). */
   }
 

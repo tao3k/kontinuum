@@ -19,12 +19,8 @@
 
 (import :clan/poo/object
         (only-in :tao3k/kontinuum/std/contracts/objects AlgorithmEngineBase.)
-        (only-in :tao3k/kontinuum/std/contracts/model-lifecycle-capability
-                 register-model-load-hook-cap!
-                 register-model-destroy-hook-cap!
-                 invoke-model-load-hooks-capability!
-                 invoke-model-destroy-hooks-capability!)
-        :tao3k/kontinuum/runtime/inference-engine/tensor-wire-codec
+        :tao3k/kontinuum/std/contracts/model-lifecycle-capability
+        (except-in :tao3k/kontinuum/runtime/inference-engine/tensor-wire-codec ssm-snapshot-bytes-calc)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-file-exists?)
         :std/sync/atomic)
 
@@ -109,30 +105,7 @@
         make-seeded-mla-layer
         make-seeded-ssm-layer)
 
-;; ── Layer Weights & Looped Adapter Records ───────────────────────────────────
-
-(defstruct layer-weights
-  (kind
-   rms-att rms-ffn post-attn-norm post-ffn-norm
-   ;; GQA
-   wq wk wv wo bq bk bv q-norm k-norm v-norm
-   ;; MLA
-   mla-wq mla-wdkv mla-kv-norm mla-wkr mla-wuk mla-wuv
-   ;; SSM / GDN
-   ssm-wqkv ssm-wz ssm-wa ssm-wb ssm-conv-w ssm-a-bias ssm-a-scale ssm-norm-w
-   ;; Dense FFN
-   w-gate w-up w-down
-   ;; Sparse MoE
-   moe-router moe-router-bias moe-w-gate moe-w-up moe-w-down
-   moe-sh-gate moe-sh-up moe-sh-down)
-  transparent: #t)
-
-(defstruct looped-adapter
-  (core-start core-end n-core max-passes active-passes alloc-passes
-   entry-rank mixer-rank lora-rank lora-alpha coda-lora-layers
-   loop-cd-omega zero-init? zero-copy-bytes
-   gate-scale entry-proj mixer-proj)
-  transparent: #t)
+;; ── Layer Weights & Looped Adapter Records (imported from `Std.Contracts`) ──
 
 (def (make-empty-layer-weights (kind +layer-attn-gqa+))
   (make-layer-weights
@@ -251,24 +224,6 @@
   state-kind: +state-ssm-snapshot+)
 
 ;; ── Mutable State Table Attached to Prototype Instance ───────────────────────
-
-(def (model-instance? x)
-  (and (object? x)
-       (.has? x model-tag)
-       (eq? (.get x model-tag) 'kont-model)))
-
-(def (model-prop m key (default #f))
-  (if (not (model-instance? m))
-    default
-    (let* ((st (.get m state-box))
-           (v  (hash-ref st key '%missing)))
-      (if (not (eq? v '%missing))
-        v
-        (if (.slot? m key) (.ref m key) default)))))
-
-(def (model-set-prop! m key val)
-  (when (model-instance? m)
-    (hash-put! (.get m state-box) key val)))
 
 (def (%make-model-instance proto init-alist)
   (let ((st (make-hash-table-eq)))
@@ -662,8 +617,6 @@
 (def (model-n-routed-experts m)   (model-prop m 'n-routed-experts 0))
 (def (model-n-experts-per-tok m)  (model-prop m 'n-experts-per-tok 0))
 (def (model-tokens-per-block m)   (model-prop m 'tokens-per-block 0))
-(def (model-n-layers m)           (model-prop m 'n-layers 0))
-(def (model-hidden-dim m)         (model-prop m 'hidden-dim 0))
 (def (model-head-dim m)           (model-prop m 'head-dim 0))
 (def (model-vocab-size m)         (model-prop m 'vocab-size 0))
 (def (model-weight-dtype m)       (model-prop m 'weight-dtype 0))
@@ -725,22 +678,11 @@
   (let ((lk (and (model-instance? m) (>= lidx 0) (< lidx (model-prop m 'n-layers 0)) (model-prop m 'layer-kinds #f))))
     (if (and lk (< lidx (u8vector-length lk))) (u8vector-ref lk lidx) +layer-attn-gqa+)))
 
-(def (model-ssm-n-heads m)         (model-prop m 'ssm-n-heads 0))
-(def (model-ssm-head-k-dim m)      (model-prop m 'ssm-head-k-dim 0))
-(def (model-ssm-head-v-dim m)      (model-prop m 'ssm-head-v-dim 0))
-(def (model-ssm-conv-kernel m)     (model-prop m 'ssm-conv-kernel 0))
 (def (model-ssm-n-layers m)        (model-prop m 'ssm-n-layers 0))
 (def (model-ssm-pool-slot-bytes m) (model-prop m 'ssm-pool-slot-bytes 0))
 (def (model-ssm-state-mode m)      (model-prop m 'ssm-state-mode 0))
-(def (model-ssm-decoupled m)       (model-prop m 'ssm-decoupled 0))
 (def (model-weight-mem-mode m)     (model-prop m 'weight-mem-mode 0))
 (def (model-mmap-bytes m)          (model-prop m 'mmap-bytes 0))
-
-(def (model-ssm-snapshot-bytes m)
-  (if (or (not (model-instance? m)) (not (fx= (model-prop m 'state-kind) +state-ssm-snapshot+))) 0
-    (ssm-snapshot-bytes-calc (model-prop m 'ssm-n-k-heads (model-prop m 'ssm-n-heads 0))
-      (model-prop m 'ssm-n-heads 0) (model-prop m 'ssm-head-k-dim 0)
-      (model-prop m 'ssm-head-v-dim 0) (model-prop m 'ssm-conv-kernel 0) (model-prop m 'ssm-state-mode 0))))
 
 (def (model-set-ssm-pool-config! m state-mode decoupled)
   (if (or (not (model-instance? m)) (> state-mode 2) (> decoupled 1)) -1
@@ -750,13 +692,6 @@
 (def (model-set-weight-mem-mode! m mode)
   (if (or (not (model-instance? m)) (> mode 3)) -1 (begin (model-set-prop! m 'weight-mem-mode mode) 0)))
 
-(def (model-logical-cache-slots m)
-  (if (not (model-instance? m)) 0
-    (let ((nl (model-prop m 'n-layers 0)) (ad (model-prop m 'loop-adapter #f)))
-      (if (and ad (> (looped-adapter-alloc-passes ad) 1))
-        (+ nl (* (- (looped-adapter-alloc-passes ad) 1) (looped-adapter-n-core ad))) nl))))
-
-(def (model-loop-passes m)     (let ((ad (model-prop m 'loop-adapter #f))) (if ad (looped-adapter-active-passes ad) 1)))
 (def (model-loop-max-passes m) (let ((ad (model-prop m 'loop-adapter #f))) (if ad (looped-adapter-max-passes ad) 1)))
 (def (model-loop-core-start m) (let ((ad (model-prop m 'loop-adapter #f))) (if ad (looped-adapter-core-start ad) 0)))
 (def (model-loop-core-end m)   (let ((ad (model-prop m 'loop-adapter #f))) (if ad (looped-adapter-core-end ad) (model-prop m 'n-layers 0))))

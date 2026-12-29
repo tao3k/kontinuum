@@ -18,23 +18,23 @@
         (only-in :tao3k/kontinuum/server/wire/features/token-codec/objects decode-token-list gen-ids-hit-stop-tail?)
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/runtime/epistemic-collapse/features/plan-repair-verifier/repair
-        :tao3k/kontinuum/runtime/residency/features/epistemic-bridge/bridge
+        :tao3k/kontinuum/runtime/residency/features/epistemic-coupling/coupling
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/residency/features/kv-disk-store/store
         :tao3k/kontinuum/runtime/residency/features/scheduler-credit/credit
         :tao3k/kontinuum/runtime/continuation/features/dual-slot-pipeline/pipeline
         :tao3k/kontinuum/runtime/residency/features/pareto-kdt-governor/governor
-        :tao3k/kontinuum/server/speculative-plane/mode-selector
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/mode-selector
         :tao3k/kontinuum/runtime/residency/features/kv-tiering/tiering
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
         :tao3k/kontinuum/server/wire/spec-pipeline
-        :tao3k/kontinuum/server/continuation-plane/prefill-coalescer
-        :tao3k/kontinuum/server/epistemic-plane/dfa-tools
+        :tao3k/kontinuum/server/scheduler-plane/features/continuation-session/prefill-coalescer
+        :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/dfa-tools
         :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache
         :tao3k/kontinuum/server/scheduler-plane/online-profile-tuner
         :tao3k/kontinuum/server/wire/metrics-hooks
-        :tao3k/kontinuum/server/continuation-plane/rollback-engine
+        :tao3k/kontinuum/server/scheduler-plane/features/continuation-session/rollback-engine
         :tao3k/kontinuum/runtime/residency/features/semantic-repair-actor/actor
         :tao3k/kontinuum/compiler/ascent-scheduler/admission
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!))

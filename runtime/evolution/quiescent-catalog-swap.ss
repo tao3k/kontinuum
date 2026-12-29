@@ -36,7 +36,7 @@
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/algorithms/turn-quiescent-config-governor
         :tao3k/kontinuum/profiles/platforms/objects
-        "./device-eval-bridge.ss")
+        "./device-eval-adapter.ss")
 
 (export
   +quiescent-catalog-max-history+

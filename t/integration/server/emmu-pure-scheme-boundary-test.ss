@@ -11,7 +11,7 @@
         (only-in :std/encoding/hex hex-encode)
         :clan/poo/object
         :tao3k/kontinuum/init
-        :tao3k/kontinuum/runtime/emmu-kv/distributed-protocol-bridge
+        :tao3k/kontinuum/runtime/emmu-kv/distributed-protocol-codec
         :tao3k/kontinuum/runtime/emmu-kv/distributed-handoff-mesh
         :tao3k/kontinuum/runtime/emmu-kv/cluster-quorum-failover
         :tao3k/kontinuum/runtime/emmu-kv/federated-quorum-reconciler
@@ -64,7 +64,7 @@
           (check (file-exists? p) => #f))
         '("csrc/include/kont_emmu_distributed_protocol_bridge.h"
           "csrc/core/substrate_distributed_protocol_bridge.c"
-          "csrc/ffi-distributed-protocol-bridge.ss"
+          "csrc/ffi-distributed-protocol-codec.ss"
           "csrc/include/kont_emmu_distributed_handoff_mesh.h"
           "csrc/core/substrate_distributed_handoff_mesh.c"
           "csrc/ffi-distributed-handoff-mesh.ss"

@@ -34,7 +34,7 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-memory-belief-revision
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-gql-org-translator
         :tao3k/kontinuum/reasoning/evidence/store
-        :tao3k/kontinuum/reasoning/lineage/causal-lineage-bridge
+        :tao3k/kontinuum/reasoning/lineage/causal-lineage-projection
         "types.ss")
 
 (export

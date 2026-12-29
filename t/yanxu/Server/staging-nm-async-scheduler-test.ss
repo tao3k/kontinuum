@@ -24,7 +24,7 @@
         :tao3k/kontinuum/kernel/ring-buffer/features/staging-arena/objects
         :tao3k/kontinuum/runtime/concurrency/features/oneshot-io-ticket/objects
         :tao3k/kontinuum/runtime/residency/features/frontier-governance/vsync-guard
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-interconnect-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-interconnect-adapter
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/objects
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/nm-async-scheduler)
 

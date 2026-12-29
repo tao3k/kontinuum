@@ -3,12 +3,12 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Phase 36 Live Apple M2 Pro Unified Control-Plane CLI Test
-;;; (`server/delimited-control/cli.ss`, `REQ-IDWR-33`, `gxi -:p4`):
+;;; (`server/http-plane/features/delimited-gateway/cli.ss`, `REQ-IDWR-33`, `gxi -:p4`):
 ;;;   Drives `/status`, `/gemma`, `/fork`, `/park`, `/qwen`, `/hibernate`,
 ;;;   `/resume`, and `/quit` end-to-end across 2 OS processes (`Coordinator = 0 MB GPU`,
 ;;;   `active_big <= 1`)!
 
-(import (only-in :tao3k/kontinuum/server/delimited-control/cli
+(import (only-in :tao3k/kontinuum/server/http-plane/features/delimited-gateway/cli
                  idwr-control-plane-cli-admitted?
                  run-idwr-control-plane-cli!))
 

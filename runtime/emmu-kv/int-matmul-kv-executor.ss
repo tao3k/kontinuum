@@ -5,7 +5,7 @@
 ;;; Gerbil-Scheme EMMU Plane-B Q8_0 INT8 KV + ARM64 I8MM (SMMLA) 2D Executor
 ;;; (`runtime/emmu-kv/int-matmul-kv-executor.ss`, ADR-0102).
 ;;;
-;;; Layer Rank 2 (strictly above `runtime/substrate-bridge` [1] and C Substrate [0];
+;;; Layer Rank 2 (strictly above `runtime/substrate-actuators` [1] and C Substrate [0];
 ;;; zero reverse imports from `server/`, zero umbrella `csrc/ffi` imports).
 ;;; Strictly ZERO `:t`/`:Any`, ZERO blocking thread sleeps, ZERO env overrides.
 

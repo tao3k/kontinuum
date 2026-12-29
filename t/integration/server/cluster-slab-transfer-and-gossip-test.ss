@@ -49,7 +49,7 @@
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
         :tao3k/kontinuum/runtime/residency/features/shm-slab-lane/lane
         :tao3k/kontinuum/runtime/residency/features/expert-mesh/directory
-        :tao3k/kontinuum/runtime/residency/features/expert-mesh/bridge)
+        :tao3k/kontinuum/runtime/residency/features/expert-mesh/mesh-sync)
 
 (export cluster-slab-transfer-and-gossip-test)
 

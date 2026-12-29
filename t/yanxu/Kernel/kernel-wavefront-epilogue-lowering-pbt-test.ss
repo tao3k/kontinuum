@@ -11,7 +11,7 @@
         :tao3k/kontinuum/std/contracts/protocols
         :tao3k/kontinuum/std/contracts/formal-proof-kernel-capability
         :tao3k/kontinuum/std/algorithms/vocab-quotient-index
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter
         :tao3k/kontinuum/kernel/ring-buffer/objects
         (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/types bdma-t.)
         (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/objects bdma.)

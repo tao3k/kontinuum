@@ -8,7 +8,7 @@
 ;;; (`models/mtl-graph/mcone-autonomous-search.ss`).
 
 (import :std/test
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter
         :tao3k/kontinuum/models/mtl-graph/mcone-autonomous-search)
 
 (export mcone-autonomous-search-pbt-test)

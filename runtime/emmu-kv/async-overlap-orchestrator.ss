@@ -6,7 +6,7 @@
 ;;; Hysteresis-Guarded EMMU KV Tier Migration Orchestrator
 ;;; (`runtime/emmu-kv/async-overlap-orchestrator.ss`, ADR-0104).
 ;;;
-;;; Layer Rank 2 (strictly above `runtime/substrate-bridge` [1] and C Substrate [0];
+;;; Layer Rank 2 (strictly above `runtime/substrate-actuators` [1] and C Substrate [0];
 ;;; zero reverse imports from `server/`, zero umbrella `csrc/ffi` imports).
 ;;; Strictly ZERO `:t`/`:Any`, ZERO blocking thread sleeps, ZERO env overrides.
 

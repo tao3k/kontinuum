@@ -19,7 +19,7 @@
         :tao3k/kontinuum/reasoning/causal-stability/features/speculative-loop-veto/objects
         :tao3k/kontinuum/reasoning/causal-stability/features/novelty-conservation/objects
         :tao3k/kontinuum/reasoning/causal-stability/features/scoped-endorser/objects
-        :tao3k/kontinuum/reasoning/causal-stability/features/wavefront-bridge/objects
+        :tao3k/kontinuum/reasoning/causal-stability/features/wavefront-stability/objects
         :tao3k/kontinuum/reasoning/causal-stability/features/cjk-stability/objects)
 
 (declare (block) (standard-bindings) (extended-bindings))

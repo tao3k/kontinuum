@@ -19,7 +19,7 @@
         :tao3k/kontinuum/runtime/config/dynamic-config
         :tao3k/kontinuum/runtime/config/active-snapshot
         :tao3k/kontinuum/runtime/epistemic-collapse/epistemic-trace-jit
-        :tao3k/kontinuum/server/speculative-plane/spec-wave-cascade
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/spec-wave-cascade
         :tao3k/kontinuum/server/http-plane/serve-boot-config)
 
 (def %ea-json-opts

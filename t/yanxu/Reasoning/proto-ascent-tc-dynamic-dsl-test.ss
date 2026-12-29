@@ -20,7 +20,7 @@
         (only-in :clan/poo/type element?)
         "../../../reasoning/evidence/proto-slot-slab.ss"
         "../../../reasoning/evidence/proto-ascent-dsl.ss"
-        "../../../reasoning/lineage/causal-lineage-bridge.ss")
+        "../../../reasoning/lineage/causal-lineage-projection.ss")
 
 (export proto-ascent-tc-dynamic-dsl-test)
 

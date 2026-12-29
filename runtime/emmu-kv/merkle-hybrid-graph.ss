@@ -8,7 +8,7 @@
 ;;; 100% Model-Agnostic & Parameterized: layer count `n-layers` and periodic/explicit
 ;;; layer schedules (`gdn-per-gqa` or caller-supplied `layer-kinds` from model metadata)
 ;;; are strictly runtime Scheme parameters — zero hardcoded model names or layer counts.
-;;; Layer Rank 2 (strictly above `runtime/substrate-bridge` [1] and C Substrate [0]).
+;;; Layer Rank 2 (strictly above `runtime/substrate-actuators` [1] and C Substrate [0]).
 
 (declare (block) (standard-bindings) (extended-bindings))
 

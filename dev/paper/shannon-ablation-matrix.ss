@@ -10,7 +10,7 @@
         :tao3k/kontinuum/std/contracts/formal-proof-kernel-capability
         :tao3k/kontinuum/std/algorithms/vocab-quotient-index
         :tao3k/kontinuum/std/algorithms/holographic-corouting-evolution
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter
         :tao3k/kontinuum/runtime/edvm/holographic-evolution
         :tao3k/kontinuum/runtime/edvm/micro-quantum-pareto-governor
         :tao3k/kontinuum/runtime/edvm/shannon-channel-ablation

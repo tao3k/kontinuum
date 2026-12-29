@@ -18,7 +18,7 @@
                  cuda-caps-supports-tensorcore-mma?
                  build-cuda-tensorcore-oopp-cst
                  render-cuda-tensorcore-oopp-source)
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/blind-gpu-device-adapter
+        (only-in :tao3k/kontinuum/runtime/substrate-actuators/blind-gpu-device-adapter
                  dock-blind-gpu-device-capability!)
         (only-in :tao3k/kontinuum/std/contracts/blind-gpu-device-capability
                  blind-gpu-dev-create blind-gpu-dev-close!

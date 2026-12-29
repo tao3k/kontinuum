@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Phase 38 Live Apple M2 Pro OpenAI-Compatible HTTP/1.1 + SSE Gateway Test
-;;; (`server/delimited-control/http-sse.ss`, `+http-sse`, `REQ-IDWR-35`, `gxi -:p4`):
+;;; (`server/http-plane/features/delimited-gateway/http-sse.ss`, `+http-sse`, `REQ-IDWR-35`, `gxi -:p4`):
 ;;;   Sends real TCP HTTP/1.1 requests to `127.0.0.1:19440` backed by our 0-MB-GPU
 ;;;   Coordinator + single-active-big-MoE Worker (port 19441) + real 248K/262K GGUF BPE:
 ;;;     1. `GET  /health` -> 200 OK JSON (`"coord_gpu_mb":0`)
@@ -14,10 +14,10 @@
 
 (import :std/sync/atomic (only-in :clan/poo/object .@)
         :tao3k/kontinuum/runtime/wavefront/features/gguf-tokenizer/tokenizer
-        :tao3k/kontinuum/server/idwr-mesh/worker-session
-        :tao3k/kontinuum/server/delimited-control/control-plane
-        :tao3k/kontinuum/server/delimited-control/gateway-dynamic-config
-        :tao3k/kontinuum/server/delimited-control/http-sse)
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/worker-session
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/control-plane
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/gateway-dynamic-config
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/http-sse)
 
 (def (must cond msg . args)
   (unless cond (apply error (cons (string-append "ASSERT-FAIL: " msg) args))))

@@ -26,7 +26,7 @@
         :tao3k/kontinuum/std/algorithms/vocab-bitset
         :tao3k/kontinuum/std/algorithms/vocab-quotient-index
         :tao3k/kontinuum/std/algorithms/si-plasticity-morphism
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter
         :tao3k/kontinuum/runtime/edvm/silicon-channel
         :tao3k/kontinuum/runtime/edvm/oestm-single-flight
         :tao3k/kontinuum/runtime/edvm/manifold-state

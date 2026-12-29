@@ -19,9 +19,9 @@
 ;;;   4. Verifies `GET /v1/8d/telemetry` native JSON + C11 contract `REQ-IDWR-79`!
 
 (import :std/encoding/json
-        :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
-        :tao3k/kontinuum/server/idwr-mesh/mesh-gateway
-        :tao3k/kontinuum/server/idwr-mesh/cross-model-emmu-transfer)
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-http-router
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-gateway
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/cross-model-emmu-transfer)
 
 (def QWEN-GGUF  ".cache/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf")
 (def GEMMA-GGUF ".cache/models/Gemma-4-26B-A4B/gemma-4-26B_q4_0-it.gguf")

@@ -22,16 +22,16 @@
         :tao3k/kontinuum/runtime/emmu-kv/device-async-ffn
         :tao3k/kontinuum/runtime/oopp-prefill/objects
         :tao3k/kontinuum/runtime/residency/quantized-delta-strata
-        :tao3k/kontinuum/runtime/residency/policy-device-async-bridge
-        :tao3k/kontinuum/runtime/residency/policy-batched-tree-epistemic-bridge
+        :tao3k/kontinuum/runtime/residency/policy-device-async-sync
+        :tao3k/kontinuum/runtime/residency/policy-batched-tree-epistemic-sync
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/residency/features/oopp-effect-handlers/handlers
         (prefix-in :tao3k/kontinuum/runtime/residency/features/pressure-policy/policy pp-)
-        :tao3k/kontinuum/runtime/residency/features/oopp-wave-bridge/bridge
+        :tao3k/kontinuum/runtime/residency/features/oopp-wave-sync/wave-sync
         :tao3k/kontinuum/runtime/residency/features/delta-strata-control/control-plane
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
         :tao3k/kontinuum/runtime/residency/features/policy-timeline/timeline
-        :tao3k/kontinuum/server/delta-strata/incremental-witness
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/incremental-witness
         :tao3k/kontinuum/runtime/residency/features/incremental-witness/witness)
 
 (export batched-tree-epistemic-oom-e2e-test)

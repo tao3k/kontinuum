@@ -4,8 +4,8 @@
 ;;;
 ;;; Actor-Fanout Server Unit Suite: Route-1 Continuation-Native Programmable
 ;;; Inference-Time Compute VM, Async fan-out Verifiers & 0-ULP RLVR/GRPO Rollouts
-;;; (`compiler/program-ir/core.ss`, `server/epistemic-plane/program-verifiers.ss`,
-;;; `server/continuation-plane/continuation-vm.ss`, `server/wire/route-contract.ss`).
+;;; (`compiler/program-ir/core.ss`, `server/actor-protocol/features/epistemic-control/program-verifiers.ss`,
+;;; `server/scheduler-plane/features/continuation-session/continuation-vm.ss`, `server/wire/route-contract.ss`).
 
 (import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate)
        
@@ -21,8 +21,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
-        :tao3k/kontinuum/server/epistemic-plane/program-verifiers
-        :tao3k/kontinuum/server/continuation-plane/continuation-vm)
+        :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/program-verifiers
+        :tao3k/kontinuum/server/scheduler-plane/features/continuation-session/continuation-vm)
 
 (export continuation-vm-test)
 

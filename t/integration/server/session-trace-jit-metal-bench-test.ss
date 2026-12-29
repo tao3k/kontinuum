@@ -49,7 +49,7 @@
         :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
         :tao3k/kontinuum/runtime/epistemic-collapse/canonical-quotient-verifier
         :tao3k/kontinuum/runtime/epistemic-collapse/epistemic-trace-jit
-        :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-bridge
+        :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-coupling
         :tao3k/kontinuum/runtime/residency/epistemic-session-warmup
         :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/device-driver
         :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/draft-federation-arbiter

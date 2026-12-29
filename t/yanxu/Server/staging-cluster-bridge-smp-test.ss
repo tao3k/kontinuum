@@ -28,7 +28,7 @@
                  register-blind-interconnect-port-capability!
                  make-hermetic-blind-interconnect-port-capability
                  with-blind-interconnect-port-capability)
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/blind-interconnect-adapter
+        (only-in :tao3k/kontinuum/runtime/substrate-actuators/blind-interconnect-adapter
                  probe-native-interconnect-caps
                  make-native-blind-interconnect-port-capability
                  dock-blind-interconnect-port-capability!)
@@ -57,7 +57,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/emmu-kv/staging-kv-codec
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/objects
-        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/shannon-roofline-policy
+        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/shannon-channel-policy
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/nm-async-scheduler
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/ensemble-wire-adapter
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/pd-staging-handoff
@@ -67,8 +67,8 @@
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/tri-backend-controller
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/control-plane-handshake
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/federation-session
-        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/cluster-staging-bridge
-        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/cluster-staging-rx-bridge)
+        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/cluster-staging-tx
+        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/cluster-staging-rx)
 
 (export staging-cluster-bridge-smp-test)
 
@@ -340,7 +340,7 @@
               (check (stock-4d-equal? (credit-ledger-node-leased ledger "n-dec0") stock-4d-zero) => #t)
               (check (stock-4d-equal? (credit-ledger-node-leased ledger "n-dec1") stock-4d-zero) => #t)
               (let ((wstats (staging-wire-transport-stats tr))
-                    (bstats (cluster-staging-bridge-stats cs)))
+                    (bstats (cluster-staging-tx-stats cs)))
                 (check (%aget bstats 'federation-attached) => #t)
                 (check (%aget bstats 'all-credits-conserved) => #t)
                 (check (%aget (%aget wstats 'tx-scratch-pool) 'inflight) => 0)
@@ -434,7 +434,7 @@
                                (thread-yield!)
                                (lp (fx+ y 1))))
                            (staging-handshake-revoke-ucan! cp 130 5 #f #f)
-                           (cluster-staging-bridge-stats cs)))))
+                           (cluster-staging-tx-stats cs)))))
                 (for-each thread-join! producers)
                 (atomic-fxbox-set! done-af 1 (memory-order release))
                 (thread-join! harvester)

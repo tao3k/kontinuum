@@ -4,7 +4,7 @@
   "spec": "dev/proofs/quint/server_idwr_mesh_http_router_safety_spec.qnt",
   "main": "server_idwr_mesh_http_router_safety_spec",
   "sources": [
-    "server/idwr-mesh/mesh-http-router.ss"
+    "server/http-plane/features/cluster-gateway/mesh-http-router.ss"
   ],
   "fault": {
     "anchor": "unsafeObserved' = if (cl < 0 or cl > 67108864 or ub < 0 or tid < 1 or not(safe)) true else unsafeObserved,",

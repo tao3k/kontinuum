@@ -26,15 +26,15 @@
 (import :std/test
         :std/sync/atomic
         :tao3k/kontinuum/std/contracts/blind-interconnect-port-capability
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-interconnect-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-interconnect-adapter
         :tao3k/kontinuum/kernel/ring-buffer/features/staging-arena/objects
         :tao3k/kontinuum/runtime/concurrency/features/oneshot-io-ticket/objects
         :tao3k/kontinuum/runtime/emmu-kv/features/slab-buffer-pool/pool
         :tao3k/kontinuum/std/algorithms/byzantine-epistemic-mesh
         :tao3k/kontinuum/reasoning/evolution/transport-interface
-        :tao3k/kontinuum/server/epistemic-plane/features/bucket-zero-gossip/objects
+        :tao3k/kontinuum/server/actor-protocol/features/bucket-zero-gossip/objects
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/objects
-        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/shannon-roofline-policy
+        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/shannon-channel-policy
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/ensemble-wire-adapter
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/pd-staging-handoff)
 

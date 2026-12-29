@@ -30,7 +30,7 @@
         :tao3k/kontinuum/runtime/residency/lane-actuators
         :tao3k/kontinuum/runtime/residency/overclock-telemetry
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
-        :tao3k/kontinuum/runtime/residency/features/expert-mesh/bridge)
+        :tao3k/kontinuum/runtime/residency/features/expert-mesh/mesh-sync)
 
 (export shadow-prestage-and-federated-markov-e2e-test)
 

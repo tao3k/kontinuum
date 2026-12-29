@@ -98,5 +98,4 @@
         spec-verify-lanes:         [Object optional: #t]
         execution-residency:       [Object optional: #t]
         epistemic-annihilation-plane: [Object optional: #t])
-       identity: 'decode-engine/scope
-       sealed: #t))
+       identity: 'decode-engine/scope))

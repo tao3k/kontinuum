@@ -36,8 +36,8 @@
         :tao3k/kontinuum/runtime/residency/features/span-serving-actors/actor
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         :tao3k/kontinuum/server/http-plane/features/turn-span-compiler/compiler
-        :tao3k/kontinuum/server/continuation-plane/device-span-wave-actuator
-        :tao3k/kontinuum/server/continuation-plane/device-graph-span-bridge
+        :tao3k/kontinuum/server/scheduler-plane/features/continuation-session/device-span-wave-actuator
+        :tao3k/kontinuum/server/scheduler-plane/features/continuation-session/device-graph-span-actuator
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-rpc)
 
 (export real-weight-metal-multiturn-conversation-tqs-test)

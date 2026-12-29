@@ -14,12 +14,12 @@
 
 (import :tao3k/kontinuum/std/contracts/formal-proof-kernel-capability
         :tao3k/kontinuum/std/lease/emmu-slab-arena
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter
         :tao3k/kontinuum/runtime/inference-engine/model-objects
         :tao3k/kontinuum/runtime/inference-engine/forward-row-scratch
         (prefix-in :tao3k/kontinuum/runtime/emmu-kv/features/dual-view-isolation/dual-view-mask emuu-kv.)
         :tao3k/kontinuum/runtime/inference-engine/forward-kernels
-        :tao3k/kontinuum/server/epistemic-plane/think-convergence-plane)
+        :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/think-convergence-plane)
 
 (export run-live-cot-pathology-resolution-crucible!)
 

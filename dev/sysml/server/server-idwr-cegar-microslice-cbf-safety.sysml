@@ -9,7 +9,7 @@ package ServerIdwrCegarMicrosliceCbfSafety {
            non-negative barrier budgets, and fail-closed contract admission. */
   }
   part def CegarMicrosliceCbf {
-    attribute sourceModule = "server/idwr-mesh/cegar-microslice-cbf.ss";
+    attribute sourceModule = "server/http-plane/features/cluster-gateway/cegar-microslice-cbf.ss";
     attribute quintSpec = "dev/proofs/quint/server_idwr_cegar_microslice_cbf_safety_spec.qnt";
     attribute leanProof = "dev/proofs/lean/UnifiedHttpServingDispatchSafety.lean";
     attribute maxWaveTokens = 32;

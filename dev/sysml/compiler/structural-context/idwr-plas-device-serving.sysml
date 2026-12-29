@@ -82,7 +82,7 @@ package KontinuumIdwrPlasLiveMetalServing {
 
     part def PlasLiveMetalServingArchitecture {
         attribute cActuatorDeleted : String = "csrc/core/idwr_elastic_wavefront_moe.c (628L) + idwr_emmu_hds.c loop (124L)";
-        attribute schemeRouter     : String = "server/idwr-mesh/plas-serving-router.ss";
+        attribute schemeRouter     : String = "server/http-plane/features/cluster-gateway/plas-serving-router.ss";
         attribute elasticScheme    : String = "runtime/wavefront/features/elastic-wavefront-moe/moe.ss";
         attribute cContract        : String = "kont_idwr_plas_live_metal_serving_admitted";
     }

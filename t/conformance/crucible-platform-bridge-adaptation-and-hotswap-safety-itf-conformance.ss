@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; FunFlow + `Std.Testing` Conformance Oracle for
-;;; `kernel/tile-crucible/platform-bridge.ss`.
+;;; `kernel/tile-crucible/platform-adaptation.ss`.
 
 (import :std/sync/threads
         :std/misc/ports
@@ -17,7 +17,7 @@
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         :tao3k/kontinuum/kernel/tile-crucible/crystallize
         :tao3k/kontinuum/kernel/tile-crucible/llm-feedback
-        :tao3k/kontinuum/kernel/tile-crucible/platform-bridge)
+        :tao3k/kontinuum/kernel/tile-crucible/platform-adaptation)
 
 (include "conformance-funflow-runner.ss")
 
@@ -103,7 +103,7 @@
 
 (.def (CruciblePlatformBridgeSpec. @ ConformanceFunflowSpec.)
   target-name:          "crucible-platform-bridge-adaptation-and-hotswap-safety"
-  source-path:          "kernel/tile-crucible/platform-bridge.ss"
+  source-path:          "kernel/tile-crucible/platform-adaptation.ss"
   boundary-probe-id:    "crucible-platform-bridge-adaptation-and-hotswap-safety:hw-overlay-try-crystallize-iters-and-hotswap-bounds"
   concurrency-probe-id: "crucible-platform-bridge-adaptation-and-hotswap-safety:concurrent-8thread-crucible-hw-and-receipt-storm"
   attack-probe-id:      "crucible-platform-bridge-adaptation-and-hotswap-safety:attack:invalid-report-crash-nonpos-iters-or-jitter-overflow-bypass"

@@ -9,10 +9,10 @@
 (import :std/test
         :std/sync/atomic
         :tao3k/kontinuum/std/algorithms/byzantine-epistemic-mesh
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-interconnect-adapter
-        :tao3k/kontinuum/server/epistemic-plane/features/bucket-zero-gossip/objects
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-interconnect-adapter
+        :tao3k/kontinuum/server/actor-protocol/features/bucket-zero-gossip/objects
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/objects
-        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/shannon-roofline-policy
+        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/shannon-channel-policy
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/ensemble-wire-adapter
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/pd-staging-handoff
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/tri-backend-controller)

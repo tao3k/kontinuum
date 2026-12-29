@@ -3,20 +3,20 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; FunFlow + `Std.Testing` Conformance Oracle for
-;;; `server/idwr-mesh/standard-serving-codec.ss`.
+;;; `server/http-plane/features/cluster-gateway/standard-serving-codec.ss`.
 
 (import :std/sync/threads
         :std/misc/ports
         (only-in :std/encoding/json/util read-json)
         (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/testing/conformance-funflow
-        :tao3k/kontinuum/server/idwr-mesh/standard-serving-codec)
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/standard-serving-codec)
 
 (include "conformance-funflow-runner.ss")
 
 (.def (ServerIdwrMeshServingCodecSafetySpec. @ ConformanceFunflowSpec.)
   target-name:          "server-idwr-mesh-serving-codec-safety"
-  source-path:          "server/idwr-mesh/standard-serving-codec.ss"
+  source-path:          "server/http-plane/features/cluster-gateway/standard-serving-codec.ss"
   boundary-probe-id:    "server-idwr-mesh-serving-codec-safety:bounds"
   concurrency-probe-id: "server-idwr-mesh-serving-codec-safety:p8-storm"
 

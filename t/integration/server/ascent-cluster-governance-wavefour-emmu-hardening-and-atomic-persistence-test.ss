@@ -25,15 +25,15 @@
         :tao3k/kontinuum/runtime/emmu-kv/transport-single-flight
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/msl-staging
         :tao3k/kontinuum/runtime/residency/features/kernel-staging/staging
-        :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-http-router
         :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/cluster
-        :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
-        :tao3k/kontinuum/server/idwr-mesh/cluster-membership-drain
-        :tao3k/kontinuum/server/idwr-mesh/cluster-rollout-orchestrator
-        :tao3k/kontinuum/server/idwr-mesh/cluster-state-snapshot
-        :tao3k/kontinuum/server/idwr-mesh/cluster-router-epp
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/cluster-router-policy
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/cluster-membership-drain
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/cluster-rollout-orchestrator
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/cluster-state-snapshot
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/cluster-router-epp
         :tao3k/kontinuum/runtime/emmu-kv/features/packstore-ab-rotation/rotation
-        :tao3k/kontinuum/server/idwr-mesh/packstore-restart-recovery)
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/packstore-restart-recovery)
 
 (export ascent-cluster-governance-wavefour-emmu-hardening-and-atomic-persistence-test)
 

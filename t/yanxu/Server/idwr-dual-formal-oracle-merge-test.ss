@@ -17,11 +17,11 @@
 
 (import :std/sync/atomic :std/encoding/json
         (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/server/idwr-mesh/worker-session
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/worker-session
         :tao3k/kontinuum/runtime/wavefront/features/gguf-tokenizer/tokenizer
-        :tao3k/kontinuum/server/delimited-control/control-plane
-        :tao3k/kontinuum/server/delimited-control/dag-auto-merge
-        :tao3k/kontinuum/server/delimited-control/http-sse)
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/control-plane
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/dag-auto-merge
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/http-sse)
 
 (def %json-opts
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))

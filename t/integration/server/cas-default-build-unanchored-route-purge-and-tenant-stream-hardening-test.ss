@@ -8,13 +8,13 @@
 ;;;      (`build-serve-libs`, `build-serve`, `build-serve-debug`), plus live
 ;;;      `attach-json-proto-extra-inputs` hashing all embedded `.json` files.
 ;;;   2. REQ-JPROTO-57: Zero unanchored `http-str-find-sub` route matchers across
-;;;      ALL `server/idwr-mesh/*.ss` (all 10 sibling dispatchers migrated to
+;;;      ALL `server/http-plane/features/cluster-gateway/*.ss` (all 10 sibling dispatchers migrated to
 ;;;      `http-rl-match?`) + live anti-smuggling verification on sibling routers
 ;;;      and `standard-deprecation-headers`.
 ;;;   3. REQ-JPROTO-58: Authenticated fail-closed `http-resolve-tenant-domain`
 ;;;      eliminating cross-tenant `8801 -> 1001` omitted-field bypass and
 ;;;      zero remaining `(http-json-extract-int ... "tenant_domain" 1001)` sites
-;;;      across `server/idwr-mesh/*.ss`.
+;;;      across `server/http-plane/features/cluster-gateway/*.ss`.
 ;;;   4. REQ-JPROTO-59: Complete `F19` exact-integer validation on live
 ;;;      `POST /v1/emmu/sessions/resumable-wave/stream` and `/resume/stream`
 ;;;      (deterministic HTTP 400 on string/float/bool/negative/oversized params).
@@ -25,18 +25,18 @@
         (only-in :clan/poo/object .o)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/server/http-plane/emmu-streaming-silicon-serving
-        :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
-        :tao3k/kontinuum/server/idwr-mesh/standard-serving-protocol
-        :tao3k/kontinuum/server/idwr-mesh/paged-multiturn-bank
-        :tao3k/kontinuum/server/idwr-mesh/packstore-restart-recovery
-        :tao3k/kontinuum/server/idwr-mesh/packstore-observability-quota
-        :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-escape
-        :tao3k/kontinuum/server/idwr-mesh/mesh-predictive-stress
-        :tao3k/kontinuum/server/idwr-mesh/mesh-wormhole-attractor
-        :tao3k/kontinuum/server/idwr-mesh/cross-model-emmu-transfer
-        :tao3k/kontinuum/server/idwr-mesh/spectral-cluster-router
-        :tao3k/kontinuum/server/idwr-mesh/universal-spectral-basis
-        :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-http-router
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/standard-serving-protocol
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/paged-multiturn-bank
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/packstore-restart-recovery
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/packstore-observability-quota
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-emmu-escape
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-predictive-stress
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-wormhole-attractor
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/cross-model-emmu-transfer
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/spectral-cluster-router
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/universal-spectral-basis
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/packstore-daemon-lifecycle
         "./manifest-contract-test-kit.ss")
 
 (export cas-default-build-unanchored-route-purge-and-tenant-stream-hardening-test)
@@ -101,13 +101,13 @@
         (check (not (not (string-contains bj "build.ss --ffi compile"))) => #t)
         (check (string-contains sj "rm -rf") => #f)))
 
-    (test-case "REQ-JPROTO-57: Zero unanchored http-str-find-sub route matchers across all server/idwr-mesh/*.ss"
+    (test-case "REQ-JPROTO-57: Zero unanchored http-str-find-sub route matchers across all server/http-plane/features/cluster-gateway/*.ss"
       (let ((bad '()))
         (for-each
           (lambda (f)
             (when (%has-unanchored-idwr-route? f)
               (set! bad (cons f bad))))
-          (list-files-recursive "server/idwr-mesh" ".ss"))
+          (list-files-recursive "server/http-plane/features/cluster-gateway" ".ss"))
         (check bad => '()))
       ;; Live anti-smuggling checks across migrated sibling dispatchers
       (let ((gw (%make-mock-gw)))
@@ -136,7 +136,7 @@
           (lambda (f)
             (when (%has-implicit-1001-tenant-extract? f)
               (set! bad (cons f bad))))
-          (list-files-recursive "server/idwr-mesh" ".ss"))
+          (list-files-recursive "server/http-plane/features/cluster-gateway" ".ss"))
         (check bad => '()))
       ;; Scoped tenant 8801 omitting tenant_domain inherits 8801 (NEVER falls back to 1001!)
       (let ((auth-8801 '((ok . #t) (is-admin . #f) (tenant-domain . 8801))))

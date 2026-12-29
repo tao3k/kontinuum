@@ -10,12 +10,12 @@
         :std/misc/ports
         (only-in :clan/poo/object .@ .call)
         :tao3k/kontinuum/runtime/residency/emmu-slab-demotion-governor
-        :tao3k/kontinuum/runtime/residency/policy-device-async-bridge
+        :tao3k/kontinuum/runtime/residency/policy-device-async-sync
         :tao3k/kontinuum/runtime/residency/cadence-orchestrator
         :tao3k/kontinuum/runtime/residency/quantized-delta-strata
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
-        :tao3k/kontinuum/runtime/residency/latent-thought-graft-bridge
+        :tao3k/kontinuum/runtime/residency/latent-thought-graft-sync
         :tao3k/kontinuum/runtime/residency/cluster-overclock-planner)
 
 (export residency-low-memory-substrate-test)
@@ -199,7 +199,7 @@
                   (check ok-m => #f))))
             (%rm-rf-quiet dir)))))
 
-    (test-case "RT-81: latent-thought-graft-bridge catches post-unpack in-memory payload tamper & missing file"
+    (test-case "RT-81: latent-thought-graft-sync catches post-unpack in-memory payload tamper & missing file"
       (let* ((d-src 4) (d-dst 4) (rank 2) (ntok 1)
              (vf (make-f32vector (* rank d-src) 0.25))
              (sf (make-f32vector rank 1.0))

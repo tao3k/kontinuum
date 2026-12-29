@@ -35,7 +35,7 @@
         :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/engine
         :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-ast
         :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-fold
-        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-ascent-bridge
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-ascent-coupling
         :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-wy-fold
         :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-mcone-actor
         :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/objects
@@ -476,7 +476,7 @@
                    100)
                  => #f)))
 
-      ;; Coding fence request via server/epistemic-plane leaf adapter now returns
+      ;; Coding fence request via server/actor-protocol/features/epistemic-control leaf adapter now returns
       ;; live `gerbil-parser` LR(1) shadow oracle (NOT inert passive -1!)
       (let* ((codec (%make-exact-char-bpe-codec))
              (oif   (compile-request-structural-oracle

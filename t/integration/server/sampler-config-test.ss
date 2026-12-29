@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-;;; Pure-Scheme Unit Tests for `server/epistemic-plane/sampler-config.ss` and
+;;; Pure-Scheme Unit Tests for `server/actor-protocol/features/epistemic-control/sampler-config.ss` and
 ;;; `runtime/residency/features/online-cut-policy/policy.ss`:
 ;;;   - OpenAI sampling parameter strict fail-closed validation (temperature,
 ;;;     top_p, top_k, repetition_penalty, seed, logprobs, top_logprobs)

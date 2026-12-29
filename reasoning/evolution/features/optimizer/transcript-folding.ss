@@ -24,7 +24,7 @@
 (declare (block) (standard-bindings) (extended-bindings))
 
 (import :tao3k/kontinuum/std/testing/operator-bench
-        :tao3k/kontinuum/reasoning/lineage/causal-lineage-bridge
+        :tao3k/kontinuum/reasoning/lineage/causal-lineage-projection
         "types.ss")
 
 (export

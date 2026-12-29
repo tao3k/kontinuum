@@ -36,10 +36,10 @@
         :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/server/wire/spec-prefix-admission
         :tao3k/kontinuum/server/wire/spec-decode-step
-        :tao3k/kontinuum/server/epistemic-plane/think-convergence-plane
-        :tao3k/kontinuum/server/epistemic-plane/cot-virtual-prefix-plane
-        :tao3k/kontinuum/server/epistemic-plane/dfa-tools
-        :tao3k/kontinuum/server/continuation-plane/rollback-engine)
+        :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/think-convergence-plane
+        :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/cot-virtual-prefix-plane
+        :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/dfa-tools
+        :tao3k/kontinuum/server/scheduler-plane/features/continuation-session/rollback-engine)
 
 (export ssm-cot-and-disk-span-serving-pbt-test)
 

@@ -5,7 +5,7 @@
 ;;; Byte-Accurate HTTP/1.1 Loopback Framing & Admission Guard
 ;;; (`server/wire/http-framing.ss`, ADR-0099 ).
 ;;;
-;;; Extracted from `server/delta-strata/rest.ss` for clean Plane-3 modularity:
+;;; Extracted from `server/http-plane/features/microkernel-gateway/rest.ss` for clean Plane-3 modularity:
 ;;;   - Pure binary `read-u8` / `read-subu8vector` / `write-subu8vector` framing
 ;;;     with exact multi-byte UTF-8 round-trip fidelity (zero char/byte desync).
 ;;;   - Fail-closed HTTP `413 Payload Too Large` header & body caps.

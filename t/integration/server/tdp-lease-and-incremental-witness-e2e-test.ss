@@ -33,15 +33,15 @@
         :tao3k/kontinuum/runtime/emmu-kv/device-async-ffn
         :tao3k/kontinuum/runtime/residency/features/residency-guard/objects
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
-        :tao3k/kontinuum/runtime/residency/policy-device-async-bridge
+        :tao3k/kontinuum/runtime/residency/policy-device-async-sync
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/residency/features/oopp-effect-handlers/handlers
         :tao3k/kontinuum/runtime/residency/features/delta-strata-control/control-plane
-        :tao3k/kontinuum/runtime/residency/features/oopp-wave-bridge/bridge
+        :tao3k/kontinuum/runtime/residency/features/oopp-wave-sync/wave-sync
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
         :tao3k/kontinuum/runtime/residency/features/policy-timeline/timeline
         :tao3k/kontinuum/runtime/residency/features/policy-proof-audit/audit
-        :tao3k/kontinuum/server/delta-strata/incremental-witness
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/incremental-witness
         :tao3k/kontinuum/runtime/residency/features/incremental-witness/witness)
 
 (export tdp-lease-and-incremental-witness-e2e-test)

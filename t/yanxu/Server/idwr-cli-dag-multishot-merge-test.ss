@@ -20,12 +20,12 @@
 
 (import :std/encoding/json
         (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/server/idwr-mesh/worker-session
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/worker-session
         :tao3k/kontinuum/runtime/wavefront/features/gguf-tokenizer/tokenizer
-        :tao3k/kontinuum/server/delimited-control/control-plane
-        :tao3k/kontinuum/server/delimited-control/session-timeline
-        :tao3k/kontinuum/server/delimited-control/http-sse
-        (only-in :tao3k/kontinuum/server/delimited-control/cli
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/control-plane
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/session-timeline
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/http-sse
+        (only-in :tao3k/kontinuum/server/http-plane/features/delimited-gateway/cli
                  idwr-cli-dag-workflow-admitted?
                  run-idwr-control-plane-cli!))
 

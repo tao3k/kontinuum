@@ -257,7 +257,5 @@
 (force-object RouteDispatchExports)
 
 (def (EnableRouteDispatch (inherited :~ object?))
-  (let ((obj (.o (:: self inherited)
-                 (route-dispatch := RouteDispatchExports))))
-    (force-object obj)
-    obj))
+  (.o (:: self inherited)
+                 (route-dispatch := RouteDispatchExports)))

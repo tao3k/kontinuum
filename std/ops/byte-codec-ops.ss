@@ -8,7 +8,7 @@
 ;;; Built strictly over Gerbil stdlib (`:std/encoding/utf8`, `:std/encoding/hex`)
 ;;; and POO + MOP prototype/generic derivation (`:clan/poo/object`, `:clan/poo/mop`)
 ;;; so optimizations landed in `Std.Ops` automatically benefit `std/algorithms/`,
-;;; `runtime/inference-engine/`, and `server/idwr-mesh/` with zero code duplication.
+;;; `runtime/inference-engine/`, and `server/http-plane/features/cluster-gateway/` with zero code duplication.
 
 (import (only-in :clan/poo/object .def .o .@ .call force-object)
         (only-in :clan/poo/mop .defgeneric)

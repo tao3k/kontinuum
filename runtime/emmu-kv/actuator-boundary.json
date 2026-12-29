@@ -38,7 +38,7 @@
     "runtime/wavefront",
     "runtime/epistemic-collapse",
     "runtime/emmu-kv",
-    "server/idwr-mesh"
+    "server/http-plane/features/cluster-gateway"
   ],
   "forbidden-cpu-cast-imports": [
     "compiler/abi/c-ast",

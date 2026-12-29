@@ -392,13 +392,13 @@
   (atomic-box-set! *active-kdt-b* #f (memory-order release))
   (void))
 
-;; Register `kdt-install-u32!` into `runtime/substrate-bridge/profile-bundle.ss`
+;; Register `kdt-install-u32!` into `runtime/substrate-actuators/profile-bundle.ss`
 ;; (strictly acyclic `Runtime.inference-engine -> Runtime.emmu-kv` direction).
 (register-profile-bundle-kdt-installer! kdt-install-u32!)
 
 ;; ============================================================================
 ;; 3. Scheme Compute DAG Descriptor — Delegated to `compiler/graph-ir/dag-flags`
-;;    & `runtime/substrate-bridge/platform-catalog::dag-desc-compute-digest-fields`
+;;    & `runtime/substrate-actuators/platform-catalog::dag-desc-compute-digest-fields`
 ;; ============================================================================
 
 (def +dag-fast-only-mask+ +dag-fast-only-flags-mask+)

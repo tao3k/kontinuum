@@ -39,7 +39,7 @@
               moe-strata-cache
               spec-tree-actors
               think-continuation-trap
-              oopp-wave-bridge
+              oopp-wave-sync
               hole-dag-actors
               span-serving-actors
               bitplane-fastweight-actors
@@ -49,7 +49,7 @@
               scheduler-credit
               memory-governor
               residency-wave-guard
-              epistemic-serving-bridge
+              epistemic-serving
               online-cut-policy
               device-wave-drivers
               layer-stream-coherency
@@ -84,7 +84,7 @@
               idwr-mesh
               offheap-session
               expert-mesh
-              epistemic-bridge
+              epistemic-coupling
               subspace-head-bank
               manifest-converged-topology
               scheme-pure-boundary

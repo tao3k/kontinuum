@@ -52,7 +52,7 @@
   (if (engine-contract-admissible? proto ctx) #t #f))
 
 (def (bitplane-dma-supported-features) => :list
-  '(super32-scatter-gather cxl-ub-chained-dma vocab-centroid-epilogue wavefront-epilogue-lowering spec-tree-wave-lowering superblock-tape-bridge multi-layer-superblock-stitcher))
+  '(super32-scatter-gather cxl-ub-chained-dma vocab-centroid-epilogue wavefront-epilogue-lowering spec-tree-wave-lowering superblock-tape-binding multi-layer-superblock-stitcher))
 
 (def (resolve-backend-shannon-channel (backend : :symbol))
   (case backend

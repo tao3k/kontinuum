@@ -9,7 +9,7 @@
 ;;; Aligned with `docs/30-39-architecture/31.01-kontinuum-architecture-and-runtime.org`
 ;;; and `docs/40-49-specs/41.01-emmu-kv-memory-and-residency.org`.
 ;;; Exposes 4 composable IoC routes (routed via `emmu-unified-serving-plane.ss`,
-;;; Island-2 of `server/delta-strata/microkernel-serving.ss`, and live loopback
+;;; Island-2 of `server/http-plane/features/microkernel-gateway/microkernel-serving.ss`, and live loopback
 ;;; TCP/HTTP1.1 + strict SSE `unified-http-listener.ss`):
 ;;;   - `POST /v1/emmu/sessions/durable-stream/drain/begin`
 ;;;   - `POST /v1/emmu/sessions/durable-stream/drain/handoff`

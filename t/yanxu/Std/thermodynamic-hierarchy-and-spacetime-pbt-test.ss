@@ -10,7 +10,7 @@
         (only-in :clan/poo/object .o .@ .mix)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/contracts/formal-proof-kernel-capability
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter)
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter)
 
 (export thermodynamic-hierarchy-and-spacetime-pbt-test)
 

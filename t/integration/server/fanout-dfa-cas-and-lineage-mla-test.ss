@@ -16,7 +16,7 @@
         :tao3k/kontinuum/models/oracles/dfa-and-lineage-mla-oracles
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/draft-staging
-        :tao3k/kontinuum/server/epistemic-plane/dfa-tools)
+        :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/dfa-tools)
 
 (export fanout-dfa-cas-and-lineage-mla-test)
 

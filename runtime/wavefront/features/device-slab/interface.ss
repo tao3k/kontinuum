@@ -5,8 +5,8 @@
 ;;; Yuanxu Feature Interface for `(decode +device-slab)` (`REQ-DELC-58`).
 
 (import (only-in :clan/poo/object .def .o)
-        "types.ss"
-        "objects.ss")
+        "./types.ss"
+        "./objects.ss")
 
 (export Feature
         DeviceSlabExports

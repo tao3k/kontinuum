@@ -19,8 +19,8 @@
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
         :tao3k/kontinuum/std/pipelines/objects
-        :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
-        :tao3k/kontinuum/server/idwr-mesh/cluster-router-epp)
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/cluster-router-policy
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/cluster-router-epp)
 
 (def (%mk-probe idx loc inflight healthy? sleeping?)
   `((idx . ,idx)

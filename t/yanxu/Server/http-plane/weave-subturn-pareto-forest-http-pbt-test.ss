@@ -11,8 +11,8 @@
         :tao3k/kontinuum/std/contracts/formal-proof-kernel-capability
         :tao3k/kontinuum/std/contracts/host-device-port-capability
         :tao3k/kontinuum/std/lease/emmu-slab-arena
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-interconnect-adapter
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-interconnect-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter
         :tao3k/kontinuum/kernel/tile-schedule/superwave-dispatch-planner
         :tao3k/kontinuum/runtime/inference-engine/model-objects
         :tao3k/kontinuum/runtime/inference-engine/forward-kernels
@@ -33,8 +33,8 @@
         :tao3k/kontinuum/router/endogenous-substrate/objects
         :tao3k/kontinuum/router/weave-fabric/types
         :tao3k/kontinuum/router/weave-handoff/objects
-        :tao3k/kontinuum/server/idwr-mesh/weave-epistemic-gateway
-        :tao3k/kontinuum/server/idwr-mesh/weave-pareto-forest-governor
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/weave-epistemic-gateway
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/weave-pareto-forest-governor
         :tao3k/kontinuum/server/http-plane/jepa-cluster-ingress)
 
 (export weave-subturn-pareto-forest-http-pbt-test)

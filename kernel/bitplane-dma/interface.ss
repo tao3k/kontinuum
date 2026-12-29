@@ -28,4 +28,4 @@
         bitplane-dma-engine-admissible?
         bitplane-dma-supported-features
         resolve-backend-shannon-channel))
-  features: '(super32-scatter-gather cxl-ub-chained-dma vocab-centroid-epilogue wavefront-epilogue-lowering spec-tree-wave-lowering superblock-tape-bridge multi-layer-superblock-stitcher))
+  features: '(super32-scatter-gather cxl-ub-chained-dma vocab-centroid-epilogue wavefront-epilogue-lowering spec-tree-wave-lowering superblock-tape-binding multi-layer-superblock-stitcher))

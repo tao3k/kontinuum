@@ -73,7 +73,7 @@ package KontinuumAdaptiveSupervisedActorProtocol {
   requirement def LiveProductionPlaneConvergenceRequirement {
     doc /* REQ-ASAP-5: Wire the hardware-adaptive supervised Actor runtime into
            live production serving planes (server/actor-protocol/span-serving-actor.ss
-           and server/delimited-control/{gateway-dynamic-config,http-sse}.ss)
+           and server/http-plane/features/delimited-gateway/{gateway-dynamic-config,http-sse}.ss)
            with eager sync-slot materialization and zero raw mutex locking. */
   }
 

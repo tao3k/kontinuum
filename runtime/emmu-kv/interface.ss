@@ -92,7 +92,7 @@
               graceful-drain-checkpoint
               observability-quota-drain
               audit-chain-policy-reload
-              distributed-protocol-bridge
+              distributed-protocol
               distributed-handoff-mesh
               cluster-quorum-failover
               federated-quorum-reconciler
@@ -114,4 +114,5 @@
               kv-scope
               graph-kv-session
               prompt-prefix-cache
-              dual-view-isolation))
+              dual-view-isolation
+              kv-tiering-projection))

@@ -11,7 +11,7 @@
         :tao3k/kontinuum/std/contracts/protocols
         :tao3k/kontinuum/std/contracts/formal-proof-kernel-capability
         (only-in :tao3k/kontinuum/std/algorithms/vocab-quotient-index vocab-quotient-build-index)
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter
         :tao3k/kontinuum/kernel/ring-buffer/objects
         :tao3k/kontinuum/kernel/bitplane-dma/types
         :tao3k/kontinuum/kernel/bitplane-dma/objects

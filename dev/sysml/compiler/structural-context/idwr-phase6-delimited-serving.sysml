@@ -616,7 +616,7 @@ package KontinuumIdwrPhase6DelimitedServing {
     requirement def <'REQ-IDWR-46'> PrunedDagAutomergeRequirement {
         doc /* Phase 49: Streaming SSE N-Way COW Multi-Shot Exploration with
              * `abort-current-continuation` Entropy Pruning, Epistemic Winner Auto-Merge &
-             * Live OS `SIGKILL` Crash Recovery (`server/delimited-control/dag-auto-merge.ss`,
+             * Live OS `SIGKILL` Crash Recovery (`server/http-plane/features/delimited-gateway/dag-auto-merge.ss`,
              * `POST /v1/sessions/auto-merge` with `stream: true`). Must compose 3 nested
              * native `:std/control` prompts (outer SIGKILL supervisor -> middle COW
              * multi-shot exploration -> inner entropy-pruned branch abort), materialize

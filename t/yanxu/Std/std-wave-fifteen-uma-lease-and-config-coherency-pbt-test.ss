@@ -20,8 +20,8 @@
         :tao3k/kontinuum/runtime/config/dynamic-config
         :tao3k/kontinuum/runtime/evolution/features/probationary-distiller/types
         :tao3k/kontinuum/runtime/evolution/features/probationary-distiller/distiller
-        :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge
-        :tao3k/kontinuum/server/http-plane/features/short-circuit/bridge
+        :tao3k/kontinuum/runtime/residency/features/epistemic-serving/serving
+        :tao3k/kontinuum/server/http-plane/features/short-circuit/handler
         :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/runtime/wavefront/gdn-lineage-pool
         :tao3k/kontinuum/reasoning/decision-head/decision-head)

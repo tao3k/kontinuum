@@ -14,5 +14,7 @@
           kontinuum.profile.registry
           kontinuum.profile.self-tuning)
   profile-catalog: impl.KontinuumProfileRegistry
-  core: InferenceProfilesCore
+  core: (.o admissions: (.o)
+            scope-contract: InferenceProfilesScopeType
+            exports: InferenceProfilesExports)
   features: (.o))

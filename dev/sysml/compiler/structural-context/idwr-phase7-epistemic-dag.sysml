@@ -12,8 +12,8 @@ package KontinuumIdwrPhase7EpistemicDag {
     requirement def <'REQ-IDWR-47'> EpistemicJudgeAutomergeRequirement {
         doc /* Phase 50: Pluggable Live `EpistemicBranchJudge.` Driving Adaptive
              * `abort-current-continuation` Pruning & Winner Selection inside COW
-             * Multi-Shot DAG Auto-Merge (`server/delimited-control/dag-auto-merge.ss`,
-             * `server/delimited-control/http-session-routes.ss`). Must evaluate live
+             * Multi-Shot DAG Auto-Merge (`server/http-plane/features/delimited-gateway/dag-auto-merge.ss`,
+             * `server/http-plane/features/delimited-gateway/http-session-routes.ss`). Must evaluate live
              * probe telemetry against `pruneThresholdMilli`, dynamically prune any
              * branch with `confMilli < pruneThresholdMilli`, select & merge the
              * highest-confidence surviving winner (`winnerConfMilli >= pruneThresholdMilli`),

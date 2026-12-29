@@ -24,7 +24,7 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/attention-moe-ast/hybrid-attention-ops-ast
         :tao3k/kontinuum/kernel/tile-pipeline/features/unary-quant-ast/unary-quant-amx-ast
         :tao3k/kontinuum/kernel/tile-pipeline/features/unary-quant-ast/unary-quant-fast-ast
-        :tao3k/kontinuum/runtime/evolution/device-eval-bridge
+        :tao3k/kontinuum/runtime/evolution/device-eval-adapter
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-rename-file)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid)

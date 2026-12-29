@@ -4,7 +4,7 @@
 package KontinuumShannonEntropyDecodeSchedule {
     doc /* Structural contract for Shannon Predictive Entropy-Governed Decode &
            Speculative Scheduling Closure across `runtime/decode/` and
-           `server/speculative-plane/`. */
+           `server/scheduler-plane/features/speculative-cascade/`. */
 
     private import ScalarValues::*;
 

@@ -46,8 +46,8 @@
                  oopp-prefill-enabled? current-oopp-post-chunk-hook current-oopp-post-chunk-tail-window)
         :tao3k/kontinuum/runtime/epistemic-collapse/eagle-tree-draft-engine
         :tao3k/kontinuum/runtime/epistemic-collapse/dflash-block-drafter
-        :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-bridge
-        :tao3k/kontinuum/runtime/epistemic-collapse/epistemic-context-wave-bridge
+        :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-coupling
+        :tao3k/kontinuum/runtime/epistemic-collapse/epistemic-context-wave-coupling
         :tao3k/kontinuum/runtime/epistemic-collapse/canonical-quotient-verifier
         :tao3k/kontinuum/runtime/wavefront/banked-gdn-pool
         :tao3k/kontinuum/runtime/wavefront/mimo-wave-coalescer

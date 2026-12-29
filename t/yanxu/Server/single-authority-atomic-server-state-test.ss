@@ -20,14 +20,14 @@
         (only-in :clan/poo/object .o .@ .slot?)
         (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  make-completion-fifo-gate)
-        :tao3k/kontinuum/server/delimited-control/gateway-dynamic-config
-        :tao3k/kontinuum/server/delimited-control/http-sse
-        :tao3k/kontinuum/server/idwr-mesh/cluster-traffic-governance
-        :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-state
-        :tao3k/kontinuum/server/idwr-mesh/cluster-router-epp-state
-        :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle
-        :tao3k/kontinuum/server/idwr-mesh/standard-serving-state
-        :tao3k/kontinuum/server/idwr-mesh/state-handoff-state
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/gateway-dynamic-config
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/http-sse
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/cluster-traffic-governance
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-gateway-state
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/cluster-router-epp-state
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/packstore-daemon-lifecycle
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/standard-serving-state
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/state-handoff-state
         :tao3k/kontinuum/kernel/tile-pipeline/features/decode-ssm-ast/stratum-tile)
 
 (export single-authority-atomic-server-state-test)

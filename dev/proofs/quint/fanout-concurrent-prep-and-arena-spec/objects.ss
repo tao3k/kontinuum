@@ -25,7 +25,7 @@
     identity: 'fanout-concurrent-prep-and-arena-spec
     scope-paths: '("models/oracles/core-oracles.ss"
                    "server/compute-plane/batch-prep.ss"
-                   "server/speculative-plane/spec-batch.ss"
+                   "server/scheduler-plane/features/speculative-cascade/spec-batch.ss"
                    "csrc/core/arena.c"
                    "csrc/core/speculative.c"
                    "csrc/core/lineage_pool.c")

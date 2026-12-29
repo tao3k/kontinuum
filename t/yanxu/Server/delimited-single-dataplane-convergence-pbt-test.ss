@@ -20,7 +20,7 @@
         (only-in :tao3k/kontinuum/std/lease/emmu-slab-arena
                  emmu-arena-create emmu-arena-destroy!
                  emmu-seq-create emmu-seq-release-all!)
-        (only-in :tao3k/kontinuum/server/delimited-control/streaming
+        (only-in :tao3k/kontinuum/server/http-plane/features/delimited-gateway/streaming
                  make-delimited-token-streamer
                  with-token-stream-handler
                  idwr-eff-emit-piece!)

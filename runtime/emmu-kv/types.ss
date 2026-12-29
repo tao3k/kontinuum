@@ -160,7 +160,7 @@
         graceful-drain-checkpoint:   [Object optional: #t]
         observability-quota-drain:   [Object optional: #t]
         audit-chain-policy-reload:   [Object optional: #t]
-        distributed-protocol-bridge: [Object optional: #t]
+        distributed-protocol:        [Object optional: #t]
         distributed-handoff-mesh:    [Object optional: #t]
         cluster-quorum-failover:     [Object optional: #t]
         federated-quorum-reconciler: [Object optional: #t]
@@ -181,6 +181,8 @@
         protocol-registry:           [Object optional: #t]
         kv-scope:                    [Object optional: #t]
         graph-kv-session:            [Object optional: #t]
-        prompt-prefix-cache:         [Object optional: #t])
-       identity: 'emmu-kv/scope
-       sealed: #t))
+        prompt-prefix-cache:         [Object optional: #t]
+        dual-view-isolation:         [Object optional: #t]
+        kv-tiering-projection:       [Object optional: #t]
+        emmu-kv-projection:          [Object optional: #t])
+       identity: 'emmu-kv/scope))

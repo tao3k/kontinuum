@@ -23,7 +23,7 @@
     identity: 'fanout-persistent-worker-pool
     scope-paths: '("runtime/concurrency/features/actor-worker-pool/pool.ss"
                    "server/compute-plane/batch-prep.ss"
-                   "server/speculative-plane/spec-batch.ss")
+                   "server/scheduler-plane/features/speculative-cascade/spec-batch.ss")
     quint-spec: "dev/proofs/quint/fanout-persistent-worker-pool/fanout_persistent_worker_pool.qnt"
     quint-adversarial: "dev/proofs/quint/fanout-persistent-worker-pool/fanout_persistent_worker_pool_adversarial.qnt"
     quint-invariant: "invAll"

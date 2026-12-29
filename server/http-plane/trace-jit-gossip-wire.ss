@@ -28,7 +28,7 @@
         (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/epistemic-collapse/epistemic-trace-jit
-        (only-in :tao3k/kontinuum/server/speculative-plane/spec-wave-cascade
+        (only-in :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/spec-wave-cascade
                  spec-cascade-admit-trace-gossip!
                  spec-cascade-export-all-trace-gossip)
         (only-in :tao3k/kontinuum/server/wire/route-contract

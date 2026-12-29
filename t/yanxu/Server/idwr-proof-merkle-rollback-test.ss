@@ -10,12 +10,12 @@
         :std/algorithm/witness
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/server/idwr-mesh/worker-session
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/worker-session
         :tao3k/kontinuum/runtime/wavefront/features/gguf-tokenizer/tokenizer
-        :tao3k/kontinuum/server/delimited-control/control-plane
-        :tao3k/kontinuum/server/delimited-control/proof-ledger
-        :tao3k/kontinuum/server/delimited-control/http-sse
-        (only-in :tao3k/kontinuum/server/delimited-control/cli run-idwr-control-plane-cli!))
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/control-plane
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/proof-ledger
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/http-sse
+        (only-in :tao3k/kontinuum/server/http-plane/features/delimited-gateway/cli run-idwr-control-plane-cli!))
 
 (def %json-opts
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))

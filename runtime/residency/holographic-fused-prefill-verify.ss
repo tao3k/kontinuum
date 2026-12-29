@@ -57,7 +57,7 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/certified-super32-driver
                  certified-super32-bank certified-super32-bank?
                  certified-super32-bank-sync-full! certified-super32-bank-prepare-step!)
-        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-bridge
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-coupling
                  trace-jit-wave-bridge trace-jit-wave-bridge?
                  trace-jit-wave-bridge-scoped-store
                  trace-jit-model-fingerprint-from-graph
@@ -67,7 +67,7 @@
                  trace-jit-bridge-flush-tail!)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/holographic-scoped-trace-cache
                  hc-scoped-trace-store-peek)
-        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/epistemic-context-wave-bridge
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/epistemic-context-wave-coupling
                  epistemic-context-wave-bridge?
                  epistemic-context-bridge-seed-grounded-nodes!
                  epistemic-context-bridge-seed-prompt!

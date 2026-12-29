@@ -74,4 +74,5 @@
                router-stage-bucket3-pingpong-disaggregated-cut!:     [ProcedureType]
                router-execute-bucket3-disaggregated-sigkill-failover!: [ProcedureType]
                router-recertify-disaggregated-failover-policy!:      [ProcedureType])
+       identity: 'router/disaggregated-failover/scope
        sealed: #t))

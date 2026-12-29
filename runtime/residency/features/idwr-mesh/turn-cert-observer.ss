@@ -19,7 +19,7 @@
                  stream-span-tracker-advance
                  stream-span-tracker-exit-thought
                  stream-span-tracker-protected?)
-        (only-in :tao3k/kontinuum/runtime/wavefront/entropy-certificate-bridge
+        (only-in :tao3k/kontinuum/runtime/wavefront/entropy-certificate-sync
                  entropy-certificate-bridge-reset!
                  entropy-certificate-bridge-set-protected-span!))
 

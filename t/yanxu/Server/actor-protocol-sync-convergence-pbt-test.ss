@@ -18,7 +18,7 @@
 ;;;     disconnect purge, and exact slab conservation (`server/actor-protocol/pd-slab-stage.ss`).
 ;;;   - Native `:std/sync/completion` replies, detached thread-group mesh Actor
 ;;;     survival across caller `with-nursery` exit, wait-free atomic temp nonces,
-;;;     and `REQ-APSC-1..6` registration (`server/idwr-mesh/objects.ss`).
+;;;     and `REQ-APSC-1..6` registration (`server/http-plane/features/cluster-gateway/objects.ss`).
 
 (export ActorProtocolSyncConvergenceSpec.
         actor-protocol-sync-convergence-pbt-test
@@ -36,7 +36,7 @@
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
-        :tao3k/kontinuum/server/idwr-mesh/objects
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/objects
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/ascent-mesh
         :tao3k/kontinuum/runtime/residency/features/semantic-repair-actor/actor
         :tao3k/kontinuum/runtime/emmu-kv/features/pd-slab-stage/stage

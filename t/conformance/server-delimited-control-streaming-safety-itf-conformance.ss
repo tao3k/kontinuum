@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; FunFlow + `Std.Testing` Conformance Oracle for
-;;; `server/delimited-control/streaming.ss`.
+;;; `server/http-plane/features/delimited-gateway/streaming.ss`.
 
 (import :std/sync/threads
         :std/sync/atomic
@@ -11,7 +11,7 @@
         (only-in :std/encoding/json/util read-json)
         (only-in :clan/poo/object .def .@ object?)
         :tao3k/kontinuum/std/testing/conformance-funflow
-        :tao3k/kontinuum/server/delimited-control/streaming)
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/streaming)
 
 (include "conformance-funflow-runner.ss")
 
@@ -22,7 +22,7 @@
 
 (.def (ServerDelimitedControlStreamingSafetySpec. @ ConformanceFunflowSpec.)
   target-name:          "server-delimited-control-streaming-safety"
-  source-path:          "server/delimited-control/streaming.ss"
+  source-path:          "server/http-plane/features/delimited-gateway/streaming.ss"
   boundary-probe-id:    "server-delimited-control-streaming-safety:bounds"
   concurrency-probe-id: "server-delimited-control-streaming-safety:p8-storm"
 

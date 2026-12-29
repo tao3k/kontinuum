@@ -19,6 +19,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire
         :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/objects
         (prefix-in :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/interface gguf.)
+        (prefix-in :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/interface gguf.)
         :tao3k/kontinuum/runtime/emmu-kv/features/bitplane-pager/types
         :tao3k/kontinuum/runtime/emmu-kv/features/bitplane-pager/pager
         :tao3k/kontinuum/runtime/emmu-kv/features/bitplane-pager/objects

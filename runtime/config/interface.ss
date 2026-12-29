@@ -7,9 +7,7 @@
 (import (only-in :clan/poo/object .def .o)
         "types.ss"
         (prefix-in "dynamic-config.ss" dc.)
-        (prefix-in "config-evolution.ss" evo.)
-        (rename-in "./features/governed-reload/interface.ss" (Feature GovernedReloadFeature))
-        (rename-in "./features/policy-envelope/interface.ss" (Feature PolicyEnvelopeFeature)))
+        (prefix-in "config-evolution.ss" evo.))
 
 (export ConfigRuntime)
 
@@ -51,5 +49,4 @@
           make-dynamic-config-http-dispatch: dc.make-dynamic-config-http-dispatch
           make-config-evolution-driver: evo.make-config-evolution-driver
           config-evo-adapt-case!: evo.config-evo-adapt-case!))
-  features: (.o governed-reload: GovernedReloadFeature
-                policy-envelope: PolicyEnvelopeFeature))
+  features: '(governed-reload policy-envelope))

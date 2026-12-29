@@ -9,7 +9,7 @@
   "maxSteps": 25,
   "sources": [
     "server/actor-protocol/features/staging-transport/objects.ss",
-    "server/epistemic-plane/features/bucket-zero-gossip/objects.ss"
+    "server/actor-protocol/features/bucket-zero-gossip/objects.ss"
   ],
   "implArgs": [
     "t/yanxu/Server/staging-transport-and-bucket-zero-gossip-test.ss"

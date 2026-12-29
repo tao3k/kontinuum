@@ -28,7 +28,7 @@
                  make-gpu-crucible-capability
                  register-gpu-crucible-capability!)
         :tao3k/kontinuum/std/contracts/blind-gpu-device-capability
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/blind-gpu-device-adapter
+        (only-in :tao3k/kontinuum/runtime/substrate-actuators/blind-gpu-device-adapter
                  dock-blind-gpu-device-capability!)
         :tao3k/kontinuum/runtime/inference-engine/tensor-wire-codec
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-input-file host-storage-file-exists?)

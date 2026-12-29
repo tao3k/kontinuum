@@ -3,14 +3,14 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; FunFlow + `Std.Testing` Conformance Oracle for
-;;; `server/delimited-control/stratum-graph-wire.ss`.
+;;; `server/http-plane/features/delimited-gateway/stratum-graph-wire.ss`.
 
 (import :std/sync/threads
         :std/misc/ports
         (only-in :std/encoding/json/util read-json)
         (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/testing/conformance-funflow
-        :tao3k/kontinuum/server/delimited-control/stratum-graph-wire)
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/stratum-graph-wire)
 
 (include "conformance-funflow-runner.ss")
 
@@ -27,7 +27,7 @@
 
 (.def (ServerStratumGraphWireSafetySpec. @ ConformanceFunflowSpec.)
   target-name:          "server-stratum-graph-wire-safety"
-  source-path:          "server/delimited-control/stratum-graph-wire.ss"
+  source-path:          "server/http-plane/features/delimited-gateway/stratum-graph-wire.ss"
   boundary-probe-id:    "server-stratum-graph-wire-safety:bounds"
   concurrency-probe-id: "server-stratum-graph-wire-safety:p8-storm"
 

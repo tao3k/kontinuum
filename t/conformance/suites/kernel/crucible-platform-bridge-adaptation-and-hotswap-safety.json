@@ -4,7 +4,7 @@
   "spec": "dev/proofs/quint/crucible_platform_bridge_adaptation_and_hotswap_safety_spec.qnt",
   "main": "crucible_platform_bridge_adaptation_and_hotswap_safety_spec",
   "sources": [
-    "kernel/tile-crucible/platform-bridge.ss"
+    "kernel/tile-crucible/platform-adaptation.ss"
   ],
   "fault": {
     "anchor": "unsafeObserved' = if (wu < 0 or ti < 1 or jp < 0 or jp > 100 or wid < 1 or kv < 0) true else unsafeObserved,",

@@ -8,7 +8,7 @@ package ServerStratumGraphWireSafety {
            single-pass wire serialization, and 0% DReD defeat bleed. */
   }
   part def ServerStratumGraphWire {
-    attribute sourceModule = "server/delimited-control/stratum-graph-wire.ss";
+    attribute sourceModule = "server/http-plane/features/delimited-gateway/stratum-graph-wire.ss";
     attribute quintSpec = "dev/proofs/quint/server_stratum_graph_wire_safety_spec.qnt";
     attribute leanProof = "dev/proofs/lean/CoreEngineRedTeamAndPillar35Safety.lean";
     attribute maxNodes = 256;

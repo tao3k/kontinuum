@@ -28,8 +28,8 @@
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
-        :tao3k/kontinuum/server/delimited-control/gateway-dynamic-config
-        :tao3k/kontinuum/server/delimited-control/http-sse
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/gateway-dynamic-config
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/http-sse
         :tao3k/kontinuum/runtime/emmu-kv/features/plas-epistemic-wavefront/actor
         :tao3k/kontinuum/runtime/wavefront/features/core-schedulers/schedulers)
 

@@ -16,7 +16,7 @@
         :tao3k/kontinuum/runtime/inference-context/features/kv-hit-lattice/thermodynamic-router
         :tao3k/kontinuum/runtime/inference-context/features/kv-hit-lattice/cross-layer-allocator
         :tao3k/kontinuum/runtime/inference-context/features/kv-hit-lattice/objects
-        :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-bridge)
+        :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-session)
 
 (export cross-layer-waterfilling-pbt-test)
 

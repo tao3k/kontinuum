@@ -11,7 +11,7 @@
 
 (import :std/test
         :tao3k/kontinuum/runtime/epistemic-collapse/dflash-tree-builder
-        :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-http-router
         :tao3k/kontinuum/std/contracts/host-http-port-capability)
 
 (export depth-gated-frechet-cap-quantum-fill-and-stdlib-mesh-gateway-pbt-test)

@@ -107,7 +107,7 @@
       "kind": "forbidPattern",
       "roots": [
         "runtime/residency/features/idwr-mesh",
-        "server/delimited-control"
+        "server/http-plane/features/delimited-gateway"
       ],
       "suffixes": {
         "$import": "t/conformance/prod-planes.json#schemeSuffixes"
@@ -167,7 +167,7 @@
       "name": "gateway-response-format-must-guard-lr-snapshot",
       "domain": "single-authority-anti-fallback",
       "kind": "callsiteMustGuard",
-      "roots": ["server/delimited-control"],
+      "roots": ["server/http-plane/features/delimited-gateway"],
       "suffixes": {
         "$import": "t/conformance/prod-planes.json#schemeSuffixes"
       },
@@ -187,7 +187,7 @@
       "name": "coordinator-zero-gpu-stack-import-${self.tag}",
       "domain": "coordinator-isolation",
       "kind": "forbidPattern",
-      "roots": ["server/delimited-control"],
+      "roots": ["server/http-plane/features/delimited-gateway"],
       "suffixes": {
         "$import": "t/conformance/prod-planes.json#schemeSuffixes"
       },
@@ -233,7 +233,7 @@
       },
       "pattern": "graph-ast/graph-pipeline-objects",
       "$variants": [
-        { "tag": "delimited-control", "root": "server/delimited-control" }
+        { "tag": "delimited-control", "root": "server/http-plane/features/delimited-gateway" }
       ]
     },
     {
@@ -820,7 +820,7 @@
         "profiles/config",
         "runtime/config",
         "runtime/residency/features/idwr-mesh",
-        "server/idwr-mesh"
+        "server/http-plane/features/cluster-gateway"
       ],
       "suffixes": [".ss"],
       "requiredTokens": [

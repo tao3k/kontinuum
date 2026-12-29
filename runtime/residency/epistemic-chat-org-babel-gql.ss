@@ -30,10 +30,10 @@
                  OrgGqlJumpMaterializer.)
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-contract
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-babel-gql-compressor
-        "epistemic-chat-ics-bridge.ss"
+        "epistemic-chat-ics-session.ss"
         "epistemic-chat-ics-emmu-kv-store.ss"
         "epistemic-chat-ics-emmu-kv.ss"
-        "holographic-corouting-bridge.ss"
+        "holographic-corouting-coupling.ss"
         "epistemic-chat-org-gql-mcone.ss")
 
 (export
@@ -140,9 +140,9 @@
                       (set! inv-slots (cons bn.slot-id inv-slots)))))))
             bs)
           (let ((h-inv
-                 (if (holographic-corouting-bridge? holo-br-opt)
+                 (if (holographic-corouting-coupling? holo-br-opt)
                    (holographic-bridge-dred-invalidate!
-                     (:- holo-br-opt holographic-corouting-bridge)
+                     (:- holo-br-opt holographic-corouting-coupling)
                      tenant blast emmu-slot-ids: inv-slots)
                    (begin
                      (for-each (lambda (sid) (epistemic-chat-emmu-kv-dred-invalidate! ekv sid 1))

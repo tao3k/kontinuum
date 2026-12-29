@@ -30,7 +30,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/fabric-session
         :tao3k/kontinuum/runtime/emmu-kv/features/fabric-session/types
         :tao3k/kontinuum/runtime/emmu-kv/features/fabric-session/objects
-        :tao3k/kontinuum/runtime/emmu-kv/features/fabric-session/interface)
+        :tao3k/kontinuum/runtime/emmu-kv/features/fabric-session/interface
+        (except-in :tao3k/kontinuum/runtime/emmu-kv/features/fabric-session/interface Feature))
 
 (export fabric-session-single-authority-convergence-pbt-test)
 

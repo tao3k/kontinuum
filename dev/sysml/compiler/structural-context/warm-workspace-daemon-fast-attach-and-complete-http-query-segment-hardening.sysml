@@ -9,7 +9,7 @@
 //   - Canonical `rc-query-exact-int` & `rc-single-segment-tail` in `server/wire/route-contract.ss`
 //   - 0 remaining silent `%json-int` / `%fbi-int` parsers across all 13 `server/http-plane/emmu-*.ss`
 //     routers, anchored `/v1/emmu/sessions/telemetry`, single-segment `/v1/protocols/{id}`, and
-//     exact-integer + zero-alloc `char=?` hardening in `server/delimited-control/http-agent-routes.ss`
+//     exact-integer + zero-alloc `char=?` hardening in `server/http-plane/features/delimited-gateway/http-agent-routes.ss`
 
 package KontinuumWarmWorkspaceDaemonFastAttachAndCompleteHttpQuerySegmentHardening {
     private import ScalarValues::*;

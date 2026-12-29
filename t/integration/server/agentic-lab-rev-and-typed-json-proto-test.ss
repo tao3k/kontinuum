@@ -38,10 +38,10 @@
         :tao3k/kontinuum/runtime/residency/features/cartridge-plane/bank
         :tao3k/kontinuum/runtime/residency/features/lookahead-prefetch/coordinator
         :tao3k/kontinuum/runtime/residency/features/trap-syscall/table
-        :tao3k/kontinuum/server/delta-strata/epistemic-microkernel
-        :tao3k/kontinuum/server/delta-strata/async-microkernel-wave
-        :tao3k/kontinuum/server/delta-strata/microkernel-serving
-        :tao3k/kontinuum/server/delta-strata/unified-http-listener
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/epistemic-microkernel
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/async-microkernel-wave
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/microkernel-serving
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/unified-http-listener
         "./manifest-contract-test-kit.ss")
 
 (export agentic-lab-rev-and-typed-json-proto-test)
@@ -176,9 +176,9 @@
         (check (>= (hash-get sum "order_constraint_count") 6) => #t)
         (check (hash-get sum "order_constraints_ok") => #t))
       ;; Zero hardcoded `/v1/protocols/negotiate` AST string literals in microkernel-serving or listener
-      (check (sexp-file-has-string-literal? "server/delta-strata/microkernel-serving.ss" "/v1/protocols/negotiate") => #f)
-      (check (sexp-file-has-string-literal? "server/delta-strata/unified-http-listener.ss" "/v1/protocols/negotiate") => #f)
-      (check (sexp-file-has-string-literal? "server/delta-strata/unified-http-listener.ss" "/v1/protocols/load") => #f)
+      (check (sexp-file-has-string-literal? "server/http-plane/features/microkernel-gateway/microkernel-serving.ss" "/v1/protocols/negotiate") => #f)
+      (check (sexp-file-has-string-literal? "server/http-plane/features/microkernel-gateway/unified-http-listener.ss" "/v1/protocols/negotiate") => #f)
+      (check (sexp-file-has-string-literal? "server/http-plane/features/microkernel-gateway/unified-http-listener.ss" "/v1/protocols/load") => #f)
       ;; Primary vs fallback precedence + single-segment prefix-item enforcement
       (check (proto-protocol-bridge-primary-route? "GET" "/v1/protocols/telemetry") => #t)
       (check (proto-protocol-bridge-primary-route? "POST" "/v1/protocols/load") => #t)
@@ -197,9 +197,9 @@
       (check (proto-protocol-bridge-route-lookup "GET" "/v1/protocols/" #f) => #f)
       (check (proto-protocol-bridge-route-lookup "GET" "/v1/protocols/a/b" #f) => #f)
       (check (proto-protocol-bridge-route-lookup "GET" "/v1/protocols/../../admin/cluster/nodes" #f) => #f)
-      ;; Cross-parity against upstream `server/idwr-mesh/protocols/kontinuum-emmu-silicon-control.json`
+      ;; Cross-parity against upstream `server/http-plane/features/cluster-gateway/protocols/kontinuum-emmu-silicon-control.json`
       (let* ((opts (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
-             (txt  (call-with-input-file "server/idwr-mesh/protocols/kontinuum-emmu-silicon-control.json"
+             (txt  (call-with-input-file "server/http-plane/features/cluster-gateway/protocols/kontinuum-emmu-silicon-control.json"
                      (lambda (p) (read-line p #f))))
              (sc   (string->json txt opts)))
         (check (length (hash-get sc "routes")) => 6))
@@ -246,9 +246,9 @@
         (check (hash-get sh "post_count") => 4)
         (check (hash-get sh "get_count") => 2)
         (check (hash-get sh "total_live_routes") => 6))
-      ;; Cross-parity with upstream `server/idwr-mesh/protocols/cluster-membership-drain.json`
+      ;; Cross-parity with upstream `server/http-plane/features/cluster-gateway/protocols/cluster-membership-drain.json`
       (let* ((opts (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
-             (txt  (call-with-input-file "server/idwr-mesh/protocols/cluster-membership-drain.json"
+             (txt  (call-with-input-file "server/http-plane/features/cluster-gateway/protocols/cluster-membership-drain.json"
                      (lambda (p) (read-line p #f))))
              (md   (string->json txt opts)))
         (check (proto-cluster-router-route-lookup "POST" (hash-get md "register-endpoint")) => 'admin-bearer)
@@ -256,9 +256,9 @@
         (check (proto-cluster-router-route-lookup "POST" (hash-get md "deregister-endpoint")) => 'admin-bearer)
         (check (proto-cluster-router-route-lookup "POST" "/admin/cluster/membership/load") => 'admin-bearer)
         (check (and (proto-cluster-state-handoff-route-lookup "GET" (hash-get md "inventory-endpoint")) #t) => #t))
-      ;; Cross-parity with upstream `server/idwr-mesh/protocols/mooncake-state-handoff.json`
+      ;; Cross-parity with upstream `server/http-plane/features/cluster-gateway/protocols/mooncake-state-handoff.json`
       (let* ((opts (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
-             (txt  (call-with-input-file "server/idwr-mesh/protocols/mooncake-state-handoff.json"
+             (txt  (call-with-input-file "server/http-plane/features/cluster-gateway/protocols/mooncake-state-handoff.json"
                      (lambda (p) (read-line p #f))))
              (hp   (string->json txt opts)))
         (check (proto-cluster-state-handoff-route-lookup "GET" (hash-get hp "interface-endpoint")) => 'none)

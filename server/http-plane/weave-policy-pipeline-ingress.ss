@@ -12,14 +12,14 @@
 (import :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/contracts/formal-proof-kernel-capability
         (only-in :tao3k/kontinuum/std/algorithms/vocab-quotient-index vocab-quotient-build-index)
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter
         :tao3k/kontinuum/kernel/ring-buffer/objects
         (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/super32-scatter-gather/scatter-gather-dma sg.)
         (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/vocab-centroid-epilogue/centroid-epilogue vce.)
         (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/wavefront-epilogue-lowering/wavefront-lowering wfl.)
         (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/spec-tree-wave-lowering/types stw-t.)
         (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/spec-tree-wave-lowering/objects stw.)
-        (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/superblock-tape-bridge/objects stb.)
+        (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/superblock-tape-binding/objects stb.)
         (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/multi-layer-superblock-stitcher/types mls-t.)
         (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/multi-layer-superblock-stitcher/objects mls.)
         (prefix-in :tao3k/kontinuum/router/epistemic-fabric-scheduler/objects efs.)

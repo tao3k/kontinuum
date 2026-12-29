@@ -5,11 +5,27 @@
 ;;; Types and `:std/interface` contract for `(emmu-kv +prompt-prefix-cache)`.
 
 (import :std/interface
+        :std/sync/atomic
+        (only-in :clan/poo/object .o object? force-object)
         (only-in :tao3k/kontinuum/std/contracts/types make-feature-scope-contract))
 
 (export
   (interface-out PromptPrefixCacheIface)
-  EmmuKvPromptPrefixCacheFeatureContract)
+  EmmuKvPromptPrefixCacheFeatureContract
+  register-subblock-serving-record-lens!
+  active-subblock-serving-record-lens)
+
+(def %subblock-serving-record-lens-box
+  (make-atomic-box #f))
+
+(def (register-subblock-serving-record-lens! (lens :~ object?)) => :void
+  (force-object lens)
+  (atomic-box-set! %subblock-serving-record-lens-box lens (memory-order release))
+  (void))
+
+(def (active-subblock-serving-record-lens)
+  (or (atomic-box-ref %subblock-serving-record-lens-box (memory-order acquire))
+      (error "Subblock prompt-prefix-cache serving-record lens not registered")))
 
 (interface PromptPrefixCacheIface
   (store! st req first-tok eos)

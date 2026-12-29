@@ -38,7 +38,7 @@
         (only-in :tao3k/kontinuum/compiler/stratum-graph-kv/core
                  c4-fnv1a-64-string)
         :tao3k/kontinuum/std/testing/operator-bench
-        :tao3k/kontinuum/reasoning/lineage/causal-lineage-bridge
+        :tao3k/kontinuum/reasoning/lineage/causal-lineage-projection
         :tao3k/kontinuum/reasoning/evidence/store
         :tao3k/kontinuum/reasoning/evolution/features/optimizer/objects
         :tao3k/kontinuum/reasoning/evolution/features/optimizer/constraint-revision

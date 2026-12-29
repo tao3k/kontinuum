@@ -40,10 +40,10 @@
         :tao3k/kontinuum/server/wire/metrics-hooks
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
         :tao3k/kontinuum/server/actor-protocol/engine-actor
-        :tao3k/kontinuum/runtime/residency/features/expert-mesh/bridge
+        :tao3k/kontinuum/runtime/residency/features/expert-mesh/mesh-sync
         (only-in :tao3k/kontinuum/std/algorithms/byzantine-epistemic-mesh
                  byzantine-mesh-create)
-        (only-in :tao3k/kontinuum/server/epistemic-plane/features/bucket-zero-gossip/objects
+        (only-in :tao3k/kontinuum/server/actor-protocol/features/bucket-zero-gossip/objects
                  create-bucket-zero-gossip-state)
         (only-in :tao3k/kontinuum/server/actor-protocol/features/staging-transport/ensemble-wire-adapter
                  staging-ensemble-wire-transport
@@ -87,7 +87,7 @@
         (only-in :tao3k/kontinuum/server/actor-protocol/pd-handoff
                  cluster-register-staging-coordinator!
                  cluster-register-staging-federation-session!)
-        (only-in :tao3k/kontinuum/server/actor-protocol/features/staging-transport/cluster-staging-bridge
+        (only-in :tao3k/kontinuum/server/actor-protocol/features/staging-transport/cluster-staging-tx
                  attach-cluster-staging-failover-bridge!)
         :std/sync/concurrent
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get)

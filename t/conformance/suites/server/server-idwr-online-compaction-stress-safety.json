@@ -4,7 +4,7 @@
   "spec": "dev/proofs/quint/server_idwr_online_compaction_stress_safety_spec.qnt",
   "main": "server_idwr_online_compaction_stress_safety_spec",
   "sources": [
-    "server/idwr-mesh/online-compaction-stress.ss"
+    "server/http-plane/features/cluster-gateway/online-compaction-stress.ss"
   ],
   "fault": {
     "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",

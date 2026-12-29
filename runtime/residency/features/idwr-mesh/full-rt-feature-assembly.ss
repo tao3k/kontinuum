@@ -30,7 +30,7 @@
                    (Feature JacobiLookaheadFeature))
         (rename-in :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/core-interface
                    (Feature StructuredIrCoreFeature))
-        (rename-in :tao3k/kontinuum/reasoning/causal-stability/features/wavefront-bridge/interface
+        (rename-in :tao3k/kontinuum/reasoning/causal-stability/features/wavefront-stability/interface
                    (Feature DynamicalStabilityFeature))
         (rename-in :tao3k/kontinuum/reasoning/causal-stability/features/cjk-stability/interface
                    (Feature CjkStabilityFeature))

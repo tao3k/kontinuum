@@ -32,9 +32,9 @@
         :tao3k/kontinuum/std/algorithms/epistemic-decision-collapse
         :tao3k/kontinuum/std/algorithms/epistemic-decision-packstore
         :tao3k/kontinuum/reasoning/decision-head/decision-head
-        :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge
+        :tao3k/kontinuum/runtime/residency/features/epistemic-serving/serving
         :tao3k/kontinuum/server/wire/route-contract
-        :tao3k/kontinuum/server/http-plane/features/decision-head/bridge)
+        :tao3k/kontinuum/server/http-plane/features/decision-head/handler)
 
 (export live-decision-head-http-e2e-test)
 

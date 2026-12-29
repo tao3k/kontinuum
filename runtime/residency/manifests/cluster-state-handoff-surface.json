@@ -2,7 +2,7 @@
   "island-id": "cluster-state-handoff-surface",
   "island-name": "idwr",
   "plane": "plane-three-idwr-mesh",
-  "description": "REQ-IDWR-96..98 Mooncake/LMCache zero-loss stateful handoff & eviction HTTP surface delegated by distributed-cache-affinity (server/idwr-mesh/state-handoff-protocol.ss)",
+  "description": "REQ-IDWR-96..98 Mooncake/LMCache zero-loss stateful handoff & eviction HTTP surface delegated by distributed-cache-affinity (server/http-plane/features/cluster-gateway/state-handoff-protocol.ss)",
   "default-tenant-seal": "none",
   "strict-allowlist": true,
   "routes": [

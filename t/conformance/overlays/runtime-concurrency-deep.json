@@ -83,7 +83,7 @@
       "epistemic-frame-scheduler",
       "causal-spec-tree",
       "graph-dispatch-spec",
-      "entropy-certificate-bridge",
+      "entropy-certificate-sync",
       "thought-graph-fold",
       "inference-profile-record-contract-and-decode-safety",
       "stratum-ascent-engine-fixpoint-and-guard-safety",

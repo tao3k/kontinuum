@@ -1,5 +1,5 @@
 {
-  "name": "epistemic-causal-world-bridge",
+  "name": "epistemic-causal-world-projection",
   "extends": [
     "native-gxtest",
     "dom-opt",
@@ -7,7 +7,7 @@
   ],
   "main": "lineage_attributed_long_horizon_evolution_spec",
   "sources": [
-    "reasoning/temporal-causality/epistemic-causal-world-bridge.ss"
+    "reasoning/temporal-causality/epistemic-causal-world-projection.ss"
   ],
   "implArgs": [
     "t/yanxu/Reasoning/epistemic-causal-world-bridge-pure-pbt-test.ss"

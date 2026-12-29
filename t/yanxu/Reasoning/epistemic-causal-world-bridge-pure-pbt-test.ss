@@ -3,14 +3,14 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Branch-Complete Pure PBT Suite for Constitutional Law 9 (`Theorem LM-4`):
-;;;   `reasoning/temporal-causality/epistemic-causal-world-bridge.ss`
+;;;   `reasoning/temporal-causality/epistemic-causal-world-projection.ss`
 
 (import :std/test
         :tao3k/kontinuum/reasoning/temporal-causality/causal-ir-kernel
         :tao3k/kontinuum/reasoning/temporal-causality/causal-dag-planner
         :tao3k/kontinuum/reasoning/temporal-causality/causal-abduction-loop
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-mvcc-sexpr-interlock
-        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-world-bridge)
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-world-projection)
 
 (export epistemic-causal-world-bridge-pure-pbt-test)
 

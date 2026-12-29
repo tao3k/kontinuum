@@ -217,9 +217,9 @@
         (check (hash-get sum "order_constraints_ok") => #t))
       (check (proto-cluster-router-route-lookup "GET" "/v1/cluster/interface") => 'none)
       (check (proto-cluster-router-route-lookup "POST" "/v1/cluster/interface") => #f)
-      ;; Cross-parity against upstream `server/idwr-mesh/protocols/mooncake-state-handoff.json`
+      ;; Cross-parity against upstream `server/http-plane/features/cluster-gateway/protocols/mooncake-state-handoff.json`
       (let* ((opts (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
-             (txt  (call-with-input-file "server/idwr-mesh/protocols/mooncake-state-handoff.json"
+             (txt  (call-with-input-file "server/http-plane/features/cluster-gateway/protocols/mooncake-state-handoff.json"
                      (lambda (p) (read-line p #f))))
              (hp   (string->json txt opts))
              (i-ep (hash-get hp "interface-endpoint"))

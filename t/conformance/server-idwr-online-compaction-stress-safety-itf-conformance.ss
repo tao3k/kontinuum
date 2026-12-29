@@ -3,20 +3,20 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; FunFlow + `Std.Testing` Conformance Oracle for
-;;; `server/idwr-mesh/online-compaction-stress.ss`.
+;;; `server/http-plane/features/cluster-gateway/online-compaction-stress.ss`.
 
 (import :std/sync/threads
         :std/misc/ports
         (only-in :std/encoding/json/util read-json)
         (only-in :clan/poo/object .def .@)
         :tao3k/kontinuum/std/testing/conformance-funflow
-        :tao3k/kontinuum/server/idwr-mesh/online-compaction-stress)
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/online-compaction-stress)
 
 (include "conformance-funflow-runner.ss")
 
 (.def (ServerIdwrOnlineCompactionStressSafetySpec. @ ConformanceFunflowSpec.)
   target-name:          "server-idwr-online-compaction-stress-safety"
-  source-path:          "server/idwr-mesh/online-compaction-stress.ss"
+  source-path:          "server/http-plane/features/cluster-gateway/online-compaction-stress.ss"
   boundary-probe-id:    "server-idwr-online-compaction-stress-safety:bounds"
   concurrency-probe-id: "server-idwr-online-compaction-stress-safety:p8-storm"
 

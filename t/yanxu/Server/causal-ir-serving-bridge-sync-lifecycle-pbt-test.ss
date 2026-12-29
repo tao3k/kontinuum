@@ -19,7 +19,7 @@
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/pipelines/objects
         :tao3k/kontinuum/reasoning/temporal-causality/causal-ir-kernel
-        :tao3k/kontinuum/server/http-plane/causal-ir-serving-bridge)
+        :tao3k/kontinuum/server/http-plane/causal-ir-serving-handler)
 
 (export causal-ir-serving-bridge-sync-lifecycle-spec-test
         causal-ir-serving-bridge-sync-lifecycle-pbt-test)

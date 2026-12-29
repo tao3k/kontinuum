@@ -7,7 +7,7 @@
 ;;;
 ;;; Directly evaluates three concrete claims on the SAME model, SAME hardware,
 ;;; and SAME deterministic 0-ULP FP16 precision (`Qwen2.5-3B-Instruct` Metal):
-;;;   1. Unified Checkpoint Protocol boundary enforcement (`server/emmu-kv-tiering-plane/checkpoint-protocol.ss`):
+;;;   1. Unified Checkpoint Protocol boundary enforcement (`runtime/emmu-kv/features/kv-tiering-projection/checkpoint-protocol.ss`):
 ;;;      - Jointly binds (continuation prompt tag, KV cursor + pending input token,
 ;;;        Byte-DFA state, sampler/RNG state, fact revision + generation + producer digest,
 ;;;        monotonic committed output cursor + external receipt count).

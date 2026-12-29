@@ -32,9 +32,9 @@
                  trace-jit-stage-commit-decision)
         (only-in :tao3k/kontinuum/runtime/wavefront/logit-entropy-sensor
                  logit-entropy-sensor? logit-entropy-sensor-poll-wave!)
-        (only-in :tao3k/kontinuum/runtime/wavefront/entropy-certificate-bridge
+        (only-in :tao3k/kontinuum/runtime/wavefront/entropy-certificate-sync
                  entropy-certificate-bridge? entropy-certificate-bridge-observe-wave!)
-        (only-in "trace-jit-wave-bridge.ss"
+        (only-in "trace-jit-wave-coupling.ss"
                  trace-jit-wave-bridge? trace-jit-bridge-reset-context!
                  trace-jit-bridge-seed-tokens! trace-jit-bridge-peek-chain!
                  trace-jit-bridge-record-hit! trace-jit-bridge-observe-committed!

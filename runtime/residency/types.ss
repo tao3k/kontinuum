@@ -26,7 +26,7 @@
         moe-strata-cache: [Object optional: #t]
         spec-tree-actors: [Object optional: #t]
         think-continuation-trap: [Object optional: #t]
-        oopp-wave-bridge: [Object optional: #t]
+        oopp-wave-sync: [Object optional: #t]
         hole-dag-actors: [Object optional: #t]
         span-serving-actors: [Object optional: #t]
         bitplane-fastweight-actors: [Object optional: #t]
@@ -36,7 +36,7 @@
         scheduler-credit: [Object optional: #t]
         memory-governor: [Object optional: #t]
         residency-wave-guard: [Object optional: #t]
-        epistemic-serving-bridge: [Object optional: #t]
+        epistemic-serving: [Object optional: #t]
         online-cut-policy: [Object optional: #t]
         device-wave-drivers: [Object optional: #t]
         layer-stream-coherency: [Object optional: #t]
@@ -66,7 +66,7 @@
         idwr-mesh: [Object optional: #t]
         offheap-session: [Object optional: #t]
         expert-mesh: [Object optional: #t]
-        epistemic-bridge: [Object optional: #t]
+        epistemic-coupling: [Object optional: #t]
         subspace-head-bank: [Object optional: #t]
         manifest-converged-topology: [Object optional: #t]
         scheme-pure-boundary: [Object optional: #t]
@@ -76,5 +76,4 @@
         kv-disk-store: [Object optional: #t]
         certified-orchestrator: [Object optional: #t]
         federated-fabric: [Object optional: #t])
-       identity: 'residency/scope
-       sealed: #t))
+       identity: 'residency/scope))

@@ -10,7 +10,7 @@
 ;;;      portable dispatch with zero vendor coupling.
 ;;;   3. Platform-agnostic `DeviceSpanActuatorCollector.` & telemetry snapshot
 ;;;      record and expose vendor-neutral counters.
-;;;   4. `device-graph-span-bridge` unifies `DeviceSpanSessionIface` and
+;;;   4. `device-graph-span-actuator` unifies `DeviceSpanSessionIface` and
 ;;;      `StratumWaveActuatorIface` (`device-graph-span-stratum-actuator`), and
 ;;;      `causal-ir-serving-bridge` re-exports portable `cir-*-via-device!` entrypoints.
 
@@ -20,15 +20,15 @@
         :tao3k/kontinuum/dev/check-actuator-boundary
         :tao3k/kontinuum/runtime/epistemic-collapse/features/serving-regime-mop/engine
         :tao3k/kontinuum/runtime/epistemic-collapse/features/mcone-hole-mop/engine
-        :tao3k/kontinuum/server/continuation-plane/device-span-wave-actuator
+        :tao3k/kontinuum/server/scheduler-plane/features/continuation-session/device-span-wave-actuator
         :tao3k/kontinuum/runtime/residency/features/device-wave-drivers/mcone-wave-driver
-        :tao3k/kontinuum/server/continuation-plane/device-graph-span-bridge
-        :tao3k/kontinuum/server/http-plane/causal-ir-serving-bridge
+        :tao3k/kontinuum/server/scheduler-plane/features/continuation-session/device-graph-span-actuator
+        :tao3k/kontinuum/server/http-plane/causal-ir-serving-handler
         :tao3k/kontinuum/server/http-plane/features/turn-span-compiler/compiler
-        (rename-in (only-in :tao3k/kontinuum/server/http-plane/objects library-roots) (library-roots http-library-roots))
-        (rename-in (only-in :tao3k/kontinuum/server/compute-plane/objects library-roots) (library-roots comp-library-roots))
-        (rename-in (only-in :tao3k/kontinuum/server/continuation-plane/objects library-roots) (library-roots cont-library-roots))
-        (rename-in (only-in :tao3k/kontinuum/server/scheduler-plane/objects library-roots) (library-roots sched-library-roots)))
+        (prefix-in :tao3k/kontinuum/server/wire/interface wire.)
+        (prefix-in :tao3k/kontinuum/server/actor-protocol/interface ap.)
+        (prefix-in :tao3k/kontinuum/server/scheduler-plane/interface sp.)
+        (prefix-in :tao3k/kontinuum/server/http-plane/interface hp.))
 
 (export device-span-interface-boundary-pbt-test)
 
@@ -94,24 +94,13 @@
               (when (string-suffix? ".ss" f)
                 (check (%contains-vendor? f) => #f)))
             http-files))
-        ;; Verify module root manifests reflect clean compute/http split
-        (for-each
-          (lambda (r) (check (%contains-vendor? r) => #f))
-          http-library-roots)
-        (check (and (member "causal-ir-serving-executor" http-library-roots) #t) => #t)
-        (check (and (member "device-span-wave-actuator" cont-library-roots) #t) => #t)
-        (check (and (member "device-graph-span-bridge" cont-library-roots) #t) => #t)
-        ;; `device-mcone-wave-driver` and `device-stratum-actuator` converged into `(residency +device-wave-drivers)`
-        (check (not (member "device-mcone-wave-driver" comp-library-roots)) => #t)
-        (check (not (member "device-stratum-actuator" comp-library-roots)) => #t)
-        ;; Verify scheduler-plane zero-legacy epistemic spine manifests
-        ;; (`epistemic-slot-slab` converged into `(decode +epistemic-slot-slab)`,
-        ;;  `epistemic-bridge-*` and `epistemic-pipeline` converged into `(residency +epistemic-serving-bridge)`)
-        (check (not (member "epistemic-slot-slab" sched-library-roots)) => #t)
-        (check (not (member "epistemic-bridge-state" sched-library-roots)) => #t)
-        (check (not (member "epistemic-bridge-telemetry" sched-library-roots)) => #t)
-        (check (not (member "epistemic-bridge" sched-library-roots)) => #t)
-        (check (not (member "epistemic-pipeline" sched-library-roots)) => #t)))
+        ;; Verify all 4 pure Yuanxu Server POO modules satisfy Std.Contracts admissibility via prefix-in
+        (check (wire.wire-plane-admissible?) => #t)
+        (check (ap.actor-protocol-admissible?) => #t)
+        (check (sp.scheduler-plane-admissible?) => #t)
+        (check (hp.http-plane-admissible?) => #t)
+        (check (sp.scheduler-plane-feature-enabled? 'continuation-session) => #t)
+        (check (hp.http-plane-feature-enabled? 'mcone-serving) => #t)))
 
     (test-case "Arbitrary vendor-neutral backend plugs into DeviceSpanSessionIface"
       (let* ((waves-b (box 0))

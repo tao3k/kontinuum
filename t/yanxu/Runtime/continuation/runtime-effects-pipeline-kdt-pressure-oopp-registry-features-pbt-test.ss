@@ -48,15 +48,15 @@
       (for-each
         (lambda (retired)
           (check (file-exists? retired) => #f))
-        '("server/continuation-plane/effect-handlers.ss"
-          "server/continuation-plane/effect-syntax.ss"
-          "server/continuation-plane/oopp-effect-handlers.ss"
-          "server/continuation-plane/oopp-hybrid-wave-effects.ss"
+        '("server/scheduler-plane/features/continuation-session/effect-handlers.ss"
+          "server/scheduler-plane/features/continuation-session/effect-syntax.ss"
+          "server/scheduler-plane/features/continuation-session/oopp-effect-handlers.ss"
+          "server/scheduler-plane/features/continuation-session/oopp-hybrid-wave-effects.ss"
           "server/scheduler-plane/dual-slot-pipeline.ss"
           "server/scheduler-plane/pareto-kdt-governor.ss"
-          "server/delta-strata/dag-effects.ss"
-          "server/delta-strata/pressure-policy.ss"
-          "server/idwr-mesh/protocol-registry.ss")))
+          "server/http-plane/features/microkernel-gateway/dag-effects.ss"
+          "server/http-plane/features/microkernel-gateway/pressure-policy.ss"
+          "server/http-plane/features/cluster-gateway/protocol-registry.ss")))
 
     (test-case "2. Yuanxu Feature descriptors expose contracts and dependencies"
       (check (object? eh.Feature) => #t)

@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; FunFlow + `Std.Testing` Conformance Oracle for
-;;; `server/delta-strata/incremental-witness.ss`.
+;;; `server/http-plane/features/microkernel-gateway/incremental-witness.ss`.
 
 (import :std/sync/threads
         :std/misc/ports
@@ -11,7 +11,7 @@
         (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/testing/conformance-funflow
         :tao3k/kontinuum/runtime/residency/features/policy-timeline/timeline
-        :tao3k/kontinuum/server/delta-strata/incremental-witness)
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/incremental-witness)
 
 (include "conformance-funflow-runner.ss")
 
@@ -24,7 +24,7 @@
 
 (.def (ServerDeltaStrataIncrementalWitnessSafetySpec. @ ConformanceFunflowSpec.)
   target-name:          "server-delta-strata-incremental-witness-safety"
-  source-path:          "server/delta-strata/incremental-witness.ss"
+  source-path:          "server/http-plane/features/microkernel-gateway/incremental-witness.ss"
   boundary-probe-id:    "server-delta-strata-incremental-witness-safety:bounds"
   concurrency-probe-id: "server-delta-strata-incremental-witness-safety:p8-storm"
 

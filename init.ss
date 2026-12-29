@@ -185,7 +185,7 @@
       +graceful-drain-checkpoint
       +observability-quota-drain
       +audit-chain-policy-reload
-      +distributed-protocol-bridge
+      +distributed-protocol
       +distributed-handoff-mesh
       +cluster-quorum-failover
       +federated-quorum-reconciler
@@ -207,8 +207,10 @@
       +kv-scope
       +graph-kv-session
       +prompt-prefix-cache
-      +dual-view-isolation)
-    (edvm)
+      +dual-view-isolation
+      +kv-tiering-projection)
+    (edvm
+      +model-orchestration)
     (recurrent-state)
     (inference-engine
       +execution-policy)
@@ -242,7 +244,7 @@
       +moe-strata-cache
       +spec-tree-actors
       +think-continuation-trap
-      +oopp-wave-bridge
+      +oopp-wave-sync
       +hole-dag-actors
       +span-serving-actors
       +bitplane-fastweight-actors
@@ -252,7 +254,7 @@
       +scheduler-credit
       +memory-governor
       +residency-wave-guard
-      +epistemic-serving-bridge
+      +epistemic-serving
       +online-cut-policy
       +device-wave-drivers
       +layer-stream-coherency
@@ -287,7 +289,7 @@
       +idwr-mesh
       +offheap-session
       +expert-mesh
-      +epistemic-bridge
+      +epistemic-coupling
       +subspace-head-bank
       +manifest-converged-topology
       +scheme-pure-boundary
@@ -297,7 +299,7 @@
       +kv-disk-store
       +certified-orchestrator
       +federated-fabric)
-    (substrate-bridge)
+    (substrate-actuators)
     (wave-compiler
       +int-matmul
       +heterogeneous-glu
@@ -344,7 +346,7 @@
       +speculative-loop-veto
       +novelty-conservation
       +scoped-endorser
-      +wavefront-bridge
+      +wavefront-stability
       +cjk-stability)
 
   ;; ── Two-Tier Execution & Kernel Moat Co-Design Plane ──
@@ -378,7 +380,7 @@
       +vocab-centroid-epilogue
       +wavefront-epilogue-lowering
       +spec-tree-wave-lowering
-      +superblock-tape-bridge
+      +superblock-tape-binding
       +multi-layer-superblock-stitcher)
 
   ;; ── Substrate-Native Epistemic & WEAVE Cluster Router Plane (Beyond vllm-router) ──
@@ -407,11 +409,22 @@
 
   ;; ── Pluggable POO C4 Model-Family Registry (ADR-0006 Step B) ──
   :load-modules "./models"
-    mode: auto
+    mode: explicit
     mount: Models
     export: ModelsSource
     :profiles (exec.baseline-sim assurance.contract-verified)
     :test-dir "./t"
+    (spec)
+    (profile)
+    (llama)
+    (qwen)
+    (gemma)
+    (mla-moe)
+    (hybrid-ssm)
+    (looped-depth)
+    (oracles)
+    (mtl-graph
+      +mcone)
 
   ;; ── Executable RFC Phase-0 Verification Scenarios ──
   :load-modules "./scenarios"
@@ -445,36 +458,28 @@
     mount: Server
     export: ServerSource
     :test-dir "./t"
-    (delimited-control
-      +preemption
-      +tool-park
-      +epistemic-fork
-      +crash-recovery
-      +entropy-prune
-      +continuation-checkpoint
-      +streaming-emit
-      +http-sse)
-    (idwr-mesh
-      +sparse-pager
-      +host-simd-fabric
-      +host-os-governor
-      +epoch-burst
-      +gguf-tokenizer
-      +dynamical-stability)
-    (actor-protocol)
-    (delta-strata)
+    (wire
+      +token-codec
+      +route-dispatch
+      +http-framework)
+    (actor-protocol
+      +epistemic-control
+      +bucket-zero-gossip
+      +staging-transport)
     (scheduler-plane
       +delta-strata
       +oopp-hybrid-wave
-      +sse-zero-rollback)
-    (emmu-kv-tiering-plane
-      +emmu-kv-projection)
-    (continuation-plane)
-    (speculative-plane)
-    (compute-plane)
-    (epistemic-plane)
-    (wire)
-    (http-plane)
+      +sse-zero-rollback
+      +speculative-cascade
+      +continuation-session)
+    (http-plane
+      +decision-stream
+      +escalation-stream
+      +causal-operator
+      +mcone-serving
+      +microkernel-gateway
+      +cluster-gateway
+      +delimited-gateway)
 
   ;; ── Co-located Formal Verification Models (Quint / Lean) ──
   :load-modules "./dev/proofs/quint"

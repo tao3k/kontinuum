@@ -26,9 +26,9 @@
         :tao3k/kontinuum/std/pipelines/objects
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
-        :tao3k/kontinuum/server/idwr-mesh/cluster-membership-drain
-        :tao3k/kontinuum/server/idwr-mesh/cluster-health-rebalance
-        :tao3k/kontinuum/server/idwr-mesh/cluster-traffic-governance)
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/cluster-membership-drain
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/cluster-health-rebalance
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/cluster-traffic-governance)
 
 (def (%make-mock-router max-buckets: (max-buckets 8))
   (let* ((b0 `((idx . 0) (node-id . "node-0") (url . "http://127.0.0.1:18100")))

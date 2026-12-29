@@ -25,7 +25,7 @@
         :tao3k/kontinuum/runtime/wavefront/ple-host-gather
         :tao3k/kontinuum/models/mtl-graph/compiler
         :tao3k/kontinuum/runtime/residency/epistemic-session-warmup
-        :tao3k/kontinuum/runtime/residency/epistemic-temporal-scope-expert-bridge)
+        :tao3k/kontinuum/runtime/residency/epistemic-temporal-scope-expert-sync)
 
 (export qwen4-split-moe-and-nodecode-staging-pbt-test)
 

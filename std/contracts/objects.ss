@@ -21,7 +21,6 @@
         "protocols.ss"
         "rate-distortion.ss"
         "shannon-channel.ss"
-        "roofline.ss"
         "tail-stability.ss"
         "resource-envelope.ss"
         "right-affine-state-manifold.ss"
@@ -34,7 +33,6 @@
   (import: "protocols.ss")
   (import: "rate-distortion.ss")
   (import: "shannon-channel.ss")
-  (import: "roofline.ss")
   (import: "tail-stability.ss")
   (import: "resource-envelope.ss")
   (import: "right-affine-state-manifold.ss")

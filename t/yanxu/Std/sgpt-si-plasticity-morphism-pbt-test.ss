@@ -67,7 +67,7 @@
                  sgpt-plasticity-runtime-consolidate-cone!)
         (only-in :tao3k/kontinuum/runtime/edvm/types EdvmScopeType)
         (only-in :tao3k/kontinuum/runtime/edvm/interface Edvm)
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
+        (only-in :tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter
                  install-native-leanpoo-proof-kernel-capability!)
         (only-in :tao3k/kontinuum/std/contracts/formal-proof-kernel-capability
                  active-formal-proof-kernel-capability)

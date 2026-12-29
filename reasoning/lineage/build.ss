@@ -9,7 +9,7 @@
   defbuild-script:
   (.o spec:
       '("ascent-lineage-oracle"
-        "causal-lineage-bridge"
+        "causal-lineage-projection"
         "declarative-engine"
         "lineage-registry"
         "federated-lineage"

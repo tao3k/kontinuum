@@ -1,0 +1,146 @@
+import LeanPoo.Verification.AlgorithmicRefutation
+import BeyondTransformerEdvm.MconeSessionCoherentNeuralResyncSoundness
+import BeyondTransformerEdvm.MconeNeuralSpineHorizonAndAsyncPrefetchSoundness
+import BeyondTransformerEdvm.MconeConcurrentRecurrenceAndNeuralForkSoundness
+import BeyondTransformerEdvm.MconeStreamingCalibratorAndZeroAllocTreeSoundness
+
+/-!
+SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+In-Process Zero-JSON C-ABI Differential Equivalence Oracle
+(`dev/proofs/lean/BeyondTransformerEdvm/DomainEquivalenceOracle.lean`).
+
+Exports unboxed scalar `@[export kont_eq_*]` C-ABI entrypoints directly from
+the mechanized `BeyondTransformerEdvm.*` theorem definitions so compiled Gerbil
+Scheme (`dev/verify-lean-scheme-equivalence.ss`) can cross-check live production
+Scheme classifiers/allocators against the exact Lean 4 specification at native
+C call speed (`~15 ns/call`, `0` JSON serialization, `0` manual copy-paste).
+-/
+
+namespace BeyondTransformerEdvm.DomainEquivalenceOracle
+
+open LeanPoo.Verification
+open BeyondTransformerEdvm.MconeSessionCoherentNeuralResyncSoundness
+open BeyondTransformerEdvm.MconeNeuralSpineHorizonAndAsyncPrefetchSoundness
+open BeyondTransformerEdvm.MconeConcurrentRecurrenceAndNeuralForkSoundness
+open BeyondTransformerEdvm.MconeStreamingCalibratorAndZeroAllocTreeSoundness
+
+/-- Canonical 2-bit C-ABI encoding of `ResyncAction`:
+    `0 = noop`, `1 = syncPrefill`, `2 = rollbackPrefix`, `3 = purgeReset`. -/
+def encodeResyncAction : ResyncAction -> UInt64
+  | .noop => 0
+  | .syncPrefill => 1
+  | .rollbackPrefix => 2
+  | .purgeReset => 3
+
+@[export kont_eq_resync_action]
+def kontEqResyncAction
+    (sameOwner extSynced contig : UInt8)
+    (dfBase dfAbs targetPos : UInt64) : UInt64 :=
+  encodeResyncAction
+    (classifyResyncAction
+      (sameOwner != 0) (extSynced != 0) (contig != 0)
+      dfBase.toNat dfAbs.toNat targetPos.toNat)
+
+@[export kont_eq_adaptive_root_width]
+def kontEqAdaptiveRootWidth
+    (desiredRoots minRoots slotCap primaryDepth marginBps compressMarginBps nForks : UInt64)
+    (enabled : UInt8) : UInt64 :=
+  let effMin := Nat.max 2 minRoots.toNat
+  UInt64.ofNat
+    (adaptiveRootWidth
+      desiredRoots.toNat effMin slotCap.toNat primaryDepth.toNat
+      marginBps.toNat compressMarginBps.toNat nForks.toNat (enabled != 0))
+
+@[export kont_eq_neural_horizon_depth]
+def kontEqNeuralHorizonDepth
+    (isRecurrent : UInt8)
+    (p1Bps marginBps ewmaBps proposedLen : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (neuralHorizonDepth
+      (isRecurrent != 0)
+      p1Bps.toNat marginBps.toNat ewmaBps.toNat proposedLen.toNat)
+
+@[export kont_eq_adaptive_scratch_width]
+def kontEqAdaptiveScratchWidth
+    (curWidth nAcc platCap nGdn rowBytes byteBudget : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (adaptiveScratchWidth
+      curWidth.toNat nAcc.toNat platCap.toNat
+      nGdn.toNat rowBytes.toNat byteBudget.toNat)
+
+@[export kont_eq_ewma_update_bps]
+def kontEqEwmaUpdateBps (curBps obsBps alphaBps : UInt64) : UInt64 :=
+  let c := Nat.min 10000 curBps.toNat
+  let o := Nat.min 10000 obsBps.toNat
+  let a := Nat.max 1000 (Nat.min 8000 alphaBps.toNat)
+  UInt64.ofNat (ewmaUpdateBps c o a)
+
+@[export kont_eq_calibrator_regime]
+def kontEqCalibratorRegime (ewmaBps lowThreshBps highThreshBps : UInt64) : UInt64 :=
+  let lo := Nat.min 9999 lowThreshBps.toNat
+  let hi := Nat.max (lo + 1) (Nat.min 10000 highThreshBps.toNat)
+  UInt64.ofNat (calibratorRegime ewmaBps.toNat lo hi)
+
+/-- `encodeResyncAction` is injective across all 4 `ResyncAction` constructors. -/
+theorem encode_resync_action_injective (a b : ResyncAction)
+    (h : encodeResyncAction a = encodeResyncAction b) : a = b := by
+  cases a <;> cases b <;> simp [encodeResyncAction] at h ⊢
+
+/-- Under valid policy `2 <= minRoots`, `kontEqAdaptiveRootWidth` projects
+    `adaptiveRootWidth` identically onto `UInt64`. -/
+theorem c_abi_adaptive_root_width_exact
+    (d m sc pd mg cm nf : UInt64) (en : UInt8)
+    (hMin : 2 <= m.toNat) :
+    kontEqAdaptiveRootWidth d m sc pd mg cm nf en =
+    UInt64.ofNat (adaptiveRootWidth d.toNat m.toNat sc.toNat pd.toNat mg.toNat cm.toNat nf.toNat (en != 0)) := by
+  unfold kontEqAdaptiveRootWidth
+  have hEq : Nat.max 2 m.toNat = m.toNat := Nat.max_eq_right hMin
+  simp [hEq]
+
+/-- `kontEqNeuralHorizonDepth` projects `neuralHorizonDepth` identically onto `UInt64`. -/
+theorem c_abi_neural_horizon_depth_exact
+    (rec : UInt8) (p1 mg ew pl : UInt64) :
+    kontEqNeuralHorizonDepth rec p1 mg ew pl =
+    UInt64.ofNat (neuralHorizonDepth (rec != 0) p1.toNat mg.toNat ew.toNat pl.toNat) := rfl
+
+/-- `kontEqAdaptiveScratchWidth` projects `adaptiveScratchWidth` identically onto `UInt64`. -/
+theorem c_abi_adaptive_scratch_width_exact
+    (cw na pc ng rb bb : UInt64) :
+    kontEqAdaptiveScratchWidth cw na pc ng rb bb =
+    UInt64.ofNat (adaptiveScratchWidth cw.toNat na.toNat pc.toNat ng.toNat rb.toNat bb.toNat) := rfl
+
+/-!
+## Constructive Refutation of Disconnected Hand-Mirrored Verification
+Proves via `refuteOptimization_disproves` that without differential C-ABI oracle
+checking, a drifted runtime threshold (`marginBps >= 2000` instead of `>= 2500`)
+violates exact spec-to-implementation equivalence on concrete live inputs.
+-/
+
+structure DifferentialAuditInput where
+  marginBps : Nat
+  threshBps : Nat
+  deriving DecidableEq, Repr
+
+def specLawOut (x : DifferentialAuditInput) : Nat :=
+  adaptiveRootWidth 4 2 8 5 x.marginBps x.threshBps 2 true
+
+def driftedImplOut (x : DifferentialAuditInput) : Nat :=
+  adaptiveRootWidth 4 2 8 5 x.marginBps (x.threshBps - 500) 2 true
+
+private def witnessDriftInput : DifferentialAuditInput :=
+  { marginBps := 2200, threshBps := 2500 }
+
+theorem disconnected_hand_mirror_drift_refuted :
+    ¬ (∀ x : DifferentialAuditInput,
+        decide (driftedImplOut x = specLawOut x) = true) :=
+  refuteOptimization_disproves
+    [witnessDriftInput]
+    specLawOut
+    driftedImplOut
+    (fun _ safe cand => decide (cand = safe))
+    witnessDriftInput
+    (by decide)
+
+end BeyondTransformerEdvm.DomainEquivalenceOracle

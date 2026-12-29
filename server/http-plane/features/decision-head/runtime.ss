@@ -37,7 +37,7 @@
         :tao3k/kontinuum/reasoning/decision-head/decision-head-backend
         :tao3k/kontinuum/server/http-plane/metrics-routes
         :tao3k/kontinuum/server/http-plane/decision-collapse-coordinator
-        :tao3k/kontinuum/server/http-plane/causal-ir-serving-bridge
+        :tao3k/kontinuum/server/http-plane/causal-ir-serving-handler
         :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-directory-files host-storage-file-exists? host-storage-file-type)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))

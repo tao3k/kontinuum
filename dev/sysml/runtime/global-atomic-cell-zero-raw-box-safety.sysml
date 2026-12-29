@@ -18,7 +18,7 @@ package GlobalAtomicCellZeroRawBoxSafety {
   }
 
   part def SeededRngAndBranchAtomicCell {
-    doc /* Atomic-box SplitMix64 RNG progression cell in runtime/inference-engine/dtype-bridge.ss and atomic children-box branch counter in server/idwr-mesh/standard-serving-routes.ss and state-handoff-routes.ss. */
+    doc /* Atomic-box SplitMix64 RNG progression cell in runtime/inference-engine/dtype-bridge.ss and atomic children-box branch counter in server/http-plane/features/cluster-gateway/standard-serving-routes.ss and state-handoff-routes.ss. */
     attribute rngCalls : Integer;
     attribute rngZeroSkipped : Integer;
     attribute childrenBranches : Integer;

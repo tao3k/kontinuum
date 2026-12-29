@@ -25,9 +25,9 @@
 ;;;      C11 Formal Contract `REQ-IDWR-81`!
 
 (import :std/encoding/json
-        :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
-        :tao3k/kontinuum/server/idwr-mesh/mesh-gateway
-        :tao3k/kontinuum/server/idwr-mesh/paged-multiturn-bank)
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-http-router
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-gateway
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/paged-multiturn-bank)
 
 (def QWEN-GGUF  ".cache/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf")
 (def GEMMA-GGUF ".cache/models/Gemma-4-26B-A4B/gemma-4-26B_q4_0-it.gguf")

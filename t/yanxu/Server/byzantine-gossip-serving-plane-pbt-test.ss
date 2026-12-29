@@ -20,8 +20,8 @@
         :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-lemma-capsule
         :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-byzantine-capsule-mesh
         :tao3k/kontinuum/runtime/epistemic-collapse/features/serving-regime-mop/engine
-        :tao3k/kontinuum/server/epistemic-plane/thought-graph-transducer-plane
-        :tao3k/kontinuum/server/epistemic-plane/byzantine-gossip-plane
+        :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/thought-graph-transducer-plane
+        :tao3k/kontinuum/server/actor-protocol/features/bucket-zero-gossip/byzantine-gossip-plane
         :tao3k/kontinuum/server/http-plane/epistemic-cascade-router)
 
 (export byzantine-gossip-serving-plane-pbt-test)
@@ -255,7 +255,7 @@
                  (rep (sync-server-gossip-from-peer! peer local-logit-milli: 18412))
                  (plines (telemetry-prometheus-lines ByzantineGossipServingCollector.))
                  (ptext  (apply string-append plines))
-                 (src    (read-file-string "server/epistemic-plane/byzantine-gossip-plane.ss")))
+                 (src    (read-file-string "server/actor-protocol/features/bucket-zero-gossip/byzantine-gossip-plane.ss")))
             (check (byzantine-capsule-gossip-sync-report-crdt-joined? rep) => #t)
             (check (byzantine-capsule-gossip-sync-report-capsules-synced rep) => 1)
             (check (byzantine-capsule-gossip-sync-report-capsules-rejected rep) => 0)

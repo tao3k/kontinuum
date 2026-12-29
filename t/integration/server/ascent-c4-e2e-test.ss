@@ -4,7 +4,7 @@
 ;;;
 ;;; Actor-Fanout Server Unit Suite: Live Embedded `:gerbil-ascent` Semi-Naive
 ;;; Datalog C4 Graph-KV Engine (`compiler/stratum-graph-kv/ascent-engine.ss` +
-;;; `server/emmu-kv-tiering-plane/graph-kv-serve.ss`).
+;;; `runtime/emmu-kv/features/kv-tiering-projection/graph-kv-serve.ss`).
 
 (import :std/test
         :tao3k/kontinuum/compiler/stratum-graph-kv/ascent-engine

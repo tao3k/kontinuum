@@ -65,6 +65,7 @@
         (prefix-in :tao3k/kontinuum/runtime/epistemic-collapse/features/execution-residency/interface dec-feat-)
         (prefix-in :tao3k/kontinuum/runtime/inference-engine/features/execution-residency/interface inf-feat-)
         (prefix-in :tao3k/kontinuum/runtime/emmu-kv/features/dram-residency/interface kv-feat-)
+        (prefix-in :tao3k/kontinuum/runtime/emmu-kv/features/dram-residency/interface kv-feat-)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/engine
                  DecodeBase.
                  register-decode-strategy!

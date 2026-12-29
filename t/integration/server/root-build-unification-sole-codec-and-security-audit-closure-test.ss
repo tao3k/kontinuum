@@ -8,7 +8,7 @@
 ;;;      by `server/http-plane/build.ss`, C-sidecar flags derived from `(gerbil-path)` /
 ;;;      `GERBIL_LOADPATH` in `csrc/build.ss` (zero hardcoded `.gerbil/runtime`), pure
 ;;;      `dev/check-actuator-boundary.ss`, clean `dev/just/{build,serve}.just`.
-;;;   2. REQ-JPROTO-52: Final forwarding shim `server/idwr-mesh/protocol-json-proto.ss`
+;;;   2. REQ-JPROTO-52: Final forwarding shim `server/http-plane/features/cluster-gateway/protocol-json-proto.ss`
 ;;;      deleted (all 3 shims gone -> sole canonical `profiles/inference/json-proto-codec.ss`),
 ;;;      4 promoted POO combinators (`record-defaults`, `record-extend`, `json-proto-file`,
 ;;;      `json-proto-decode`) + `scan-json-proto!` verified live, zero stale imports repo-wide.
@@ -26,11 +26,11 @@
         (only-in :clan/poo/object .o .ref .slot?)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/server/http-plane/emmu-streaming-silicon-serving
-        :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
-        :tao3k/kontinuum/server/idwr-mesh/packstore-cloud-daemon
-        :tao3k/kontinuum/server/idwr-mesh/packstore-tenant-auth-policy
-        :tao3k/kontinuum/server/idwr-mesh/packstore-ratelimit-audit
-        :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-http-router
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/packstore-cloud-daemon
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/packstore-tenant-auth-policy
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/packstore-ratelimit-audit
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/packstore-daemon-lifecycle
         "./manifest-contract-test-kit.ss")
 
 (export root-build-unification-sole-codec-and-security-audit-closure-test)
@@ -111,7 +111,7 @@
     (test-case "REQ-JPROTO-52: All 3 codec shims purged; sole canonical Plane-1 codec & combinators"
       (check (file-exists? "runtime/residency/json-proto-codec.ss") => #f)
       (check (file-exists? "models/mtl-graph/json-proto.ss") => #f)
-      (check (file-exists? "server/idwr-mesh/protocol-json-proto.ss") => #f)
+      (check (file-exists? "server/http-plane/features/cluster-gateway/protocol-json-proto.ss") => #f)
       (check (file-exists? "profiles/inference/json-proto-codec.ss") => #t)
       (check (sexp-file-imports-mop? "profiles/inference/json-proto-codec.ss") => #f)
       (check (sexp-file-imports-prefix? "profiles/inference/json-proto-codec.ss" ":tao3k/kontinuum/runtime") => #f)
@@ -132,7 +132,7 @@
       ;; Zero stale imports of ANY of the 3 deleted shims across all code & tests
       (let ((stale-syms (list (string->symbol (string-append ":tao3k/kontinuum/runtime/residency/" "json-proto-codec"))
                               (string->symbol (string-append ":tao3k/kontinuum/models/mtl-graph/" "json-proto"))
-                              (string->symbol (string-append ":tao3k/kontinuum/server/idwr-mesh/" "protocol-json-proto")))))
+                              (string->symbol (string-append ":tao3k/kontinuum/server/http-plane/features/cluster-gateway/" "protocol-json-proto")))))
         (for-each
           (lambda (root)
             (for-each
@@ -148,7 +148,7 @@
              (ii   (list-index-of (lambda (s) (equal? s "runtime/residency/serving-manifest-index")) libs))
              (ip   (list-index-of (lambda (s) (equal? s "runtime/residency/serving-manifest-proto")) libs)))
         (check (and ic io iv ii ip (fx< ic io) (fx< ic iv) (fx< iv ii) (fx< ii ip)) => #t)
-        (check (member "server/idwr-mesh/protocol-json-proto" libs) => #f)))
+        (check (member "server/http-plane/features/cluster-gateway/protocol-json-proto" libs) => #f)))
 
     (test-case "REQ-JPROTO-53 (Audit F19): Fail-closed exact integer validation on streaming-fabric/reap"
       (reset-emmu-streaming-silicon-serving!)
@@ -184,10 +184,10 @@
       ;; AST check: zero unanchored `http-str-find-sub` route checks in all 4 hardened modules
       (for-each
         (lambda (f) (check (%has-unanchored-rl-find? f) => #f))
-        '("server/idwr-mesh/mesh-gateway.ss"
-          "server/idwr-mesh/packstore-cloud-daemon.ss"
-          "server/idwr-mesh/packstore-tenant-auth-policy.ss"
-          "server/idwr-mesh/packstore-ratelimit-audit.ss"))
+        '("server/http-plane/features/cluster-gateway/mesh-gateway.ss"
+          "server/http-plane/features/cluster-gateway/packstore-cloud-daemon.ss"
+          "server/http-plane/features/cluster-gateway/packstore-tenant-auth-policy.ss"
+          "server/http-plane/features/cluster-gateway/packstore-ratelimit-audit.ss"))
       ;; Exact matcher accepts canonical origin-form requests (+ query string)
       (check (http-rl-match? "GET /healthz HTTP/1.1" "GET" "/healthz") => #t)
       (check (http-rl-match? "GET /healthz?verbose=1 HTTP/1.1" "GET" "/healthz") => #t)

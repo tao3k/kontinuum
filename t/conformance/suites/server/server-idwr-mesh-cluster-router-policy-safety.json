@@ -4,7 +4,7 @@
   "spec": "dev/proofs/quint/server_idwr_mesh_cluster_router_policy_safety_spec.qnt",
   "main": "server_idwr_mesh_cluster_router_policy_safety_spec",
   "sources": [
-    "server/idwr-mesh/cluster-router-policy.ss"
+    "server/http-plane/features/cluster-gateway/cluster-router-policy.ss"
   ],
   "fault": {
     "anchor": "unsafeObserved' = if (pn < 1 or pn > 65535 or st < 100 or st > 599 or mf < 0 or mf > 16 or not(hbf) or not(eno)) true else unsafeObserved,",

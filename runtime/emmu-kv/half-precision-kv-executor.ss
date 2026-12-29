@@ -7,7 +7,7 @@
 ;;;
 ;;; Aligned with `docs/30-39-architecture/31.01-kontinuum-architecture-and-runtime.org`
 ;;; and `docs/40-49-specs/41.01-emmu-kv-memory-and-residency.org`.
-;;; Layer Rank 2 (strictly above `runtime/substrate-bridge` [1] and C Substrate [0];
+;;; Layer Rank 2 (strictly above `runtime/substrate-actuators` [1] and C Substrate [0];
 ;;; zero reverse imports from `server/`, zero umbrella `csrc/ffi` imports,
 ;;; zero unused transitive imports).
 ;;; Strictly ZERO `:t`/`:Any`, ZERO blocking thread sleeps, ZERO env overrides.

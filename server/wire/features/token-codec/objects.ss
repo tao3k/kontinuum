@@ -86,6 +86,7 @@
 
 (def TokenCodecExports
   (.o (feature := 'token-codec)
+      (implementation := 'runtime-tokenizer-wire-codec)
       (owner-module := 'wire)
       (summary := "Runtime tokenizer vector encode, piece decode, and O(1) stop-tail matching decoupled from pure HTTP/JSON wire transport")
       (encode-to-vector := encode-to-vector)

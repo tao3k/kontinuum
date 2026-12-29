@@ -146,5 +146,4 @@
                scoped-epistemic-admit?: [ProcedureType]
                enable-dynamical-stability: [ProcedureType]
                prototypes:             [DynamicalStabilityPrototypesType])
-       identity: 'runtime/dynamical-stability-scope
-       sealed: #t))
+       identity: 'runtime/dynamical-stability-scope))

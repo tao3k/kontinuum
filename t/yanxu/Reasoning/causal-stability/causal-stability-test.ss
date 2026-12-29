@@ -22,7 +22,7 @@
         :tao3k/kontinuum/reasoning/causal-stability/features/speculative-loop-veto/objects
         :tao3k/kontinuum/reasoning/causal-stability/features/novelty-conservation/objects
         :tao3k/kontinuum/reasoning/causal-stability/features/scoped-endorser/objects
-        :tao3k/kontinuum/reasoning/causal-stability/features/wavefront-bridge/objects)
+        :tao3k/kontinuum/reasoning/causal-stability/features/wavefront-stability/objects)
 
 (export dynamical-stability-test)
 
@@ -304,4 +304,4 @@
           (check (stability-wavefront-bridge? br) => #t)
           (check (stability-governor-state-cursor-pos (stability-wavefront-bridge-state br)) => 5))
         ;; Yuanxu module scope contract validation
-        (check (element? DynamicalStabilityScopeType (.@ (.@ DynamicalStability core) exports)) => #t)))))
+        (check (element? DynamicalStabilityScopeType (.@ (.@ CausalStability core) exports)) => #t)))))

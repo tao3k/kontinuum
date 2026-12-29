@@ -33,7 +33,7 @@
                  staging-arena-acquire-tx-offset!
                  staging-arena-release-tx-offset!
                  staging-arena-inflight-count)
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/blind-interconnect-adapter
+        (only-in :tao3k/kontinuum/runtime/substrate-actuators/blind-interconnect-adapter
                  make-native-blind-interconnect-port-capability
                  dock-blind-interconnect-port-capability!)
         (only-in :tao3k/kontinuum/runtime/residency/features/frontier-governance/vsync-guard
@@ -47,13 +47,13 @@
                  byzantine-epistemic-mesh-bitset-u32
                  byzantine-mesh-revocation-epoch
                  byzantine-mesh-popcount-fast)
-        (only-in :tao3k/kontinuum/server/epistemic-plane/features/bucket-zero-gossip/objects
+        (only-in :tao3k/kontinuum/server/actor-protocol/features/bucket-zero-gossip/objects
                  create-bucket-zero-gossip-state
                  bucket-zero-gossip-state-rev-epoch-af)
-        (only-in :tao3k/kontinuum/server/epistemic-plane/features/bucket-zero-gossip/plane-bridge
+        (only-in :tao3k/kontinuum/server/actor-protocol/features/bucket-zero-gossip/gossip-plane
                  bucket-zero-pack-mesh-bitset-frame!)
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/objects
-        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/shannon-roofline-policy
+        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/shannon-channel-policy
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/ensemble-wire-adapter
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/pd-staging-handoff)
 
@@ -291,7 +291,7 @@
                   (list arena-path ready-path child-src))
         (call-with-output-file child-src
           (lambda (port)
-            (display "(import :tao3k/kontinuum/runtime/substrate-bridge/blind-interconnect-adapter\n" port)
+            (display "(import :tao3k/kontinuum/runtime/substrate-actuators/blind-interconnect-adapter\n" port)
             (display "        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/pd-staging-handoff)\n" port)
             (display "(dock-blind-interconnect-port-capability!)\n" port)
             (display "(def (mk-cut n seed)\n" port)

@@ -16,7 +16,7 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-coalesced-ind-tiles
         :tao3k/kontinuum/reasoning/evolution/features/causal-anti-collapse/types
         :tao3k/kontinuum/reasoning/evolution/features/causal-anti-collapse/objects
-        :tao3k/kontinuum/server/delimited-control/gateway-dynamic-config)
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/gateway-dynamic-config)
 
 (export zero-alloc-cac-slot-registry-and-two-barrier-coalescer-pbt-test)
 

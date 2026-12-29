@@ -7,10 +7,10 @@
 ;;; Zero-Recompute 0-Syscall Multi-Tenant Recovery Harness (`REQ-IDWR-84`,
 ;;; 239-Mutant CBMC Z3 / 31st Verified IDWR SysML v2 Package!).
 
-(import :tao3k/kontinuum/server/idwr-mesh/mesh-gateway
-        :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
-        :tao3k/kontinuum/server/idwr-mesh/multitenant-paged-stress
-        :tao3k/kontinuum/server/idwr-mesh/packstore-restart-recovery)
+(import :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-gateway
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-http-router
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/multitenant-paged-stress
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/packstore-restart-recovery)
 
 (def (%alist-ref a k)
   (let ((p (assoc k a))) (if p (cdr p) (error "missing key" k))))

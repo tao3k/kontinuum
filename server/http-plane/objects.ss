@@ -1,11 +1,76 @@
 ;;; -*- Gerbil -*-
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Yuanxu POO Root Prototype & Declarative Feature Assembly for `Server.HttpPlane`
+;;; (`server/http-plane/objects.ss`, `< 120 LOC`, pure `:clan/poo` + `Std.Contracts`).
 
-(export module-name module-runtime-plane library-roots http-plane-sync-convergence-requirements)
+(import (only-in :clan/poo/object .def .o object?)
+        (only-in :tao3k/kontinuum/std/contracts/objects
+                 ShannonSourceChannelContractMixin.
+                 EpistemicEnvelopeContractMixin.
+                 engine-contract-admissible?)
+        (only-in :tao3k/kontinuum/std/protocols/syntax
+                 def-feature-assembly
+                 feature-assembly-enabled-list
+                 feature-assembly-enabled?)
+        (prefix-in "./features/decision-stream/objects.ss" ds.)
+        (prefix-in "./features/escalation-stream/objects.ss" es.)
+        (prefix-in "./features/causal-operator/objects.ss" co.)
+        (prefix-in "./features/mcone-serving/objects.ss" ms.)
+        (prefix-in "./features/microkernel-gateway/objects.ss" mgw.)
+        (prefix-in "./features/cluster-gateway/objects.ss" cgw.)
+        (prefix-in "./features/delimited-gateway/objects.ss" dgw.)
+        "./func.ss")
 
-(def module-name 'http-plane)
-(def module-runtime-plane 'actor-plane)
-(def library-roots '("features/short-circuit/bridge" "jepa-duplex-serving" "jepa-cluster-session-registry" "weave-mode-dispatch-registry" "weave-compound-autotuner-ingress" "weave-policy-pipeline-ingress" "weave-spec-forest-risk-ingress" "weave-wavefront-fabric-ingress" "weave-epistemic-fabric-epilogue-ingress" "weave-cxl-ub-chained-failover-ingress" "weave-bitplane-dma-counter-gossip-ingress" "weave-causal-bitplane-pareto-ingress" "weave-spacetime-cartridge-ingress" "weave-progressive-failover-ingress" "weave-subturn-pareto-forest-ingress" "jepa-cluster-ingress" "epistemic-cascade-telemetry" "epistemic-cascade-turns" "epistemic-cascade-router" "tile-crucible-serving" "metrics-routes" "byzantine-gossip-wire-serving" "byzantine-gossip-peer-client" "emmu-unified-serving-plane" "features/turn-span-compiler/compiler" "decision-collapse-coordinator" "causal-abduction-bridge" "causal-ir-serving-codec" "causal-ir-serving-state" "causal-ir-serving-executor" "causal-ir-serving-bridge" "features/decision-head/runtime" "features/decision-head/eval" "features/decision-head/bridge" "whitebox-thinking-mcone" "whitebox-thinking-ingress" "kontinuum-serve"))
+(export
+  HttpPlaneProto.
+  HttpPlaneWithFeatures.
+  http-plane-admissible?
+  http-plane-enabled-features
+  http-plane-feature-enabled?
+  http-plane-sync-convergence-requirements
+  (import: "./func.ss"))
+
+(declare (block) (standard-bindings) (extended-bindings))
+
 (def http-plane-sync-convergence-requirements
   '(REQ-HPSC-1 REQ-HPSC-2 REQ-HPSC-3 REQ-HPSC-4 REQ-HPSC-5 REQ-HPSC-6))
+
+(.def (HttpPlaneProto. self
+        [ShannonSourceChannelContractMixin.
+         EpistemicEnvelopeContractMixin.])
+  feature-name:        'server-openai-http-sse-serving-plane
+  implementation-name: 'poo-yuanxu-unified-http-plane
+  zero-ulp-exact?:     #t
+  substrate-id:        'http-sse-and-staging-serving-gateway
+  sync-requirements:   http-plane-sync-convergence-requirements)
+
+(def-feature-assembly HttpPlaneWithFeatures.
+  base: HttpPlaneProto.
+  enable:
+    ((decision-stream     (.o (refine := ds.EnableDecisionStream))       #t)
+     (escalation-stream   (.o (refine := es.EnableEscalationStream))     #t)
+     (causal-operator     (.o (refine := co.EnableCausalOperator))       #t)
+     (mcone-serving       (.o (refine := ms.EnableMconeServing))         #t)
+     (microkernel-gateway (.o (refine := mgw.EnableMicrokernelGateway))  #t)
+     (cluster-gateway     (.o (refine := cgw.EnableClusterGateway))      #t)
+     (delimited-gateway   (.o (refine := dgw.EnableDelimitedGateway))    #t)))
+
+(def (http-plane-enabled-features) => :list
+  (feature-assembly-enabled-list HttpPlaneWithFeatures.))
+
+(def (http-plane-feature-enabled? (slot-name : :symbol)) => :boolean
+  (feature-assembly-enabled? HttpPlaneWithFeatures. slot-name))
+
+(def (http-plane-admissible?) => :boolean
+  (and (engine-contract-admissible? HttpPlaneProto. #f)
+       (http-plane-feature-enabled? 'decision-stream)
+       (http-plane-feature-enabled? 'escalation-stream)
+       (http-plane-feature-enabled? 'causal-operator)
+       (http-plane-feature-enabled? 'mcone-serving)
+       (http-plane-feature-enabled? 'microkernel-gateway)
+       (http-plane-feature-enabled? 'cluster-gateway)
+       (http-plane-feature-enabled? 'delimited-gateway)
+       (object? HttpPlaneWithFeatures.)
+       #t))

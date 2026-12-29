@@ -26,7 +26,7 @@
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/counterfactual-gotcha-consolidator
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-fold-kv-unfold-projector
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/abductive-multiwave-gql-controller
-        :tao3k/kontinuum/server/delimited-control/features/dusa-open-race/objects)
+        :tao3k/kontinuum/server/scheduler-plane/features/dusa-open-race/interface)
 
 (export dusa-open-continuation-voi-race-test)
 

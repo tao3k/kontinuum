@@ -22,4 +22,5 @@
         "causal-premise-rollout"
         "pyramidal-landmark-tree"
         "closed-loop-epoch-contracts"
+        "objects"
         "interface")))

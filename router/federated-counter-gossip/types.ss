@@ -33,6 +33,7 @@
          router-aggregate-honest-federated-cost-vector:       [ProcedureType]
          router-step-federated-counter-pareto-and-bitplane-dma!: [ProcedureType]
          router-recertify-federated-counter-gossip-policy!:   [ProcedureType])
+       identity: 'router/federated-counter-gossip/scope
        sealed: #t))
 
 (defstruct router-federated-counter-hub

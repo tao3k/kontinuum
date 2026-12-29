@@ -24,8 +24,8 @@
         :tao3k/kontinuum/runtime/edvm/jepa-closed-loop-speculative-plasticity
         :tao3k/kontinuum/router/weave-fabric/types
         :tao3k/kontinuum/router/weave-fabric/jepa-epistemic-affinity
-        :tao3k/kontinuum/server/idwr-mesh/weave-epistemic-gateway
-        :tao3k/kontinuum/server/speculative-plane/closed-loop-jepa-tree-serving
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/weave-epistemic-gateway
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/closed-loop-jepa-tree-serving
         "./jepa-cluster-session-registry.ss"
         "./weave-mode-dispatch-registry.ss"
         "./weave-progressive-failover-ingress.ss"

@@ -82,5 +82,4 @@
                config-evo-adapt-case!:
                [(.cc Function. inputs: [ConfigEvolutionDriverType Symbol Symbol List ConfigProcedureType] outputs: [List])]
                governed-reload: [Object optional: #t])
-       identity: 'runtime/config-scope
-       sealed: #t))
+       identity: 'runtime/config-scope))

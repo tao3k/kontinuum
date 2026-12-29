@@ -12,8 +12,8 @@
         :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/registry
         :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/engine
         :tao3k/kontinuum/runtime/residency/features/idwr-nodecode-collapse/dfa-schema-compiler
-        :tao3k/kontinuum/server/delimited-control/stratum-graph-wire
-        :tao3k/kontinuum/server/delimited-control/epistemic-collapse-gateway)
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/stratum-graph-wire
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/epistemic-collapse-gateway)
 
 (export epistemic-collapse-continuum-pbt-test)
 

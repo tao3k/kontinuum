@@ -8,7 +8,7 @@
         :tao3k/kontinuum/runtime/residency/features/residency-guard/adaptive-circuit-breaker
         :tao3k/kontinuum/runtime/residency/features/residency-guard/dual-track-residency-plan
         :tao3k/kontinuum/std/lease/memory-floor-governor
-        :tao3k/kontinuum/runtime/residency/device-shadow-anchor-bridge)
+        :tao3k/kontinuum/runtime/residency/device-shadow-anchor-sync)
 
 (def (check! cond? msg)
   (unless cond?
@@ -55,10 +55,10 @@
   (check! (list? (delc-session-residency-floor-telemetry))
           "neutral fallback floor governor telemetry must succeed")
 
-  ;; 3. Portable renamed `device-shadow-anchor-bridge` module operates cleanly.
+  ;; 3. Portable renamed `device-shadow-anchor-sync` module operates cleanly.
   (let ((coord (make-metal-shadow-anchor-coordinator)))
     (check! (metal-shadow-anchor-coordinator? coord)
-            "portable device-shadow-anchor-bridge must construct coordinator cleanly"))
+            "portable device-shadow-anchor-sync must construct coordinator cleanly"))
 
   (displayln "CONTINUOUS_WAVE_SCALING_AND_PORTABLE_DEVICE_ADVERSARIAL_OK"))
 

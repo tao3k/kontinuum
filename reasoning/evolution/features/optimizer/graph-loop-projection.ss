@@ -20,7 +20,7 @@
         (prefix-in :tao3k/agentic-ai-lab/modules/graph-engine/interface ge.)
         (prefix-in :tao3k/agentic-ai-lab/modules/temporal-causality/interface tc.)
         :tao3k/kontinuum/std/testing/operator-bench
-        :tao3k/kontinuum/reasoning/lineage/causal-lineage-bridge
+        :tao3k/kontinuum/reasoning/lineage/causal-lineage-projection
         "types.ss"
         "causal-context.ss"
         "provenance-chain.ss"

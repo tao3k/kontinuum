@@ -43,7 +43,7 @@
         :tao3k/kontinuum/runtime/wavefront/mimo-wave-coalescer
         "thought-graph-ast.ss"
         "thought-graph-fold.ss"
-        "thought-graph-ascent-bridge.ss"
+        "thought-graph-ascent-coupling.ss"
         "thought-graph-wy-fold.ss"
         "thought-graph-mcone-actor.ss"
         (only-in :tao3k/kontinuum/std/algorithms/serving-acceleration-policy

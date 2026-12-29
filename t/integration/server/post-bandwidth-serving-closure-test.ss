@@ -29,11 +29,11 @@
         :tao3k/kontinuum/std/algorithms/byte-dfa
         :tao3k/kontinuum/runtime/epistemic-collapse/engine
         :tao3k/kontinuum/runtime/epistemic-collapse/features/epistemic-orchestrator/engine
-        :tao3k/kontinuum/runtime/residency/features/epistemic-bridge/bridge
-        :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge
-        :tao3k/kontinuum/server/http-plane/features/short-circuit/bridge
+        :tao3k/kontinuum/runtime/residency/features/epistemic-coupling/coupling
+        :tao3k/kontinuum/runtime/residency/features/epistemic-serving/serving
+        :tao3k/kontinuum/server/http-plane/features/short-circuit/handler
         :tao3k/kontinuum/runtime/residency/features/layer-stream-coherency/layer-slice-continuation
-        :tao3k/kontinuum/server/speculative-plane/draft-provider)
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/draft-provider)
 
 (export post-bandwidth-live-serving-closure-test)
 

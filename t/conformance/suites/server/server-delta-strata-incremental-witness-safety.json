@@ -4,7 +4,7 @@
   "spec": "dev/proofs/quint/server_delta_strata_incremental_witness_safety_spec.qnt",
   "main": "server_delta_strata_incremental_witness_safety_spec",
   "sources": [
-    "server/delta-strata/incremental-witness.ss"
+    "server/http-plane/features/microkernel-gateway/incremental-witness.ss"
   ],
   "fault": {
     "anchor": "unsafeObserved' = if (rk < 1 or rk > 3 or bb <= 0 or bb > 65536 or dt < 1) true else unsafeObserved,",

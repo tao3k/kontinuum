@@ -40,7 +40,7 @@
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-babel-gql-compressor
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-metadata-ssot
         :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-emmu-kv-store
-        :tao3k/kontinuum/runtime/residency/holographic-corouting-bridge
+        :tao3k/kontinuum/runtime/residency/holographic-corouting-coupling
         :tao3k/kontinuum/runtime/residency/epistemic-chat-org-metadata-hydration)
 
 (export org-native-unified-metadata-ssot-pbt-test)
@@ -92,7 +92,7 @@
              (dtag-a   (ics-tenant-domain-tag-u32 tenant-a))
              (mfp-g4   42001001)
              (ll-1     (make-holographic-lazy-loader-synthetic 8 32 (* 4 1024 1024) (* 512 1024 1024) (* 64 1024 1024)))
-             (hbr-1    (open-holographic-corouting-bridge
+             (hbr-1    (open-holographic-corouting-coupling
                          lazy-loader-opt: ll-1 model-fingerprint: mfp-g4))
              (scn-0    (org-scan-projection-document +sample-meta-org+))
              (secs-0   (ics-extract-org-element-sections-from-scanned scn-0 "session/meta.org"))
@@ -158,7 +158,7 @@
               (check q-hits => '("sec-anc" "sec-cal" "sec-nav")))
             ;; Session 2: Brand-new cold bridge (ZERO in-memory state, ZERO sidecars!)
             (let* ((ll-2  (make-holographic-lazy-loader-synthetic 8 32 (* 4 1024 1024) (* 512 1024 1024) (* 64 1024 1024)))
-                   (hbr-2 (open-holographic-corouting-bridge
+                   (hbr-2 (open-holographic-corouting-coupling
                             lazy-loader-opt: ll-2 model-fingerprint: mfp-g4))
                    (hrec  (epistemic-chat-org-hydrate-meta-to-bridge!
                             hbr-2 upd-org
@@ -186,14 +186,14 @@
 
               ;; [RED-NEG-OM-1]: Unindexed semantic edit `340 Volts -> 399 Volts` rejects ONLY `sec-cal`!
               (let* ((edited-org (string-replace-first upd-org "340 Volts" "399 Volts"))
-                     (hbr-stale  (open-holographic-corouting-bridge model-fingerprint: mfp-g4))
+                     (hbr-stale  (open-holographic-corouting-coupling model-fingerprint: mfp-g4))
                      (hr-stale   (epistemic-chat-org-hydrate-meta-to-bridge!
                                    hbr-stale edited-org tenant: tenant-a caller-cert: ArgmaxInvariantCert.)))
                 (check (ics-org-hydration-receipt-rejected-stale-count hr-stale) => 1)
                 (check (ics-org-hydration-receipt-hydrated-count hr-stale) => 2))
 
               ;; [RED-NEG-OM-2]: Cross-model opening (`Gemma-4` `.org` on `OpenJEV-4B`) fails closed (`0` hydrated)!
-              (let* ((hbr-other (open-holographic-corouting-bridge model-fingerprint: 99999999))
+              (let* ((hbr-other (open-holographic-corouting-coupling model-fingerprint: 99999999))
                      (hr-model  (epistemic-chat-org-hydrate-meta-to-bridge!
                                   hbr-other upd-org tenant: tenant-a caller-cert: ArgmaxInvariantCert.)))
                 (check (ics-org-hydration-receipt-hydrated-count hr-model) => 0)
@@ -201,7 +201,7 @@
 
               ;; [RED-NEG-OM-3]: Cross-tenant opening (`tenant-alpha` `.org` by `tenant-beta`) fails closed (`0` hydrated)!
               (let* ((tenant-b  (make-ics-tenant-scope "tenant-beta" "principal-b" "r0"))
-                     (hbr-tb    (open-holographic-corouting-bridge model-fingerprint: mfp-g4))
+                     (hbr-tb    (open-holographic-corouting-coupling model-fingerprint: mfp-g4))
                      (hr-tb     (epistemic-chat-org-hydrate-meta-to-bridge!
                                   hbr-tb upd-org tenant: tenant-b caller-cert: ArgmaxInvariantCert.)))
                 (check (ics-org-hydration-receipt-hydrated-count hr-tb) => 0)
@@ -209,7 +209,7 @@
 
               ;; [RED-NEG-OM-4]: Tampered hex / oversized `> 128 B` hologram fails closed!
               (let* ((corrupt-org (string-replace-first upd-org ":EMUU_META_HOLOGRAM: 4f4c4f48" ":EMUU_META_HOLOGRAM: deadbeef"))
-                     (hbr-cor     (open-holographic-corouting-bridge model-fingerprint: mfp-g4))
+                     (hbr-cor     (open-holographic-corouting-coupling model-fingerprint: mfp-g4))
                      (hr-cor      (epistemic-chat-org-hydrate-meta-to-bridge!
                                     hbr-cor corrupt-org tenant: tenant-a caller-cert: ArgmaxInvariantCert.)))
                 (check (ics-org-hydration-receipt-rejected-corrupt-count hr-cor) => 1)

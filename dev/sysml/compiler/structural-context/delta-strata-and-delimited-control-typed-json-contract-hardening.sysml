@@ -5,9 +5,9 @@
 //   - Pure leaf canonical extractors (`rc-opt-bool`, `rc-opt-finite-float`, `rc-opt-string`)
 //     added alongside `rc-opt-exact-int` in `server/wire/route-contract.ss`
 //   - Fail-closed exact-int, strict-bool, and strict-string hardening across all 10
-//     `server/delta-strata/` HTTP route dispatchers while preserving 403-before-400
+//     `server/http-plane/features/microkernel-gateway/` HTTP route dispatchers while preserving 403-before-400
 //     tenant-isolation precedence on `/v1/serving/head-plan` and `/v1/serving/cache-gate`
-//   - Deletion of permissive `%json-float` in `server/delimited-control/http-sse.ss`,
+//   - Deletion of permissive `%json-float` in `server/http-plane/features/delimited-gateway/http-sse.ss`,
 //     replaced by bounded finite `rc-opt-finite-float` in [0.0, 2.0] with HTTP 400 rejection
 
 package KontinuumDeltaStrataAndDelimitedControlTypedJsonContractHardening {

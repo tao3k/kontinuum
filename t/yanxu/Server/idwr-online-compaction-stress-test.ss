@@ -7,10 +7,10 @@
 ;;; Tier-3 PackStore Generational Compaction Stress Test (`REQ-IDWR-83`,
 ;;; 236-Mutant CBMC Z3 / 30th Verified IDWR SysML v2 Package!).
 
-(import :tao3k/kontinuum/server/idwr-mesh/mesh-gateway
-        :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
-        :tao3k/kontinuum/server/idwr-mesh/multitenant-paged-stress
-        :tao3k/kontinuum/server/idwr-mesh/online-compaction-stress)
+(import :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-gateway
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-http-router
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/multitenant-paged-stress
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/online-compaction-stress)
 
 (def (%alist-ref a k)
   (let ((p (assoc k a))) (if p (cdr p) (error "missing key" k))))

@@ -13,10 +13,10 @@ package KontinuumDelcIdwrMeshServingSync {
              * mounted under Yuanxu Feature `(emmu-kv +mesh-serving-sync-governor)`
              * (`MeshServingSyncGovernorCoordinator.`, `MeshServingSyncContract`)
              * reusing `runtime/emmu-kv/serving-lifecycle-governor.ss` is the sole authoritative
-             * mesh-serving synchronization governor for `server/idwr-mesh/` directly on native
+             * mesh-serving synchronization governor for `server/http-plane/features/cluster-gateway/` directly on native
              * Gerbil Actor and `:std/sync` (`atomic`, `mutex-guard`), completing total
              * repository-wide zero-raw-mutex closure across all twenty-one modules in
-             * `server/idwr-mesh/` (bringing all eleven serving planes and all seven non-server
+             * `server/http-plane/features/cluster-gateway/` (bringing all eleven serving planes and all seven non-server
              * trees to zero raw mutexes) with strict `RUNTIME_IMPORTS_SERVER = 0`:
              *  - Escape-safe one-shot owned locks (`mesh-with-owned-lock`) closing GPU/state
              *    double-unlock defects, continuation-reentry locks, and delimited-escape

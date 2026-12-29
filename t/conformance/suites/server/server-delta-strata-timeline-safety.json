@@ -4,7 +4,7 @@
   "spec": "dev/proofs/quint/server_delta_strata_timeline_safety_spec.qnt",
   "main": "server_delta_strata_timeline_safety_spec",
   "sources": [
-    "server/delta-strata/timeline-binding.ss"
+    "server/http-plane/features/microkernel-gateway/timeline-binding.ss"
   ],
   "fault": {
     "anchor": "unsafeObserved' = if (not(admitted) or not(ready) or not(fieldsOk) or not(safePath) or code != 200) true else unsafeObserved,",

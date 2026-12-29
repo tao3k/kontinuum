@@ -25,7 +25,7 @@
         :tao3k/kontinuum/runtime/epistemic-collapse/features/bitplane-fastweight/types
         :tao3k/kontinuum/runtime/epistemic-collapse/features/bitplane-fastweight/mop
         :tao3k/kontinuum/runtime/epistemic-collapse/features/kbp-bilinear-decoder/decoder
-        :tao3k/kontinuum/server/epistemic-plane/substrate-wave-actuator
+        :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/substrate-wave-actuator
         :tao3k/kontinuum/runtime/residency/features/bitplane-fastweight-actors/actor
         :tao3k/kontinuum/server/actor-protocol/serving-convergence-actor
         :tao3k/kontinuum/server/http-plane/features/turn-span-compiler/compiler)

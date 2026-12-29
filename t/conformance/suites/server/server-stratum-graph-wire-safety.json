@@ -4,7 +4,7 @@
   "spec": "dev/proofs/quint/server_stratum_graph_wire_safety_spec.qnt",
   "main": "server_stratum_graph_wire_safety_spec",
   "sources": [
-    "server/delimited-control/stratum-graph-wire.ss"
+    "server/http-plane/features/delimited-gateway/stratum-graph-wire.ss"
   ],
   "fault": {
     "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",

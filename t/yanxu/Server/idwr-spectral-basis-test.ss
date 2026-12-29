@@ -16,7 +16,7 @@
 (import (only-in :clan/poo/object .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/wavefront/features/gguf-tokenizer/tokenizer
-        :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/zerocopy-head-and-breath
         :tao3k/kontinuum/runtime/wavefront/features/dense-router/router
         :tao3k/kontinuum/runtime/emmu-kv/features/bitplane-pager/pager
         :tao3k/kontinuum/runtime/emmu-kv/features/spectral-basis/basis)

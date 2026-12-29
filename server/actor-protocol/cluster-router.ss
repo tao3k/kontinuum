@@ -33,7 +33,7 @@
         :tao3k/kontinuum/server/actor-protocol/pd-handoff
         (only-in :tao3k/kontinuum/server/actor-protocol/features/staging-transport/ensemble-control-actor
                  staging-control-actor?)
-        (only-in :tao3k/kontinuum/server/actor-protocol/features/staging-transport/cluster-staging-bridge
+        (only-in :tao3k/kontinuum/server/actor-protocol/features/staging-transport/cluster-staging-tx
                  attach-cluster-staging-failover-bridge!))
 
 (export proto:/kontinuum-cluster

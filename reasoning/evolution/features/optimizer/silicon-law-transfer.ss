@@ -30,7 +30,7 @@
         :tao3k/kontinuum/std/ops/completion-gate
         :tao3k/kontinuum/std/testing/operator-bench
         :tao3k/kontinuum/reasoning/evidence/store
-        :tao3k/kontinuum/reasoning/lineage/causal-lineage-bridge
+        :tao3k/kontinuum/reasoning/lineage/causal-lineage-projection
         "types.ss"
         "causal-context.ss")
 

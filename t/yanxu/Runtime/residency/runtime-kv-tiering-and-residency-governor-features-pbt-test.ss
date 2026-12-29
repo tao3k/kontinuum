@@ -113,9 +113,9 @@
     (test-case "All six superseded server engine files are physically deleted"
       (for-each
         (lambda (p) (check (file-exists? p) => #f))
-        '("server/emmu-kv-tiering-plane/kv-slice-worker.ss"
-          "server/emmu-kv-tiering-plane/kv-offload.ss"
-          "server/emmu-kv-tiering-plane/kv-tiering.ss"
-          "server/emmu-kv-tiering-plane/kv-disk-store.ss"
-          "server/emmu-kv-tiering-plane/memory-governor.ss"
+        '("runtime/emmu-kv/features/kv-tiering-projection/kv-slice-worker.ss"
+          "runtime/emmu-kv/features/kv-tiering-projection/kv-offload.ss"
+          "runtime/emmu-kv/features/kv-tiering-projection/kv-tiering.ss"
+          "runtime/emmu-kv/features/kv-tiering-projection/kv-disk-store.ss"
+          "runtime/emmu-kv/features/kv-tiering-projection/memory-governor.ss"
           "server/scheduler-plane/residency-wave-guard.ss")))))

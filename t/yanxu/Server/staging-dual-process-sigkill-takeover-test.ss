@@ -19,17 +19,17 @@
         :tao3k/kontinuum/std/ops/control-ops
         :tao3k/kontinuum/std/ops/binary-cursor-ops
         :tao3k/kontinuum/std/contracts/blind-interconnect-port-capability
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-interconnect-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-interconnect-adapter
         :tao3k/kontinuum/kernel/ring-buffer/features/staging-arena/objects
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/concurrency/credit-stock
         :tao3k/kontinuum/std/algorithms/byzantine-epistemic-mesh
-        :tao3k/kontinuum/server/epistemic-plane/features/bucket-zero-gossip/objects
-        :tao3k/kontinuum/server/epistemic-plane/features/bucket-zero-gossip/plane-bridge
+        :tao3k/kontinuum/server/actor-protocol/features/bucket-zero-gossip/objects
+        :tao3k/kontinuum/server/actor-protocol/features/bucket-zero-gossip/gossip-plane
         :tao3k/kontinuum/server/actor-protocol/cluster-placement
         :tao3k/kontinuum/server/actor-protocol/pd-handoff
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/objects
-        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/shannon-roofline-policy
+        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/shannon-channel-policy
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/nm-async-scheduler
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/ensemble-wire-adapter
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/pd-staging-handoff
@@ -38,7 +38,7 @@
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/tri-backend-controller
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/control-plane-handshake
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/federation-session
-        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/cluster-staging-rx-bridge)
+        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/cluster-staging-rx)
 
 (export staging-dual-process-sigkill-takeover-test)
 
@@ -65,7 +65,7 @@
 (def (%build-child-sigma-worker-expr (shm-path : :string) (sigma-len : :fixnum)) => :string
   (string-append
     "(import :tao3k/kontinuum/std/contracts/blind-interconnect-port-capability "
-    "        :tao3k/kontinuum/runtime/substrate-bridge/blind-interconnect-adapter "
+    "        :tao3k/kontinuum/runtime/substrate-actuators/blind-interconnect-adapter "
     "        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/objects) "
     "(dock-blind-interconnect-port-capability! #t) "
     "(let* ((ep (create-staging-transport-endpoint +interconnect-prov-file-shm+ "
@@ -96,9 +96,9 @@
   (string-append
     "(import :tao3k/kontinuum/std/ops/binary-cursor-ops "
     "        :tao3k/kontinuum/std/contracts/blind-interconnect-port-capability "
-    "        :tao3k/kontinuum/runtime/substrate-bridge/blind-interconnect-adapter "
+    "        :tao3k/kontinuum/runtime/substrate-actuators/blind-interconnect-adapter "
     "        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/objects "
-    "        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/shannon-roofline-policy "
+    "        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/shannon-channel-policy "
     "        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/ensemble-wire-adapter "
     "        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/batch-stream) "
     "(dock-blind-interconnect-port-capability! #t) "

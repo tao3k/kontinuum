@@ -5,7 +5,7 @@
 ;;; Executable ITF differential conformance oracle bridging Quint specification
 ;;; `dev/proofs/quint/cluster_traffic_governance_sync_spec.qnt` directly to the
 ;;; REAL production Gerbil module:
-;;;   - `server/idwr-mesh/cluster-traffic-governance-state.ss`
+;;;   - `server/http-plane/features/cluster-gateway/cluster-traffic-governance-state.ss`
 ;;;
 ;;; Replays every Quint-generated ITF trace against a live
 ;;; `cluster-traffic-governance-state` (`max-buckets: 3`), verifying inflight
@@ -19,8 +19,8 @@
         :std/misc/ports
         :std/sync/atomic
         (only-in :clan/poo/object .o .+ .@ .ref)
-        :tao3k/kontinuum/server/idwr-mesh/cluster-traffic-governance-codec
-        :tao3k/kontinuum/server/idwr-mesh/cluster-traffic-governance-state)
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/cluster-traffic-governance-codec
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/cluster-traffic-governance-state)
 
 (include "itf-harness.ss")
 

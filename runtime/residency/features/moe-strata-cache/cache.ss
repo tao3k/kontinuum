@@ -22,8 +22,10 @@
         :std/sync/completion
         :std/sync/threads
         :std/actor
-        (only-in :clan/poo/object .call .@ .has? object?)
+        (only-in :clan/poo/object .o .call .@ .has? object?)
         :tao3k/kontinuum/runtime/emmu-kv/moe-strata-engine
+        (only-in :tao3k/kontinuum/runtime/emmu-kv/features/kv-tiering-projection/types
+                 register-server-emmu-kv-strata-driver!)
         :tao3k/kontinuum/runtime/residency/stratum-lazy-loader
         :tao3k/kontinuum/runtime/residency/mixed-precision-expert-pool
         :tao3k/kontinuum/runtime/residency/cross-plane-memory-arbitrage
@@ -624,3 +626,14 @@
 
 (def (make-moe-strata-cache-iface)
   (MoeStrataCacheIface (make-%moe-strata-cache-adapter)))
+
+(register-server-emmu-kv-strata-driver!
+  (.o install!:        install-moe-strata-cache!
+      shutdown!:       shutdown-moe-strata-cache!
+      ensure-default!: ensure-default-moe-strata!
+      begin-wave!:     moe-strata-begin-wave!
+      end-wave!:       moe-strata-end-wave!
+      wave-step!:      moe-strata-wave-step!
+      reclaim-idle!:   moe-strata-reclaim-idle!
+      shed-and-evict!: moe-strata-shed-and-evict!
+      telemetry:       moe-strata-telemetry))

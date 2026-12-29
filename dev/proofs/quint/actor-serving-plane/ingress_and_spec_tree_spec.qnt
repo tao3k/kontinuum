@@ -10,7 +10,7 @@
 //       `server/scheduler-plane/scheduler-ingress-admit.ss`), and
 //   (C) Zero-thread static DirectReplyPeer speculative tree gather under
 //       concurrent worker appends and adversarial duplicate-reply storms
-//       (`server/speculative-plane/spec-tree-actors.ss`).
+//       (`server/scheduler-plane/features/speculative-cascade/spec-tree-actors.ss`).
 //
 // Unbounded universal invariants live in:
 //   `dev/proofs/lean/ActorServingPlane/SchedulerIngressAndSpecTreeGatherSafety.lean`.

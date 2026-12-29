@@ -9,7 +9,7 @@
 ;;;   binary TCP `fast-rpc`, keeping Coordinator OS process at 0 MB GPU weights!
 
 (import :tao3k/kontinuum/runtime/residency/features/idwr-mesh/inline-router
-        :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker)
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/remote-moe-worker)
 
 (def (%resolve rel)
   (let* ((env-root (getenv "KONTINUUM_MODELS_ROOT" #f))

@@ -30,12 +30,10 @@
         :tao3k/kontinuum/std/algorithms/proof-carrying-skill-cartridge
         :tao3k/kontinuum/reasoning/decision-head/decision-head
         :tao3k/kontinuum/server/wire/http-json
-        (except-in :tao3k/kontinuum/server/http-plane/features/decision-stream/interface
-                   Feature resolve-model-architecture-profile)
-        (except-in :tao3k/kontinuum/server/http-plane/features/escalation-stream/interface
-                   Feature)
-        :tao3k/kontinuum/server/epistemic-plane/dfa-tools
-        :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge)
+        (except-in :tao3k/kontinuum/server/http-plane/features/decision-stream/interface resolve-model-architecture-profile Feature)
+        (except-in :tao3k/kontinuum/server/http-plane/features/escalation-stream/interface Feature)
+        :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/dfa-tools
+        :tao3k/kontinuum/runtime/residency/features/epistemic-serving/serving)
 
 (export
   +DCC-DEFAULT-ESCALATION-MAX-TOKENS+

@@ -3,14 +3,14 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; FunFlow + `Std.Testing` Conformance Oracle for
-;;; `server/idwr-mesh/mesh-http-router.ss`.
+;;; `server/http-plane/features/cluster-gateway/mesh-http-router.ss`.
 
 (import :std/sync/threads
         :std/misc/ports
         (only-in :std/encoding/json/util read-json)
         (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/testing/conformance-funflow
-        :tao3k/kontinuum/server/idwr-mesh/mesh-http-router)
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-http-router)
 
 (include "conformance-funflow-runner.ss")
 
@@ -19,7 +19,7 @@
 
 (.def (ServerIdwrMeshHttpRouterSafetySpec. @ ConformanceFunflowSpec.)
   target-name:          "server-idwr-mesh-http-router-safety"
-  source-path:          "server/idwr-mesh/mesh-http-router.ss"
+  source-path:          "server/http-plane/features/cluster-gateway/mesh-http-router.ss"
   boundary-probe-id:    "server-idwr-mesh-http-router-safety:bounds"
   concurrency-probe-id: "server-idwr-mesh-http-router-safety:p8-storm"
 

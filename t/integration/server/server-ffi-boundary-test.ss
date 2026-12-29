@@ -111,7 +111,7 @@
     (test-case "REQ-DOMAIN-DECOUPLED-FFI: 0 umbrella FFI imports, fanout-pool decoupled & kont_abi*.h < 600L"
       (let* ((srv-files (%collect-ss "server"))
              (all-files (append '("server/http-plane/kontinuum-serve.ss"
-                                  "runtime/evolution/device-eval-bridge.ss"
+                                  "runtime/evolution/device-eval-adapter.ss"
                                   "compiler/contract-decoder/dfa-compiler.ss")
                                 srv-files))
              (offenders (filter (lambda (f) (%file-has-exact-import? f ":tao3k/kontinuum/csrc/ffi"))

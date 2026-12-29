@@ -30,7 +30,7 @@
         :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
         :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/device-driver
         :tao3k/kontinuum/runtime/residency/epistemic-chat-session
-        :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-bridge)
+        :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-session)
 
 (export
   epistemic-chat-mimo-flash-bank

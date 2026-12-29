@@ -17,9 +17,9 @@
 
 (import :std/sync/atomic (only-in :clan/poo/object .@)
         :tao3k/kontinuum/runtime/wavefront/features/gguf-tokenizer/tokenizer
-        :tao3k/kontinuum/server/idwr-mesh/worker-session
-        :tao3k/kontinuum/server/delimited-control/control-plane
-        :tao3k/kontinuum/server/delimited-control/streaming)
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/worker-session
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/control-plane
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/streaming)
 
 (def (must cond msg . args)
   (unless cond (apply error (cons (string-append "ASSERT-FAIL: " msg) args))))

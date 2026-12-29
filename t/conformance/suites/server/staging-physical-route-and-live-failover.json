@@ -8,11 +8,11 @@
   "main": "fabric_backends_and_oneshot_spec",
   "maxSteps": 20,
   "sources": [
-    "server/actor-protocol/features/staging-transport/shannon-roofline-policy.ss",
+    "server/actor-protocol/features/staging-transport/shannon-channel-policy.ss",
     "server/actor-protocol/features/staging-transport/ensemble-wire-adapter.ss",
     "server/actor-protocol/features/staging-transport/pd-staging-handoff.ss",
     "server/actor-protocol/features/staging-transport/tri-backend-controller.ss",
-    "server/actor-protocol/features/staging-transport/cluster-staging-bridge.ss"
+    "server/actor-protocol/features/staging-transport/cluster-staging-tx.ss"
   ],
   "implArgs": [
     "t/yanxu/Server/staging-physical-route-and-live-failover-test.ss"

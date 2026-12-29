@@ -14,8 +14,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/moe-strata-engine
         :tao3k/kontinuum/runtime/emmu-kv/spec-orchestrator
         :tao3k/kontinuum/server/wire/hw-calibration
-        :tao3k/kontinuum/server/speculative-plane/self-spec-core
-        :tao3k/kontinuum/server/speculative-plane/runtime-profile
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/self-spec-core
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/runtime-profile
         :tao3k/kontinuum/server/scheduler-plane/online-profile-tuner)
 
 (export atomic-snapshot-convergence-test)

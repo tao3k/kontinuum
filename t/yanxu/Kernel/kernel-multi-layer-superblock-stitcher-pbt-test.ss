@@ -11,7 +11,7 @@
         :tao3k/kontinuum/std/contracts/protocols
         :tao3k/kontinuum/std/contracts/formal-proof-kernel-capability
         (only-in :tao3k/kontinuum/std/algorithms/vocab-quotient-index vocab-quotient-build-index)
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter
         :tao3k/kontinuum/kernel/ring-buffer/objects
         :tao3k/kontinuum/kernel/bitplane-dma/types
         :tao3k/kontinuum/kernel/bitplane-dma/objects
@@ -21,7 +21,7 @@
         (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/wavefront-epilogue-lowering/wavefront-lowering wfl.)
         (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/spec-tree-wave-lowering/types stw-t.)
         (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/spec-tree-wave-lowering/objects stw.)
-        (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/superblock-tape-bridge/objects stb.)
+        (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/superblock-tape-binding/objects stb.)
         :tao3k/kontinuum/kernel/bitplane-dma/features/multi-layer-superblock-stitcher/types
         :tao3k/kontinuum/kernel/bitplane-dma/features/multi-layer-superblock-stitcher/objects
         (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/multi-layer-superblock-stitcher/interface mls-i.))

@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Phase 39 Live Apple M2 Pro SSE Client-Disconnect Delimited Continuation Abort
-;;; (`server/delimited-control/http-sse.ss`, `REQ-IDWR-36`, `gxi -:p4`):
+;;; (`server/http-plane/features/delimited-gateway/http-sse.ss`, `REQ-IDWR-36`, `gxi -:p4`):
 ;;;   1. Client sends `POST /v1/chat/completions` (`qwen4-35b-a3b`, `max_tokens=24`),
 ;;;      reads HTTP 200 SSE headers + first 2 SSE chunks, and ABRUPTLY CLOSES TCP!
 ;;;   2. Gateway detects broken pipe on next chunk write and IMMEDIATELY ABORTS
@@ -15,10 +15,10 @@
 
 (import :std/sync/atomic (only-in :clan/poo/object .@)
         :tao3k/kontinuum/runtime/wavefront/features/gguf-tokenizer/tokenizer
-        :tao3k/kontinuum/server/idwr-mesh/worker-session
-        :tao3k/kontinuum/server/delimited-control/control-plane
-        :tao3k/kontinuum/server/delimited-control/gateway-dynamic-config
-        :tao3k/kontinuum/server/delimited-control/http-sse)
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/worker-session
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/control-plane
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/gateway-dynamic-config
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/http-sse)
 
 (def (must cond msg . args)
   (unless cond (apply error (cons (string-append "ASSERT-FAIL: " msg) args))))

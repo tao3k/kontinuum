@@ -21,15 +21,15 @@
 
 (import (only-in :clan/poo/object .@)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
-        :tao3k/kontinuum/server/idwr-mesh/scheme-model-bundle
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/scheme-model-bundle
         :tao3k/kontinuum/runtime/wavefront/features/spine-lda-wavefront/wavefront
-        :tao3k/kontinuum/server/idwr-mesh/depth-width-wavefront
-        :tao3k/kontinuum/server/idwr-mesh/cegar-microslice-cbf
-        :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/depth-width-wavefront
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/cegar-microslice-cbf
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/zerocopy-head-and-breath
         :tao3k/kontinuum/runtime/wavefront/features/dense-router/router
         :tao3k/kontinuum/runtime/emmu-kv/features/plas-epistemic-wavefront/wavefront
-        :tao3k/kontinuum/server/idwr-mesh/mesh-gateway
-        :tao3k/kontinuum/server/idwr-mesh/mesh-http-router)
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-gateway
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-http-router)
 
 (def +qwen-gguf+  ".cache/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf")
 (def +gemma-gguf+ ".cache/models/Gemma-4-26B-A4B/gemma-4-26B_q4_0-it.gguf")

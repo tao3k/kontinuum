@@ -21,7 +21,7 @@
         "../../../reasoning/temporal-causality/causal-dag-planner.ss"
         "../../../reasoning/temporal-causality/causal-cert-verifier.ss"
         "../../../reasoning/evidence/proto-ascent-dsl.ss"
-        "../../../reasoning/lineage/causal-lineage-bridge.ss"
+        "../../../reasoning/lineage/causal-lineage-projection.ss"
         "../../../benchmarks/temporal-causality/complexity-ladder.ss")
 
 (export live-proto-ascent-real-case-e2e-test)

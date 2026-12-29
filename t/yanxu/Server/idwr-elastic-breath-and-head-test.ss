@@ -15,8 +15,8 @@
 (import :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire
         :tao3k/kontinuum/runtime/wavefront/features/spine-lda-wavefront/wavefront
-        :tao3k/kontinuum/server/idwr-mesh/depth-width-wavefront
-        :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath)
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/depth-width-wavefront
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/zerocopy-head-and-breath)
 
 (def (%r2 x) (/ (round (* 100.0 x)) 100.0))
 

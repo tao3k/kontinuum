@@ -20,7 +20,7 @@
                  build-cuda-dp4a-quant-kernels-cst render-cuda-dp4a-quant-kernels-source)
         (only-in :tao3k/kontinuum/runtime/inference-engine/cuda-shannon-ceiling-breaker-ast
                  build-cuda-shannon-ceiling-breaker-cst render-cuda-shannon-ceiling-breaker-source)
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/blind-gpu-device-adapter
+        (only-in :tao3k/kontinuum/runtime/substrate-actuators/blind-gpu-device-adapter
                  dock-blind-gpu-device-capability!)
         (only-in :tao3k/kontinuum/std/contracts/blind-gpu-device-capability
                  blind-gpu-dev-create blind-gpu-dev-close!

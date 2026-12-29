@@ -33,7 +33,7 @@
         :tao3k/kontinuum/runtime/inference-engine/device-evaluator
         :tao3k/kontinuum/std/testing/operator-bench
         :tao3k/kontinuum/reasoning/evidence/store
-        :tao3k/kontinuum/reasoning/lineage/causal-lineage-bridge
+        :tao3k/kontinuum/reasoning/lineage/causal-lineage-projection
         :tao3k/kontinuum/kernel/tile-crucible/s-tile-lang-shannon-metal-spec
         :tao3k/kontinuum/kernel/tile-crucible/s-tile-lang-operator-specs
         :tao3k/kontinuum/kernel/tile-crucible/s-tile-lang-superwave-specs

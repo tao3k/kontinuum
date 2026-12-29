@@ -5,8 +5,8 @@
 ;;; Yuanxu Feature descriptor for `(decode +mcone-hole-mop)`.
 
 (import (only-in :clan/poo/object .def .o)
-        "types.ss"
-        "objects.ss")
+        "./types.ss"
+        "./objects.ss")
 
 (export Feature)
 

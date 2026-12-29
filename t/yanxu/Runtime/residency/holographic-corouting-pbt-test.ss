@@ -24,7 +24,7 @@
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/residency-resonance
         :tao3k/kontinuum/runtime/wavefront/expert-trigger
         :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-emmu-kv-store
-        :tao3k/kontinuum/runtime/residency/holographic-corouting-bridge)
+        :tao3k/kontinuum/runtime/residency/holographic-corouting-coupling)
 
 (export holographic-corouting-pbt-test)
 
@@ -63,7 +63,7 @@
                    cooldown-epochs: 2
                    floor-experts-per-layer: 1))
              (rb (create-ics-resonance-bus "anc-root"))
-             (br (open-holographic-corouting-bridge
+             (br (open-holographic-corouting-coupling
                    lazy-loader-opt: ll
                    resonance-bus-opt: rb
                    model-fingerprint: 424242

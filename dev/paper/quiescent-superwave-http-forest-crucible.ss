@@ -14,8 +14,8 @@
         :tao3k/kontinuum/std/contracts/host-device-port-capability
         :tao3k/kontinuum/std/testing/operator-bench
         :tao3k/kontinuum/std/lease/emmu-slab-arena
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-interconnect-adapter
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-interconnect-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter
         :tao3k/kontinuum/kernel/tile-schedule/superwave-dispatch-planner
         :tao3k/kontinuum/kernel/tile-crucible/s-tile-lang-crystallize
         :tao3k/kontinuum/kernel/tile-crucible/s-tile-lang-operator-specs
@@ -42,8 +42,8 @@
         :tao3k/kontinuum/router/quiescent-superwave/types
         :tao3k/kontinuum/router/quiescent-superwave/objects
         :tao3k/kontinuum/router/quiescent-superwave/interface
-        :tao3k/kontinuum/server/idwr-mesh/weave-epistemic-gateway
-        :tao3k/kontinuum/server/idwr-mesh/weave-pareto-forest-governor
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/weave-epistemic-gateway
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/weave-pareto-forest-governor
         :tao3k/kontinuum/server/http-plane/jepa-cluster-ingress)
 
 (export run-live-quiescent-superwave-and-http-weave-forest-crucible)

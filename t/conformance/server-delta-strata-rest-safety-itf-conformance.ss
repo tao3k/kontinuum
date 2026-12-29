@@ -3,14 +3,14 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; FunFlow + `Std.Testing` Conformance Oracle for
-;;; `server/delta-strata/rest.ss`.
+;;; `server/http-plane/features/microkernel-gateway/rest.ss`.
 
 (import :std/sync/threads
         :std/misc/ports
         (only-in :std/encoding/json/util read-json)
         (only-in :clan/poo/object .def .o)
         :tao3k/kontinuum/std/testing/conformance-funflow
-        :tao3k/kontinuum/server/delta-strata/rest)
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/rest)
 
 (include "conformance-funflow-runner.ss")
 
@@ -45,7 +45,7 @@
 
 (.def (ServerDeltaStrataRestSafetySpec. @ ConformanceFunflowSpec.)
   target-name:          "server-delta-strata-rest-safety"
-  source-path:          "server/delta-strata/rest.ss"
+  source-path:          "server/http-plane/features/microkernel-gateway/rest.ss"
   boundary-probe-id:    "server-delta-strata-rest-safety:bounds"
   concurrency-probe-id: "server-delta-strata-rest-safety:p8-storm"
 

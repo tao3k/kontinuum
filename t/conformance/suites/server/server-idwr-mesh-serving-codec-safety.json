@@ -4,7 +4,7 @@
   "spec": "dev/proofs/quint/server_idwr_mesh_serving_codec_safety_spec.qnt",
   "main": "server_idwr_mesh_serving_codec_safety_spec",
   "sources": [
-    "server/idwr-mesh/standard-serving-codec.ss"
+    "server/http-plane/features/cluster-gateway/standard-serving-codec.ss"
   ],
   "fault": {
     "anchor": "unsafeObserved' = if (effDotDot or toks < 1 or toks > 32768 or pbytes > 262144) true else unsafeObserved,",

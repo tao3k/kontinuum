@@ -227,5 +227,4 @@
                org-context-qsbr-can-reclaim?: [(.cc Function. inputs: [Integer List] outputs: [Bool])]
                org-context-qsbr-reclaim-slab: [(.cc Function. inputs: [OrgContextSnapshotType String] outputs: [Object])]
                OrgContextIrEngine.: [Object])
-       identity: 'runtime/inference-context/scope
-       sealed: #t))
+       identity: 'runtime/inference-context/scope))

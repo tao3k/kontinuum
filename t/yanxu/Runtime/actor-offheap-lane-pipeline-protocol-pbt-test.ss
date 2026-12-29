@@ -16,7 +16,7 @@
 ;;;   - Native `spawn-actor` serving-plane pipelines
 ;;;     (`server/scheduler-plane/dual-slot-pipeline.ss`,
 ;;;      `server/scheduler-plane/pareto-kdt-governor.ss`,
-;;;      `server/emmu-kv-tiering-plane/moe-strata-cache.ss`).
+;;;      `runtime/emmu-kv/features/kv-tiering-projection/moe-strata-cache.ss`).
 
 (import :std/test
         :gerbil/runtime/thread

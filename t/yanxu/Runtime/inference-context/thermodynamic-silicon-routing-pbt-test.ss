@@ -11,7 +11,7 @@
         :tao3k/kontinuum/runtime/inference-context/features/kv-hit-lattice/pyramidal-index
         :tao3k/kontinuum/runtime/inference-context/features/kv-hit-lattice/thermodynamic-router
         :tao3k/kontinuum/runtime/inference-context/features/kv-hit-lattice/objects
-        :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-bridge)
+        :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-session)
 
 (export thermodynamic-silicon-routing-pbt-test)
 

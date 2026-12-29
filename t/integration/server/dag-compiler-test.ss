@@ -20,7 +20,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :tao3k/kontinuum/std/contracts/platform-catalog-port-capability
         :std/test
         :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
-        :tao3k/kontinuum/server/epistemic-plane/dag-compiler
+        :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/dag-compiler
         :tao3k/kontinuum/runtime/residency/features/batch-prep-lanes/batch-prep)
 
 (export dag-compiler-test)

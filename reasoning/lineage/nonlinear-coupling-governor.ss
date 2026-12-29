@@ -23,7 +23,7 @@
         (only-in :clan/poo/number Integer)
         :tao3k/kontinuum/reasoning/evidence/proto-slot-slab
         :tao3k/kontinuum/reasoning/evidence/proto-ascent-dsl
-        "causal-lineage-bridge.ss")
+        "causal-lineage-projection.ss")
 
 (export
   ;; C5: Axiom-Conditioned Negative Fingerprints & Cross-Milestone Surgical Rehabilitation

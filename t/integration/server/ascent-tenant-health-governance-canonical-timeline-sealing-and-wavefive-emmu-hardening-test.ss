@@ -29,13 +29,13 @@
         (only-in :clan/poo/object .o .@ .call)
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate)
         :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/tenant-health
-        :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle
-        :tao3k/kontinuum/server/idwr-mesh/packstore-tenant-auth-policy
-        :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
-        :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
-        :tao3k/kontinuum/server/idwr-mesh/state-handoff-protocol
-        :tao3k/kontinuum/server/idwr-mesh/cluster-membership-drain
-        :tao3k/kontinuum/server/idwr-mesh/cluster-health-rebalance
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/packstore-daemon-lifecycle
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/packstore-tenant-auth-policy
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-http-router
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/cluster-router-policy
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/state-handoff-protocol
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/cluster-membership-drain
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/cluster-health-rebalance
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
         :tao3k/kontinuum/runtime/residency/features/delta-strata-control/control-plane
         :tao3k/kontinuum/runtime/residency/features/policy-timeline/timeline

@@ -5,7 +5,7 @@
 //   - Actor-Fanout native `compile --cas` enabled by default across Justfile recipes
 //     (`build-fanout-ffi`, `build-serve-libs`, `build-serve`, `build-serve-debug`)
 //     with content-addressed `(json-proto ...)` `extra-inputs:` hashing
-//   - 0 remaining unanchored `http-str-find-sub` route matchers across all `server/idwr-mesh/*.ss`
+//   - 0 remaining unanchored `http-str-find-sub` route matchers across all `server/http-plane/features/cluster-gateway/*.ss`
 //   - 0 remaining implicit `1001` `http-json-extract-int` tenant fallbacks (authenticated tenant isolation)
 //   - Complete `F19` exact-integer validation across all 3 `emmu-streaming-silicon-serving.ss` POST routes
 

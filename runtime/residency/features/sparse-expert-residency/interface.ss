@@ -5,8 +5,8 @@
 ;;; Yuanxu Feature Interface for `(residency +sparse-expert-residency)` (`REQ-DELC-59`).
 
 (import (only-in :clan/poo/object .def .o)
-        "types.ss"
-        "objects.ss")
+        "./types.ss"
+        "./objects.ss")
 
 (export Feature
         SparseExpertResidencyExports

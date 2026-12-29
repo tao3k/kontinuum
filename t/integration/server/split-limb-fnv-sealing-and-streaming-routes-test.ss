@@ -11,7 +11,7 @@
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
         :tao3k/kontinuum/runtime/residency/gdn-cartridge-row-quant-codec
         :tao3k/kontinuum/runtime/residency/gdn-algebraic-cartridge
-        :tao3k/kontinuum/runtime/residency/latent-thought-graft-bridge
+        :tao3k/kontinuum/runtime/residency/latent-thought-graft-sync
         :tao3k/kontinuum/runtime/residency/lowbit-emmu-slab-codec
         :tao3k/kontinuum/runtime/residency/lookahead-moe-routing-probe
         :tao3k/kontinuum/runtime/residency/microkernel-serving-governor
@@ -21,11 +21,11 @@
         :tao3k/kontinuum/runtime/residency/features/cartridge-plane/bank
         :tao3k/kontinuum/runtime/residency/features/lookahead-prefetch/coordinator
         :tao3k/kontinuum/runtime/residency/features/trap-syscall/table
-        :tao3k/kontinuum/server/delta-strata/epistemic-microkernel
-        :tao3k/kontinuum/server/delta-strata/async-wave-frame
-        :tao3k/kontinuum/server/delta-strata/async-microkernel-wave
-        :tao3k/kontinuum/server/delta-strata/microkernel-serving
-        :tao3k/kontinuum/server/delta-strata/unified-http-listener
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/epistemic-microkernel
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/async-wave-frame
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/async-microkernel-wave
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/microkernel-serving
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/unified-http-listener
         :tao3k/kontinuum/server/http-plane/kontinuum
         "./manifest-contract-test-kit.ss")
 
@@ -267,8 +267,8 @@
                 (check (hash-get tel "conservation_ok") => #t)))))))
 
     (test-case "REQ-SEAL-3: Zero-digit async-wave modular split (< 600L) & re-export parity"
-      (let ((core-loc (count-file-lines "server/delta-strata/async-microkernel-wave.ss"))
-            (hlp-loc  (count-file-lines "server/delta-strata/async-wave-frame.ss")))
+      (let ((core-loc (count-file-lines "server/http-plane/features/microkernel-gateway/async-microkernel-wave.ss"))
+            (hlp-loc  (count-file-lines "server/http-plane/features/microkernel-gateway/async-wave-frame.ss")))
         (displayln "PHASE84_SPLIT_LOC: core=" core-loc " frame_helper=" hlp-loc)
         (check (async-wave-module-split-budget-ok? core-loc hlp-loc) => #t))
       ;; Transparent re-export parity from `async-microkernel-wave.ss`

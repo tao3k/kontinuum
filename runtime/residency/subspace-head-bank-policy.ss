@@ -327,7 +327,7 @@
 
 ;; Exact allowlist for Island 3 `/v1/8d/emmu/*` and `/v1/mesh/emmu/*` POST routes
 ;; derived from `manifests/island-mesh-core.json` (`REQ-IDWR-73..85`, `ADR-0137`),
-;; closing `F13` / `F13-ext..ext3` suffix smuggling without editing `server/idwr-mesh/*`.
+;; closing `F13` / `F13-ext..ext3` suffix smuggling without editing `server/http-plane/features/cluster-gateway/*`.
 (def +idwr-emmu-exact-routes+
   (proto-idwr-emmu-exact-routes))
 

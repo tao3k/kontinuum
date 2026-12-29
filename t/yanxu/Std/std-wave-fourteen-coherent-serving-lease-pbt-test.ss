@@ -14,10 +14,10 @@
         :tao3k/kontinuum/std/algorithms/long-horizon-resumable-branch-governor
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/server/wire/http-json
-        :tao3k/kontinuum/server/http-plane/features/short-circuit/bridge
-        :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge
+        :tao3k/kontinuum/server/http-plane/features/short-circuit/handler
+        :tao3k/kontinuum/runtime/residency/features/epistemic-serving/serving
         :tao3k/kontinuum/runtime/residency/features/spec-tree-actors/actors
-        :tao3k/kontinuum/server/speculative-plane/draft-provider)
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/draft-provider)
 
 (export coherent-serving-lease-pbt-test
         wave-fourteen-coherent-serving-cross-plane-test)

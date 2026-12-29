@@ -160,11 +160,11 @@
             (register-wave-observer-capability! prev)
             (unregister-wave-observer-capability!)))))
 
-    (test-case "All 14 runtime/* packages own declarative Yuanxu build.ss specs"
+    (test-case "All runtime/* packages own declarative Yuanxu build.ss specs"
       (let ((pkgs '("batch-coalescer" "concurrency" "config" "continuation"
-                    "decode" "emmu-kv" "epistemic-attention" "evolution"
-                    "inference-engine" "oopp-prefill" "recurrent-state"
-                    "residency" "substrate-bridge" "wave-compiler")))
+                    "epistemic-collapse" "emmu-kv" "epistemic-attention" "evolution"
+                    "inference-engine" "jepa" "oopp" "oopp-prefill" "recurrent-state"
+                    "residency" "substrate-actuators" "wave-compiler" "wavefront")))
         (for-each
           (lambda (p)
             (check (file-exists? (string-append "runtime/" p "/build.ss")) => #t))

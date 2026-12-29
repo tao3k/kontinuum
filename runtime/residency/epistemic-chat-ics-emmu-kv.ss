@@ -50,7 +50,7 @@
         :tao3k/kontinuum/runtime/residency/cross-turn-cartridge
         :tao3k/kontinuum/runtime/residency/epistemic-session-warmup
         :tao3k/kontinuum/runtime/residency/epistemic-chat-session
-        :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-bridge
+        :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-session
         :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-emmu-kv-store
         :tao3k/kontinuum/runtime/residency/epistemic-chat-emmu-kv-gdn-chain
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-contract

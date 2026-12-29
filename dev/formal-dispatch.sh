@@ -227,7 +227,7 @@ case "$cmd" in
     GPATH="${GERBIL_PATH:-$ROOT/.gerbil/smp-home}"
     rm -f "$GPATH/lib/tao3k/kontinuum/std/contracts/formal-proof-kernel-capability"* \
           "$GPATH/lib/tao3k/kontinuum/csrc/ffi-proof-kernel"* \
-          "$GPATH/lib/tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter"* \
+          "$GPATH/lib/tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter"* \
           "$GPATH/lib/tao3k/kontinuum/runtime/config/config-evolution"*
     (cd "$ROOT" && \
       gxc -d "$GPATH/lib" -O \
@@ -235,9 +235,49 @@ case "$cmd" in
         -ld-options "${DARWIN_LD}${LEAN_RPATH_LD}" \
         std/contracts/formal-proof-kernel-capability.ss \
         csrc/ffi-proof-kernel.ss \
-        runtime/substrate-bridge/blind-proof-kernel-adapter.ss \
+        runtime/substrate-actuators/blind-proof-kernel-adapter.ss \
         runtime/config/config-evolution.ss)
     echo "KONTINUUM_LEANPOO_FFI_BUILD_OK (lp=$LP_ABS)" ;;
+
+  lean-scheme-equivalence)
+    LP_ABS="$(cd "$LP" && pwd)"
+    ORACLE_LIB="$LP_ABS/.lake/build/lib/libKontinuumProofs_DomainEquivalenceOracle"
+    if [ ! -f "${ORACLE_LIB}.dylib" ] && [ ! -f "${ORACLE_LIB}.so" ]; then
+      (cd "$LP_ABS" && lake build DomainEquivalenceOracle:shared)
+    elif [ "$LP_ABS/BeyondTransformerEdvm/DomainEquivalenceOracle.lean" -nt "${ORACLE_LIB}.dylib" ] 2>/dev/null; then
+      (cd "$LP_ABS" && lake build DomainEquivalenceOracle:shared)
+    fi
+    MACOS_MAJ="$(sw_vers -productVersion 2>/dev/null | cut -d. -f1 || true)"
+    DARWIN_CC=""; DARWIN_LD=""
+    if [ -n "$MACOS_MAJ" ]; then
+      unset SDKROOT DEVELOPER_DIR
+      export COMPILER_PATH=/usr/bin
+      export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-${MACOS_MAJ}.0}"
+      export MACOSX_DEPLOYMENT_TARGET_arm64_apple_darwin="${MACOSX_DEPLOYMENT_TARGET}"
+      DARWIN_CC=" -fno-asynchronous-unwind-tables -fno-unwind-tables -Wno-disabled-optimization"
+      DARWIN_LD=" -Wl,-no_compact_unwind"
+    fi
+    LEAN_RPATH_LD=""
+    TC_DIR=""
+    if [ -f "$LP_ABS/lean-toolchain" ] && [ -n "${HOME:-}" ]; then
+      TC_SLUG="$(tr -d ' \t\r\n' < "$LP_ABS/lean-toolchain" | sed 's|/|__|g; s|---|:::|g; s|:|---|g; s|__|--|g')"
+      TC_DIR="$HOME/.elan/toolchains/$TC_SLUG/lib/lean"
+      [ -d "$TC_DIR" ] && LEAN_RPATH_LD=" -Wl,-rpath,$TC_DIR"
+    fi
+    [ -d "$LP_ABS/.lake/build/lib" ] && LEAN_RPATH_LD="${LEAN_RPATH_LD} -Wl,-rpath,$LP_ABS/.lake/build/lib"
+    [ -d "$LP_DYLIB_DIR" ] && LEAN_RPATH_LD="${LEAN_RPATH_LD} -Wl,-rpath,$LP_DYLIB_DIR"
+    GPATH="${GERBIL_PATH:-$ROOT/.gerbil/smp-home}"
+    MOD_LIBDIR="$GPATH/lib"
+    (cd "$ROOT" && \
+      GERBIL_PATH="$GPATH" GERBIL_LOADPATH="$MOD_LIBDIR" \
+      gxc -O -d "$MOD_LIBDIR" \
+        -cc-options "-O2 -D___SINGLE_HOST_LIMIT=512${DARWIN_CC}" \
+        -ld-options "${DARWIN_LD}${LEAN_RPATH_LD}" \
+        dev/verify-lean-scheme-equivalence.ss && \
+      DYLD_FALLBACK_LIBRARY_PATH="${TC_DIR}:$LP_ABS/.lake/build/lib:$LP_DYLIB_DIR:${DYLD_FALLBACK_LIBRARY_PATH:-}" \
+      LD_LIBRARY_PATH="${TC_DIR}:$LP_ABS/.lake/build/lib:$LP_DYLIB_DIR:${LD_LIBRARY_PATH:-}" \
+      GERBIL_PATH="$GPATH" GERBIL_LOADPATH="$MOD_LIBDIR" \
+      gxi -e '(import :tao3k/kontinuum/dev/verify-lean-scheme-equivalence) (verify-all-lean-scheme-equivalences! "." 10000)') ;;
 
   changed)
     base="${1:-HEAD}"
@@ -272,5 +312,5 @@ case "$cmd" in
     fi
     [ "$ran" = "1" ] || echo "FORMAL_CHANGED_NONE (base=${base})" ;;
 
-  *) echo "Usage: $0 {lean|lean-suite|quint|quint-spec|quint-policy|quint-dir|emit-quint|verify-leanpoo-quint|verify-leanpoo-quint-bmc|audit|conformance|mutations|discovery|formal|unit|scope|cbmc-harness|sync-lean-deps|build-leanpoo-ffi|changed}" >&2; exit 2 ;;
+  *) echo "Usage: $0 {lean|lean-suite|quint|quint-spec|quint-policy|quint-dir|emit-quint|verify-leanpoo-quint|verify-leanpoo-quint-bmc|audit|conformance|mutations|discovery|formal|unit|scope|cbmc-harness|sync-lean-deps|build-leanpoo-ffi|lean-scheme-equivalence|changed}" >&2; exit 2 ;;
 esac

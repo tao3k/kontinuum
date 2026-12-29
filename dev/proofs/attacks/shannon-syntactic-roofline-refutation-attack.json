@@ -214,7 +214,7 @@
       "id": "SHANNON-DISTRIBUTED-CACHE-AFFINITY-CONFIG-PURITY-34",
       "category": "server-core-config-decoupling",
       "theorem": "shannon_dual_bucket_coal_gqa_occupancy_and_spec_unlock_sound",
-      "description": "Direct runtime/config/cli-bridge import inside server/idwr-mesh/distributed-cache-affinity.ss, cluster-rollout-orchestrator.ss, and plas-serving-router.ss leaks runtime CLI configuration internals into mesh server cores; routing default model resolution through IdwrMeshGatewayFeatures restores zero cli-bridge imports across server core modules."
+      "description": "Direct runtime/config/cli-bridge import inside server/http-plane/features/cluster-gateway/distributed-cache-affinity.ss, cluster-rollout-orchestrator.ss, and plas-serving-router.ss leaks runtime CLI configuration internals into mesh server cores; routing default model resolution through IdwrMeshGatewayFeatures restores zero cli-bridge imports across server core modules."
     },
     {
       "id": "SHANNON-DFLASH-DYADIC-TAP-SCATTER-OFFSET-35",

@@ -48,7 +48,7 @@ package ClusterRouterEppSyncLifecycle {
   }
 
   requirement def <'REQ-CREP-6'> ModularFourFileSplitAndTrackedEngine {
-    doc /* `server/idwr-mesh/cluster-router-epp.ss` MUST be decomposed into
+    doc /* `server/http-plane/features/cluster-gateway/cluster-router-epp.ss` MUST be decomposed into
          * focused `< 600L` modules (`cluster-router-epp-scoring.ss`,
          * `cluster-router-epp-state.ss`, `cluster-router-epp-http.ss`, and
          * facade `cluster-router-epp.ss`) with Zero-Any, Zero-FFI, zero
@@ -59,26 +59,26 @@ package ClusterRouterEppSyncLifecycle {
   part def ClusterRouterEppScoringModule {
     doc /* Pure probe scoring, deterministic tie-breaking sort, decision
          * taxonomy, constant-time bearer comparison, owner key formatting,
-         * and health counting (`server/idwr-mesh/cluster-router-epp-scoring.ss`). */
+         * and health counting (`server/http-plane/features/cluster-gateway/cluster-router-epp-scoring.ss`). */
   }
 
   part def ClusterRouterEppStateModule {
     doc /* Native `:std/sync/atomic` counters & RR cursor, 4-state CAS
          * lifecycle, immutable policy snapshot, bounded FIFO owner-map under
          * `:std/sync/mutex-guard`, and eager POO constructor
-         * (`server/idwr-mesh/cluster-router-epp-state.ss`). */
+         * (`server/http-plane/features/cluster-gateway/cluster-router-epp-state.ss`). */
   }
 
   part def ClusterRouterEppHttpModule {
     doc /* Backend probing, sleeping-state migration, SSE/JSON proxy, HTTP/admin
          * routing, metrics formatting, and CAS-guarded start/stop TCP listener
-         * (`server/idwr-mesh/cluster-router-epp-http.ss`). */
+         * (`server/http-plane/features/cluster-gateway/cluster-router-epp-http.ss`). */
   }
 
   part def ClusterRouterEppFacadeModule {
     doc /* Backwards-compatible public facade, contract admission predicate,
          * tracked `ClusterRouterEppEngine.`, `ClusterRouterEppTelemetryCollector.`,
-         * and `ClusterRouterEppPipeline.` (`server/idwr-mesh/cluster-router-epp.ss`). */
+         * and `ClusterRouterEppPipeline.` (`server/http-plane/features/cluster-gateway/cluster-router-epp.ss`). */
   }
 
   part def ClusterRouterEppArchitecture {

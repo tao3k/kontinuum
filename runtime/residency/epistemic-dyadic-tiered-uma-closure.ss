@@ -42,7 +42,7 @@
         :tao3k/kontinuum/runtime/wavefront/mimo-wave-coalescer
         (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner
                  with-six-law-oopp-context)
-        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/epistemic-context-wave-bridge
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/epistemic-context-wave-coupling
                  epistemic-context-wave-bridge?
                  epistemic-context-bridge-seed-grounded-nodes!)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/device-driver
@@ -61,7 +61,7 @@
         :tao3k/kontinuum/runtime/inference-context/features/pyramidal-index/silicon-index
         "epistemic-session-warmup.ss"
         "epistemic-chat-session.ss"
-        "epistemic-chat-ics-bridge.ss"
+        "epistemic-chat-ics-session.ss"
         "epistemic-chat-ics-emmu-kv-store.ss"
         "epistemic-chat-emmu-kv-gdn-chain.ss"
         "epistemic-chat-ics-emmu-kv.ss"

@@ -12,7 +12,7 @@
         :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/slab-convergence
         :tao3k/kontinuum/runtime/wavefront/pre-wired-split-moe-ops
         :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
-        :tao3k/kontinuum/runtime/wavefront/entropy-certificate-bridge
+        :tao3k/kontinuum/runtime/wavefront/entropy-certificate-sync
         :tao3k/kontinuum/runtime/epistemic-attention/information-certificate)
 
 (export margin-guarded-entropy-residency-and-warm-mtp-pbt-test)

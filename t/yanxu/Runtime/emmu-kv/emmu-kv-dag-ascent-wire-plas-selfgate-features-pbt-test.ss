@@ -39,18 +39,18 @@
     (test-case "zero server forwarding shims remain for all twelve deleted server modules"
       (for-each
         (lambda (p) (check (file-exists? p) => #f))
-        '("server/delta-strata/dag-sealing.ss"
-          "server/idwr-mesh/ascent-cluster-governance.ss"
-          "server/idwr-mesh/ascent-tenant-health-governance.ss"
-          "server/idwr-mesh/ascent-traffic-governance.ss"
+        '("server/http-plane/features/microkernel-gateway/dag-sealing.ss"
+          "server/http-plane/features/cluster-gateway/ascent-cluster-governance.ss"
+          "server/http-plane/features/cluster-gateway/ascent-tenant-health-governance.ss"
+          "server/http-plane/features/cluster-gateway/ascent-traffic-governance.ss"
           "server/actor-protocol/wire-frame-codec.ss"
           "server/actor-protocol/fast-rpc-wire.ss"
           "server/actor-protocol/fast-rpc-encode.ss"
           "server/actor-protocol/fast-rpc-decode.ss"
           "server/actor-protocol/fast-rpc-codec.ss"
-          "server/idwr-mesh/plas-wavefront-actor.ss"
-          "server/idwr-mesh/plas-epistemic-wavefront.ss"
-          "server/idwr-mesh/mesh-runtime.ss")))
+          "server/http-plane/features/cluster-gateway/plas-wavefront-actor.ss"
+          "server/http-plane/features/cluster-gateway/plas-epistemic-wavefront.ss"
+          "server/http-plane/features/cluster-gateway/mesh-runtime.ss")))
 
     (test-case "(emmu-kv +dag-sealing) interface: deterministic canonical JSON, cut seal, diamond dedup & LCA"
       (let* ((refined ((.@ dag.Feature refine) (.o)))

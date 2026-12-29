@@ -10,7 +10,7 @@
         :std/sync/atomic
         :tao3k/kontinuum/runtime/residency/gdn-cartridge-row-quant-codec
         :tao3k/kontinuum/runtime/residency/gdn-algebraic-cartridge
-        :tao3k/kontinuum/runtime/residency/latent-thought-graft-bridge
+        :tao3k/kontinuum/runtime/residency/latent-thought-graft-sync
         :tao3k/kontinuum/runtime/residency/lowbit-emmu-slab-codec
         :tao3k/kontinuum/runtime/residency/lookahead-moe-routing-probe
         :tao3k/kontinuum/runtime/residency/cluster-capacity-gossip
@@ -20,7 +20,7 @@
         :tao3k/kontinuum/runtime/residency/features/cartridge-plane/bank
         :tao3k/kontinuum/runtime/residency/features/trap-syscall/table
         :tao3k/kontinuum/runtime/residency/features/lookahead-prefetch/coordinator
-        :tao3k/kontinuum/server/delta-strata/epistemic-microkernel)
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/epistemic-microkernel)
 
 (export epistemic-microkernel-grand-loop-e2e-test)
 

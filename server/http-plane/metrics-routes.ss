@@ -10,7 +10,7 @@
         (only-in :clan/poo/mop .defmethod)
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/server/wire/metrics-hooks
-        :tao3k/kontinuum/runtime/residency/features/epistemic-bridge/bridge
+        :tao3k/kontinuum/runtime/residency/features/epistemic-coupling/coupling
         :tao3k/kontinuum/runtime/epistemic-collapse/features/serving-regime-mop/engine
         :tao3k/kontinuum/runtime/epistemic-collapse/features/mcone-hole-mop/engine
         :tao3k/kontinuum/runtime/epistemic-collapse/features/bitplane-fastweight/types
@@ -21,16 +21,16 @@
         :tao3k/kontinuum/runtime/residency/features/span-serving-actors/actor
         :tao3k/kontinuum/runtime/residency/features/hole-dag-actors/actor
         :tao3k/kontinuum/runtime/residency/features/bitplane-fastweight-actors/actor
-        :tao3k/kontinuum/server/epistemic-plane/substrate-wave-actuator
-        :tao3k/kontinuum/server/epistemic-plane/thought-graph-transducer-plane
-        :tao3k/kontinuum/server/epistemic-plane/byzantine-gossip-plane
+        :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/substrate-wave-actuator
+        :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/thought-graph-transducer-plane
+        :tao3k/kontinuum/server/actor-protocol/features/bucket-zero-gossip/byzantine-gossip-plane
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         :tao3k/kontinuum/server/actor-protocol/serving-convergence-actor
         :tao3k/kontinuum/server/http-plane/epistemic-cascade-router
         (only-in :tao3k/kontinuum/server/http-plane/jepa-cluster-session-registry
                  HttpJepaClusterIngressCollector.
                  http-jepa-cluster-ingress-telemetry-hash)
-        :tao3k/kontinuum/server/continuation-plane/device-span-wave-actuator
+        :tao3k/kontinuum/server/scheduler-plane/features/continuation-session/device-span-wave-actuator
         (only-in :tao3k/kontinuum/runtime/emmu-kv/features/prompt-prefix-cache/cache SubblockPrefixCacheCollector.)
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/runtime/emmu-kv/emmu-wave-runtime :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
@@ -48,31 +48,31 @@
         :tao3k/kontinuum/runtime/residency/features/kv-tiering/tiering
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
         :tao3k/kontinuum/server/wire/spec-pipeline
-        :tao3k/kontinuum/server/speculative-plane/self-spec
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/self-spec
         :tao3k/kontinuum/runtime/residency/features/spec-tree-actors/actors
-        :tao3k/kontinuum/server/speculative-plane/draft-provider
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/draft-provider
         :tao3k/kontinuum/runtime/continuation/features/dual-slot-pipeline/pipeline
         :tao3k/kontinuum/runtime/residency/features/pareto-kdt-governor/governor
         :tao3k/kontinuum/reasoning/temporal-causality/objects
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/continuation/features/demand-ascent/engine
         :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache
-        :tao3k/kontinuum/server/speculative-plane/mode-selector
-        :tao3k/kontinuum/server/speculative-plane/spec-batch
-        :tao3k/kontinuum/server/continuation-plane/prefill-coalescer
-        :tao3k/kontinuum/server/epistemic-plane/think-convergence-plane
-        :tao3k/kontinuum/server/epistemic-plane/cot-virtual-prefix-plane
-        :tao3k/kontinuum/server/epistemic-plane/dfa-tools
-        :tao3k/kontinuum/server/epistemic-plane/multi-choice
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/mode-selector
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/spec-batch
+        :tao3k/kontinuum/server/scheduler-plane/features/continuation-session/prefill-coalescer
+        :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/think-convergence-plane
+        :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/cot-virtual-prefix-plane
+        :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/dfa-tools
+        :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/multi-choice
         :tao3k/kontinuum/runtime/residency/features/online-cut-policy/policy
-        :tao3k/kontinuum/server/speculative-plane/runtime-profile
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/runtime-profile
         :tao3k/kontinuum/server/scheduler-plane/online-profile-tuner
         :tao3k/kontinuum/runtime/residency/features/layer-stream-coherency/layer-slice-continuation
-        :tao3k/kontinuum/server/epistemic-plane/dag-compiler
+        :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/dag-compiler
         :tao3k/kontinuum/runtime/residency/features/kernel-staging/staging
-        :tao3k/kontinuum/server/continuation-plane/continuation-vm
+        :tao3k/kontinuum/server/scheduler-plane/features/continuation-session/continuation-vm
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
-        :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge
+        :tao3k/kontinuum/runtime/residency/features/epistemic-serving/serving
         :tao3k/kontinuum/runtime/residency/overclock-telemetry
         (only-in :tao3k/kontinuum/runtime/continuation/features/think-trap/governor
                  ThinkTrapTelemetryCollector.

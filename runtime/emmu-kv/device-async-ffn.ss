@@ -9,7 +9,7 @@
 ;;; (`layer-kinds : :u8vector`, `B`, `M`, `K`, `act-kind`) across CPU 8 P-cores (EMMU)
 ;;; and Metal 19-core GPU (MPSMatrixMultiplication on UMA shared buffers) in true
 ;;; non-blocking hardware parallelism!
-;;; Layer Rank 2 (strictly above `runtime/substrate-bridge` [1] and C/Metal Substrate [0]).
+;;; Layer Rank 2 (strictly above `runtime/substrate-actuators` [1] and C/Metal Substrate [0]).
 
 (import
  :tao3k/kontinuum/std/contracts/host-os-probe-port-capability

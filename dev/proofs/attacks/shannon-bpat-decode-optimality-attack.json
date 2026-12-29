@@ -807,7 +807,7 @@
       "quintMutant": "invMutant33HttpTransportPollutedWithSessionLogic",
       "name": "HTTP SSE Layer Embeds ECC Bit-Unpacking, Worker SIGKILL Recovery, and Inference Session Orchestration",
       "observable": "httpTransportLayerPure(0, 0, 0) == true",
-      "violatedCondition": "server/delimited-control/http-sse.ss directly invokes idwr-ecc-*, compiles stratum-graph wire, manages worker OS proc-box SIGKILL resurrection, and duplicates streaming/non-streaming execution",
+      "violatedCondition": "server/http-plane/features/delimited-gateway/http-sse.ss directly invokes idwr-ecc-*, compiles stratum-graph wire, manages worker OS proc-box SIGKILL resurrection, and duplicates streaming/non-streaming execution",
       "firstPrinciplesConsequence": "HTTP transport layer becomes tightly coupled to inference internals, preventing clean modular evolution across models and features",
       "requiredInvariant": "Extract all worker liveness, request compilation, ECC tiering, commit-barrier execution, and telemetry recording into chat-session-orchestrator.ss so http-sse.ss remains a pure HTTP/1.1 + OpenAI SSE transport adapter"
     }

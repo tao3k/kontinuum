@@ -16,7 +16,7 @@
 ;;;     7. `GET /v1/8d/telemetry` (lock-free 4-metric honest Darwin memory & 8D stats!)
 
 (import (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/server/idwr-mesh/mesh-gateway)
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-gateway)
 
 (def (alist-ref a k)
   (let ((p (assoc k a))) (if p (cdr p) (error "missing key" k))))

@@ -7,7 +7,7 @@
 (import :std/test
         (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/contracts/objects
-        :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-bridge
+        :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-coupling
         :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/suffix-tree-drafter
         :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/draft-federation-arbiter)
 

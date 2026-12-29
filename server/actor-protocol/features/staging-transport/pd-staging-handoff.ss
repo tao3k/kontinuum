@@ -44,17 +44,17 @@
                  make-still-telemetry-sink
                  telemetry-sink-slot-index
                  telemetry-sink-record-slot!)
-        (only-in :tao3k/kontinuum/server/epistemic-plane/features/bucket-zero-gossip/objects
+        (only-in :tao3k/kontinuum/server/actor-protocol/features/bucket-zero-gossip/objects
                  bucket-zero-gossip-state
                  bucket-zero-gossip-state?
                  bucket-zero-gossip-state-rev-epoch-af
                  bucket-zero-advance-revocation-epoch!)
-        (only-in :tao3k/kontinuum/server/epistemic-plane/features/bucket-zero-gossip/plane-bridge
+        (only-in :tao3k/kontinuum/server/actor-protocol/features/bucket-zero-gossip/gossip-plane
                  bucket-zero-pack-mesh-bitset-frame!
                  bucket-zero-admit-mesh-bitset-frame!
                  bucket-zero-mesh-bridge-snapshot)
         "./objects.ss"
-        "./shannon-roofline-policy.ss"
+        "./shannon-channel-policy.ss"
         "./nm-async-scheduler.ss"
         "./ensemble-wire-adapter.ss")
 
@@ -90,7 +90,7 @@
 (defstruct pd-staging-handoff-result
   ((status              : :symbol)  ; 'ok | 'fail-closed-law3 | 'fail-closed-oversize
    (framing-plan        : staging-framing-plan)
-   (roofline-decision   : staging-roofline-decision)
+   (channel-decision    : staging-channel-decision)
    (wire-receipt        : :t)       ; `staging-tx-receipt` or `#f`
    (shannon-bytes-saved : :fixnum)
    (gossip-piggybacked? : :boolean)
@@ -178,8 +178,8 @@
   '(staging-handoffs-ok
     staging-law3-rejects
     staging-shannon-bytes-saved
-    staging-roofline-coalesce
-    staging-roofline-direct
+    staging-channel-coalesce
+    staging-channel-direct
     staging-wire-bytes-sent
     staging-sigma-checkpoints
     staging-sigma-takeovers))
@@ -258,25 +258,25 @@
                     pol raw-floor-q16 fresh? live-h-mbits margin-milli raw-len risk-mnats
                     congestion-level: congestion-level))
          (eff-len (staging-framing-plan-effective-payload-bytes plan))
-         (roof    (staging-roofline-evaluate pol flops eff-len latency-us achieved-gb-s)))
+         (cdec    (staging-channel-evaluate pol flops eff-len latency-us achieved-gb-s)))
     (cond
       ((fx< (staging-framing-plan-bucket-class plan) 0)
-       (values plan roof 'fail-closed-oversize))
+       (values plan cdec 'fail-closed-oversize))
       ((not (staging-framing-plan-admitted-by-law3? plan))
        (atomic-fxbox-fetch-add! (pd-staging-handoff-coordinator-law3-rejects-af c) 1 (memory-order acquire-release))
        (%record-staging-metric! c 1 1)
-       (values plan roof 'fail-closed-law3))
+       (values plan cdec 'fail-closed-law3))
       (else
-       (values plan roof #f)))))
+       (values plan cdec #f)))))
 
 (def (%staging-record-handoff-ok!
        (c : pd-staging-handoff-coordinator)
-       (roof : staging-roofline-decision)
+       (cdec : staging-channel-decision)
        (eff-len : :fixnum)
        (saved : :fixnum)) => :void
   (atomic-fxbox-fetch-add! (pd-staging-handoff-coordinator-handoffs-ok-af c) 1 (memory-order acquire-release))
   (%record-staging-metric! c 0 1)
-  (%record-staging-metric! c (if (eq? (staging-roofline-decision-dispatch-mode roof) 'coalesce-batch) 3 4) 1)
+  (%record-staging-metric! c (if (eq? (staging-channel-decision-dispatch-mode cdec) 'coalesce-batch) 3 4) 1)
   (%record-staging-metric! c 5 eff-len)
   (when (fx> saved 0)
     (atomic-fxbox-fetch-add! (pd-staging-handoff-coordinator-bytes-saved-af c) saved (memory-order acquire-release))

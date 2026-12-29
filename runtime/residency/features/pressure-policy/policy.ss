@@ -5,7 +5,7 @@
 ;;; Host OS VM Pressure, Process-RSS Self-OOM Budget, TDP QoS Pacing &
 ;;; Darwin Adaptive Zero-Copy MoE Mode Policies (`runtime/residency/features/pressure-policy/policy.ss`).
 ;;;
-;;; Extracted from `server/delta-strata/sse-bridge.ss` to keep every Plane-3 module
+;;; Extracted from `server/http-plane/features/microkernel-gateway/sse-bridge.ss` to keep every Plane-3 module
 ;;; concise and focused (`< 800L`), while adding two upstream Zero-C bridges:
 ;;;   1. `architectural contract` (`csrc/ffi-platform.ss` `proc_pidinfo` / `hw.memsize`):
 ;;;      `sample-process-rss-oom-budget` & dual-gate `evaluate-adapter-oom-rss-admission`

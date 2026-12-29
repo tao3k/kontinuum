@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 ;;; Pure-Scheme Unit Tests for `server/wire/hw-calibration.ss` and transparent
-;;; re-export parity via `server/speculative-plane/mode-selector.ss`:
+;;; re-export parity via `server/scheduler-plane/features/speculative-cascade/mode-selector.ss`:
 ;;;   - Piecewise-linear `estimate-wave-ms` monotonicity & extrapolation
 ;;;   - Phase M2 closed-loop prefill EWMA bounds `[0.65, 2.50]` (Lean Thm 59)
 ;;;   - Phase N1 minimum-envelope ITL self-healing monotonicity & `[55, 220]` bounds (Lean Thm 60)
@@ -11,7 +11,7 @@
 
 (import :std/test
         :tao3k/kontinuum/server/wire/hw-calibration
-        :tao3k/kontinuum/server/speculative-plane/mode-selector)
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/mode-selector)
 
 (export hw-calibration-test)
 

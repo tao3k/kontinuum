@@ -17,7 +17,7 @@
         :tao3k/kontinuum/runtime/epistemic-collapse/types
         :tao3k/kontinuum/runtime/epistemic-collapse/engine
         :tao3k/kontinuum/runtime/epistemic-collapse/speculative-draft-engine
-        :tao3k/kontinuum/server/speculative-plane/mode-selector
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/mode-selector
         :std/sync/atomic)
 
 (export shannon-entropy-decode-schedule-test)

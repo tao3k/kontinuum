@@ -32,7 +32,7 @@
         :tao3k/kontinuum/reasoning/temporal-causality/think-risk-semiring
         :tao3k/kontinuum/reasoning/temporal-causality/think-deduction
         "thought-graph-ast.ss"
-        "thought-graph-ascent-bridge.ss"
+        "thought-graph-ascent-coupling.ss"
         "thought-graph-wy-fold.ss"
         "thought-graph-lemma-capsule.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-file-info-type host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-open-input-file host-storage-open-output-file host-storage-rename-file)

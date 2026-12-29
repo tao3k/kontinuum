@@ -26,12 +26,12 @@
                  byzantine-mesh-create
                  byzantine-epistemic-mesh-bitset-u32
                  byzantine-mesh-popcount-fast)
-        (only-in :tao3k/kontinuum/server/epistemic-plane/features/bucket-zero-gossip/objects
+        (only-in :tao3k/kontinuum/server/actor-protocol/features/bucket-zero-gossip/objects
                  create-bucket-zero-gossip-state
                  bucket-zero-gossip-state-bitset-u32
                  bucket-zero-admit-crdt-frame!
                  bucket-zero-gossip-stats)
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-interconnect-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-interconnect-adapter
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/ensemble-wire-adapter
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/pd-staging-handoff

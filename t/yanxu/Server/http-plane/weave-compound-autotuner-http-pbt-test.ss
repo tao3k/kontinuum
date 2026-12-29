@@ -23,7 +23,7 @@
     (test-case "O(1) registry routes weave_superblock_tape_bridge through jepa-cluster-ingress with 0 prior ingress edits"
       (reset-http-weave-dispatch-registry-metrics!)
       (reset-http-weave-compound-autotuner-metrics!)
-      (check (http-weave-mode-registered? 'weave-superblock-tape-bridge) => #t)
+      (check (http-weave-mode-registered? 'weave-superblock-tape-binding) => #t)
       (check (http-weave-mode-registered? 'weave-compound-shannon-autotune) => #t)
       (let* ((req-ok  (%h (cons "weave_superblock_tape_bridge"
                                 (%h (cons "backend" "metal") (cons "wave_domain" 1) (cons "dred_epoch" 5)))))

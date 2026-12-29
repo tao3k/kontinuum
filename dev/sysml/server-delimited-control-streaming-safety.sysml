@@ -8,7 +8,7 @@ package ServerDelimitedControlStreamingSafety {
          * POO contract sealing. */
   }
   part def DelimitedControlStreamingComponent {
-    attribute sourcePath = "server/delimited-control/streaming.ss";
+    attribute sourcePath = "server/http-plane/features/delimited-gateway/streaming.ss";
     attribute quintSpec  = "dev/proofs/quint/server_delimited_control_streaming_safety_spec.qnt";
     attribute leanProof  = "dev/proofs/lean/ZeroSwapStreamingChatLatencySafety.lean";
     attribute maxActiveBig = 1;

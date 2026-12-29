@@ -11,6 +11,8 @@
         (prefix-in "objects.ss" impl.))
 
 (export InferenceProfilesCore
+        InferenceProfilesExports
+        InferenceProfilesScopeType
         inference-profile-export-known?
         inference-profile-export-ref
         inference-profile-tag-known?

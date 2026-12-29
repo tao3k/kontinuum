@@ -7,7 +7,7 @@
 ;;;   2. `(emmu-kv +kv-scope)` (`KvScopeIface`)
 ;;;   3. `(emmu-kv +graph-kv-session)` (`GraphKvSessionIface`)
 ;;;   4. `(residency +checkpoint-protocol)` (`CheckpointProtocolIface`)
-;;;   5. Physical deletion of all four retired `server/emmu-kv-tiering-plane/` files.
+;;;   5. Physical deletion of all four retired `runtime/emmu-kv/features/kv-tiering-projection/` files.
 
 (import :std/test
         (only-in :clan/poo/object .@)
@@ -95,11 +95,11 @@
           (check (list? desc) => #t)
           (check (not (eq? dem #f)) => #t))))
 
-    (test-case "5. Zero retired server/emmu-kv-tiering-plane modules remain on disk"
+    (test-case "5. Zero retired runtime/emmu-kv/features/kv-tiering-projection modules remain on disk"
       (for-each
         (lambda (retired)
           (check (file-exists? retired) => #f))
-        '("server/emmu-kv-tiering-plane/memory-governor-policy.ss"
-          "server/emmu-kv-tiering-plane/kv-scope.ss"
-          "server/emmu-kv-tiering-plane/graph-kv-serve.ss"
-          "server/emmu-kv-tiering-plane/checkpoint-protocol.ss")))))
+        '("runtime/emmu-kv/features/kv-tiering-projection/memory-governor-policy.ss"
+          "runtime/emmu-kv/features/kv-tiering-projection/kv-scope.ss"
+          "runtime/emmu-kv/features/kv-tiering-projection/graph-kv-serve.ss"
+          "runtime/emmu-kv/features/kv-tiering-projection/checkpoint-protocol.ss")))))

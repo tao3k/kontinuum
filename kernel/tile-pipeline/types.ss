@@ -147,5 +147,4 @@
                vpt-shaders: [Object optional: #t]
                graph-ast: [Object optional: #t]
                shader-bundles: [Object optional: #t])
-       identity: 'tile-pipeline/scope
-       sealed: #t))
+       identity: 'tile-pipeline/scope))

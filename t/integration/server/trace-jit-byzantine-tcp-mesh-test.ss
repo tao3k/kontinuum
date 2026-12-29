@@ -4,7 +4,7 @@
 ;;;
 ;;; Dual-Node Loopback TCP E2E Test for Relocatable Epistemic Trace-JIT Gossip
 ;;; (`server/http-plane/trace-jit-gossip-wire.ss` + `byzantine-gossip-peer-client.ss`
-;;;  + `server/speculative-plane/spec-wave-cascade.ss`):
+;;;  + `server/scheduler-plane/features/speculative-cascade/spec-wave-cascade.ss`):
 ;;;   1) Live `spec-cascade-record-committed!` warms a `<= 256 B` cartridge on Node A.
 ;;;   2) Red-Team adversarial frames over live loopback TCP (corrupted CRC32C,
 ;;;      bad wire version, oversized > 256B, forged FNV-63 seal, wrong model_digest,
@@ -16,7 +16,7 @@
 
 (import :std/test
         :tao3k/kontinuum/runtime/epistemic-collapse/epistemic-trace-jit
-        :tao3k/kontinuum/server/speculative-plane/spec-wave-cascade
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/spec-wave-cascade
         :tao3k/kontinuum/server/http-plane/trace-jit-gossip-wire
         :tao3k/kontinuum/server/http-plane/byzantine-gossip-peer-client
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing)

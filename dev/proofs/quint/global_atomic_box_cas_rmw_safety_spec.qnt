@@ -6,7 +6,7 @@
 //   - Tier-1 lock-free CAS RMW primitives (`std/ops/atomic-cell-ops.ss`:
 //     `atomic-box-update!`, `atomic-box-update/old!`, `atomic-box-update/values!`)
 //   - Bounded CAS slot/port/ID allocators (`runtime/emmu-kv/features/mesh-emmu-cache/cache.ss`,
-//     `server/delimited-control/http-sse.ss`, `server/idwr-mesh/paged-multiturn-bank.ss`)
+//     `server/http-plane/features/delimited-gateway/http-sse.ss`, `server/http-plane/features/cluster-gateway/paged-multiturn-bank.ss`)
 //   - Lock-free drain accounting (`runtime/emmu-kv/mesh-serving-sync-governor.ss`)
 
 module global_atomic_box_cas_rmw_safety_spec {

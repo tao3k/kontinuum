@@ -41,7 +41,7 @@
                  slab-pool-stats)
         :tao3k/kontinuum/reasoning/evolution/transport-interface
         "./objects.ss"
-        "./shannon-roofline-policy.ss"
+        "./shannon-channel-policy.ss"
         "./nm-async-scheduler.ss")
 
 (export
@@ -78,7 +78,7 @@
    (staging-ep         : staging-transport-endpoint)
    (nm-scheduler       : staging-nm-async-scheduler)
    (fallback-host      : :t)               ; optional `EnsembleWireTransport` or `#f`
-   (policy             : :t)               ; `StagingShannonRooflinePolicy.` profile
+   (policy             : :t)               ; `StagingShannonChannelPolicy.` profile
    (peer-slot-map      : ConcurrentTable)  ; wait-free `peer-did -> fixnum slot`
    (peer-addrs-map     : ConcurrentTable)  ; wait-free `peer-did -> list`
    (next-slot-af       : AtomicFxBox)

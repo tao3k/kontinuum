@@ -12,7 +12,7 @@
 ;;;     gxi t/yanxu/Server/idwr-neon-wavefront-lm-head-test.ss gemma26b
 
 (import :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath)
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/zerocopy-head-and-breath)
 
 (def (%r2 x) (/ (round (* 100.0 x)) 100.0))
 

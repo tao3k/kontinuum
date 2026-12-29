@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
-// Namespace: server/delta-strata
+// Namespace: server/http-plane/features/microkernel-gateway
 // Feature:   delta-strata-sync-convergence
 //
 // Structural SysML v2 requirements for Kontinuum's `Server.delta-strata` plane
@@ -12,7 +12,7 @@ package KontinuumDeltaStrataSyncConvergence {
   private import ScalarValues::*;
 
   requirement def DeltaStrataZeroRawMutexPlaneClosureReq {
-    doc /* REQ-DSSC-1: Every executable Scheme module under `server/delta-strata/`
+    doc /* REQ-DSSC-1: Every executable Scheme module under `server/http-plane/features/microkernel-gateway/`
            MUST contain zero raw `mutex-lock!` and zero raw `mutex-unlock!` calls,
            converging directly onto native `:std/sync/mutex-guard` and
            `:std/sync/atomic` with zero custom fan-out wrapper layers. */
@@ -62,7 +62,7 @@ package KontinuumDeltaStrataSyncConvergence {
   }
 
   part def DeltaStrataSyncArchitecture {
-    attribute namespace : String = "server/delta-strata";
+    attribute namespace : String = "server/http-plane/features/microkernel-gateway";
     attribute feature   : String = "delta-strata-sync-convergence";
     attribute leanSpec  : String = "dev/proofs/lean/DeltaStrataSyncSafety.lean";
     attribute quintSpec : String = "dev/proofs/quint/delta_strata_sync_spec.qnt";

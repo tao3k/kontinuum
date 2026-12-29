@@ -41,17 +41,17 @@
         (only-in :tao3k/kontinuum/reasoning/temporal-causality/causal-ir-kernel
                  causal-world?)
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-mvcc-sexpr-interlock
-        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-world-bridge
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-world-projection
         (only-in :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/objects
                  OrgGqlJumpMaterializer.)
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-contract
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-babel-gql-compressor
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-metadata-ssot
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-elements-sexpr-search
-        "epistemic-chat-ics-bridge.ss"
+        "epistemic-chat-ics-session.ss"
         "epistemic-chat-ics-emmu-kv-store.ss"
         "epistemic-chat-ics-emmu-kv.ss"
-        "holographic-corouting-bridge.ss"
+        "holographic-corouting-coupling.ss"
         "epistemic-chat-org-gql-mcone.ss"
         "epistemic-chat-org-metadata-hydration.ss")
 
@@ -163,9 +163,9 @@
                     (set! inv-slots (cons bn.slot-id inv-slots))))))
             bs)
           (let ((h-inv
-                 (if (holographic-corouting-bridge? holo-br-opt)
+                 (if (holographic-corouting-coupling? holo-br-opt)
                    (holographic-bridge-dred-invalidate!
-                     (:- holo-br-opt holographic-corouting-bridge)
+                     (:- holo-br-opt holographic-corouting-coupling)
                      tenant blast emmu-slot-ids: inv-slots)
                    (begin
                      (for-each (lambda (sid) (epistemic-chat-emmu-kv-dred-invalidate! ekv sid 1))
@@ -294,9 +294,9 @@
                                    (if (pair? w-flat) w-flat #f)))))
                    ;; Strictly fence `Plane 0` hologram hydration & distillation on `EPHEMERAL_WHATIF`!
                    (eff-hbr   (if wb-allow? holo-br-opt #f))
-                   (hrec      (and hydrate? wb-allow? (holographic-corouting-bridge? holo-br-opt)
+                   (hrec      (and hydrate? wb-allow? (holographic-corouting-coupling? holo-br-opt)
                                    (epistemic-chat-org-hydrate-meta-to-bridge!
-                                     (:- holo-br-opt holographic-corouting-bridge)
+                                     (:- holo-br-opt holographic-corouting-coupling)
                                      org-text
                                      tenant: tenant
                                      source-id: source-id
@@ -327,10 +327,10 @@
                   ;;    may persist `:EMUU_META_*:` back into `.org`!
                   (if (and persist? wb-allow?
                            (org-gql-mcone-turn-report-admitted? mrep)
-                           (holographic-corouting-bridge? holo-br-opt))
+                           (holographic-corouting-coupling? holo-br-opt))
                     (let-values (((ok-p _why-p upd-org pids _zt _zd)
                                   (epistemic-chat-org-persist-turn-meta!
-                                    (:- holo-br-opt holographic-corouting-bridge)
+                                    (:- holo-br-opt holographic-corouting-coupling)
                                     org-text
                                     (ics-org-sexpr-extracted-doc-babel-graph extracted)
                                     ord-specs

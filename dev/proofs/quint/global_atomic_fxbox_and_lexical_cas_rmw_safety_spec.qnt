@@ -8,7 +8,7 @@
 //   - `std/ops/atomic-cell-ops.ss` (`atomic-fxbox-update!`, `atomic-fxbox-update/old!`,
 //     `atomic-fxbox-update/values!`, `atomic-fxbox-xor!`)
 //   - `server/wire/features/route-dispatch/objects.ss` (`register-unified-route-backend!`)
-//   - `server/idwr-mesh/{standard-serving-state,state-handoff-state,cluster-router-epp-state}.ss`
+//   - `server/http-plane/features/cluster-gateway/{standard-serving-state,state-handoff-state,cluster-router-epp-state}.ss`
 //     (CAS FIFO pop)
 
 module global_atomic_fxbox_and_lexical_cas_rmw_safety_spec {

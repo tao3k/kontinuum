@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
-// Quint specification for `server/idwr-mesh/cegar-microslice-cbf.ss`:
+// Quint specification for `server/http-plane/features/cluster-gateway/cegar-microslice-cbf.ss`:
 // Fail-closed CEGAR microslice geometry validation, discrete Lyapunov contraction
 // parameter bounds, non-negative CBF barrier validation, and contract admission.
 

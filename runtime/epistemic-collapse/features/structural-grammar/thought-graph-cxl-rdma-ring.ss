@@ -45,7 +45,7 @@
         :tao3k/kontinuum/reasoning/temporal-causality/think-risk-semiring
         :tao3k/kontinuum/reasoning/temporal-causality/think-deduction
         "thought-graph-ast.ss"
-        "thought-graph-ascent-bridge.ss"
+        "thought-graph-ascent-coupling.ss"
         "thought-graph-lemma-capsule.ss"
         "thought-graph-frame-batch-driver.ss"
         "thought-graph-byzantine-capsule-mesh.ss"

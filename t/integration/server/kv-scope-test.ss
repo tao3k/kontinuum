@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-;;; Pure-Scheme Unit Tests for `server/emmu-kv-tiering-plane/kv-scope.ss`:
+;;; Pure-Scheme Unit Tests for `runtime/emmu-kv/features/kv-tiering-projection/kv-scope.ss`:
 ;;;   - Opaque gateway-supplied 4-tuple KV prefix isolation
 ;;;     `(domain, principal, restriction_digest, producer_key)`
 ;;;   - Cross-domain, cross-principal, restriction-mismatch, and producer-drift

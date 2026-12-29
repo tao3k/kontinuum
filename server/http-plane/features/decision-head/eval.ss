@@ -16,10 +16,8 @@
         :std/sync/threads
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/models/mtl-graph/registry
-        (except-in :tao3k/kontinuum/server/http-plane/features/decision-stream/interface
-                   Feature resolve-model-architecture-profile)
-        (except-in :tao3k/kontinuum/server/http-plane/features/escalation-stream/interface
-                   Feature)
+        (except-in :tao3k/kontinuum/server/http-plane/features/decision-stream/interface resolve-model-architecture-profile Feature)
+        (except-in :tao3k/kontinuum/server/http-plane/features/escalation-stream/interface Feature)
         :tao3k/kontinuum/runtime/emmu-kv/delc-graph-session
         (only-in :tao3k/kontinuum/std/contracts/substrate-residency-port-capability
                  substrate-floor-gov?
@@ -43,7 +41,7 @@
         :tao3k/kontinuum/server/http-plane/features/decision-head/runtime
         :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline
         :tao3k/kontinuum/runtime/residency/features/frontier-governance/vsync-guard
-        :tao3k/kontinuum/server/epistemic-plane/dfa-tools)
+        :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/dfa-tools)
 
 (export
   decision-head-clamp-vsync-chat-slice-us

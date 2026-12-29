@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
-// Quint Specification for `server/delta-strata/timeline-binding.ss`:
+// Quint Specification for `server/http-plane/features/microkernel-gateway/timeline-binding.ss`:
 // O(1) POST route dispatch table, fail-closed 503 unavailable timeline check,
 // non-empty required string validation, and single-pass traversal-free disk
 // path validation.

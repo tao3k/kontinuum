@@ -97,6 +97,8 @@ import BeyondTransformerEdvm.MultiLayerSuperblockAndPolicyPipelineLaw
 import BeyondTransformerEdvm.CudaBlindTapeAndDynamicShannonProbeLaw
 import BeyondTransformerEdvm.CudaHardwareCeilingAndShannonBreakthroughLaw
 import BeyondTransformerEdvm.CudaTensorCoreOoppAndWholeModelGraphLaw
+import BeyondTransformerEdvm.DomainEquivalenceOracle
+import BeyondTransformerEdvm.YuanxuFourModuleServerAndFeatureLatticeSoundness
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors

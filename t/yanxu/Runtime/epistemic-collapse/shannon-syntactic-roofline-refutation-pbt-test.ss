@@ -87,7 +87,7 @@
                  emit-per-expert-sliced-moe-split-grouped-tiles-ast)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
                  kmsl-required-batch-symbols)
-        (only-in :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker-client
+        (only-in :tao3k/kontinuum/server/http-plane/features/cluster-gateway/remote-moe-worker-client
                  make-remote-moe-worker-client)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/paired-k-verify-tiles
                  emit-paired-k-verify-tiles-ast)
@@ -101,27 +101,27 @@
         (only-in :tao3k/kontinuum/runtime/concurrency/features/actor-continuation-lane/lane
                  create-kont-actor-scheduler actor-exec-run-actor! actor-exec-scheduler-suspended-count)
         (only-in :tao3k/kontinuum/std/ops/control-ops with-commit-barrier)
-        (only-in :tao3k/kontinuum/server/delimited-control/serve parse-delimited-serve-args)
-        :tao3k/kontinuum/server/delimited-control/gateway-dynamic-config
-        :tao3k/kontinuum/server/idwr-mesh/features/runtime-graph-admin/objects
-        :tao3k/kontinuum/server/idwr-mesh/gateway-feature-assembly
-        :tao3k/kontinuum/server/idwr-mesh/controlplane-protocol-base
-        :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-state
-        :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-codec
-        :tao3k/kontinuum/server/idwr-mesh/standard-serving-codec
-        :tao3k/kontinuum/server/idwr-mesh/standard-serving-state
-        :tao3k/kontinuum/server/idwr-mesh/standard-serving-routes
-        :tao3k/kontinuum/server/idwr-mesh/standard-serving-protocol
-        :tao3k/kontinuum/server/idwr-mesh/state-handoff-codec
-        :tao3k/kontinuum/server/idwr-mesh/state-handoff-state
-        :tao3k/kontinuum/server/idwr-mesh/state-handoff-routes
-        :tao3k/kontinuum/server/idwr-mesh/cluster-traffic-governance-codec
-        :tao3k/kontinuum/server/idwr-mesh/cluster-traffic-governance-state
-        :tao3k/kontinuum/server/idwr-mesh/cluster-traffic-governance-routes
-        :tao3k/kontinuum/server/idwr-mesh/cluster-traffic-governance
+        (only-in :tao3k/kontinuum/server/http-plane/features/delimited-gateway/serve parse-delimited-serve-args)
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/gateway-dynamic-config
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/features/runtime-graph-admin/objects
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/gateway-feature-assembly
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/controlplane-protocol-base
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-gateway-state
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-gateway-codec
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/standard-serving-codec
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/standard-serving-state
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/standard-serving-routes
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/standard-serving-protocol
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/state-handoff-codec
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/state-handoff-state
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/state-handoff-routes
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/cluster-traffic-governance-codec
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/cluster-traffic-governance-state
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/cluster-traffic-governance-routes
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/cluster-traffic-governance
         (only-in :tao3k/kontinuum/server/wire/features/token-codec/objects
                  TokenCodecExports encode-to-vector decode-token-list gen-ids-hit-stop-tail?)
-        (only-in :tao3k/kontinuum/server/idwr-mesh/idwr-mesh-serve parse-idwr-mesh-serve-args))
+        (only-in :tao3k/kontinuum/server/http-plane/features/cluster-gateway/idwr-mesh-serve parse-idwr-mesh-serve-args))
 
 (export shannon-syntactic-roofline-refutation-pbt-test)
 

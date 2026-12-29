@@ -19,11 +19,11 @@
         :std/encoding/json
         :tao3k/kontinuum/reasoning/evolution/ascent-evolution-federation-oracle
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
-        :tao3k/kontinuum/runtime/residency/latent-thought-graft-bridge
+        :tao3k/kontinuum/runtime/residency/latent-thought-graft-sync
         :tao3k/kontinuum/runtime/emmu-kv/durable-checkpoint-codec
         :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :tao3k/kontinuum/runtime/emmu-kv/superwave-pure-ops
-        :tao3k/kontinuum/server/delimited-control/checkpoint
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/checkpoint
         :tao3k/kontinuum/server/actor-protocol/idwr-markov-moe-mesh)
 
 (export ascent-federation-governance-canonical-sealing-and-atomic-tmp-closure-test)

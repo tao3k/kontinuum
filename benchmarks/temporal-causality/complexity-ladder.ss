@@ -20,7 +20,7 @@
         :tao3k/kontinuum/reasoning/evidence/store
         :tao3k/kontinuum/reasoning/evidence/confidence-gradient
         :tao3k/kontinuum/reasoning/lineage/long-horizon-coordinator
-        :tao3k/kontinuum/reasoning/lineage/causal-lineage-bridge)
+        :tao3k/kontinuum/reasoning/lineage/causal-lineage-projection)
 
 (export
   run-complexity-ladder-c1-depth

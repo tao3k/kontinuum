@@ -11,8 +11,8 @@ package KontinuumDelcServingControlSync {
 
     requirement def <'REQ-DELC-41'> SingleAuthorityServingControlSyncRequirement {
         doc /* Complete zero-raw-mutex convergence across ALL FOUR core serving control planes
-             * (`server/continuation-plane/`, `server/epistemic-plane/`,
-             * `server/delimited-control/`, and `server/scheduler-plane/`,
+             * (`server/scheduler-plane/features/continuation-session/`, `server/actor-protocol/features/epistemic-control/`,
+             * `server/http-plane/features/delimited-gateway/`, and `server/scheduler-plane/`,
              * achieving `RAW_MUTEX_CONTINUATION_PLANE = 0`, `RAW_MUTEX_EPISTEMIC_PLANE = 0`,
              * `RAW_MUTEX_DELIMITED_CONTROL = 0`, `RAW_MUTEX_SCHEDULER_PLANE = 0`, while
              * preserving `RAW_MUTEX_NON_SERVER = 0`, `RUNTIME_IMPORTS_SERVER = 0`, and

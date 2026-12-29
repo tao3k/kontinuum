@@ -59,7 +59,7 @@
                  oneshot-ticket-harvest-batch!
                  oneshot-ticket-inflight-count)
         "./objects.ss"
-        "./shannon-roofline-policy.ss")
+        "./shannon-channel-policy.ss")
 
 (export
   (struct-out staging-nm-async-scheduler)

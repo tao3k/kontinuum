@@ -6,7 +6,7 @@
 ;;; Split-8 Nibble `Q4_0` Warm Interior, `1,024x` Compound DRAM Reduction) Executor
 ;;; (`runtime/emmu-kv/mixed-kv-tier-executor.ss`, ADR-0103).
 ;;;
-;;; Layer Rank 2 (strictly above `runtime/substrate-bridge` [1] and C Substrate [0];
+;;; Layer Rank 2 (strictly above `runtime/substrate-actuators` [1] and C Substrate [0];
 ;;; zero reverse imports from `server/`, zero umbrella `csrc/ffi` imports).
 ;;; Strictly ZERO `:t`/`:Any`, ZERO blocking thread sleeps, ZERO env overrides.
 

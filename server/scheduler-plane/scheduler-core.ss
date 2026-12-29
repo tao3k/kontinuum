@@ -23,9 +23,9 @@
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/residency/features/wave-arbiter/arbiter
         :tao3k/kontinuum/server/wire/http-json
-        :tao3k/kontinuum/server/epistemic-plane/dag-compiler
-        :tao3k/kontinuum/server/epistemic-plane/multi-choice
-        :tao3k/kontinuum/runtime/residency/features/epistemic-bridge/bridge
+        :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/dag-compiler
+        :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/multi-choice
+        :tao3k/kontinuum/runtime/residency/features/epistemic-coupling/coupling
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/runtime/residency/features/scheduler-credit/credit
         :tao3k/kontinuum/server/scheduler-plane/scheduler-admission
@@ -33,9 +33,9 @@
         :tao3k/kontinuum/server/scheduler-plane/scheduler-wave-exec
         :tao3k/kontinuum/runtime/continuation/features/dual-slot-pipeline/pipeline
         :tao3k/kontinuum/runtime/residency/features/pareto-kdt-governor/governor
-        :tao3k/kontinuum/server/speculative-plane/mode-selector
-        :tao3k/kontinuum/server/continuation-plane/prefill-coalescer
-        :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/mode-selector
+        :tao3k/kontinuum/server/scheduler-plane/features/continuation-session/prefill-coalescer
+        :tao3k/kontinuum/runtime/residency/features/epistemic-serving/serving
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         (only-in :tao3k/kontinuum/server/scheduler-plane/online-profile-tuner
                  preempt-low-priority-reqs-on-pressure!)
@@ -43,12 +43,12 @@
         :tao3k/kontinuum/runtime/residency/features/kv-tiering/tiering
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
         :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache
-        :tao3k/kontinuum/server/speculative-plane/self-spec-core
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/self-spec-core
         :tao3k/kontinuum/server/wire/spec-pipeline
-        :tao3k/kontinuum/server/speculative-plane/spec-batch
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/spec-batch
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/residency/features/layer-stream-coherency/layer-slice-continuation
-        :tao3k/kontinuum/server/continuation-plane/rollback-engine
+        :tao3k/kontinuum/server/scheduler-plane/features/continuation-session/rollback-engine
         :tao3k/kontinuum/runtime/residency/features/semantic-repair-actor/actor
         (only-in :tao3k/kontinuum/runtime/concurrency/features/actor-continuation-lane/lane
                  create-kont-actor-scheduler

@@ -29,7 +29,7 @@
         :tao3k/kontinuum/runtime/jepa/duplex-session
         :tao3k/kontinuum/runtime/edvm/speculative-tree-session-arena
         :tao3k/kontinuum/runtime/edvm/online-jepa-epistemic-plasticity
-        :tao3k/kontinuum/server/idwr-mesh/weave-epistemic-gateway
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/weave-epistemic-gateway
         "./jepa-duplex-serving.ss"
         "./jepa-cluster-session-eviction.ss")
 

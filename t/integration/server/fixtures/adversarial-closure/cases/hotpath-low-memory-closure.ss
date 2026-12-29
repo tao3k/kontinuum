@@ -10,7 +10,7 @@
 ;;;   - `runtime/residency/cold-kv-subbit-compactor.ss`
 ;;;   - `runtime/residency/hybrid-compute-offload-router.ss`
 ;;;   - `runtime/residency/features/memory-governor/governor.ss`
-;;;   - `server/emmu-kv-tiering-plane/moe-strata-cache.ss`
+;;;   - `runtime/emmu-kv/features/kv-tiering-projection/moe-strata-cache.ss`
 ;;;   - `server/scheduler-plane/kbp-bilinear-decoder.ss`
 ;;;   - `server/http-plane/features/residency-bootstrap/bootstrap.ss`
 

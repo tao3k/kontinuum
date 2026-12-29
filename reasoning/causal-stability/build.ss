@@ -25,9 +25,9 @@
         "features/scoped-endorser/types"
         "features/scoped-endorser/objects"
         "features/scoped-endorser/interface"
-        "features/wavefront-bridge/types"
-        "features/wavefront-bridge/objects"
-        "features/wavefront-bridge/interface"
+        "features/wavefront-stability/types"
+        "features/wavefront-stability/objects"
+        "features/wavefront-stability/interface"
         "features/cjk-stability/types"
         (gxc: "features/cjk-stability/objects"
               (extra-inputs: ("reasoning/causal-stability/specs/cjk-stability-default.json")))

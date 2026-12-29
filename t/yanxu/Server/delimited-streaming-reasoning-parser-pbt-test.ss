@@ -8,8 +8,8 @@
 
 (import :std/test
         (only-in :gerbil-parser/src/runtime/machine parser-machine?)
-        :tao3k/kontinuum/server/delimited-control/reasoning-parser
-        :tao3k/kontinuum/server/delimited-control/streaming)
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/reasoning-parser
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/streaming)
 
 (export delimited-streaming-reasoning-parser-pbt-test)
 

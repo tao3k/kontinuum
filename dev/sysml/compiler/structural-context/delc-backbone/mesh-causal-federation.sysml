@@ -65,7 +65,7 @@ package KontinuumDelcMeshCausalFederation {
              *     uniqueness/bounds and 4D lease vectors, separates `coalescer-info-b` from
              *     `abort-reason-b`, drains active turns before symmetric ledger+backbone close,
              *     rejects post-close turn spawns, and eliminates all 13 raw mutexes.
-             * (4) RT-55: `server/delimited-control/proof-ledger.ss` enforces proof-carrying
+             * (4) RT-55: `server/http-plane/features/delimited-gateway/proof-ledger.ss` enforces proof-carrying
              *     soundness (`cert != ""`, `nan == 0`, `ple >= min-ple`) on disk reload,
              *     verifies post-rollback Merkle audit before claiming `rolled-back`, rejects
              *     duplicate task IDs & non-finite weights, and eliminates all 6 raw mutexes.

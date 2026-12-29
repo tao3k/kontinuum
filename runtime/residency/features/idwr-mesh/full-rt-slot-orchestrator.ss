@@ -103,7 +103,7 @@
                  rewriter-stack-upgrade-deferred-arena! c4-rewriter-stack-active-logit-entropy-sensor
                  c4-rewriter-stack-active-certified-super32 c4-rewriter-stack-active-holographic-moe-corouter
                  c4-rewriter-stack-q4gpu-arena c4-rewriter-stack-free-owned!)
-        (only-in :tao3k/kontinuum/runtime/wavefront/entropy-certificate-bridge
+        (only-in :tao3k/kontinuum/runtime/wavefront/entropy-certificate-sync
                  create-entropy-certificate-bridge entropy-certificate-bridge-reset!
                  entropy-certificate-bridge-set-protected-span!
                  entropy-certificate-bridge-drain-deferred!)

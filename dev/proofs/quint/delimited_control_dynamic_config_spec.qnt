@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
-// Namespace: server/delimited-control
+// Namespace: server/http-plane/features/delimited-gateway
 // Feature:   delimited-control-dynamic-config-sync
 //
 // Bounded fine-grained multi-Actor concurrent interleaving specification for

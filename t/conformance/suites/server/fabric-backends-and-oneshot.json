@@ -10,7 +10,7 @@
   "sources": [
     "std/contracts/blind-interconnect-port-capability.ss",
     "runtime/concurrency/features/oneshot-io-ticket/objects.ss",
-    "runtime/substrate-bridge/blind-interconnect-adapter.ss",
+    "runtime/substrate-actuators/blind-interconnect-adapter.ss",
     "server/actor-protocol/features/staging-transport/objects.ss"
   ],
   "implArgs": [

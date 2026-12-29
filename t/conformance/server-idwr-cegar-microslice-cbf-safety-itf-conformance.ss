@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; FunFlow + `Std.Testing` Conformance Oracle for
-;;; `server/idwr-mesh/cegar-microslice-cbf.ss`.
+;;; `server/http-plane/features/cluster-gateway/cegar-microslice-cbf.ss`.
 
 (import :std/sync/threads
         :std/sync/atomic
@@ -11,13 +11,13 @@
         (only-in :std/encoding/json/util read-json)
         (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/std/testing/conformance-funflow
-        :tao3k/kontinuum/server/idwr-mesh/cegar-microslice-cbf)
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/cegar-microslice-cbf)
 
 (include "conformance-funflow-runner.ss")
 
 (.def (ServerIdwrCegarMicrosliceCbfSafetySpec. @ ConformanceFunflowSpec.)
   target-name:          "server-idwr-cegar-microslice-cbf-safety"
-  source-path:          "server/idwr-mesh/cegar-microslice-cbf.ss"
+  source-path:          "server/http-plane/features/cluster-gateway/cegar-microslice-cbf.ss"
   boundary-probe-id:    "server-idwr-cegar-microslice-cbf-safety:bounds"
   concurrency-probe-id: "server-idwr-cegar-microslice-cbf-safety:p8-storm"
 

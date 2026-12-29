@@ -40,5 +40,4 @@
                bpat-renewal-admits?:   [ProcedureType]
                jacobi-window-width:    [ProcedureType]
                canonical-specs:        [ProcedureType])
-       identity: 'std/decoding-scope
-       sealed: #t))
+       identity: 'std/decoding-scope))

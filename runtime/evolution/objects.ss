@@ -4,7 +4,7 @@
 
 ;;; Yuanxu `objects` role for `Runtime.evolution` (docks `Reasoning.evolution`
 ;;; onto Apple Metal 0-ULP execution + Turn-Quiescent Operator Catalog Hot-Swap).
-(import "device-eval-bridge.ss"
+(import "device-eval-adapter.ss"
         "quiescent-catalog-swap.ss")
-(export (import: "device-eval-bridge.ss")
+(export (import: "device-eval-adapter.ss")
         (import: "quiescent-catalog-swap.ss"))

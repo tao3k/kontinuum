@@ -19,10 +19,10 @@
         :tao3k/kontinuum/runtime/emmu-kv/short-circuit-mmu
         :tao3k/kontinuum/runtime/epistemic-collapse/features/epistemic-orchestrator/engine
         :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-ast
-        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-ascent-bridge
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-ascent-coupling
         :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-frame-batch-driver
         :tao3k/kontinuum/runtime/epistemic-collapse/features/serving-regime-mop/engine
-        :tao3k/kontinuum/server/epistemic-plane/thought-graph-transducer-plane
+        :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/thought-graph-transducer-plane
         :tao3k/kontinuum/server/http-plane/epistemic-cascade-router)
 
 (export thought-graph-transducer-serving-pbt-test)
@@ -209,7 +209,7 @@
                                     (%str-contains? (car xs) "thought_graph_serving_warm_l0_hits"))
                                #t)
                               (else (lp (cdr xs))))))
-                 (src-txt (read-file-string "server/epistemic-plane/thought-graph-transducer-plane.ss")))
+                 (src-txt (read-file-string "server/actor-protocol/features/epistemic-control/thought-graph-transducer-plane.ss")))
             (check (hash-get th "turns_total") => 5)
             (check (hash-get th "warm_l0_hits") => 2)
             (check (hash-get th "intent_open_blocks") => 1)

@@ -29,7 +29,7 @@ package KontinuumActorFullServerConvergenceProtocol {
   }
 
   requirement def <'REQ-NAFSCP-2'> ThreeStateGatewayPoolAdmissionAndDrainBeforeStop {
-    doc /* server/delimited-control/gateway-dynamic-config.ss models adaptive-pool-atomic with three states (unstarted, active supervisor, closed sentinel) so stopping the pool transitions atomically to closed and rejects post-close client dispatches fail-closed with zero rogue threads, while server/delimited-control/http-sse.ss spawns its TCP accept Actor via native spawn-actor with a startup Completion barrier and enforces four-step Drain-Before-Stop shutdown (stop flag, close listener, join accept Actor, stop adaptive pool and config Actor). */
+    doc /* server/http-plane/features/delimited-gateway/gateway-dynamic-config.ss models adaptive-pool-atomic with three states (unstarted, active supervisor, closed sentinel) so stopping the pool transitions atomically to closed and rejects post-close client dispatches fail-closed with zero rogue threads, while server/http-plane/features/delimited-gateway/http-sse.ss spawns its TCP accept Actor via native spawn-actor with a startup Completion barrier and enforces four-step Drain-Before-Stop shutdown (stop flag, close listener, join accept Actor, stop adaptive pool and config Actor). */
   }
 
   requirement def <'REQ-NAFSCP-3'> CasSingleStartDelimitedGatewayConfigActor {
@@ -45,7 +45,7 @@ package KontinuumActorFullServerConvergenceProtocol {
   }
 
   requirement def <'REQ-NAFSCP-6'> NativeSpawnActorCompletionPingPongAndPredictivePrefetch {
-    doc /* server/idwr-mesh/scheme-pingpong-lfu.ss and server/idwr-mesh/predictive-pager.ss converge their double-buffered producer and lookahead prefetch Actors onto native spawn-actor with detached thread-groups, eager actor-local-state, mailbox-take-deadline!, thread-send-fast!, and Completion settlement with guaranteed finally drain and stop on fault unwind. */
+    doc /* server/http-plane/features/cluster-gateway/scheme-pingpong-lfu.ss and server/http-plane/features/cluster-gateway/predictive-pager.ss converge their double-buffered producer and lookahead prefetch Actors onto native spawn-actor with detached thread-groups, eager actor-local-state, mailbox-take-deadline!, thread-send-fast!, and Completion settlement with guaranteed finally drain and stop on fault unwind. */
   }
 
   part contractInstance : ActorFullServerConvergenceContract;

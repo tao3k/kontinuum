@@ -8,7 +8,7 @@
 (import :std/test
         :std/sync/atomic
         (only-in :clan/poo/object .o .@ .call)
-        :tao3k/kontinuum/runtime/residency/device-shadow-anchor-bridge
+        :tao3k/kontinuum/runtime/residency/device-shadow-anchor-sync
         :tao3k/kontinuum/runtime/residency/dram-tier-cascade-coordinator
         :tao3k/kontinuum/runtime/residency/microkernel-serving-governor
         :tao3k/kontinuum/runtime/residency/subspace-head-bank-policy
@@ -17,9 +17,9 @@
         :tao3k/kontinuum/runtime/residency/features/cartridge-plane/bank
         :tao3k/kontinuum/runtime/residency/features/trap-syscall/table
         :tao3k/kontinuum/runtime/residency/features/lookahead-prefetch/coordinator
-        :tao3k/kontinuum/server/delta-strata/epistemic-microkernel
-        :tao3k/kontinuum/server/delta-strata/async-microkernel-wave
-        :tao3k/kontinuum/server/delta-strata/microkernel-serving
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/epistemic-microkernel
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/async-microkernel-wave
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/microkernel-serving
         :tao3k/kontinuum/runtime/residency/features/subspace-head-bank/bank
         :tao3k/kontinuum/runtime/residency/features/subspace-head-bank/governor
         :tao3k/kontinuum/std/contracts/host-os-port-capability
@@ -31,11 +31,11 @@
         :tao3k/kontinuum/std/ops/control-ops
         :tao3k/kontinuum/runtime/emmu-kv/features/tensor-abi/abi
         :tao3k/kontinuum/runtime/emmu-kv/features/packstore-integrity-guard/guard
-        :tao3k/kontinuum/server/idwr-mesh/cluster-health-rebalance
-        :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/cluster-health-rebalance
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/remote-moe-worker
         :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/grammar-frontends
-        :tao3k/kontinuum/server/delta-strata/unified-http-listener)
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/unified-http-listener)
 
 (export head-bank-budget-and-modularity-test)
 

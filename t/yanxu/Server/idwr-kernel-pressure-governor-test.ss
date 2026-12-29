@@ -15,7 +15,7 @@
 
 (import (only-in :clan/poo/object .call)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker)
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/remote-moe-worker)
 
 (def (must cond msg . args)
   (unless cond (apply error (cons (string-append "ASSERT-FAIL: " msg) args))))

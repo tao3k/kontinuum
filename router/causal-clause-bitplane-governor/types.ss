@@ -34,6 +34,7 @@
          router-synthesize-counter-cost-vector: [ProcedureType]
          router-closed-loop-counter-pareto-step!: [ProcedureType]
          router-recertify-causal-clause-bitplane-policy!: [ProcedureType])
+       identity: 'router/causal-clause-bitplane-governor/scope
        sealed: #t))
 
 (defstruct router-causal-clause-cut-receipt

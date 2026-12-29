@@ -12,9 +12,12 @@
 
 (import :std/sync/atomic
         :std/sync/completion
+        (only-in :clan/poo/object .o)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get)
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        (only-in :tao3k/kontinuum/runtime/emmu-kv/features/prompt-prefix-cache/types
+                 register-subblock-serving-record-lens!)
         :tao3k/kontinuum/runtime/epistemic-collapse/features/sampler-config/engine
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/runtime/epistemic-collapse/features/plan-repair-verifier/repair
@@ -333,3 +336,29 @@
   => :boolean
   (using (r req :- gen-req)
     (sampling-params-needs-host-sampler? r.sampling)))
+
+(register-subblock-serving-record-lens!
+  (.o st-model:             (lambda ((s : server-state)) (using (st s :- server-state) st.model))
+      st-arena:             (lambda ((s : server-state)) (using (st s :- server-state) st.arena))
+      st-tpb:               (lambda ((s : server-state)) (using (st s :- server-state) st.tokens-per-block))
+      st-det-gemm:          (lambda ((s : server-state)) (using (st s :- server-state) st.deterministic-gemm))
+      req-gov:              (lambda ((r : gen-req)) (using (rq r :- gen-req) rq.gov))
+      req-producer-key:     (lambda ((r : gen-req)) (using (rq r :- gen-req) rq.producer-key))
+      req-phash:            (lambda ((r : gen-req)) (using (rq r :- gen-req) rq.phash))
+      req-plen:             (lambda ((r : gen-req)) (using (rq r :- gen-req) rq.plen))
+      req-pvec:             (lambda ((r : gen-req)) (using (rq r :- gen-req) rq.pvec))
+      req-seq:              (lambda ((r : gen-req)) (using (rq r :- gen-req) rq.seq))
+      req-prefill-pos:      (lambda ((r : gen-req)) (using (rq r :- gen-req) rq.prefill-pos))
+      req-max-tokens:       (lambda ((r : gen-req)) (using (rq r :- gen-req) rq.max-tokens))
+      req-disable-sharing?: (lambda ((r : gen-req)) (using (rq r :- gen-req) rq.disable-sharing?))
+      req-eligible?:
+        (lambda ((r : gen-req))
+          (using (rq r :- gen-req)
+            (and (not rq.disable-sharing?)
+                 (not rq.contract)
+                 (not rq.dfa)
+                 (not rq.bitset)
+                 (not (req-needs-host-sampler? rq))
+                 (null? rq.stop-seqs)
+                 (not rq.verify-logits?)
+                 (fx>= rq.plen 2))))))

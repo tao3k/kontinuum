@@ -17,7 +17,7 @@ package KontinuumIdwrUniversalSpectralServe {
              *      basis U_24 strictly in RAM (0 B disk GGUF reads), achieving >= 8000 bps
              *      shared capture on both models while rejecting out-of-manifold orthogonal
              *      offsets (> 2500 bps) and publishing compact 256 B seams to EMMU Cache;
-             *   2. Module-owned CLI daemon (`server/idwr-mesh/idwr-mesh-serve.ss`) passes
+             *   2. Module-owned CLI daemon (`server/http-plane/features/cluster-gateway/idwr-mesh-serve.ss`) passes
              *      all 4 live HTTP/1.1 probes via Gerbil `:std/encoding/json` with ZERO
              *      top-level `bin/` launchers added;
              *   3. Dual-model 42.66 GiB co-residency inside 7D CBF bounds (0 Swap, 0 NaN). */

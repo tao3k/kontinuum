@@ -8,7 +8,7 @@
 ;;; Decouples all `runtime/` control planes (`runtime/concurrency/`,
 ;;; `runtime/decode/`, `runtime/emmu-kv/`, `runtime/residency/`,
 ;;; `runtime/wave-compiler/`) from direct imports of physical OS probing
-;;; (`runtime/substrate-bridge/host-os-probe.ss`), eliminating every
+;;; (`runtime/substrate-actuators/host-os-probe.ss`), eliminating every
 ;;; non-substrate import of `host-os-probe` in one shot.
 ;;;
 ;;; Single Source of Truth for `host-memory-telemetry` and wait-free POO slice

@@ -5,7 +5,7 @@
 ;;; Namespace: :tao3k/kontinuum/router/compound-shannon-autotuner/objects
 ;;; Data-Driven Closed-Loop 4D-Pareto Compound Shannon-Pareto Operating-Point
 ;;; Autotuner coupling `Router.spec-forest-risk-governor` and
-;;; `Kernel.bitplane-dma` (`+superblock-tape-bridge`) (`< 400 LOC`,
+;;; `Kernel.bitplane-dma` (`+superblock-tape-binding`) (`< 400 LOC`,
 ;;; strict downward `prefix-in`, canonical POO objects directly in `objects.ss`).
 
 (import (only-in :clan/poo/object .def .@ force-object)
@@ -23,8 +23,8 @@
         :tao3k/kontinuum/kernel/ring-buffer/objects
         (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/super32-scatter-gather/types sg-t.)
         (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/super32-scatter-gather/scatter-gather-dma sg.)
-        (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/superblock-tape-bridge/types stb-t.)
-        (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/superblock-tape-bridge/objects stb.)
+        (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/superblock-tape-binding/types stb-t.)
+        (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/superblock-tape-binding/objects stb.)
         (prefix-in :tao3k/kontinuum/router/wavefront-fabric-orchestrator/types wfo-t.)
         (prefix-in :tao3k/kontinuum/router/spec-forest-risk-governor/types sfr-t.)
         (prefix-in :tao3k/kontinuum/router/spec-forest-risk-governor/objects sfr.)

@@ -4,7 +4,7 @@
   "spec": "dev/proofs/quint/server_idwr_cegar_microslice_cbf_safety_spec.qnt",
   "main": "server_idwr_cegar_microslice_cbf_safety_spec",
   "sources": [
-    "server/idwr-mesh/cegar-microslice-cbf.ss"
+    "server/http-plane/features/cluster-gateway/cegar-microslice-cbf.ss"
   ],
   "fault": {
     "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",

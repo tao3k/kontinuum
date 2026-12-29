@@ -7,7 +7,7 @@
 ;;;   (`server/http-plane/emmu-streaming-silicon-serving.ss`).
 ;;;
 ;;; Exposes 4 composable IoC routes (routed via `emmu-unified-serving-plane.ss`,
-;;; Island-2 of `server/delta-strata/microkernel-serving.ss`, and live loopback
+;;; Island-2 of `server/http-plane/features/microkernel-gateway/microkernel-serving.ss`, and live loopback
 ;;; TCP/HTTP1.1 + strict JSON-string-aware SSE `unified-http-listener.ss`):
 ;;;   - `POST /v1/emmu/sessions/resumable-wave/stream`
 ;;;   - `POST /v1/emmu/sessions/resumable-wave/resume/stream`

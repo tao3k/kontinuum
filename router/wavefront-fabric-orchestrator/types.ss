@@ -22,6 +22,7 @@
                reset-router-wavefront-fabric-orchestrator-metrics!: [ProcedureType]
                router-orchestrate-wavefront-fabric!:                [ProcedureType]
                router-recertify-wavefront-orchestrator-policy!:     [ProcedureType])
+       identity: 'router/wavefront-fabric-orchestrator/scope
        sealed: #t))
 
 (defstruct thermal-pressure-telemetry

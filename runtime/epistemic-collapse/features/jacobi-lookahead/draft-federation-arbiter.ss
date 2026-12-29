@@ -31,7 +31,7 @@
         (only-in :clan/poo/object/slot-observation without-observation)
         (only-in :clan/poo/mop .defgeneric .defmethod)
         :tao3k/kontinuum/std/contracts/objects
-        :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-bridge
+        :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-coupling
         "suffix-tree-drafter.ss")
 
 (export

@@ -10,7 +10,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
         :tao3k/kontinuum/runtime/residency/gdn-cartridge-row-quant-codec
         :tao3k/kontinuum/runtime/residency/gdn-algebraic-cartridge
-        :tao3k/kontinuum/runtime/residency/latent-thought-graft-bridge
+        :tao3k/kontinuum/runtime/residency/latent-thought-graft-sync
         :tao3k/kontinuum/runtime/residency/lowbit-emmu-slab-codec
         :tao3k/kontinuum/runtime/residency/lookahead-moe-routing-probe
         :tao3k/kontinuum/runtime/residency/microkernel-serving-governor
@@ -19,12 +19,12 @@
         :tao3k/kontinuum/runtime/residency/features/cartridge-plane/bank
         :tao3k/kontinuum/runtime/residency/features/lookahead-prefetch/coordinator
         :tao3k/kontinuum/runtime/residency/features/trap-syscall/table
-        :tao3k/kontinuum/server/delta-strata/epistemic-microkernel
-        :tao3k/kontinuum/server/delta-strata/async-microkernel-wave
-        :tao3k/kontinuum/server/delta-strata/microkernel-serving
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/epistemic-microkernel
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/async-microkernel-wave
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/microkernel-serving
         :tao3k/kontinuum/runtime/residency/features/subspace-head-bank/bank
         :tao3k/kontinuum/runtime/residency/features/subspace-head-bank/scorer
-        :tao3k/kontinuum/server/delta-strata/unified-http-listener
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/unified-http-listener
         :tao3k/kontinuum/server/http-plane/kontinuum
         "./manifest-contract-test-kit.ss")
 
@@ -464,7 +464,7 @@
         (check rest => '("--checkpoint-on-exit" "--port" "19480")))
       (check (str-contains? (kontinuum-usage-string) "--checkpoint-on-exit") => #t)
       ;; LOC gate on modified server module (< 800L)
-      (let ((aw-loc (count-file-lines "server/delta-strata/async-microkernel-wave.ss")))
+      (let ((aw-loc (count-file-lines "server/http-plane/features/microkernel-gateway/async-microkernel-wave.ss")))
         (displayln "PHASE83_ASYNC_WAVE_LOC=" aw-loc)
         (check (< aw-loc 800) => #t))
       ;; Live loopback TCP test of all 4 ADR-0118 Island-2 routes

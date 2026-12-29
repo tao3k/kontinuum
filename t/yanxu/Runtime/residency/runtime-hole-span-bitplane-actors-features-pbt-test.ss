@@ -87,13 +87,13 @@
       (for-each
         (lambda (retired)
           (check (file-exists? retired) => #f))
-        '("server/continuation-plane/hole-dag-effects.ss"
+        '("server/scheduler-plane/features/continuation-session/hole-dag-effects.ss"
           "server/actor-protocol/mcone-hole-turn-exec.ss"
           "server/actor-protocol/mcone-hole-actor.ss"
-          "server/continuation-plane/serving-effects.ss"
+          "server/scheduler-plane/features/continuation-session/serving-effects.ss"
           "server/actor-protocol/span-serving-turn-exec.ss"
           "server/actor-protocol/span-serving-actor.ss"
-          "server/epistemic-plane/bitplane-fastweight-mop.ss"
-          "server/continuation-plane/bitplane-fastweight-effects.ss"
+          "server/actor-protocol/features/epistemic-control/bitplane-fastweight-mop.ss"
+          "server/scheduler-plane/features/continuation-session/bitplane-fastweight-effects.ss"
           "server/actor-protocol/bitplane-fastweight-turn-exec.ss"
           "server/actor-protocol/bitplane-fastweight-actor.ss")))))

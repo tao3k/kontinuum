@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Actor-Fanout E2E & Contract Gate for ADR-0155 (REQ-JPROTO-46..50):
-;;;   - REQ-JPROTO-46: 5-hop zero-digit `protocol-bridge-inventory-overlay.json`
+;;;   - REQ-JPROTO-46: 5-hop zero-digit `protocol-inventory-overlay.json`
 ;;;     stacking 4 ADR-0150 Bloom `inventory` routes onto immutable 4-hop
 ;;;     `DistributedProtocolBridgeTopologyProfile.` (`20p + 3f = 23` -> `24p + 3f = 27`,
 ;;;     23 order constraints, 6 pairwise-disjoint role buckets).
@@ -34,10 +34,10 @@
         :tao3k/kontinuum/runtime/residency/features/cartridge-plane/bank
         :tao3k/kontinuum/runtime/residency/features/lookahead-prefetch/coordinator
         :tao3k/kontinuum/runtime/residency/features/trap-syscall/table
-        :tao3k/kontinuum/server/delta-strata/epistemic-microkernel
-        :tao3k/kontinuum/server/delta-strata/async-microkernel-wave
-        :tao3k/kontinuum/server/delta-strata/microkernel-serving
-        :tao3k/kontinuum/server/delta-strata/unified-http-listener
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/epistemic-microkernel
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/async-microkernel-wave
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/microkernel-serving
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/unified-http-listener
         (only-in :tao3k/kontinuum/server/http-plane/emmu-unified-serving-plane
                  dispatch-emmu-unified-wave-route)
         "./manifest-contract-test-kit.ss")
@@ -115,7 +115,7 @@
             (sr (.call DistributedProtocolBridgeReconcileProfile. .summary))
             (st (.call DistributedProtocolBridgeTopologyProfile. .summary))
             (si (proto-protocol-bridge-surface-summary))
-            (ov (read-json-file "runtime/residency/manifests/protocol-bridge-inventory-overlay.json")))
+            (ov (read-json-file "runtime/residency/manifests/protocol-inventory-overlay.json")))
         ;; Pure delta overlay (zero full `routes` override)
         (check (hash-key? ov "routes") => #f)
         (check (hash-get ov "island-id") => "distributed-protocol-bridge-inventory")
@@ -147,7 +147,7 @@
         (check (hash-get si "inventory_count") => 4)
         (check (hash-get (hash-get si "bucket_counts") "inventory") => 4))
       ;; 1:1 parity against upstream `kontinuum-emmu-federated-bloom.json`
-      (let* ((fb  (read-json-file "server/idwr-mesh/protocols/kontinuum-emmu-federated-bloom.json"))
+      (let* ((fb  (read-json-file "server/http-plane/features/cluster-gateway/protocols/kontinuum-emmu-federated-bloom.json"))
              (rts (hash-get fb "routes"))
              (ord (proto-protocol-bridge-routes))
              (pfx-idx (route-index-of ord "/v1/protocols/")))
@@ -227,8 +227,8 @@
           (check (sexp-file-has-symbol? sf 'emmu-distributed-control-path-group) => #f)
           (check (sexp-file-has-symbol? sf 'emmu-distributed-control-route-lookup) => #f)
           (check (sexp-file-has-symbol? sf 'emmu-distributed-control-primary-route?) => #f))
-        '("server/delta-strata/microkernel-serving.ss"
-          "server/delta-strata/unified-http-listener.ss"
+        '("server/http-plane/features/microkernel-gateway/microkernel-serving.ss"
+          "server/http-plane/features/microkernel-gateway/unified-http-listener.ss"
           "server/http-plane/emmu-unified-serving-plane.ss"))
       ;; Live TCP loopback on `port: 0` with Audit F12 u32 tenant sealing + smuggle 404
       (let* ((env  (%make-test-env))
@@ -286,7 +286,7 @@
     (test-case "REQ-JPROTO-48: Purged codec forwarding shims & live Yuanxu Server topological DAG"
       (check (file-exists? "runtime/residency/json-proto-codec.ss") => #f)
       (check (file-exists? "models/mtl-graph/json-proto.ss") => #f)
-      (check (file-exists? "server/idwr-mesh/protocol-json-proto.ss") => #f)
+      (check (file-exists? "server/http-plane/features/cluster-gateway/protocol-json-proto.ss") => #f)
       (let* ((libs (sexp-resolve-server-lib-order))
              (i-rc (and libs (list-index-of (lambda (s) (equal? s "profiles/inference/json-proto-codec")) libs)))
              (i-vr (and libs (list-index-of (lambda (s) (equal? s "runtime/residency/serving-manifest-verify")) libs)))
@@ -295,7 +295,7 @@
         (check (fx> (length libs) 100) => #t)
         (check (member "runtime/residency/json-proto-codec" libs) => #f)
         (check (member "models/mtl-graph/json-proto" libs) => #f)
-        (check (member "server/idwr-mesh/protocol-json-proto" libs) => #f)
+        (check (member "server/http-plane/features/cluster-gateway/protocol-json-proto" libs) => #f)
         (check (and i-rc i-vr i-ix i-sm (fx< i-rc i-vr) (fx< i-vr i-ix) (fx< i-ix i-sm)) => #t))
       ;; Zero stale imports of deleted `models/mtl-graph/json-proto` across all source roots
       (let ((stale-sym (string->symbol (string-append ":tao3k/kontinuum/models/mtl-graph/" "json-proto"))))
@@ -356,14 +356,14 @@
                 (when (%file-has-string-eq-substring? f)
                   (set! offenders (cons f offenders))))
               (%dir-ss-files dir)))
-          '("runtime/residency" "server/http-plane" "server/delta-strata" "runtime/emmu-kv"))
+          '("runtime/residency" "server/http-plane" "server/http-plane/features/microkernel-gateway" "runtime/emmu-kv"))
         (check offenders => '()))
       ;; Dead/1-line prefix wrappers purged
       (check (sexp-file-has-symbol? "runtime/residency/explicit-frame-wave-policy.ss" '%str-has-prefix?) => #f)
       (check (sexp-file-has-symbol? "runtime/residency/microkernel-serving-governor.ss" '%str-has-prefix?) => #f)
       (check (sexp-file-has-symbol? "runtime/residency/multi-island-route-and-fingerprint-policy.ss" '%str-prefix?) => #f)
       (check (sexp-file-has-symbol? "server/http-plane/emmu-distributed-protocol-serving.ss" '%path-prefix?) => #f)
-      (check (sexp-file-has-symbol? "server/delta-strata/microkernel-serving.ss" '%srv-prefix?) => #f))
+      (check (sexp-file-has-symbol? "server/http-plane/features/microkernel-gateway/microkernel-serving.ss" '%srv-prefix?) => #f))
 
     (test-case "REQ-JPROTO-50: Exact 60 canonical zero-digit JSON prototypes, headroom & hygiene"
       (let-values (((m-js p-js i-js all) (sexp-scan-canonical-json-protos)))

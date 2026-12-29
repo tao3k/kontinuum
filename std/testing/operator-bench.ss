@@ -29,7 +29,7 @@
         (only-in :clan/poo/object .def .o .@ .call .slot? object? force-object)
         (only-in :clan/poo/type define-type Type. Record Bool Symbol List element?)
         (only-in :tao3k/kontinuum/std/contracts/objects
-                 RooflineContractMixin.
+                 PhysicalChannelBoundaryMixin.
                  RateDistortionContractMixin.
                  TailStabilityContractMixin.
                  ResourceEnvelopeContractMixin.)
@@ -302,12 +302,12 @@
          (lat-us   (flmax 1e-6 (exact->inexact (OperatorEvalReport-latency-us report))))
          (tail-us  (flmax lat-us (exact->inexact (OperatorEvalReport-tail-latency-us report))))
          (gb-s     (exact->inexact (OperatorEvalReport-achieved-gb-s report)))
-         (tier     (.call spec roofline-tier flops phys-b gb-s))
-         (rf-hr    (.call spec roofline-headroom flops phys-b lat-us gb-s))
+         (tier     (.call spec physical-channel-tier flops phys-b gb-s))
+         (rf-hr    (.call spec physical-channel-headroom flops phys-b lat-us gb-s))
          (sh-hr    (.call spec shannon-headroom h-floor phys-b))
          (ts-adm?  (.call spec tail-stability-admissible? lat-us tail-us))
          (ts-hr    (.call spec tail-stability-headroom lat-us tail-us))
-         (rf-eps   (exact->inexact (.@ spec roofline-headroom-eps)))
+         (rf-eps   (exact->inexact (.@ spec channel-headroom-eps)))
          (sh-eps   (exact->inexact (.@ spec shannon-headroom-eps)))
          (ts-eps   (exact->inexact (.@ spec tail-stability-headroom-eps)))
          (base-reg (classify-operator-bottleneck report peak-bw)))
@@ -607,7 +607,7 @@
       (lambda ()
         (.call spec .evaluate-candidate cfg)))))
 
-(.def (OperatorVerificationSpec. self [RooflineContractMixin. RateDistortionContractMixin. TailStabilityContractMixin. ResourceEnvelopeContractMixin.])
+(.def (OperatorVerificationSpec. self [PhysicalChannelBoundaryMixin. RateDistortionContractMixin. TailStabilityContractMixin. ResourceEnvelopeContractMixin.])
   operator-name: 'unspecified-operator
   backend: 'apple-metal
   baseline-config: '()

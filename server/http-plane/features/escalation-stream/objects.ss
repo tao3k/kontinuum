@@ -234,10 +234,8 @@
 (force-object EscalationStreamExports)
 
 (def (EnableEscalationStream (inherited :~ object?))
-  (let ((obj (.o (:: self inherited)
-                 (escalation-stream := EscalationStreamExports))))
-    (force-object obj)
-    obj))
+  (.o (:: self inherited)
+                 (escalation-stream := EscalationStreamExports)))
 
 (def (escalation-stream-objects-sealed?) => :boolean
   (if (and (object? EscalationStreamExports)

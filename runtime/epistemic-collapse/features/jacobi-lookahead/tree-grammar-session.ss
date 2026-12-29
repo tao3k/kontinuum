@@ -51,8 +51,8 @@
                  dflash-b1-t1-calibration-mode)
         "../../dflash-block-drafter.ss"
         "../../speculative-roi-gate.ss"
-        "../../trace-jit-wave-bridge.ss"
-        "../../epistemic-context-wave-bridge.ss"
+        "../../trace-jit-wave-coupling.ss"
+        "../../epistemic-context-wave-coupling.ss"
         "../structural-grammar/types.ss"
         "../structural-grammar/engine.ss"
         "../structural-grammar/streaming-ast-drafter.ss"

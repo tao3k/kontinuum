@@ -38,7 +38,7 @@
         (only-in :clan/poo/type element?)
         "../../../reasoning/evidence/proto-slot-slab.ss"
         "../../../reasoning/evidence/proto-ascent-dsl.ss"
-        "../../../reasoning/lineage/causal-lineage-bridge.ss"
+        "../../../reasoning/lineage/causal-lineage-projection.ss"
         "../../../reasoning/lineage/nonlinear-coupling-governor.ss")
 
 (export live-nonlinear-coupling-e2e-test)

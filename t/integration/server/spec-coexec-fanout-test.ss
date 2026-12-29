@@ -22,7 +22,7 @@
         :tao3k/kontinuum/runtime/epistemic-collapse/features/sampler-config/engine
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/draft-staging
-        :tao3k/kontinuum/server/speculative-plane/spec-verify)
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/spec-verify)
 
 (export spec-coexec-fanout-test)
 

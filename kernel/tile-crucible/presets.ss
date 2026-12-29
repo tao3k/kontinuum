@@ -9,7 +9,7 @@
         "./formal-cas.ss"
         "./crucible.ss"
         "./macros.ss"
-        "./platform-bridge.ss")
+        "./platform-adaptation.ss")
 
 (export
   FusedRmsNormGemmCrucible.

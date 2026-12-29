@@ -6,9 +6,9 @@
 ;;; Verifies SRFI-226 (Delimited Algebraic Effects) x SRFI-230 (`:std/sync/atomic`
 ;;; Lock-Free Packed CAS) x Gerbil `:std/actor` (Supervised fan-out Actor Mesh) across:
 ;;;   1. Predictive 3-Tier Speculative Router-Lookahead MoE Strata Cache
-;;;      (`server/emmu-kv-tiering-plane/moe-strata-cache.ss`) + `MoE-Lookahead-Actor`
+;;;      (`runtime/emmu-kv/features/kv-tiering-projection/moe-strata-cache.ss`) + `MoE-Lookahead-Actor`
 ;;;   2. Depth-Parallel Zero-Clone Hybrid-SSM + GQA Speculative Tree Engine
-;;;      (`server/speculative-plane/spec-tree-actors.ss`) + 4-Worker `Spec-Tree-Actor-Pool`
+;;;      (`server/scheduler-plane/features/speculative-cascade/spec-tree-actors.ss`) + 4-Worker `Spec-Tree-Actor-Pool`
 
 (import :std/test
         :std/sync/atomic

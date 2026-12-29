@@ -9,7 +9,7 @@
 (import :std/test
         :std/encoding/json
         (prefix-in :tao3k/kontinuum/std/decoding/objects dec.)
-        :tao3k/kontinuum/server/delimited-control/reasoning-parser
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/reasoning-parser
         :tao3k/kontinuum/server/wire/epistemic-wire-codec)
 
 (export multiturn-quiescent-kv-excision-and-async-lifecycle-pbt-test)

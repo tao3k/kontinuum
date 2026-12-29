@@ -21,9 +21,9 @@
         :tao3k/kontinuum/runtime/residency/features/frontier-governance/types
         :tao3k/kontinuum/runtime/residency/features/frontier-governance/objects
         (prefix-in :tao3k/kontinuum/runtime/residency/features/frontier-governance/interface fg-feat.)
-        :tao3k/kontinuum/runtime/residency/features/epistemic-bridge/types
-        :tao3k/kontinuum/runtime/residency/features/epistemic-bridge/objects
-        (prefix-in :tao3k/kontinuum/runtime/residency/features/epistemic-bridge/interface eb-feat.)
+        :tao3k/kontinuum/runtime/residency/features/epistemic-coupling/types
+        :tao3k/kontinuum/runtime/residency/features/epistemic-coupling/objects
+        (prefix-in :tao3k/kontinuum/runtime/residency/features/epistemic-coupling/interface eb-feat.)
         :tao3k/kontinuum/runtime/evolution/features/probationary-distiller/types
         :tao3k/kontinuum/runtime/evolution/features/probationary-distiller/distiller
         :tao3k/kontinuum/runtime/evolution/features/probationary-distiller/objects
@@ -31,9 +31,9 @@
         :tao3k/kontinuum/runtime/residency/features/frontier-governance/coordinator
         :tao3k/kontinuum/runtime/residency/features/frontier-governance/vsync-guard
         :tao3k/kontinuum/runtime/residency/features/frontier-governance/stratum-exit
-        :tao3k/kontinuum/runtime/residency/features/epistemic-bridge/bridge
+        :tao3k/kontinuum/runtime/residency/features/epistemic-coupling/coupling
         :tao3k/kontinuum/runtime/residency/features/layer-stream-coherency/layer-slice-continuation
-        :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge)
+        :tao3k/kontinuum/runtime/residency/features/epistemic-serving/serving)
 
 (export frontier-depth-exit-vsync-closure-spec-test
         frontier-depth-exit-vsync-closure-pbt-test)
@@ -387,7 +387,7 @@
         (using (vs vs-if :- VsyncWaveGuardIface)
           (check (vs.closed?) => #t))))
 
-    (test-case "(decode +epistemic-bridge) and (evolution +probationary-distiller) Yuanxu Feature contracts and typed interfaces"
+    (test-case "(decode +epistemic-coupling) and (evolution +probationary-distiller) Yuanxu Feature contracts and typed interfaces"
       (let* ((eb-ref (EnableDecodeEpistemicBridge (.o)))
              (eb-exp (.@ eb-ref epistemic-bridge))
              (eb-if  (.@ eb-exp bridge-iface))

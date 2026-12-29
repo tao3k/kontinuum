@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
-// Quint specification for `server/delimited-control/streaming.ss`
+// Quint specification for `server/http-plane/features/delimited-gateway/streaming.ss`
 // (delimited-continuation token emission, zero per-token CAS handler counters,
 // early abort stop-predicate honoring, zero coordinator GPU, and POO sealing).
 

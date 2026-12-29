@@ -365,7 +365,9 @@
 
 (def MconeFeatureExports
   (force-object
-    (.o policy: MconeSpeculativeDepth2Policy. adaptive-policy: MconeAdaptiveTreePolicy.
+    (.o feature: 'mcone
+        implementation: 'mcone-speculative-multi-root-search
+        policy: MconeSpeculativeDepth2Policy. adaptive-policy: MconeAdaptiveTreePolicy.
         draft-policy: MconeDraftPredictorPolicy. calibrator-policy: MconeCalibratorPolicy.
         stream-policy: MconeStreamPolicy. neural-spine-policy: MconeNeuralSpinePolicy.
         zero-seed-policy: MconeZeroSeedPolicy.
@@ -382,7 +384,7 @@
         run-speculative-search!: mcone-run-speculative-multi-root-search!)))
 
 (def (EnableMconeFeature (base :~ object?))
-  (force-object (.cc base mcone: MconeFeatureExports)))
+  (.cc base mcone: MconeFeatureExports))
 
 (def (mcone-objects-sealed?) => :boolean
   (and (mcone-types-sealed?) (object? MconeFeatureExports)))

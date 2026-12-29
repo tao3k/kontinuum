@@ -69,8 +69,8 @@
           "server/actor-protocol/adaptive-actor-supervisor.ss"
           "server/actor-protocol/serving-supervisor-runtime.ss"
           "server/actor-protocol/pd-slab-stage.ss"
-          "server/idwr-mesh/packstore-ab-rotation.ss"
-          "server/continuation-plane/continuation-demand-ascent.ss"
+          "server/http-plane/features/cluster-gateway/packstore-ab-rotation.ss"
+          "server/scheduler-plane/features/continuation-session/continuation-demand-ascent.ss"
           "server/scheduler-plane/plane-roots.ss")))
 
     (test-case "2. Yuanxu Feature descriptors expose required contracts and dependencies"

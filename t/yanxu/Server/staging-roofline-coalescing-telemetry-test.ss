@@ -24,14 +24,14 @@
                  telemetry-sink-snapshot->alist)
         (only-in :tao3k/kontinuum/std/algorithms/byzantine-epistemic-mesh
                  byzantine-mesh-create)
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/blind-interconnect-adapter
+        (only-in :tao3k/kontinuum/runtime/substrate-actuators/blind-interconnect-adapter
                  dock-blind-interconnect-port-capability!)
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
-        (only-in :tao3k/kontinuum/server/epistemic-plane/features/bucket-zero-gossip/objects
+        (only-in :tao3k/kontinuum/server/actor-protocol/features/bucket-zero-gossip/objects
                  create-bucket-zero-gossip-state
                  bucket-zero-pack-crdt-frame!)
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/objects
-        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/shannon-roofline-policy
+        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/shannon-channel-policy
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/nm-async-scheduler
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/pd-staging-handoff
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/tri-backend-controller
@@ -111,10 +111,10 @@
                                 ctrl coord "did:roce:peer0" "decode/kv" i big-slab
                                 0 #f 0 0 10 batch-wrs: 1 flops: 1000 achieved-gb-s: 45.0)))))
                    (hres (tri-backend-dispatch-result-handoff-result res))
-                   (roof (pd-staging-handoff-result-roofline-decision hres)))
+                   (roof (pd-staging-handoff-result-channel-decision hres)))
               (check (tri-backend-dispatch-result-status res) => 'ok)
-              (check (staging-roofline-decision-tier roof) => 'dram-memory-bound)
-              (check (staging-roofline-decision-dispatch-mode roof) => 'coalesce-batch))
+              (check (staging-channel-decision-tier roof) => 'dram-memory-bound)
+              (check (staging-channel-decision-dispatch-mode roof) => 'coalesce-batch))
             (lp (fx+ i 1))))
         (let ((s1 (tri-backend-controller-snapshot ctrl)))
           (check (%alist-ref s1 'roce-pending-wrs) => 5)
@@ -122,24 +122,24 @@
           (check (%alist-ref s1 'roce-wrs-posted) => 0)
           (check (%alist-ref s1 'roce-coalesced-flushes) => 0)
           (check (%alist-ref s1 'roce-last-rtt-us) => 16.4))
-        (check (%sink-sum sink 'staging-roofline-coalesce) => 5)
-        (check (%sink-sum sink 'staging-roofline-direct) => 0)
+        (check (%sink-sum sink 'staging-channel-coalesce) => 5)
+        (check (%sink-sum sink 'staging-channel-direct) => 0)
 
         ;; 1 `'direct-post` transfer (small L2-cache-resident frame) flushes all 5 buffered + 1 = 6 WRs
         ;; in ONE single coalesced MMIO doorbell (`roce-doorbells == 1 < roce-wrs-posted == 6`).
         (let* ((res-d (tri-backend-dispatch-pd-kv!
                         ctrl coord "did:roce:peer0" "decode/kv" 10 small-slab
                         65536 #t 800 500 10 batch-wrs: 1))
-               (roof-d (pd-staging-handoff-result-roofline-decision
+               (roof-d (pd-staging-handoff-result-channel-decision
                          (tri-backend-dispatch-result-handoff-result res-d)))
                (s2 (tri-backend-controller-snapshot ctrl)))
           (check (tri-backend-dispatch-result-status res-d) => 'ok)
-          (check (staging-roofline-decision-dispatch-mode roof-d) => 'direct-post)
+          (check (staging-channel-decision-dispatch-mode roof-d) => 'direct-post)
           (check (%alist-ref s2 'roce-pending-wrs) => 0)
           (check (%alist-ref s2 'roce-doorbells) => 1)
           (check (%alist-ref s2 'roce-wrs-posted) => 6)
           (check (%alist-ref s2 'roce-coalesced-flushes) => 1))
-        (check (%sink-sum sink 'staging-roofline-direct) => 1)
+        (check (%sink-sum sink 'staging-channel-direct) => 1)
 
         ;; ECN congestion tightens batch cap to 8 -> 7 WRs buffer, 8th triggers auto-flush!
         (check (roce-record-telemetry! ctrl 25.0 #t 0) => 'tighten-shannon)
@@ -264,7 +264,7 @@
             (check (%alist-ref snap 'roce-wrs-posted) => 2)
             (check (%alist-ref snap 'roce-doorbells) => 1)
             (check (%alist-ref snap 'roce-coalesced-flushes) => 1))
-          (check (%sink-sum sink 'staging-roofline-coalesce) => 2)
+          (check (%sink-sum sink 'staging-channel-coalesce) => 2)
           (close-pd-staging-handoff-coordinator! coord)
           (ensemble-host-close! ehost-a)
           (host-ensemble-capability-context-close! cap-a)

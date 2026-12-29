@@ -18,7 +18,9 @@
         :tao3k/kontinuum/std/protocols/objects
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/algorithms/lowmem-energy-store
-        :tao3k/kontinuum/profiles/inference/concurrency-core)
+        :tao3k/kontinuum/profiles/inference/concurrency-core
+        (only-in :tao3k/kontinuum/runtime/emmu-kv/features/kv-tiering-projection/types
+                 register-server-emmu-kv-memory-policy-engine!))
 
 (export
         (interface-out MemoryGovernorPolicyIface)
@@ -537,3 +539,5 @@
 
 (def (make-memory-governor-policy-iface)
   (MemoryGovernorPolicyIface (make-%memory-governor-policy-adapter)))
+
+(register-server-emmu-kv-memory-policy-engine! MemoryGovernorEngine.)

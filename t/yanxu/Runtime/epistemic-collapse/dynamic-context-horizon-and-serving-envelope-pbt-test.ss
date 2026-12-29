@@ -20,7 +20,7 @@
         :tao3k/kontinuum/runtime/config/dynamic-config-coupled
         :tao3k/kontinuum/runtime/config/active-snapshot
         :tao3k/kontinuum/runtime/residency/features/idwr-context-folding/prefill-folding-policy
-        :tao3k/kontinuum/server/delimited-control/gateway-dynamic-config)
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/gateway-dynamic-config)
 
 (export dynamic-context-horizon-and-serving-envelope-pbt-test)
 

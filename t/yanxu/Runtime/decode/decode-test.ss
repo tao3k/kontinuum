@@ -27,7 +27,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/contract
         :tao3k/kontinuum/runtime/emmu-kv/tree
         :tao3k/kontinuum/runtime/emmu-kv/objects
-        :tao3k/kontinuum/server/delimited-control/streaming
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/streaming
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-amx-algebra
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/msl-staging

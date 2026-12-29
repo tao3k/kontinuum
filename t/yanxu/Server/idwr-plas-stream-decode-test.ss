@@ -21,10 +21,10 @@
 
 (import (only-in :clan/poo/object .@)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
-        :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
-        :tao3k/kontinuum/server/idwr-mesh/plas-stream-decode
-        :tao3k/kontinuum/server/idwr-mesh/plas-serving-router
-        :tao3k/kontinuum/server/idwr-mesh/mesh-gateway)
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-http-router
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/plas-stream-decode
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/plas-serving-router
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-gateway)
 
 (def (must ok msg . extra)
   (unless ok (error (string-append "REQ-IDWR-115 ASSERT FAILED: " msg) extra)))

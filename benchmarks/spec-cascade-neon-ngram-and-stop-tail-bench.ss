@@ -11,7 +11,7 @@
 (import 
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/server/wire/http-json
-        :tao3k/kontinuum/server/speculative-plane/spec-wave-cascade)
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/spec-wave-cascade)
 
 (export main)
 

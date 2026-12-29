@@ -9,7 +9,7 @@
 (import :std/test
         :tao3k/kontinuum/std/contracts/protocols
         :tao3k/kontinuum/std/lease/emmu-slab-arena
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter
         :tao3k/kontinuum/runtime/inference-engine/model-objects
         :tao3k/kontinuum/runtime/inference-engine/forward-kernels
         :tao3k/kontinuum/runtime/jepa/types
@@ -23,7 +23,7 @@
         :tao3k/kontinuum/runtime/edvm/jepa-closed-loop-speculative-plasticity
         :tao3k/kontinuum/router/weave-fabric/types
         :tao3k/kontinuum/router/weave-fabric/jepa-epistemic-affinity
-        :tao3k/kontinuum/server/speculative-plane/closed-loop-jepa-tree-serving
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/closed-loop-jepa-tree-serving
         :tao3k/kontinuum/server/http-plane/jepa-cluster-ingress)
 
 (export jepa-closed-loop-tree-and-cluster-ingress-pbt-test)

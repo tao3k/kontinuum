@@ -25,11 +25,11 @@
 (import
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :std/os/pid
-        :tao3k/kontinuum/server/epistemic-plane/sampler-config
-        :tao3k/kontinuum/server/epistemic-plane/dfa-tools
+        :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/sampler-config
+        :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/dfa-tools
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/draft-staging
-        :tao3k/kontinuum/server/speculative-plane/spec-verify)
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/spec-verify)
 
 (export main)
 

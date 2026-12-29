@@ -27,8 +27,8 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-sediment-lifecycle
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-bpat-unified-coordinator
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-merkle-range-hydration-policy
-        :tao3k/kontinuum/runtime/epistemic-collapse/epistemic-context-wave-bridge
-        :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-bridge
+        :tao3k/kontinuum/runtime/epistemic-collapse/epistemic-context-wave-coupling
+        :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-coupling
         :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/tree-grammar-driver
         :tao3k/kontinuum/runtime/inference-context/features/graphar-sediment/org-mrr-graphar-sediment
         :tao3k/kontinuum/runtime/inference-context/features/graphar-sediment/org-mrr-graphar-merkle-store

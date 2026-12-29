@@ -15,7 +15,7 @@
         :tao3k/kontinuum/reasoning/temporal-causality/causal-cert-verifier
         :tao3k/kontinuum/reasoning/evidence/store
         :tao3k/kontinuum/reasoning/evidence/confidence-gradient
-        :tao3k/kontinuum/reasoning/lineage/causal-lineage-bridge
+        :tao3k/kontinuum/reasoning/lineage/causal-lineage-projection
         :tao3k/kontinuum/benchmarks/temporal-causality/complexity-ladder)
 
 (export main)

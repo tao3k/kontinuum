@@ -12,7 +12,7 @@
         :tao3k/agentic-ai-lab/modules/ai-agentic-context/features/ontology/interface
         :tao3k/agentic-ai-lab/modules/ai-agentic-context/features/ontology/objects
         :tao3k/kontinuum/std/ops/binary-cursor-ops
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/open-ontology-gql-contract
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-babel-gql-eval
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/equivariance-ast-verifier

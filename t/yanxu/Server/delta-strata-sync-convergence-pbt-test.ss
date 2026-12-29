@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: server/delta-strata
+;;; Namespace: server/http-plane/features/microkernel-gateway
 ;;; Feature:   delta-strata-sync-convergence
 ;;;
 ;;; Fast zero-GPU Std.Testing property, O-const complexity, microbenchmark,
@@ -21,7 +21,7 @@
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
-        :tao3k/kontinuum/server/delta-strata/objects
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/objects
         :tao3k/kontinuum/runtime/residency/features/ascent-policy-cone/cone
         :tao3k/kontinuum/runtime/residency/features/subspace-head-bank/bank
         :tao3k/kontinuum/runtime/residency/features/incremental-witness/witness

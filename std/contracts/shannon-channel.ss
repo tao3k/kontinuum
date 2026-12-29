@@ -27,10 +27,12 @@
 (export
   ShannonSourceChannelContract
   ShannonSourceChannelContractMixin.
+  PhysicalChannelBoundaryMixin.
   AppleSiliconUnifiedShannonChannelMixin.
   DiscreteGpuHbmShannonChannelMixin.
   AsymmetricCubeVectorShannonChannelMixin.
   shannon-source-channel-contract-valid?
+  physical-channel-boundary-valid?
   shannon-conformal-risk-ledger-admit)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -216,3 +218,86 @@
         AppleSiliconUnifiedShannonChannelMixin.
         DiscreteGpuHbmShannonChannelMixin.
         AsymmetricCubeVectorShannonChannelMixin.))
+
+;; -------------------------------------------------------------------------
+;; Subordinate Physical Wire / Cache / Compute Channel Denominator (`G_Shannon = 1`)
+;; -------------------------------------------------------------------------
+(def (physical-channel-boundary-valid? obj) => :boolean
+  (let ((bw  (exact->inexact (.@ obj peak-bandwidth-gb-s)))
+        (l2  (exact->inexact (.@ obj peak-cache-bandwidth-gb-s)))
+        (cap (exact->inexact (.@ obj cache-capacity-bytes)))
+        (tf  (exact->inexact (.@ obj peak-tflops)))
+        (eps (exact->inexact (.@ obj channel-headroom-eps))))
+    (if (and (fl> bw 0.0) (fl>= l2 bw) (fl>= cap 0.0)
+             (fl> tf 0.0) (fl>= eps 0.0) (fl<= eps 1.0))
+      #t #f)))
+
+(.def (PhysicalChannelBoundaryMixin. self [ContractProtocolMixin.])
+  peak-bandwidth-gb-s:       150.0
+  peak-cache-bandwidth-gb-s: 450.0
+  cache-capacity-bytes:      4194304
+  peak-tflops:               10.0
+  workload-flops:            0
+  channel-headroom-eps:      0.10
+
+  hardware-ridge-point:
+    (lambda ()
+      (let ((bw (flmax 1e-6 (exact->inexact (.@ self peak-bandwidth-gb-s))))
+            (tf (flmax 1e-6 (exact->inexact (.@ self peak-tflops)))))
+        (fl/ (fl* tf 1000.0) bw)))
+
+  arithmetic-intensity:
+    (lambda (flops physical-bytes)
+      (let ((fl (exact->inexact flops))
+            (pb (max 0 physical-bytes)))
+        (if (and (fl> fl 0.0) (> pb 0))
+          (fl/ fl (exact->inexact pb))
+          0.0)))
+
+  achieved-tflops:
+    (lambda (flops latency-us)
+      (let ((fl  (exact->inexact flops))
+            (lat (exact->inexact latency-us)))
+        (if (and (fl> fl 0.0) (fl> lat 1e-6))
+          (fl/ fl (fl* lat 1.0e6))
+          0.0)))
+
+  physical-channel-tier:
+    (lambda (flops physical-bytes _achieved-gb-s)
+      (let* ((fl    (exact->inexact flops))
+             (pb    (max 0 physical-bytes))
+             (ai    (.call self arithmetic-intensity fl pb))
+             (ridge (.call self hardware-ridge-point))
+             (cap   (exact->inexact (.@ self cache-capacity-bytes))))
+        (cond
+          ((and (fl> fl 0.0) (fl>= ai ridge))                 'compute-ridge)
+          ((and (fl> cap 0.0) (> pb 0) (fl<= (exact->inexact pb) cap))
+           'l2-cache-super-dram)
+          (else                                               'dram-memory-bound))))
+
+  hierarchical-channel-pct:
+    (lambda (flops physical-bytes latency-us achieved-gb-s)
+      (let* ((tier (.call self physical-channel-tier flops physical-bytes achieved-gb-s))
+             (bw   (flmax 1e-6 (exact->inexact (.@ self peak-bandwidth-gb-s))))
+             (l2   (flmax bw (exact->inexact (.@ self peak-cache-bandwidth-gb-s))))
+             (tf   (flmax 1e-6 (exact->inexact (.@ self peak-tflops))))
+             (ach  (exact->inexact achieved-gb-s))
+             (raw  (case tier
+                     ((compute-ridge)       (fl* 100.0 (fl/ (.call self achieved-tflops flops latency-us) tf)))
+                     ((l2-cache-super-dram) (fl* 100.0 (fl/ ach l2)))
+                     (else                  (fl* 100.0 (fl/ ach bw))))))
+        (flmin 100.0 (flmax 0.0 raw))))
+
+  physical-channel-headroom:
+    (lambda (flops physical-bytes latency-us achieved-gb-s)
+      (let ((pct (.call self hierarchical-channel-pct flops physical-bytes latency-us achieved-gb-s)))
+        (flmax 0.0 (flmin 1.0 (fl- 1.0 (fl/ pct 100.0))))))
+
+  assert-physical-channel-boundary!:
+    (lambda ()
+      (unless (physical-channel-boundary-valid? self)
+        (error "PhysicalChannelBoundaryMixin.: invalid physical channel capacity bounds" self))
+      self))
+
+(force-object PhysicalChannelBoundaryMixin.)
+(.call PhysicalChannelBoundaryMixin. assert-physical-channel-boundary!)

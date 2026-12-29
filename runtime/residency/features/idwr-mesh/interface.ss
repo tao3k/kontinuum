@@ -18,9 +18,7 @@
               residency/idwr-natural-fork
               residency/idwr-nodecode-collapse
               residency/idwr-span-stream
-              epistemic-collapse/think-oopp
-              epistemic-collapse/jacobi-lookahead
-              dynamical-stability/wavefront-bridge)
+              epistemic-collapse/jacobi-lookahead)
   implied-modules: '()
   refine: EnableResidencyIdwrMesh
   contract: ResidencyIdwrMeshFeatureContract)

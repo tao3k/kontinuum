@@ -25,10 +25,10 @@
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
         :tao3k/kontinuum/profiles/inference/objects
-        :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-codec
-        :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-state
-        :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-routes
-        :tao3k/kontinuum/server/idwr-mesh/mesh-gateway)
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-gateway-codec
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-gateway-state
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-gateway-routes
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-gateway)
 
 (export MeshGatewaySyncLifecycleSpec.
         mesh-gateway-sync-lifecycle-pbt-test

@@ -6,7 +6,7 @@
 ;;; (`dev/paper/ablation-crucible-suite.ss`, `< 400 LOC`).
 ;;; Extracted from `shannon-ablation-matrix.ss` so every `dev/paper/*.ss` stays well `< 400 LOC`.
 
-(import :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
+(import :tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter
         :tao3k/kontinuum/runtime/edvm/canonical-cut-migration
         :tao3k/kontinuum/runtime/edvm/compositional-serving
         "./cfms-split-merkle-crucible.ss"

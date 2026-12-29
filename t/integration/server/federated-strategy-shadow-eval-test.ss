@@ -45,7 +45,7 @@
         :tao3k/kontinuum/reasoning/evolution/federated-strategy-gossip
         :tao3k/kontinuum/runtime/residency/features/pareto-kdt-governor/governor
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
-        :tao3k/kontinuum/runtime/residency/features/expert-mesh/bridge)
+        :tao3k/kontinuum/runtime/residency/features/expert-mesh/mesh-sync)
 
 (export federated-strategy-shadow-eval-test)
 

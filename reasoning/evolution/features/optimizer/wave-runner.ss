@@ -12,7 +12,10 @@
 (declare (block) (standard-bindings) (extended-bindings))
 
 (import :tao3k/kontinuum/std/testing/syntax
-        :tao3k/kontinuum/runtime/concurrency/staged-device-pipeline
+        (only-in :tao3k/kontinuum/std/contracts/staged-pipeline-port-capability
+                 staged-pipeline-receipt-results
+                 staged-pipeline-run-dual-stage!
+                 staged-pipeline-run-parallel-items!)
         "objects.ss"
         "graph-loop-projection.ss")
 
@@ -61,7 +64,7 @@
          (two-stg?  (operator-spec-two-stage? spec))
          (receipt
           (if two-stg?
-            (run-staged-device-pipeline!
+            (staged-pipeline-run-dual-stage!
               resolved
               (lambda (pair _idx)
                 (let ((cfg (cdr pair)))
@@ -72,7 +75,7 @@
                     (measure-operator-candidate spec cfg payload)
                     #f)))
               max-workers: max-workers)
-            (run-parallel-ws-items!
+            (staged-pipeline-run-parallel-items!
               resolved
               (lambda (pair _idx)
                 (let ((cfg (cdr pair)))

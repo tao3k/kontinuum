@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; FunFlow + `Std.Testing` Conformance Oracle for
-;;; `server/idwr-mesh/zerocopy-head-and-breath.ss`.
+;;; `server/http-plane/features/cluster-gateway/zerocopy-head-and-breath.ss`.
 
 (import :std/sync/threads
         :std/sync/atomic
@@ -11,7 +11,7 @@
         (only-in :std/encoding/json/util read-json)
         (only-in :clan/poo/object .def .o)
         :tao3k/kontinuum/std/testing/conformance-funflow
-        :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath)
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/zerocopy-head-and-breath)
 
 (include "conformance-funflow-runner.ss")
 
@@ -20,7 +20,7 @@
 
 (.def (ServerIdwrMeshZerocopyHeadSafetySpec. @ ConformanceFunflowSpec.)
   target-name:          "server-idwr-mesh-zerocopy-head-safety"
-  source-path:          "server/idwr-mesh/zerocopy-head-and-breath.ss"
+  source-path:          "server/http-plane/features/cluster-gateway/zerocopy-head-and-breath.ss"
   boundary-probe-id:    "server-idwr-mesh-zerocopy-head-safety:bounds"
   concurrency-probe-id: "server-idwr-mesh-zerocopy-head-safety:p8-storm"
 

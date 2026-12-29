@@ -11,7 +11,7 @@
 (export Feature)
 
 (.def Feature
-  requires: '(budget-envelope speculative-loop-veto)
+  requires: '(causal-stability/budget-envelope causal-stability/speculative-loop-veto)
   implied-modules: '()
   refine: EnableCjkStability
   contract: CjkStabilityFeatureContract)

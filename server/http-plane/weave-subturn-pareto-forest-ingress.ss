@@ -32,9 +32,9 @@
         :tao3k/kontinuum/router/weave-fabric/jepa-epistemic-affinity
         :tao3k/kontinuum/router/weave-handoff/types
         :tao3k/kontinuum/router/weave-handoff/objects
-        :tao3k/kontinuum/server/speculative-plane/closed-loop-jepa-tree-serving
-        :tao3k/kontinuum/server/idwr-mesh/weave-epistemic-gateway
-        :tao3k/kontinuum/server/idwr-mesh/weave-pareto-forest-governor)
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/closed-loop-jepa-tree-serving
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/weave-epistemic-gateway
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/weave-pareto-forest-governor)
 (export
   http-weave-subturn-forest-metrics
   reset-http-weave-subturn-forest-metrics!

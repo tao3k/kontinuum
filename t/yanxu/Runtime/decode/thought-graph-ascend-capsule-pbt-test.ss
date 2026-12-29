@@ -25,7 +25,7 @@
         :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/engine
         :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-ast
         :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-fold
-        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-ascent-bridge
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-ascent-coupling
         :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-wy-fold
         :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-mcone-actor
         :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-ascend-super32

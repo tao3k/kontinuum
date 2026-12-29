@@ -15,7 +15,7 @@
         :tao3k/kontinuum/runtime/wavefront/mimo-wave-coalescer
         :tao3k/kontinuum/runtime/epistemic-collapse/canonical-quotient-verifier
         :tao3k/kontinuum/runtime/epistemic-collapse/epistemic-trace-jit
-        :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-bridge)
+        :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-coupling)
 
 (export live-fork-reuse-and-quotient-trace-pbt-test)
 

@@ -16,7 +16,7 @@
 ;;;   - Native `spawn-actor` eager-`ActorState` egress broker & zero-thread
 ;;;     static `DirectReplyPeer` speculative tree gather
 ;;;     (`runtime/residency/features/spec-egress-broker/broker.ss` +
-;;;      `server/speculative-plane/spec-tree-actors.ss`).
+;;;      `server/scheduler-plane/features/speculative-cascade/spec-tree-actors.ss`).
 
 (import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :gerbil/runtime/thread

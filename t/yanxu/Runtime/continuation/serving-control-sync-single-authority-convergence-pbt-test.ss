@@ -31,10 +31,10 @@
         :tao3k/kontinuum/runtime/epistemic-collapse/features/bitplane-fastweight/store
         :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline
         :tao3k/kontinuum/runtime/residency/features/ascent-policy-cone/workflow-planner
-        :tao3k/kontinuum/server/delimited-control/checkpoint
-        :tao3k/kontinuum/server/delimited-control/dag-auto-merge
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/checkpoint
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/dag-auto-merge
         :tao3k/kontinuum/runtime/residency/features/pareto-kdt-governor/governor
-        :tao3k/kontinuum/server/speculative-plane/mode-selector)
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/mode-selector)
 
 (export serving-control-sync-single-authority-pbt-test
         serving-control-sync-single-authority-convergence-pbt-test)

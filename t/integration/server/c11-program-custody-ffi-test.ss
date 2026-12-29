@@ -6,7 +6,7 @@
 ;;;   1. Live CBMC #41 C11 Program Custody FFI (`c-kont-program-budget-check-params`,
 ;;;      `c-kont-branch-rollback-check`, `c-kont-rollout-receipt-check`) expanded via
 ;;;      compile-time `defsyntax` macro (`csrc/ffi-model-props.ss`) and wired live
-;;;      into `server/continuation-plane/continuation-vm.ss`.
+;;;      into `server/scheduler-plane/features/continuation-session/continuation-vm.ss`.
 ;;;   2. Process-wide compiled Datalog program cache in `compiler/stratum-graph-kv/ascent-engine.ss`
 ;;;      producing deterministic repeated semi-naive Datalog analysis.
 
@@ -15,7 +15,7 @@
         :tao3k/kontinuum/compiler/stratum-graph-kv/ascent-engine
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
-        :tao3k/kontinuum/server/continuation-plane/continuation-vm)
+        :tao3k/kontinuum/server/scheduler-plane/features/continuation-session/continuation-vm)
 
 (export c11-program-custody-ffi-test)
 

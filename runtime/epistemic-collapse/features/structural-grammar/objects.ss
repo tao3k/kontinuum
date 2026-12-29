@@ -22,7 +22,7 @@
         "grammar-frontends.ss"
         "thought-graph-ast.ss"
         "thought-graph-fold.ss"
-        "thought-graph-ascent-bridge.ss"
+        "thought-graph-ascent-coupling.ss"
         "thought-graph-wy-fold.ss"
         "thought-graph-mcone-actor.ss"
         "thought-graph-ascend-super32.ss"

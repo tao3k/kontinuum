@@ -32,7 +32,7 @@
         :tao3k/kontinuum/std/lease/persistent-branch-kv-packstore-closure
         (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-sediment-lifecycle
                  make-physical-emmu-kv-slab-key physical-emmu-kv-slab-key)
-        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-bridge
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-coupling
                  trace-jit-model-fingerprint-from-graph)
         :tao3k/kontinuum/runtime/wavefront/device-program
         :tao3k/kontinuum/runtime/inference-context/features/pyramidal-index/silicon-index

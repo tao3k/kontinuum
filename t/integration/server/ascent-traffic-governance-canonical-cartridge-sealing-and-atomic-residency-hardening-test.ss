@@ -15,9 +15,9 @@
         (only-in :clan/poo/object .o .@ .ref)
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate)
         :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/traffic
-        :tao3k/kontinuum/server/idwr-mesh/cluster-membership-drain
-        :tao3k/kontinuum/server/idwr-mesh/cluster-health-rebalance
-        :tao3k/kontinuum/server/idwr-mesh/cluster-traffic-governance
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/cluster-membership-drain
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/cluster-health-rebalance
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/cluster-traffic-governance
         :tao3k/kontinuum/runtime/residency/gdn-algebraic-cartridge
         :tao3k/kontinuum/runtime/residency/features/cartridge-plane/bank
         :tao3k/kontinuum/std/lease/profile-bundle

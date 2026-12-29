@@ -59,11 +59,11 @@
                  holographic-corouting-plan-pin-experts
                  holographic-corouting-plan-prefetch-experts)
         "epistemic-chat-session.ss"
-        "epistemic-chat-ics-bridge.ss"
+        "epistemic-chat-ics-session.ss"
         "epistemic-chat-ics-emmu-kv-store.ss"
         "epistemic-chat-ics-emmu-kv.ss"
         "epistemic-chat-certified-holographic.ss"
-        "holographic-corouting-bridge.ss")
+        "holographic-corouting-coupling.ss")
 
 (export
   OrgGqlSectionSlotType.
@@ -461,9 +461,9 @@
                                (epistemic-chat-clear-holographic-slc-ring! drv)
                                (holographic-moe-corouter-reset-silicon-stats!
                                  (:- cr-drv holographic-moe-corouter))))
-                     (wake-r (and (holographic-corouting-bridge? holo-br-opt)
+                     (wake-r (and (holographic-corouting-coupling? holo-br-opt)
                                   (holographic-bridge-wake-and-prefetch!
-                                    (:- holo-br-opt holographic-corouting-bridge) pre-al
+                                    (:- holo-br-opt holographic-corouting-coupling) pre-al
                                     tenant: tenant caller-cert: caller-cert)))
                      ;; Fail-closed Plane-0 sync onto `drv`'s `C4RewriterStack.` `HolographicMoeCoRouter.`:
                      ;; upload ONLY tenant-admitted coords, otherwise clear Plane 0 (`0` tenant bleed!).
@@ -491,9 +491,9 @@
                                 require-exact-kv?: #t)))
                   (if (not (ics-emmu-kv-turn-plan-admitted? plan))
                     (begin
-                      (when (and (holographic-corouting-bridge? holo-br-opt) (holographic-wake-receipt? wake-r))
-                        (let ((ll (holographic-corouting-bridge-lazy-loader-opt
-                                    (:- holo-br-opt holographic-corouting-bridge))))
+                      (when (and (holographic-corouting-coupling? holo-br-opt) (holographic-wake-receipt? wake-r))
+                        (let ((ll (holographic-corouting-coupling-lazy-loader-opt
+                                    (:- holo-br-opt holographic-corouting-coupling))))
                           (when ll
                             (.call ll .unpin-holographic-wave!
                                    (holographic-wake-receipt-pinned-coords wake-r)))))
@@ -651,8 +651,8 @@
                       ;; Close the Law 8 `OrgContext` Hologram Write-Back Loop (`Theorems MW-2b/2c`):
                       ;; distill real harvested `C4RewriterStack.` `HolographicRouterTap.` coords
                       ;; into per-section `<= 128 B` FNV-64 holograms across all MoE layer bands!
-                      (when (holographic-corouting-bridge? holo-br-opt)
-                        (let* ((hbr   (:- holo-br-opt holographic-corouting-bridge))
+                      (when (holographic-corouting-coupling? holo-br-opt)
+                        (let* ((hbr   (:- holo-br-opt holographic-corouting-coupling))
                                (adig  (ics-emmu-kv-turn-plan-anchor-digest plan))
                                (pins  (if (holographic-wake-receipt? wake-r)
                                         (holographic-wake-receipt-pinned-coords wake-r)

@@ -30,9 +30,9 @@
         :tao3k/kontinuum/server/wire/http-json
         (only-in :tao3k/kontinuum/server/wire/features/token-codec/objects encode-to-vector)
         :tao3k/kontinuum/server/wire/spec-prefix-admission
-        :tao3k/kontinuum/server/epistemic-plane/dfa-tools
-        :tao3k/kontinuum/server/epistemic-plane/think-convergence-plane
-        :tao3k/kontinuum/server/speculative-plane/mode-selector)
+        :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/dfa-tools
+        :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/think-convergence-plane
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/mode-selector)
 
 (export prefill-and-thinking-throughput-serving-pbt-test)
 

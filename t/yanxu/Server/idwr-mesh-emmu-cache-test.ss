@@ -9,7 +9,7 @@
 ;;;    Tier-3 Single-mmap PackStore Park/Dedup/0-Syscall Recall/DRed Compact,
 ;;;    Weaver Tenant Isolation, Concurrent Multi-Client HTTP/1.1 + SSE!).
 
-(import :tao3k/kontinuum/server/idwr-mesh/mesh-gateway
+(import :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-gateway
         :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-cache/cache)
 
 (def (%alist-ref a k)

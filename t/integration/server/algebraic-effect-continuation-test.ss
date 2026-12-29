@@ -23,7 +23,7 @@
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
         :tao3k/kontinuum/runtime/residency/features/layer-stream-coherency/layer-slice-continuation
         :tao3k/kontinuum/runtime/residency/features/checkpoint-protocol/protocol
-        :tao3k/kontinuum/server/continuation-plane/continuation-vm-spec
+        :tao3k/kontinuum/server/scheduler-plane/features/continuation-session/continuation-vm-spec
         :std/sync/atomic)
 
 (export algebraic-effect-continuation-test)

@@ -12,7 +12,7 @@
   "sources": [
     "reasoning/temporal-causality/causal-cert-verifier.ss",
     "reasoning/evidence/confidence-gradient.ss",
-    "reasoning/lineage/causal-lineage-bridge.ss"
+    "reasoning/lineage/causal-lineage-projection.ss"
   ],
   "implArgs": [
     "t/yanxu/Reasoning/temporal-causality/lineage-causal-quality-pareto-pbt-test.ss"

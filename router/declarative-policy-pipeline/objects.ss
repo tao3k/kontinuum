@@ -21,8 +21,8 @@
                  formal-proof-kernel-close-pending-mask)
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/kernel/ring-buffer/objects
-        (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/superblock-tape-bridge/types stb-t.)
-        (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/superblock-tape-bridge/objects stb.)
+        (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/superblock-tape-binding/types stb-t.)
+        (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/superblock-tape-binding/objects stb.)
         (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/multi-layer-superblock-stitcher/types mls-t.)
         (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/multi-layer-superblock-stitcher/objects mls.)
         (prefix-in :tao3k/kontinuum/router/wavefront-fabric-orchestrator/types wfo-t.)

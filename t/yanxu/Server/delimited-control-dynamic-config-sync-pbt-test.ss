@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: server/delimited-control
+;;; Namespace: server/http-plane/features/delimited-gateway
 ;;; Feature:   delimited-control-dynamic-config-sync
 ;;;
 ;;; Fast zero-GPU `Std.Testing` property, O-const complexity, microbenchmark,
@@ -23,11 +23,11 @@
         :tao3k/kontinuum/std/testing/macros
         :tao3k/kontinuum/profiles/config/objects
         :tao3k/kontinuum/runtime/config/dynamic-config
-        (only-in :tao3k/kontinuum/server/delimited-control/objects
-                 capabilities library-roots formal-requirements)
-        :tao3k/kontinuum/server/delimited-control/gateway-dynamic-config
-        :tao3k/kontinuum/server/delimited-control/http-agent-routes
-        :tao3k/kontinuum/server/delimited-control/http-sse)
+        (only-in :tao3k/kontinuum/server/http-plane/features/delimited-gateway/objects
+                 capabilities formal-requirements)
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/gateway-dynamic-config
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/http-agent-routes
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/http-sse)
 
 (def (%make-test-gw (port 19680) (admin-tok #f))
   (make-openai-sse-gateway port #f #f #f #f
@@ -177,7 +177,6 @@
     (test-case "objects registry declares REQ-DCDC-1..6 and gateway-dynamic-config"
       (check (and (member "REQ-DCDC-1" formal-requirements) #t) => #t)
       (check (and (member "REQ-DCDC-6" formal-requirements) #t) => #t)
-      (check (and (member "gateway-dynamic-config" library-roots) #t) => #t)
       (check (and (member 'dynamic-config-catalog-sync capabilities) #t) => #t))
 
     (test-case "direct admin config dispatch enforces fail-closed 403 and live hot-reload + rollback"

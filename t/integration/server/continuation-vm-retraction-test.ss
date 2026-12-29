@@ -19,7 +19,7 @@
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/continuation/features/demand-ascent/engine
         :tao3k/kontinuum/reasoning/temporal-causality/store
-        :tao3k/kontinuum/server/continuation-plane/continuation-vm-branches)
+        :tao3k/kontinuum/server/scheduler-plane/features/continuation-session/continuation-vm-branches)
 
 (export continuation-vm-retraction-test)
 

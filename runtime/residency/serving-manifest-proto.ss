@@ -379,15 +379,15 @@
 ;; governor (`ADR-0152`), and `ADR-0150` Bloom inventory gossip (`ADR-0155`, via
 ;; `extra-bridge-role-buckets`) layered as lossless 5-hop child POO delta overlays.
 (def DistributedProtocolBridgeJson
-  (json-proto ServingIslandContract "./manifests/distributed-protocol-bridge.json"))
+  (json-proto ServingIslandContract "./manifests/distributed-protocol.json"))
 (def ProtocolBridgeQuorumOverlayJson
-  (json-proto ServingIslandContract "./manifests/protocol-bridge-quorum-overlay.json"))
+  (json-proto ServingIslandContract "./manifests/protocol-quorum-overlay.json"))
 (def ProtocolBridgeReconcileOverlayJson
-  (json-proto ServingIslandContract "./manifests/protocol-bridge-reconcile-overlay.json"))
+  (json-proto ServingIslandContract "./manifests/protocol-reconcile-overlay.json"))
 (def ProtocolBridgeTopologyOverlayJson
-  (json-proto ServingIslandContract "./manifests/protocol-bridge-topology-overlay.json"))
+  (json-proto ServingIslandContract "./manifests/protocol-topology-overlay.json"))
 (def ProtocolBridgeInventoryOverlayJson
-  (json-proto ServingIslandContract "./manifests/protocol-bridge-inventory-overlay.json"))
+  (json-proto ServingIslandContract "./manifests/protocol-inventory-overlay.json"))
 (.def (DistributedProtocolBridgeBaseProfile. self [DistributedProtocolBridgeJson ServingIslandBase.])
   bridge-role-buckets: +default-bridge-role-buckets+
   compiled-bridge:     (%compile-bridge-index self)

@@ -3,20 +3,20 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; FunFlow + `Std.Testing` Conformance Oracle for
-;;; `server/idwr-mesh/depth-width-wavefront.ss`.
+;;; `server/http-plane/features/cluster-gateway/depth-width-wavefront.ss`.
 
 (import :std/sync/threads
         :std/misc/ports
         (only-in :std/encoding/json/util read-json)
         (only-in :clan/poo/object .def .@)
         :tao3k/kontinuum/std/testing/conformance-funflow
-        :tao3k/kontinuum/server/idwr-mesh/depth-width-wavefront)
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/depth-width-wavefront)
 
 (include "conformance-funflow-runner.ss")
 
 (.def (ServerIdwrMeshDepthWidthSafetySpec. @ ConformanceFunflowSpec.)
   target-name:          "server-idwr-mesh-depth-width-safety"
-  source-path:          "server/idwr-mesh/depth-width-wavefront.ss"
+  source-path:          "server/http-plane/features/cluster-gateway/depth-width-wavefront.ss"
   boundary-probe-id:    "server-idwr-mesh-depth-width-safety:bounds"
   concurrency-probe-id: "server-idwr-mesh-depth-width-safety:p8-storm"
 

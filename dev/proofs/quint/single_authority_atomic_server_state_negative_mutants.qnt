@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
 // Red-Blue Quint verification for Single-Authority Atomic Server State &
-// Legacy Shadow-Box Excision across `server/delimited-control/` and `server/idwr-mesh/`.
+// Legacy Shadow-Box Excision across `server/http-plane/features/delimited-gateway/` and `server/http-plane/features/cluster-gateway/`.
 // Positive invariant `InvSafe` + 5 adversarial negative mutants (`stepMut1..5`).
 
 module single_authority_atomic_server_state_negative_mutants {

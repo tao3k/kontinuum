@@ -81,7 +81,7 @@
       (suite-export lazy-expert-hot-reload-and-single-active-switch-test))
     (fixture "residency-low-memory-substrate"
       (requirement "REQ-DELC-30")
-      (domain "residency/emmu-slab-demotion-governor, residency/policy-metal-async-bridge, residency/cadence-orchestrator, residency/quantized-delta-strata, residency/peft-adapter-bundle, residency/delta-strata-safetensors, residency/latent-thought-graft-bridge, residency/cluster-overclock-planner")
+      (domain "residency/emmu-slab-demotion-governor, residency/policy-metal-async-bridge, residency/cadence-orchestrator, residency/quantized-delta-strata, residency/peft-adapter-bundle, residency/delta-strata-safetensors, residency/latent-thought-graft-sync, residency/cluster-overclock-planner")
       (lean-proof "dev/proofs/lean/ResidencyLowMemorySubstrateSafety.lean")
       (quint-spec "dev/proofs/quint/residency_low_memory_substrate_spec.qnt")
       (case-file "t/integration/server/fixtures/adversarial-closure/cases/residency-low-memory-substrate.ss")
@@ -123,7 +123,7 @@
       (suite-export compositional-shadow-dram-test))
     (fixture "metal-shadow-anchor-convergence"
       (requirement "REQ-DELC-43")
-      (domain "residency/metal-shadow-anchor-bridge, residency-guard/adaptive-circuit-breaker, scheduler-plane/residency-wave-guard, compute-plane/device-graph-span-bridge, compute-plane/device-span-wave-actuator, emmu-kv-tiering-plane/memory-governor, http-plane/single-machine-residency-bootstrap")
+      (domain "residency/metal-shadow-anchor-bridge, residency-guard/adaptive-circuit-breaker, scheduler-plane/residency-wave-guard, compute-plane/device-graph-span-actuator, compute-plane/device-span-wave-actuator, emmu-kv-tiering-plane/memory-governor, http-plane/single-machine-residency-bootstrap")
       (lean-proof "dev/proofs/lean/MetalShadowAnchorSafety.lean")
       (quint-spec "dev/proofs/quint/metal_shadow_anchor_spec.qnt")
       (case-file "t/integration/server/fixtures/adversarial-closure/cases/metal-shadow-anchor-convergence.ss")

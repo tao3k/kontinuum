@@ -26,8 +26,8 @@
         :tao3k/kontinuum/runtime/config/dynamic-config
         :tao3k/kontinuum/runtime/config/active-snapshot
         :tao3k/kontinuum/runtime/config/dynamic-config-cli
-        :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-state
-        :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-routes)
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-gateway-state
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-gateway-routes)
 
 (def %dccp-json-opts
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))

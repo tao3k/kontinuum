@@ -22,7 +22,7 @@
         :tao3k/kontinuum/std/pipelines/objects
         :tao3k/kontinuum/std/algorithms/epistemic-decision-collapse
         :tao3k/kontinuum/runtime/config/active-snapshot
-        :tao3k/kontinuum/server/http-plane/features/decision-head/bridge)
+        :tao3k/kontinuum/server/http-plane/features/decision-head/handler)
 
 (export decision-head-adapter-sync-lifecycle-spec-test
         decision-head-adapter-sync-lifecycle-pbt-test)

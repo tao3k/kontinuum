@@ -20,7 +20,7 @@
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
         :tao3k/kontinuum/std/pipelines/objects
-        :tao3k/kontinuum/server/delimited-control/session-timeline)
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/session-timeline)
 
 (export session-timeline-sync-seal-spec-test
         session-timeline-sync-seal-pbt-test)

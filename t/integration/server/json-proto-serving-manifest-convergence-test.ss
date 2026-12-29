@@ -10,7 +10,7 @@
 ;;;     `json-proto` dirty-closure scanner.
 ;;;   - REQ-JPROTO-2: L1 JSON-proto 3-island & CLI manifests (`7 + 28 + 25 = 60`,
 ;;;     4/4 intra-island order constraints, zero duplicates, zero collisions,
-;;;     cross-parity against upstream `server/idwr-mesh/protocols/*.json`, and
+;;;     cross-parity against upstream `server/http-plane/features/cluster-gateway/protocols/*.json`, and
 ;;;     fail-closed `validate-island-manifest-extension`).
 ;;;   - REQ-JPROTO-3: Single-source-of-truth parity across all 6 Plane-2 policy
 ;;;     modules (zero hardcoded duplicate route tables).
@@ -38,10 +38,10 @@
         :tao3k/kontinuum/runtime/residency/features/cartridge-plane/bank
         :tao3k/kontinuum/runtime/residency/features/lookahead-prefetch/coordinator
         :tao3k/kontinuum/runtime/residency/features/trap-syscall/table
-        :tao3k/kontinuum/server/delta-strata/epistemic-microkernel
-        :tao3k/kontinuum/server/delta-strata/async-microkernel-wave
-        :tao3k/kontinuum/server/delta-strata/microkernel-serving
-        :tao3k/kontinuum/server/delta-strata/unified-http-listener
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/epistemic-microkernel
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/async-microkernel-wave
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/microkernel-serving
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/unified-http-listener
         :tao3k/kontinuum/server/http-plane/kontinuum
         "./manifest-contract-test-kit.ss")
 
@@ -152,7 +152,7 @@
       (check (proto-island-three-route-successor "/v1/8d/telemetry") => "/get_server_info")
       (check (proto-island-three-route-successor "/v1/8d/admin/reload-policy") => "/admin/reload-policy")
       (check (proto-island-three-route-deprecated? "/v1/responses") => #f)
-      ;; Cross-parity against EVERY route in upstream `server/idwr-mesh/protocols/*.json`!
+      ;; Cross-parity against EVERY route in upstream `server/http-plane/features/cluster-gateway/protocols/*.json`!
       (let ((opts (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
             (checked 0))
         (for-each
@@ -168,11 +168,11 @@
                       (check (and (proto-island-three-route-lookup m mp) #t) => #t)
                       (set! checked (fx+ checked 1)))))
                 rts)))
-          '("server/idwr-mesh/protocols/openai-responses.json"
-            "server/idwr-mesh/protocols/vllm-control.json"
-            "server/idwr-mesh/protocols/sglang-router.json"
-            "server/idwr-mesh/protocols/kubernetes-gie-epp.json"
-            "server/idwr-mesh/protocols/kontinuum-emmu-extension.json"))
+          '("server/http-plane/features/cluster-gateway/protocols/openai-responses.json"
+            "server/http-plane/features/cluster-gateway/protocols/vllm-control.json"
+            "server/http-plane/features/cluster-gateway/protocols/sglang-router.json"
+            "server/http-plane/features/cluster-gateway/protocols/kubernetes-gie-epp.json"
+            "server/http-plane/features/cluster-gateway/protocols/kontinuum-emmu-extension.json"))
         (check (>= checked 18) => #t))
       ;; Fail-closed runtime extension validator
       (let-values (((ok1 _c1 r1)

@@ -6,7 +6,7 @@
 //   modules via `leanpoo-verify` ITF differential conformance + source mutation:
 //     - `runtime/residency/features/idwr-mesh/full-rt-span-bridge.ss`
 //         (longest-prefix KV/GDN reuse beating stale `mt-slot` prompt snapshots)
-//     - `server/idwr-mesh/moe-worker-main.ss`
+//     - `server/http-plane/features/cluster-gateway/moe-worker-main.ss`
 //         (`--help` immediate exit, invalid-port reject, parent-pipe EOF zero-orphan shutdown)
 //     - `runtime/residency/features/idwr-mesh/full-rt-rpc.ss` & `models/mtl-graph/chat-templates.ss`
 //         (budget-bounded async prefetch floor safety + unified `enable_thinking` across Gemma-4/Qwen)

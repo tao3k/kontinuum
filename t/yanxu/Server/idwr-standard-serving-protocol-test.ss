@@ -13,12 +13,12 @@
 ;;; Under Dual-Model (42.66 GiB) Co-Residency (266-Mutant / 40th SysML v2!).
 
 (import :std/encoding/json
-        :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
-        :tao3k/kontinuum/server/idwr-mesh/mesh-gateway
-        :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle
-        :tao3k/kontinuum/server/idwr-mesh/packstore-ratelimit-audit
-        :tao3k/kontinuum/server/idwr-mesh/packstore-tenant-auth-policy
-        :tao3k/kontinuum/server/idwr-mesh/standard-serving-protocol)
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-http-router
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-gateway
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/packstore-daemon-lifecycle
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/packstore-ratelimit-audit
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/packstore-tenant-auth-policy
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/standard-serving-protocol)
 
 (def QWEN-GGUF  ".cache/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf")
 (def QWEN-KIDX  "/tmp/idwr_p24_qwen35b_s1.kidx")

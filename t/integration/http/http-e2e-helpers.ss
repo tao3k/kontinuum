@@ -10,7 +10,7 @@
 
 (import :std/encoding/json
         :tao3k/kontinuum/reasoning/evolution/engine
-        :tao3k/kontinuum/runtime/evolution/device-eval-bridge
+        :tao3k/kontinuum/runtime/evolution/device-eval-adapter
         "../../../benchmarks/lib/eval-http.ss")
 
 (export %string-contains?

@@ -9,12 +9,12 @@
 ;;;      SSM state (literal 0-ULP parity vs `w=0` serial over subsequent steps)
 ;;;      with zero peak-slot inflation and zero leaked KV/SSM slabs.
 ;;;   2. Exact-boundary mid-prefill decoupled-SSM HBM Global Spine & Single-Flight
-;;;      sharing (`server/scheduler-plane/serve-types.ss`, `server/continuation-plane/prefill-coalescer.ss`):
+;;;      sharing (`server/scheduler-plane/serve-types.ss`, `server/scheduler-plane/features/continuation-session/prefill-coalescer.ss`):
 ;;;      verifies chunk clamping at Stratum-0/1 boundaries, exact 0-ULP follow-up
 ;;;      prefix hit (`global_spine_hit = #t`), diverged-stratum fallback to valid
 ;;;      exact shorter stratum, and LRU SSM-pool headroom eviction without OOM.
 ;;;   3. Tier-3 FIPS 180-4 SHA-256 Disk KV+SSM Cartridges (`arena_disk.c` `.kssm`,
-;;;      `runtime/residency/features/kv-disk-store/store.ss`, `server/continuation-plane/continuation-vm-prefill.ss`):
+;;;      `runtime/residency/features/kv-disk-store/store.ss`, `server/scheduler-plane/features/continuation-session/continuation-vm-prefill.ss`):
 ;;;      verifies cold-restart hydration of BOTH GQA KV slabs and decoupled SSM
 ;;;      slot (`disk_restored = #t`, immediate HBM re-pin, literal 0-ULP parity vs
 ;;;      cold prefill), and fail-closed rejection of 1-byte `.kssm` corruption
@@ -37,14 +37,14 @@
         :tao3k/kontinuum/runtime/residency/features/kv-disk-store/store
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/server/wire/spec-pipeline
-        :tao3k/kontinuum/server/continuation-plane/prefill-coalescer
+        :tao3k/kontinuum/server/scheduler-plane/features/continuation-session/prefill-coalescer
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
         :tao3k/kontinuum/server/scheduler-plane/scheduler-core
-        :tao3k/kontinuum/server/speculative-plane/spec-verify
-        :tao3k/kontinuum/server/speculative-plane/self-spec
-        :tao3k/kontinuum/server/speculative-plane/self-spec-coalesced
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/spec-verify
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/self-spec
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/self-spec-coalesced
         :tao3k/kontinuum/runtime/residency/features/lineage-session/session
-        :tao3k/kontinuum/server/continuation-plane/continuation-vm-prefill)
+        :tao3k/kontinuum/server/scheduler-plane/features/continuation-session/continuation-vm-prefill)
 
 (export decoupled-ssm-spine-cartridge-and-spec-test)
 

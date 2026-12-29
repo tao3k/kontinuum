@@ -4,7 +4,7 @@
 ;;;
 ;;; Property-Based, GC-Symbiosis & Multi-Thread SMP Verification for Kontinuum's
 ;;; Production GVM-Inlined `LeanPoo` Proof Microkernel Bridge
-;;; (`:tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter`)
+;;; (`:tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter`)
 ;;; and Tier-1 Fast-Vtable `FormalProofKernelCap.`.
 
 (import :std/test
@@ -13,7 +13,7 @@
         :tao3k/kontinuum/profiles/config/objects
         :tao3k/kontinuum/runtime/config/dynamic-config
         :tao3k/kontinuum/runtime/config/config-evolution
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter)
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter)
 
 (export leanpoo-ffi-and-proof-kernel-cap-pbt-test)
 

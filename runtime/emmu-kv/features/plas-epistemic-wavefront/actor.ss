@@ -74,7 +74,7 @@
 ;; ============================================================================
 
 (.def (ServerConvergencePolicy. self)
-  namespace:           'server/idwr-mesh
+  namespace:           'server/http-plane/features/cluster-gateway
   feature:             'actor-full-server-convergence-protocol
   burst-drain-limit:   64
   vm-proc-cap-ratio:   1)

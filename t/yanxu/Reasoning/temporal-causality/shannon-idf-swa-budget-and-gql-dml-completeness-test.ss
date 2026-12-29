@@ -11,7 +11,7 @@
 
 (import :std/test
         (only-in :std/string/misc string-join)
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/epistemic-dred-ledger
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-babel-gql-eval
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/memory-architecture-contract

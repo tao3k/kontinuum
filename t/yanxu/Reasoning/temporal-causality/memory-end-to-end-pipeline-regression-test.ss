@@ -23,7 +23,7 @@
         (only-in :std/list/list filter every)
         (only-in :std/string/misc string-contains)
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-mvcc-sexpr-interlock
-        (only-in :tao3k/kontinuum/reasoning/lineage/causal-lineage-bridge
+        (only-in :tao3k/kontinuum/reasoning/lineage/causal-lineage-projection
                  create-causal-lineage-session)
         :tao3k/kontinuum/runtime/inference-context/causal-mvcc-ascent
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/gql-ast-contract-validator

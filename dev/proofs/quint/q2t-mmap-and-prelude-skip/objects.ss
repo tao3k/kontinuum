@@ -32,7 +32,7 @@
                    "csrc/core/hybrid_ssm.c"
                    "csrc/core/hybrid_ssm_cpu.c"
                    "csrc/core/looped_self_spec.c"
-                   "server/speculative-plane/self-spec.ss")
+                   "server/scheduler-plane/features/speculative-cascade/self-spec.ss")
     quint-spec: "dev/proofs/quint/q2t-mmap-and-prelude-skip/q2t_mmap_and_prelude_skip.qnt"
     quint-adversarial: "dev/proofs/quint/q2t-mmap-and-prelude-skip/q2t_mmap_and_prelude_skip_adversarial.qnt"
     quint-invariant: "invAll"

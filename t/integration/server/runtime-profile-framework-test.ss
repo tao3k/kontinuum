@@ -4,7 +4,7 @@
 ;;;
 ;;; Actor-Fanout Server Unit Suite: POO-lowered AOT Runtime Profile Controller,
 ;;; Band-5 Monotonic Governance Floor, Live Self-Tuning Hot-Swap &
-;;; Fail-Closed Kernel Dispatch Selection (`server/speculative-plane/runtime-profile.ss`).
+;;; Fail-Closed Kernel Dispatch Selection (`server/scheduler-plane/features/speculative-cascade/runtime-profile.ss`).
 
 (import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate)
        
@@ -22,7 +22,7 @@
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
-        :tao3k/kontinuum/server/speculative-plane/runtime-profile)
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/runtime-profile)
 
 (export runtime-profile-framework-test)
 

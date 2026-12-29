@@ -10,13 +10,13 @@
 
 (import :std/test
         (only-in :clan/poo/object .o .@)
-        :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
-        :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle
-        :tao3k/kontinuum/server/idwr-mesh/packstore-cloud-daemon
-        :tao3k/kontinuum/server/idwr-mesh/standard-serving-codec
-        :tao3k/kontinuum/server/idwr-mesh/standard-serving-routes
-        :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-codec
-        :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-state
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-http-router
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/packstore-daemon-lifecycle
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/packstore-cloud-daemon
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/standard-serving-codec
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/standard-serving-routes
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-gateway-codec
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-gateway-state
         :tao3k/kontinuum/profiles/config/objects
         :tao3k/kontinuum/runtime/config/dynamic-config
         :tao3k/kontinuum/runtime/config/active-snapshot)
@@ -156,10 +156,10 @@
           (let ((src (%read-file-text f)))
             (check (%contains-substr? src "42.66") => #f)
             (check (%contains-substr? src "(\"qwen4-35b-a3b\" \"gemma-4-26b-a4b\")") => #f)))
-        '("server/idwr-mesh/standard-serving-routes.ss"
-          "server/idwr-mesh/packstore-cloud-daemon.ss"
-          "server/idwr-mesh/packstore-observability-quota.ss"
-          "server/idwr-mesh/mesh-http-router.ss")))
+        '("server/http-plane/features/cluster-gateway/standard-serving-routes.ss"
+          "server/http-plane/features/cluster-gateway/packstore-cloud-daemon.ss"
+          "server/http-plane/features/cluster-gateway/packstore-observability-quota.ss"
+          "server/http-plane/features/cluster-gateway/mesh-http-router.ss")))
 
     (test-case "4. standard-canonical-model & standard-default-model-id follow active POO ModelCatalog"
       (let ((rt (make-dynamic-config-runtime DefaultConfigInterface.)))

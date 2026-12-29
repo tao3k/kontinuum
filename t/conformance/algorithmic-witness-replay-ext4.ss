@@ -16,7 +16,7 @@
         :tao3k/kontinuum/reasoning/evolution/features/event-driven-wire-guard/objects
         :tao3k/kontinuum/reasoning/evidence/semantic-speech-act-router
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-direct-mount-fanout-policy
-        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-world-bridge
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-world-projection
         (only-in :clan/poo/object .cc)
         :tao3k/kontinuum/std/ops/transform-algebra
         :tao3k/kontinuum/std/ops/tensor-ops

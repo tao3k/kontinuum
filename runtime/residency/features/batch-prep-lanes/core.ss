@@ -157,7 +157,7 @@
    s32-histories-vec
    workers))
 
-;; Live serving multi-request speculative draft staging (`server/speculative-plane/spec-batch.ss`).
+;; Live serving multi-request speculative draft staging (`server/scheduler-plane/features/speculative-cascade/spec-batch.ss`).
 ;; Each entry in `jobs` is `(vector hist-s32 hlen max-w lineage-key lineage-pool)`
 ;; or `#f` for requests that skip proposal (`out-lens[i] = 0`).
 ;; Writes each request's proposed tokens into its disjoint slice

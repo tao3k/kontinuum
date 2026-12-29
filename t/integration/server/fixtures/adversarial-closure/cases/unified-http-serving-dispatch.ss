@@ -18,6 +18,7 @@
 (import (only-in :clan/poo/object .@)
         :tao3k/kontinuum/server/wire/features/route-dispatch/types
         :tao3k/kontinuum/server/wire/features/route-dispatch/objects
+        :tao3k/kontinuum/server/wire/interface
         :tao3k/kontinuum/server/http-plane/interface
         :tao3k/kontinuum/runtime/emmu-kv/fabric-residency-governor
         :tao3k/kontinuum/std/lease/dispatch-residency-governor
@@ -100,10 +101,11 @@
       (%assert! (fx= (fx+ adm (fx+ rr (fx+ rs (fx+ rb rm)))) 9)
                 "exact wait-free telemetry conservation: 4 + 1 + 1 + 3 + 0 == 9")))
 
-  ;; Verify HttpPlane features mounted
-  (let ((feats (.@ HttpPlane features)))
-    (%assert! (and (memq 'causal-operator feats) (memq 'route-dispatch feats))
-              "HttpPlane mounts causal-operator and route-dispatch"))
+  ;; Verify Wire and HttpPlane features mounted across purified 4-module Server DAG
+  (let ((w-feats (.@ Wire features))
+        (h-feats (.@ HttpPlane features)))
+    (%assert! (and (memq 'causal-operator h-feats) (memq 'route-dispatch w-feats))
+              "HttpPlane mounts causal-operator and Wire mounts route-dispatch"))
 
   ;; Verify P2 formal naming normalization in live runtime
   (%assert! (eq? (.@ FabricResidencyGovernorProto. implementation-name) 'direct-fabric-residency-governor)

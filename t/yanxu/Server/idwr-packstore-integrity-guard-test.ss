@@ -9,12 +9,12 @@
 
 (import (only-in :clan/poo/object .@)
         :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-cache/cache
-        :tao3k/kontinuum/server/idwr-mesh/mesh-gateway
-        :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
-        (only-in :tao3k/kontinuum/server/idwr-mesh/idwr-mesh-serve parse-idwr-mesh-serve-args)
-        :tao3k/kontinuum/server/idwr-mesh/multitenant-paged-stress
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-gateway
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-http-router
+        (only-in :tao3k/kontinuum/server/http-plane/features/cluster-gateway/idwr-mesh-serve parse-idwr-mesh-serve-args)
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/multitenant-paged-stress
         :tao3k/kontinuum/runtime/emmu-kv/features/packstore-integrity-guard/guard
-        :tao3k/kontinuum/server/idwr-mesh/packstore-restart-recovery)
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/packstore-restart-recovery)
 
 (def (%alist-ref a k)
   (let ((p (assoc k a))) (if p (cdr p) (error "missing key" k))))

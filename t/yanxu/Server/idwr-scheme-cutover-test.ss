@@ -15,7 +15,7 @@
         :tao3k/kontinuum/runtime/wavefront/features/core-schedulers/schedulers
         :tao3k/kontinuum/runtime/wavefront/features/spine-lda-wavefront/wavefront
         :tao3k/kontinuum/runtime/wavefront/features/dense-router/router
-        :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/zerocopy-head-and-breath
         :tao3k/kontinuum/runtime/emmu-kv/features/spectral-basis/basis)
 
 (def +qwen-gguf+  ".cache/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf")

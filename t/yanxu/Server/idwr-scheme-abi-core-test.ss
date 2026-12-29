@@ -14,7 +14,7 @@
 ;;;   3. Gemma-4-26B-A4B GGUF (13.43 GiB, 30L, 128 experts, Q4_0)
 
 (import :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/zerocopy-head-and-breath
         :tao3k/kontinuum/runtime/emmu-kv/features/tensor-abi/abi
         :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire
         :tao3k/kontinuum/runtime/wavefront/features/expert-planner/planner

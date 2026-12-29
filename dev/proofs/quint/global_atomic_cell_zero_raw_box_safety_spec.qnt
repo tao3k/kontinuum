@@ -6,7 +6,7 @@
 //   - DAG algebraic-effect atomic telemetry cells (`runtime/continuation/features/dag-effects/effects.ss`)
 //   - Lock-free `atomic-box-swap!` take-once aux thunk (`runtime/decode/continuation-batch.ss`)
 //   - Atomic SplitMix64 seeded RNG cell (`runtime/inference-engine/dtype-bridge.ss`)
-//   - Atomic `children-box` response-branch counter (`server/idwr-mesh/standard-serving-state.ss`)
+//   - Atomic `children-box` response-branch counter (`server/http-plane/features/cluster-gateway/standard-serving-state.ss`)
 
 module global_atomic_cell_zero_raw_box_safety_spec {
   var verifiedCount: int

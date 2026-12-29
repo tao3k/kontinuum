@@ -81,16 +81,9 @@
           tao3k/kontinuum/scenarios/bootstrap-baseline/interface
           tao3k/kontinuum/scenarios/concurrency-verification/interface
           tao3k/kontinuum/dev/paper/interface
-          tao3k/kontinuum/server/delimited-control/interface
-          tao3k/kontinuum/server/idwr-mesh/interface
+          tao3k/kontinuum/server/wire/interface
           tao3k/kontinuum/server/actor-protocol/interface
-          tao3k/kontinuum/server/delta-strata/interface
           tao3k/kontinuum/server/scheduler-plane/interface
-          tao3k/kontinuum/server/emmu-kv-tiering-plane/interface
-          tao3k/kontinuum/server/continuation-plane/interface
-          tao3k/kontinuum/server/speculative-plane/interface
-          tao3k/kontinuum/server/compute-plane/interface
-          tao3k/kontinuum/server/epistemic-plane/interface
           tao3k/kontinuum/server/http-plane/interface
           tao3k/kontinuum/profiles/config/interface
           tao3k/kontinuum/runtime/config/interface

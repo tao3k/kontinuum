@@ -8,7 +8,7 @@
 ;;;   3. `(residency +moe-strata-cache)` (`MoeStrataCacheIface`)
 ;;;   4. `(residency +spec-tree-actors)` (`SpecTreeActorsIface`)
 ;;;   5. `(residency +think-continuation-trap)` (`ThinkContinuationTrapIface`)
-;;;   6. `(residency +oopp-wave-bridge)` (`OoppWaveBridgeIface`)
+;;;   6. `(residency +oopp-wave-sync)` (`OoppWaveBridgeIface`)
 ;;;   7. Physical deletion of all six retired `server/` modules (zero shims).
 
 (import :std/test
@@ -32,9 +32,9 @@
         :tao3k/kontinuum/runtime/residency/features/think-continuation-trap/types
         :tao3k/kontinuum/runtime/residency/features/think-continuation-trap/trap
         :tao3k/kontinuum/runtime/residency/features/think-continuation-trap/objects
-        :tao3k/kontinuum/runtime/residency/features/oopp-wave-bridge/types
-        :tao3k/kontinuum/runtime/residency/features/oopp-wave-bridge/bridge
-        :tao3k/kontinuum/runtime/residency/features/oopp-wave-bridge/objects
+        :tao3k/kontinuum/runtime/residency/features/oopp-wave-sync/types
+        :tao3k/kontinuum/runtime/residency/features/oopp-wave-sync/wave-sync
+        :tao3k/kontinuum/runtime/residency/features/oopp-wave-sync/objects
         :tao3k/kontinuum/runtime/emmu-kv/async-overlap-orchestrator
         :std/sync/atomic)
 
@@ -149,7 +149,7 @@
           (check (think-turn-outcome-think-steps res) => 3)
           (check (fx= steps 4) => #t))))
 
-    (test-case "6. (residency +oopp-wave-bridge) OoppWaveBridgeIface RMSNorm & disconnect abort handler"
+    (test-case "6. (residency +oopp-wave-sync) OoppWaveBridgeIface RMSNorm & disconnect abort handler"
       (let ((iface (.@ ResidencyOoppWaveBridgeExports oopp-wave-bridge-iface)))
         (check (OoppWaveBridgeIface? iface) => #t)
         (let* ((x   (f32vector 1.0 1.0 1.0 1.0))
@@ -182,7 +182,7 @@
           (check (file-exists? retired) => #f))
         '("server/compute-plane/worker-io-lane.ss"
           "server/http-plane/emmu-certified-continuation-orchestrator.ss"
-          "server/emmu-kv-tiering-plane/moe-strata-cache.ss"
-          "server/speculative-plane/spec-tree-actors.ss"
-          "server/continuation-plane/think-continuation-trap.ss"
-          "server/delta-strata/sse-bridge.ss")))))
+          "runtime/emmu-kv/features/kv-tiering-projection/moe-strata-cache.ss"
+          "server/scheduler-plane/features/speculative-cascade/spec-tree-actors.ss"
+          "server/scheduler-plane/features/continuation-session/think-continuation-trap.ss"
+          "server/http-plane/features/microkernel-gateway/sse-bridge.ss")))))

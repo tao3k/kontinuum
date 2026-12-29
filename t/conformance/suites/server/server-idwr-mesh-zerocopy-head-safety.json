@@ -4,7 +4,7 @@
   "spec": "dev/proofs/quint/server_idwr_mesh_zerocopy_head_safety_spec.qnt",
   "main": "server_idwr_mesh_zerocopy_head_safety_spec",
   "sources": [
-    "server/idwr-mesh/zerocopy-head-and-breath.ss"
+    "server/http-plane/features/cluster-gateway/zerocopy-head-and-breath.ss"
   ],
   "fault": {
     "anchor": "unsafeObserved' = if (wt < 1 or tm < 1 or ts < 0 or not(ho)) true else unsafeObserved,",

@@ -9,11 +9,11 @@ package KontinuumDelcHybridOffloadBitplaneSubbit {
         doc /* Heterogeneous CPU-NEON/AMX vs. GPU Page-In Offload Arbitrage, Hardened
              * Progressive 5D `.kbp` Bit-Plane Streaming, Hadamard Sub-2-Bit / TurboQuant
              * QJL Compression & Live Serving Integration (`RT-90..RT-96`):
-             * (1) RT-90: `server/idwr-mesh/bitplane-pager.ss` enforces SRFI-230 atomic
+             * (1) RT-90: `server/http-plane/features/cluster-gateway/bitplane-pager.ss` enforces SRFI-230 atomic
              *     close-latch + in-flight borrow drain, strict non-overlapping `.kbp`
              *     header/vector bounds checks, and idempotent per-buffer Plane-1 upgrade
              *     masks (`eff_mask = req & ~prev`, ZERO `Plane0 + 2*Plane1` corruption).
-             * (2) RT-91: `server/idwr-mesh/predictive-pager.ss` validates `eids-u32` and
+             * (2) RT-91: `server/http-plane/features/cluster-gateway/predictive-pager.ss` validates `eids-u32` and
              *     slice/vector bounds upfront and drains/joins ALL spawned prefetch actors
              *     in `(finally ...)` BEFORE unmapping any OS span.
              * (3) RT-92 & RT-96: `moe-strata-cache.ss` snapshots live globals under

@@ -9,7 +9,7 @@ package KontinuumIdwrZeroCGgufParserEradication {
          *      deleted `idwr_gguf_legacy_scan_fd` (`idwr_zc_embd_head_internal.h`),
          *      `sb8_locate_pair` (`idwr_spectral_basis.c`), and `kbp_locate_gguf_q4_0`
          *      (`idwr_bitplane_pager.c`). All tensor offsets flow 100% from pure
-         *      Tier-0 Scheme (`server/idwr-mesh/scheme-gguf-index.ss`).
+         *      Tier-0 Scheme (`server/http-plane/features/cluster-gateway/scheme-gguf-index.ss`).
          *   2. Pure-Scheme Cyclic Jacobi PCA + 2-Pass Modified Gram-Schmidt and
          *      Pure-Scheme Endogenous Self-Gate: physically deleted
          *      `csrc/core/idwr_endogenous_gate.c` (143L), `csrc/include/kont_idwr_endogenous_gate.h`

@@ -23,7 +23,7 @@
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-babel-gql-compressor
         :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-emmu-kv-store
         :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-emmu-kv
-        :tao3k/kontinuum/runtime/residency/holographic-corouting-bridge
+        :tao3k/kontinuum/runtime/residency/holographic-corouting-coupling
         :tao3k/kontinuum/runtime/residency/epistemic-chat-org-gql-mcone
         :tao3k/kontinuum/runtime/residency/epistemic-chat-org-babel-gql)
 
@@ -253,7 +253,7 @@
 
     (test-case "Live Residency Bridge: epistemic-chat-org-babel-gql-dred-sync! invalidates EMUU-KV + Plane-0 holograms across BABEL_VAR blast cone only"
       (let* ((ekv    (open-epistemic-chat-emmu-kv #f arena-capacity: 32))
-             (hbr    (open-holographic-corouting-bridge
+             (hbr    (open-holographic-corouting-coupling
                        ekv-opt: ekv model-fingerprint: 4242))
              (ten    (make-default-ics-tenant-scope))
              (doc0   (%build-babel-corpus "340 Volts"))

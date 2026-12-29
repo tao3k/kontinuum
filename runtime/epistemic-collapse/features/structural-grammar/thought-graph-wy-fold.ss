@@ -34,7 +34,7 @@
         :tao3k/kontinuum/reasoning/temporal-causality/think-deduction
         "thought-graph-ast.ss"
         "thought-graph-fold.ss"
-        "thought-graph-ascent-bridge.ss")
+        "thought-graph-ascent-coupling.ss")
 
 (export
   (struct-out thought-ternary-cut-state)

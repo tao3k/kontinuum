@@ -15,7 +15,7 @@
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-rpc
         :tao3k/kontinuum/runtime/epistemic-collapse/dflash-tree-builder
         :tao3k/kontinuum/runtime/epistemic-collapse/dflash-governance-policy
-        :tao3k/kontinuum/server/idwr-mesh/mesh-http-router)
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-http-router)
 
 (export zero-spawn-egress-tile-quantum-and-http-bridge-pbt-test)
 

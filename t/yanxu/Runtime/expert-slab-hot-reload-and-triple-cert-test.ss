@@ -25,7 +25,7 @@
         :tao3k/kontinuum/runtime/wavefront/device-program
         :tao3k/kontinuum/runtime/wavefront/expert-slab-hot-reload
         :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
-        :tao3k/kontinuum/runtime/wavefront/entropy-certificate-bridge
+        :tao3k/kontinuum/runtime/wavefront/entropy-certificate-sync
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-cone-frontends
                  StreamingNaturalForkCompiler.
                  extract-prompt-enumerated-items

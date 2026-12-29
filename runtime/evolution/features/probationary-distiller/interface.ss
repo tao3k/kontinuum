@@ -12,6 +12,6 @@
 
 (.def Feature
   requires: '()
-  implied-modules: '()
+  implied-modules: '(residency)
   refine: EnableProbationaryDistiller
   contract: ProbationaryDistillerFeatureContract)

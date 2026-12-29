@@ -11,7 +11,7 @@
 (export Feature)
 
 (.def Feature
-  requires: '(bitplane-dma/superblock-tape-bridge)
+  requires: '(bitplane-dma/superblock-tape-binding)
   implied-modules: '()
   refine: EnableMultiLayerSuperblockStitcherFeature
   contract: MultiLayerSuperblockStitcherFeatureContract)

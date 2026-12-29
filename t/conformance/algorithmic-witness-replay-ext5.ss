@@ -12,7 +12,7 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-cross-turn-prefix-reload-policy
         :tao3k/kontinuum/std/algorithms/certificate-morph-and-swap-guard-policy
         :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
-        :tao3k/kontinuum/runtime/wavefront/entropy-certificate-bridge
+        :tao3k/kontinuum/runtime/wavefront/entropy-certificate-sync
         :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-ast
         :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-fold
         :tao3k/kontinuum/runtime/concurrency/continuation-core

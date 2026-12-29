@@ -10,7 +10,7 @@
 
 (import :tao3k/kontinuum/std/contracts/substrate-isa-caps-port-capability
         :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
-        :tao3k/kontinuum/server/speculative-plane/spec-wave-cascade)
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/spec-wave-cascade)
 
 (export main)
 

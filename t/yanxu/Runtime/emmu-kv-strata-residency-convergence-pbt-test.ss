@@ -18,6 +18,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/strata-residency/types
         :tao3k/kontinuum/runtime/emmu-kv/features/strata-residency/objects
         :tao3k/kontinuum/runtime/emmu-kv/features/strata-residency/interface
+        (except-in :tao3k/kontinuum/runtime/emmu-kv/features/strata-residency/interface Feature)
         :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache)
 
 (export emmu-kv-strata-residency-core-spec-test

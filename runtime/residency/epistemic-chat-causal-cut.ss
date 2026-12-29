@@ -25,7 +25,7 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/topic-expert-lifecycle
                  topic-lifecycle-pre-mount-hydrate! topic-lifecycle-promote-from-reloader!
                  topic-lifecycle-record-cut-footprint! topic-lifecycle-rectify-defeated!)
-        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-bridge
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-coupling
                  trace-jit-wave-bridge trace-jit-wave-bridge?
                  trace-jit-bridge-set-context-scope! trace-jit-bridge-flush-tail!)
         "holographic-branch-kv-cache.ss" "holographic-fused-prefill-verify.ss" "holographic-closed-set-nodecode.ss" "epistemic-hierarchical-kv-folder.ss" "epistemic-stratum-gdn-keyframe.ss"
@@ -48,7 +48,7 @@
                  epistemic-wave-session-epistemic-ctx-opt epistemic-wave-session-trace-jit-opt
                  epistemic-wave-session-entropy-gov pb-session-discard-pending-r1!
                  pb-session-flush! pb-session-seed-tokens!)
-        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/epistemic-context-wave-bridge
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/epistemic-context-wave-coupling
                  epistemic-context-wave-bridge? epistemic-context-bridge-seed-grounded-nodes!
                  epistemic-context-bridge-seed-prompt! epistemic-context-bridge-seed-focal-facts!
                  epistemic-context-bridge-set-thought-delimiters! epistemic-context-bridge-begin-turn!)
@@ -71,8 +71,8 @@
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-elements-sexpr-search
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-symbiotic-enrich-persistence
         :tao3k/kontinuum/runtime/inference-context/features/pyramidal-index/silicon-index
-        "epistemic-session-warmup.ss" "cross-turn-cartridge.ss" "epistemic-chat-session.ss" "epistemic-temporal-scope-expert-bridge.ss"
-        "epistemic-chat-ics-bridge.ss" "epistemic-chat-ics-emmu-kv-store.ss" "epistemic-chat-emmu-kv-gdn-chain.ss"
+        "epistemic-session-warmup.ss" "cross-turn-cartridge.ss" "epistemic-chat-session.ss" "epistemic-temporal-scope-expert-sync.ss"
+        "epistemic-chat-ics-session.ss" "epistemic-chat-ics-emmu-kv-store.ss" "epistemic-chat-emmu-kv-gdn-chain.ss"
         "epistemic-chat-causal-cut-followup.ss")
 
 (export

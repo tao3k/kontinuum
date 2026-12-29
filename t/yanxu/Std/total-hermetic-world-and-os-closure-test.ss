@@ -16,7 +16,7 @@
 ;;;   4. `HostStorageCap.` hermetic `host-storage-set-mtime-s!` strictly advancing
 ;;;      virtual file mtime with zero OS `utimensat` calls.
 ;;;   5. `HostOsTelemetryCap.` hermetic `host-os-port-set-thread-priority!` and
-;;;      `runtime/substrate-bridge/host-os-probe` operating 100% hermetically
+;;;      `runtime/substrate-actuators/host-os-probe` operating 100% hermetically
 ;;;      (zero `/bin/sh`, zero `/proc`, zero `/System/Library` probes).
 ;;;   6. `BlindGpuDeviceCap.` pure-Scheme `make-hermetic-blind-gpu-device-capability`
 ;;;      buffer alloc/write/read/copy/PSO/tape-ticket roundtrip with zero C-FFI.

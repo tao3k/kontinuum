@@ -19,10 +19,10 @@
         :tao3k/kontinuum/server/scheduler-plane/causal-dispatch
         :tao3k/kontinuum/runtime/residency/features/kv-tiering/offload
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
-        :tao3k/kontinuum/server/speculative-plane/self-spec-core
-        :tao3k/kontinuum/server/speculative-plane/self-spec-coalesced
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/self-spec-core
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/self-spec-coalesced
         :tao3k/kontinuum/server/wire/spec-decode-step
-        :tao3k/kontinuum/server/speculative-plane/spec-batch
+        :tao3k/kontinuum/server/scheduler-plane/features/speculative-cascade/spec-batch
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/reasoning/evidence/store)

@@ -32,8 +32,8 @@
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/server/scheduler-plane/scheduler-core
         :tao3k/kontinuum/runtime/residency/features/semantic-repair-actor/actor
-        :tao3k/kontinuum/server/continuation-plane/continuation-vm-spec
-        :tao3k/kontinuum/server/continuation-plane/continuation-vm)
+        :tao3k/kontinuum/server/scheduler-plane/features/continuation-session/continuation-vm-spec
+        :tao3k/kontinuum/server/scheduler-plane/features/continuation-session/continuation-vm)
 
 (export continuation-vm-spec-and-fork-test)
 

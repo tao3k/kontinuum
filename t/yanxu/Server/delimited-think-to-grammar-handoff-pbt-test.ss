@@ -28,14 +28,14 @@
                  ect-live-stream-guard-max-think-budget
                  ect-live-stream-guard-soft-think-budget
                  ect-live-stream-guard-min-think-floor)
-        (only-in :tao3k/kontinuum/server/delimited-control/chat-session-orchestrator
+        (only-in :tao3k/kontinuum/server/http-plane/features/delimited-gateway/chat-session-orchestrator
                  chat-session-parse-reasoning-effort
                  chat-session-resolve-effort-wire)
-        (only-in :tao3k/kontinuum/server/delimited-control/reasoning-parser
+        (only-in :tao3k/kontinuum/server/http-plane/features/delimited-gateway/reasoning-parser
                  StandardThinkTagParser.
                  create-streaming-reasoning-parser
                  reasoning-parser-telemetry)
-        (only-in :tao3k/kontinuum/server/delimited-control/streaming
+        (only-in :tao3k/kontinuum/server/http-plane/features/delimited-gateway/streaming
                  make-delimited-token-streamer
                  with-delimited-reasoning-stream!
                  idwr-eff-emit-typed-piece!))

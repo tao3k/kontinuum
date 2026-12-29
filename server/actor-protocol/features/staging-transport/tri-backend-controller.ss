@@ -30,7 +30,7 @@
                  staging-bucket-frame-bytes
                  staging-select-bucket-class)
         "./objects.ss"
-        "./shannon-roofline-policy.ss"
+        "./shannon-channel-policy.ss"
         "./pd-staging-handoff.ss")
 
 (export +tb5-qp-promote-hysteresis+ +roce-max-wr-batch+ +roce-low-rtt-us+
@@ -407,12 +407,12 @@
                            (flmax 0.1 (fl/ (exact->inexact raw-len) (fl* eff-lat 1000.0))))
                           (else 4.0)))
                (res     (send-fn slot-ov cong-lvl flops eff-lat eff-gb)))
-          ;; Post-Law-3 Roofline-driven RoCEv2 chained-WR doorbell commit (0 phantom MMIO on reject).
+          ;; Post-Law-3 Shannon-channel-driven RoCEv2 chained-WR doorbell commit (0 phantom MMIO on reject).
           (when (and (eq? (tri-backend-controller-backend-kind ctrl) 'linux-rocev2)
                      (eq? hw-route 'roce-batched)
                      (eq? (pd-staging-handoff-result-status res) 'ok))
-            (let* ((dmode   (staging-roofline-decision-dispatch-mode
-                              (pd-staging-handoff-result-roofline-decision res)))
+            (let* ((dmode   (staging-channel-decision-dispatch-mode
+                              (pd-staging-handoff-result-channel-decision res)))
                    (eff-wrs (fxmin bcap (fxmax 1 batch-wrs)))
                    (force?  (or (fx> eff-wrs 1) (not (eq? dmode 'coalesce-batch)))))
               (roce-enqueue-wr-coalesced! ctrl eff-wrs force-flush?: force?)))

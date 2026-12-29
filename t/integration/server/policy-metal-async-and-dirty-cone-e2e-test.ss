@@ -30,11 +30,11 @@
         :tao3k/kontinuum/runtime/emmu-kv/device-async-ffn
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
         :tao3k/kontinuum/runtime/residency/policy-merkle-prefix
-        :tao3k/kontinuum/runtime/residency/policy-device-async-bridge
+        :tao3k/kontinuum/runtime/residency/policy-device-async-sync
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/residency/features/oopp-effect-handlers/handlers
         :tao3k/kontinuum/runtime/residency/features/delta-strata-control/control-plane
-        :tao3k/kontinuum/runtime/residency/features/oopp-wave-bridge/bridge
+        :tao3k/kontinuum/runtime/residency/features/oopp-wave-sync/wave-sync
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
         :tao3k/kontinuum/runtime/residency/features/policy-timeline/timeline
         :tao3k/kontinuum/runtime/residency/features/policy-proof-audit/audit
@@ -42,7 +42,7 @@
         :tao3k/kontinuum/runtime/residency/features/policy-proof-audit/objects
         (rename-in :tao3k/kontinuum/runtime/residency/features/policy-proof-audit/interface
                    (Feature PolicyProofAuditFeature))
-        :tao3k/kontinuum/server/delta-strata/proof-audit
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/proof-audit
         :std/sync/atomic)
 
 (export policy-metal-async-and-dirty-cone-e2e-test)

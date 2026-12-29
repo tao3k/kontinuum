@@ -3,7 +3,7 @@
 
 package ServerDeltaStrataIncrementalWitnessSafety {
   requirement def IncrementalWitnessRouteSafety {
-    doc /* server/delta-strata/incremental-witness.ss enforces fail-closed
+    doc /* server/http-plane/features/microkernel-gateway/incremental-witness.ss enforces fail-closed
          * POST /v1/timelines/diff-snapshots route matching, 64 KiB body-size
          * DoS ceiling (413), single-pass zero-alloc snapshot reference
          * validation rejecting control chars and .. traversal, and
@@ -11,7 +11,7 @@ package ServerDeltaStrataIncrementalWitnessSafety {
   }
 
   part def IncrementalWitnessRoute {
-    attribute sourcePath : String = "server/delta-strata/incremental-witness.ss";
+    attribute sourcePath : String = "server/http-plane/features/microkernel-gateway/incremental-witness.ss";
     attribute leanProof  : String = "dev/proofs/lean/OcpMxfp4Microscaling.lean";
     attribute quintSpec  : String = "dev/proofs/quint/server_delta_strata_incremental_witness_safety_spec.qnt";
   }

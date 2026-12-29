@@ -30,13 +30,13 @@
         :tao3k/kontinuum/runtime/residency/features/hole-dag-actors/effects
         :tao3k/kontinuum/runtime/residency/features/span-serving-actors/actor
         :tao3k/kontinuum/runtime/residency/features/hole-dag-actors/actor
-        :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge
+        :tao3k/kontinuum/runtime/residency/features/epistemic-serving/serving
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
-        :tao3k/kontinuum/server/http-plane/features/short-circuit/bridge
+        :tao3k/kontinuum/server/http-plane/features/short-circuit/handler
         :tao3k/kontinuum/server/http-plane/epistemic-cascade-router
         :tao3k/kontinuum/server/http-plane/features/turn-span-compiler/compiler
-        :tao3k/kontinuum/server/continuation-plane/device-span-wave-actuator
-        :tao3k/kontinuum/server/continuation-plane/device-graph-span-bridge)
+        :tao3k/kontinuum/server/scheduler-plane/features/continuation-session/device-span-wave-actuator
+        :tao3k/kontinuum/server/scheduler-plane/features/continuation-session/device-graph-span-actuator)
 
 (export real-weight-metal-span-continuation-e2e-test)
 

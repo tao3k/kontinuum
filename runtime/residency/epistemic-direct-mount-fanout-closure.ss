@@ -32,7 +32,7 @@
         :tao3k/kontinuum/runtime/wavefront/certified-super32-driver
         :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
         (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner with-six-law-oopp-context)
-        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/epistemic-context-wave-bridge
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/epistemic-context-wave-coupling
                  epistemic-context-wave-bridge? epistemic-context-bridge-seed-grounded-nodes!)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/suffix-tree-drafter
                  mb-pool-reset! suffix-drafter-reset!)

@@ -19,8 +19,8 @@
         :tao3k/kontinuum/std/contracts/blind-interconnect-port-capability
         :tao3k/kontinuum/kernel/ring-buffer/features/staging-arena/objects
         :tao3k/kontinuum/runtime/concurrency/features/oneshot-io-ticket/objects
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-interconnect-adapter
-        :tao3k/kontinuum/server/epistemic-plane/features/bucket-zero-gossip/objects
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-interconnect-adapter
+        :tao3k/kontinuum/server/actor-protocol/features/bucket-zero-gossip/objects
         :tao3k/kontinuum/server/actor-protocol/features/staging-transport/objects)
 
 (export staging-transport-and-bucket-zero-gossip-test)
@@ -285,7 +285,7 @@
              (child-expr (string-append
                            "(import :tao3k/kontinuum/std/contracts/blind-interconnect-port-capability "
                            "        :tao3k/kontinuum/kernel/ring-buffer/features/staging-arena/objects "
-                           "        :tao3k/kontinuum/runtime/substrate-bridge/blind-interconnect-adapter "
+                           "        :tao3k/kontinuum/runtime/substrate-actuators/blind-interconnect-adapter "
                            "        :tao3k/kontinuum/server/actor-protocol/features/staging-transport/objects) "
                            "(dock-blind-interconnect-port-capability! #t) "
                            "(let* ((ep (create-staging-transport-endpoint +interconnect-prov-file-shm+ "

@@ -37,8 +37,8 @@
         (prefix-in :tao3k/kontinuum/runtime/emmu-kv/features/short-circuit-serving/engine srv-scs.)
         (prefix-in :tao3k/kontinuum/runtime/epistemic-collapse/features/sampler-config/engine srv-samp.)
         (prefix-in :tao3k/kontinuum/runtime/epistemic-collapse/features/plan-repair-verifier/repair srv-pr.)
-        (prefix-in :tao3k/kontinuum/server/epistemic-plane/program-verifiers srv-pv.)
-        (prefix-in :tao3k/kontinuum/server/epistemic-plane/dag-compiler srv-dag.))
+        (prefix-in :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/program-verifiers srv-pv.)
+        (prefix-in :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/dag-compiler srv-dag.))
 
 (export decode-epistemic-closure-features-pbt-test)
 

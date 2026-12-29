@@ -8,7 +8,7 @@ package ServerDeltaStrataRestSafety {
            fail-closed JSON and nonempty identifier validation, and loopback parameter guards. */
   }
   part def DeltaStrataRest {
-    attribute sourceModule = "server/delta-strata/rest.ss";
+    attribute sourceModule = "server/http-plane/features/microkernel-gateway/rest.ss";
     attribute quintSpec = "dev/proofs/quint/server_delta_strata_rest_safety_spec.qnt";
     attribute leanProof = "dev/proofs/lean/ZeroShiftHoistedAndCoalescedNarrowMmaSafety.lean";
     attribute routeCount = 8;

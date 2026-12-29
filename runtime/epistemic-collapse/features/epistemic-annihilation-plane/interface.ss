@@ -5,8 +5,8 @@
 ;;; Yuanxu Feature Interface for `(decode +epistemic-annihilation-plane)` (`A5`).
 
 (import (only-in :clan/poo/object .def)
-        "types.ss"
-        "objects.ss")
+        "./types.ss"
+        "./objects.ss")
 
 (export Feature
         EpistemicAnnihilationPlaneExports

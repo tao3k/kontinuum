@@ -35,8 +35,8 @@
         :std/ensemble/ucan/ext
         :std/ensemble/network
         :tao3k/kontinuum/server/wire/http-json
-        :tao3k/kontinuum/server/epistemic-plane/fact-store
-        :tao3k/kontinuum/server/epistemic-plane/plan-repair
+        :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/fact-store
+        :tao3k/kontinuum/server/actor-protocol/features/epistemic-control/plan-repair
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/server/wire/spec-pipeline

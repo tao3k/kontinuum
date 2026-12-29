@@ -10,7 +10,7 @@
 ;;;   - REQ-JPROTO-27: Zero-digit child delta overlay manifests for upstream
 ;;;                    `REQ-IDWR-100` (`cluster-router-rollout-overlay.json`,
 ;;;                    22 -> 27 entries / 28 live) and `ADR-0143`
-;;;                    (`protocol-bridge-quorum-overlay.json`, 10 -> 15 entries,
+;;;                    (`protocol-quorum-overlay.json`, 10 -> 15 entries,
 ;;;                    12 primary incl. 4 handoff + 5 quorum, 11 order constraints),
 ;;;                    immutable flat parent manifests, 1:1 upstream JSON parity,
 ;;;                    zero hardcoded route literals across all 3 server files,
@@ -37,10 +37,10 @@
         :tao3k/kontinuum/runtime/residency/features/cartridge-plane/bank
         :tao3k/kontinuum/runtime/residency/features/lookahead-prefetch/coordinator
         :tao3k/kontinuum/runtime/residency/features/trap-syscall/table
-        :tao3k/kontinuum/server/delta-strata/epistemic-microkernel
-        :tao3k/kontinuum/server/delta-strata/async-microkernel-wave
-        :tao3k/kontinuum/server/delta-strata/microkernel-serving
-        :tao3k/kontinuum/server/delta-strata/unified-http-listener
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/epistemic-microkernel
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/async-microkernel-wave
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/microkernel-serving
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/unified-http-listener
         "./manifest-contract-test-kit.ss")
 
 (export multi-level-overlay-and-spec-policy-json-proto-test)
@@ -115,8 +115,8 @@
       ;; Flat parent manifests kept untouched; overlays hold only `extra-*` deltas
       (let ((r-base (read-json-file "runtime/residency/manifests/cluster-router-surface.json"))
             (r-ov   (read-json-file "runtime/residency/manifests/cluster-router-rollout-overlay.json"))
-            (b-base (read-json-file "runtime/residency/manifests/distributed-protocol-bridge.json"))
-            (b-ov   (read-json-file "runtime/residency/manifests/protocol-bridge-quorum-overlay.json")))
+            (b-base (read-json-file "runtime/residency/manifests/distributed-protocol.json"))
+            (b-ov   (read-json-file "runtime/residency/manifests/protocol-quorum-overlay.json")))
         (check (length (hash-get r-base "routes")) => 22)
         (check (hash-key? r-ov "routes") => #f)
         (check (length (hash-get r-ov "extra-routes")) => 5)
@@ -154,7 +154,7 @@
         (check (>= (hash-get bc "order_constraint_count") 11) => #t)
         (check (hash-get bc "order_constraints_ok") => #t))
       ;; 1:1 cross-parity against read-only upstream `cluster-rollout-orchestrator.json` (REQ-IDWR-100)
-      (let ((ro (read-json-file "server/idwr-mesh/protocols/cluster-rollout-orchestrator.json")))
+      (let ((ro (read-json-file "server/http-plane/features/cluster-gateway/protocols/cluster-rollout-orchestrator.json")))
         (check (proto-cluster-router-route-lookup "GET" (hash-get ro "status-endpoint")) => 'admin-bearer)
         (check (proto-cluster-router-route-lookup "POST" (hash-get ro "status-endpoint")) => #f)
         (for-each
@@ -164,7 +164,7 @@
               (check (proto-cluster-router-route-lookup "GET" ep) => #f)))
           '("start-endpoint" "step-endpoint" "abort-endpoint" "load-endpoint")))
       ;; 1:1 cross-parity against read-only upstream `kontinuum-emmu-quorum-failover.json` (ADR-0143)
-      (let* ((qf  (read-json-file "server/idwr-mesh/protocols/kontinuum-emmu-quorum-failover.json"))
+      (let* ((qf  (read-json-file "server/http-plane/features/cluster-gateway/protocols/kontinuum-emmu-quorum-failover.json"))
              (rts (hash-get qf "routes"))
              (ord (proto-protocol-bridge-routes))
              (pfx-idx (route-index-of ord "/v1/protocols/"))
@@ -199,8 +199,8 @@
           (check (sexp-file-has-string-prefix-literal? sf "/v1/protocols/handoff/") => #f)
           (check (sexp-file-has-string-literal? sf "/v1/protocols/negotiate") => #f)
           (check (sexp-file-has-string-literal? sf "/v1/protocols/load") => #f))
-        '("server/delta-strata/microkernel-serving.ss"
-          "server/delta-strata/unified-http-listener.ss"
+        '("server/http-plane/features/microkernel-gateway/microkernel-serving.ss"
+          "server/http-plane/features/microkernel-gateway/unified-http-listener.ss"
           "server/http-plane/emmu-unified-serving-plane.ss"))
       ;; Live loopback TCP listener check on all 5 ADR-0143 quorum routes + /v1/serving/protos
       (let* ((env  (%make-test-env))
@@ -375,7 +375,7 @@
 
     (test-case "REQ-JPROTO-30: Zero :clan/poo/mop, 56 canonical zero-digit JSON protos & modularity gates"
       (check (file-exists? "models/mtl-graph/json-proto.ss") => #f)
-      (check (file-exists? "server/idwr-mesh/protocol-json-proto.ss") => #f)
+      (check (file-exists? "server/http-plane/features/cluster-gateway/protocol-json-proto.ss") => #f)
       (for-each
         (lambda (f) (check (sexp-file-imports-mop? f) => #f))
         '("profiles/inference/json-proto-codec.ss"

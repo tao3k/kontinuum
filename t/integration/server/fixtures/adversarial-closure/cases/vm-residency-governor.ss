@@ -13,8 +13,8 @@
         :tao3k/kontinuum/std/lease/slice-residency-governor
         :tao3k/kontinuum/runtime/residency/vm-residency-governor
         :tao3k/kontinuum/runtime/emmu-kv/delc-graph-session
-        :tao3k/kontinuum/server/continuation-plane/continuation-vm-prefill
-        :tao3k/kontinuum/server/continuation-plane/continuation-vm-spec
+        :tao3k/kontinuum/server/scheduler-plane/features/continuation-session/continuation-vm-prefill
+        :tao3k/kontinuum/server/scheduler-plane/features/continuation-session/continuation-vm-spec
         :tao3k/kontinuum/runtime/residency/features/spec-tree-actors/actors
         :tao3k/kontinuum/server/wire/spec-prefix-admission
         :tao3k/kontinuum/runtime/residency/features/checkpoint-protocol/protocol

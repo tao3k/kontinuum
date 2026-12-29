@@ -9,7 +9,7 @@
 
 (import :tao3k/kontinuum/std/contracts/host-device-port-capability
         :tao3k/kontinuum/std/lease/emmu-slab-arena
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter
         :tao3k/kontinuum/runtime/inference-engine/model-objects
         :tao3k/kontinuum/runtime/inference-engine/forward-kernels
         :tao3k/kontinuum/runtime/jepa/quotient-manifold
@@ -23,7 +23,7 @@
         :tao3k/kontinuum/router/endogenous-substrate/objects
         :tao3k/kontinuum/router/weave-fabric/types
         :tao3k/kontinuum/router/kernel-superwave/objects
-        :tao3k/kontinuum/server/idwr-mesh/weave-epistemic-gateway)
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/weave-epistemic-gateway)
 
 (export run-live-router-kernel-superwave-and-weave-gateway-crucible)
 

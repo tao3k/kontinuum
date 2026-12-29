@@ -24,7 +24,7 @@
         :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-mcone-engine
         :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/thought-graph-schema-mcone-compiler
         :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/device-driver
-        :tao3k/kontinuum/runtime/residency/epistemic-chat-mcone-bridge)
+        :tao3k/kontinuum/runtime/residency/epistemic-chat-mcone-session)
 
 (export schema-mcone-and-moe-causal-pbt-test)
 

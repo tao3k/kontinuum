@@ -58,7 +58,7 @@ Category 25 (hardware-actuator) providers MUST act as policy-free blind command-
    Across all 8 pure-Scheme planes (=std/=, =profiles/=, =compiler/=, =kernel/=,
    =models/=, =reasoning/=, =runtime/=, =server/=), zero modules may import
    =csrc/ffi-gpu-device= except the sole physical edge adapter
-   [[file:../../runtime/substrate-bridge/blind-gpu-device-adapter.ss][blind-gpu-device-adapter.ss]],
+   [[file:../../runtime/substrate-actuators/blind-gpu-device-adapter.ss][blind-gpu-device-adapter.ss]],
    which docks onto Tier-1 POO CLOS-MOP
    [[file:../../std/contracts/blind-gpu-device-capability.ss::BlindGpuDeviceCap.][BlindGpuDeviceCap.]].
 4. *Complete 15-Slice Physical-World Port Decoupling*: Across all 8 production
@@ -156,7 +156,7 @@ Category 25 (hardware-actuator) providers MUST act as policy-free blind command-
    [[file:../../dev/proofs/quint/total_substrate_boundary_decoupling_negative_mutants.qnt][total_substrate_boundary_decoupling_negative_mutants.qnt]]).
    Two additional permanent mechanical gates enforce non-runtime substrate
    isolation: =NON_RUNTIME_IMPORTS_SUBSTRATE_BRIDGE=0= (prohibiting direct
-   =runtime/substrate-bridge/*= imports across all 7 non-runtime planes) and
+   =runtime/substrate-actuators/*= imports across all 7 non-runtime planes) and
    =RAW_HARDCODED_OS_PREFIX_PATH_OUTSIDE_PORT=0= (confining all POSIX tool
    search prefixes strictly inside =HostProcessCap.=).
    Inside =runtime/=, physical OS telemetry probing and ISA capability sensing
@@ -203,8 +203,8 @@ Category 25 (hardware-actuator) providers MUST act as policy-free blind command-
    [[file:../../dev/sysml/compiler/structural-context/total-substrate-edge-pure-physical-closure.sysml][total-substrate-edge-pure-physical-closure.sysml]]),
    locked by the 38th permanent zero-escape hard gate
    =NON_SUBSTRATE_IMPORTS_NON_ADAPTER_SUBSTRATE_BRIDGE=0=. Across all 8
-   production planes outside =runtime/substrate-bridge/=, zero non-adapter
-   imports of =runtime/substrate-bridge/*= remain: =blind-gpu-device-adapter=
+   production planes outside =runtime/substrate-actuators/=, zero non-adapter
+   imports of =runtime/substrate-actuators/*= remain: =blind-gpu-device-adapter=
    is the sole physical hardware docking edge, and is 100% overridden under
    =with-total-hermetic-world=.
    Obsolete 4-domain C sidecar facades and numeric-opcode dispatchers are
@@ -212,7 +212,7 @@ Category 25 (hardware-actuator) providers MUST act as policy-free blind command-
    Completing total substrate shim excision and VM telemetry closure,
    [[file:../../std/lease/host-os-probe.ss][std/lease/host-os-probe.ss]] is
    lifted into Tier-1 =std/lease/=, all 18 redundant shims and pure-Scheme
-   modules are physically deleted from =runtime/substrate-bridge/= (leaving
+   modules are physically deleted from =runtime/substrate-actuators/= (leaving
    strictly the 5-file positive allowlist =blind-gpu-device-adapter.ss=,
    =build.ss=, =interface.ss=, =objects.ss=, and =types.ss=), and the final
    raw VM processor-id primitive is encapsulated behind Tier-1
@@ -238,7 +238,7 @@ Category 25 (hardware-actuator) providers MUST act as policy-free blind command-
    [[file:../../std/contracts/host-http-port-capability.ss][std/contracts/host-http-port-capability.ss]]
    encapsulates all 5 polymorphic =:std/io= socket-handle operations with
    pure-Scheme hermetic virtual sockets, and external production callers of
-   =runtime/substrate-bridge/blind-gpu-device-adapter= are locked to an exact
+   =runtime/substrate-actuators/blind-gpu-device-adapter= are locked to an exact
    2-file positive allowlist (=runtime/wavefront/device-program.ss= and
    =runtime/inference-engine/device-evaluator.ss=). Proven in
    [[file:../../dev/proofs/lean/TotalThreadSocketAndAdapterBoundaryClosureSafety.lean][TotalThreadSocketAndAdapterBoundaryClosureSafety.lean]],

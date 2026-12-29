@@ -8,8 +8,8 @@
 ;;;   4-Way Concurrent Multi-Hop Agent Stress on live `42.66 GiB` Dual-Model Gateway.
 
 (import (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/server/idwr-mesh/mesh-gateway
-        :tao3k/kontinuum/server/idwr-mesh/mesh-predictive-stress)
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-gateway
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-predictive-stress)
 
 (def QWEN-GGUF  ".cache/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf")
 (def QWEN-KIDX  "/tmp/idwr_p24_qwen35b_s1.kidx")

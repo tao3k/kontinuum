@@ -5,22 +5,21 @@
 ;;; Namespace: :tao3k/kontinuum/server/http-plane/weave-compound-autotuner-ingress
 ;;; Plane:     Server.HttpPlane — Declaratively `O(1)`-Registered Pure-Scheme
 ;;;            Consumer of `Router.compound-shannon-autotuner` and
-;;;            `Kernel.bitplane-dma` (`+superblock-tape-bridge`) via `prefix-in`
+;;;            `Kernel.bitplane-dma` (`+superblock-tape-binding`) via `prefix-in`
 ;;;            (`< 400 LOC`, `0` C/FFI, `0` raw OS mutexes, `0` edits to sibling
 ;;;            `weave-*-ingress.ss` modules!).
 
 (import :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/contracts/formal-proof-kernel-capability
         (only-in :tao3k/kontinuum/std/algorithms/vocab-quotient-index vocab-quotient-build-index)
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter
         :tao3k/kontinuum/kernel/ring-buffer/objects
         (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/super32-scatter-gather/scatter-gather-dma sg.)
         (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/vocab-centroid-epilogue/centroid-epilogue vce.)
         (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/wavefront-epilogue-lowering/wavefront-lowering wfl.)
         (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/spec-tree-wave-lowering/types stw-t.)
         (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/spec-tree-wave-lowering/objects stw.)
-        (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/superblock-tape-bridge/types stb-t.)
-        (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/superblock-tape-bridge/objects stb.)
+        (prefix-in :tao3k/kontinuum/kernel/bitplane-dma/features/superblock-tape-binding/interface stb.)
         (prefix-in :tao3k/kontinuum/router/epistemic-fabric-scheduler/objects efs.)
         (prefix-in :tao3k/kontinuum/router/wavefront-fabric-orchestrator/types wfo-t.)
         (prefix-in :tao3k/kontinuum/router/spec-forest-risk-governor/types sfr-t.)
@@ -106,7 +105,7 @@
   (%with-proof-cap
     (lambda ()
       (case mode
-        ((weave-superblock-tape-bridge)
+        ((weave-superblock-tape-binding)
          (%hwca-tel! 0 1)
          (if (eq? (%hg pl "premise_refuted") #t)
            (begin
@@ -133,20 +132,20 @@
                                 ring backend wdom dep wf-fr stw-fr
                                 requested-command-buffers: cbs
                                 requested-sync-barriers: bars))
-                      (vok?   (and (stb-t.superblock-command-tape-plan-admitted? plan)
+                      (vok?   (and (stb.superblock-command-tape-plan-admitted? plan)
                                    (stb.verify-superblock-command-tape plan ring wdom dep))))
                  (if vok? (%hwca-tel! 1 1) (%hwca-tel! 2 1))
                  (%put*! meta
                    `(("ingress_mode" . "weave_superblock_tape_bridge")
                      ("admitted" . ,vok?)
-                     ("verdict_tag" . ,(symbol->string (stb-t.superblock-command-tape-plan-verdict-tag plan)))
-                     ("command_buffers_emitted" . ,(stb-t.superblock-command-tape-plan-command-buffers-emitted plan))
-                     ("host_sync_barriers" . ,(stb-t.superblock-command-tape-plan-host-sync-barriers plan))
-                     ("interstage_hbm_spill_bytes" . ,(stb-t.superblock-command-tape-plan-interstage-hbm-spill-bytes plan))
-                     ("tape_record_count" . ,(stb-t.superblock-command-tape-plan-tape-record-count plan))
-                     ("tape_byte_length" . ,(stb-t.superblock-command-tape-plan-tape-byte-length plan))
-                     ("shannon_tape_gain" . ,(stb-t.superblock-command-tape-plan-shannon-tape-gain plan))))
-                 (values (symbol->string (stb-t.superblock-command-tape-plan-verdict-tag plan))
+                     ("verdict_tag" . ,(symbol->string (stb.superblock-command-tape-plan-verdict-tag plan)))
+                     ("command_buffers_emitted" . ,(stb.superblock-command-tape-plan-command-buffers-emitted plan))
+                     ("host_sync_barriers" . ,(stb.superblock-command-tape-plan-host-sync-barriers plan))
+                     ("interstage_hbm_spill_bytes" . ,(stb.superblock-command-tape-plan-interstage-hbm-spill-bytes plan))
+                     ("tape_record_count" . ,(stb.superblock-command-tape-plan-tape-record-count plan))
+                     ("tape_byte_length" . ,(stb.superblock-command-tape-plan-tape-byte-length plan))
+                     ("shannon_tape_gain" . ,(stb.superblock-command-tape-plan-shannon-tape-gain plan))))
+                 (values (symbol->string (stb.superblock-command-tape-plan-verdict-tag plan))
                          (if vok? "stop" "superblock_tape_bridge_rejected")
                          1 768 (if vok? 32768 0) meta))))))
 
@@ -214,7 +213,7 @@
 
 ;; Self-register into `O(1)` `weave-mode-dispatch-registry` — ZERO edits to prior `weave-*-ingress.ss`!
 (register-http-weave-ingress-mode!
-  "weave_superblock_tape_bridge" 'weave-superblock-tape-bridge
+  "weave_superblock_tape_bridge" 'weave-superblock-tape-binding
   (lambda (_m pl) (eq? (%hg pl "premise_refuted") #t))
   execute-http-weave-compound-autotuner-ingress!)
 (register-http-weave-ingress-mode!

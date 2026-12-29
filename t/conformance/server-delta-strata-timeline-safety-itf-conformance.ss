@@ -3,14 +3,14 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; FunFlow + `Std.Testing` Conformance Oracle for
-;;; `server/delta-strata/timeline-binding.ss`.
+;;; `server/http-plane/features/microkernel-gateway/timeline-binding.ss`.
 
 (import :std/sync/threads
         :std/misc/ports
         (only-in :std/encoding/json/util read-json)
         (only-in :clan/poo/object .def .o)
         :tao3k/kontinuum/std/testing/conformance-funflow
-        :tao3k/kontinuum/server/delta-strata/timeline-binding)
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/timeline-binding)
 
 (include "conformance-funflow-runner.ss")
 
@@ -73,7 +73,7 @@
 
 (.def (ServerDeltaStrataTimelineSafetySpec. @ ConformanceFunflowSpec.)
   target-name:          "server-delta-strata-timeline-safety"
-  source-path:          "server/delta-strata/timeline-binding.ss"
+  source-path:          "server/http-plane/features/microkernel-gateway/timeline-binding.ss"
   boundary-probe-id:    "server-delta-strata-timeline-safety:bounds"
   concurrency-probe-id: "server-delta-strata-timeline-safety:p8-storm"
 

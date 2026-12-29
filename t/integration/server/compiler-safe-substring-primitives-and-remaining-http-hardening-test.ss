@@ -10,12 +10,12 @@
 ;;;   2. Anchored HTTP/1.1 request-line matcher (`rc-http-request-line-match?`) and
 ;;;      anchored query string extractor (`rc-query-string`) blocking suffix hijacks,
 ;;;      query-smuggled routes, and sibling-prefix query hijacks (`?not_session_id=`).
-;;;   3. Fail-closed `server/delta-strata/proof-audit.ss` (`POST /v1/timelines/dirty-cone`)
-;;;      and `server/delta-strata/incremental-witness.ss` (`POST /v1/timelines/diff-snapshots`)
+;;;   3. Fail-closed `server/http-plane/features/microkernel-gateway/proof-audit.ss` (`POST /v1/timelines/dirty-cone`)
+;;;      and `server/http-plane/features/microkernel-gateway/incremental-witness.ss` (`POST /v1/timelines/diff-snapshots`)
 ;;;      rejecting `domain_tag: false` (tenant-filter bypass), `domain_tag: 101.0` flonum,
 ;;;      and non-string `left_path` / `right_path` with HTTP 400.
 ;;;   4. Pre-admission fail-closed strict JSON (`http-parse-json-strict`), strict bool,
-;;;      and exact-int checks across `server/delimited-control/http-{agent,session,proof}-routes.ss`
+;;;      and exact-int checks across `server/http-plane/features/delimited-gateway/http-{agent,session,proof}-routes.ss`
 ;;;      without touching big-MoE admission (`with-admission!` invocation count stays 0!).
 ;;;   5. Source-level audit invariants: zero bare `(string-contains ...)` across
 ;;;      `compiler/`, `profiles/`, `runtime/`, `server/`, zero unanchored `http-str-contains?`
@@ -30,14 +30,14 @@
         :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/runtime/residency/features/policy-timeline/timeline
         :tao3k/kontinuum/runtime/residency/features/policy-proof-audit/audit
-        :tao3k/kontinuum/server/delta-strata/proof-audit
-        :tao3k/kontinuum/server/delta-strata/incremental-witness
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/proof-audit
+        :tao3k/kontinuum/server/http-plane/features/microkernel-gateway/incremental-witness
         :tao3k/kontinuum/runtime/residency/features/incremental-witness/witness
-        :tao3k/kontinuum/server/delimited-control/session-timeline
-        :tao3k/kontinuum/server/delimited-control/proof-ledger
-        :tao3k/kontinuum/server/delimited-control/http-agent-routes
-        :tao3k/kontinuum/server/delimited-control/http-session-routes
-        :tao3k/kontinuum/server/delimited-control/http-proof-routes)
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/session-timeline
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/proof-ledger
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/http-agent-routes
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/http-session-routes
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/http-proof-routes)
 
 (export compiler-safe-substring-primitives-and-remaining-http-hardening-test)
 
@@ -238,7 +238,7 @@
 
     (test-case "Source-level structural invariants: zero bare string-contains, anchored http-sse, LOC ceilings"
       (let* ((bare-sc (%count-bare-string-contains '("compiler" "profiles" "runtime" "server")))
-             (sse-txt (%read-all "server/delimited-control/http-sse.ss"))
+             (sse-txt (%read-all "server/http-plane/features/delimited-gateway/http-sse.ss"))
              (unanch-sse (or (rc-string-contains? sse-txt "(http-str-contains? rl \"GET ")
                              (rc-string-contains? sse-txt "(http-str-contains? rl \"POST ")))
              (b-loc   (%count-lines "build.ss"))

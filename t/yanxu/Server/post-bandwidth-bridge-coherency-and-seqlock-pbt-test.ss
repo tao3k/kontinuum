@@ -24,8 +24,8 @@
         :tao3k/kontinuum/runtime/evolution/features/probationary-distiller/types
         :tao3k/kontinuum/runtime/evolution/features/probationary-distiller/distiller
         :tao3k/kontinuum/runtime/epistemic-collapse/features/epistemic-slot-slab/slab
-        :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge
-        :tao3k/kontinuum/server/http-plane/features/short-circuit/bridge)
+        :tao3k/kontinuum/runtime/residency/features/epistemic-serving/serving
+        :tao3k/kontinuum/server/http-plane/features/short-circuit/handler)
 
 (export post-bandwidth-bridge-coherency-pbt-test
         post-bandwidth-bridge-fanout-and-isolation-test)

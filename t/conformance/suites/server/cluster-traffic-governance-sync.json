@@ -4,7 +4,7 @@
   "main": "cluster_traffic_governance_sync_spec",
   "maxSteps": 25,
   "sources": [
-    "server/idwr-mesh/cluster-traffic-governance-state.ss"
+    "server/http-plane/features/cluster-gateway/cluster-traffic-governance-state.ss"
   ],
   "implArgs": [
     "t/conformance/cluster-traffic-governance-itf-conformance.ss"

@@ -12,8 +12,9 @@
 
 (import (only-in :clan/poo/object .def .o .@ .call force-object)
         :tao3k/kontinuum/std/contracts/formal-proof-kernel-capability
+        (only-in :tao3k/kontinuum/std/contracts/model-lifecycle-capability
+                 model-instance? model-logical-cache-slots)
         :tao3k/kontinuum/std/lease/emmu-slab-arena
-        :tao3k/kontinuum/runtime/inference-engine/model-objects
         :tao3k/kontinuum/runtime/edvm/forward-manifold
         "./objects.ss")
 

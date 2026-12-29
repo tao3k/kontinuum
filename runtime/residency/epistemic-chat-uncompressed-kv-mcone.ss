@@ -73,7 +73,7 @@
         "epistemic-session-warmup.ss"
         "cross-turn-cartridge.ss"
         "epistemic-chat-session.ss"
-        "epistemic-chat-ics-bridge.ss"
+        "epistemic-chat-ics-session.ss"
         "epistemic-chat-ics-emmu-kv-store.ss"
         "epistemic-chat-emmu-kv-gdn-chain.ss"
         "epistemic-chat-uncompressed-kv-search.ss")

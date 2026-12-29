@@ -44,7 +44,7 @@ package ActorServingPlaneProtocol {
 
   requirement def NativeActorEgressBrokerAndAdaptiveSpecTreeRequirement {
     doc /* REQ-NASPP-4: `runtime/residency/features/spec-egress-broker/broker.ss` and
-         * `server/speculative-plane/spec-tree-actors.ss` spawn native Gerbil-Actor
+         * `server/scheduler-plane/features/speculative-cascade/spec-tree-actors.ss` spawn native Gerbil-Actor
          * `spawn-actor` threads with eager `(actor-local-state)` adaptive spin
          * and hardware-adaptive worker pool sizing, replacing boxed frontier
          * counters with 128-byte isolated inline MOP atomic slots. */
@@ -52,7 +52,7 @@ package ActorServingPlaneProtocol {
 
   requirement def ZeroThreadDirectReplySpecTreeGatherRequirement {
     doc /* REQ-NASPP-5: `build-spec-tree-parallel!` in
-         * `server/speculative-plane/spec-tree-actors.ss` dispatches sibling
+         * `server/scheduler-plane/features/speculative-cascade/spec-tree-actors.ss` dispatches sibling
          * speculative branches to `LocalActor` workers via `thread-send-fast!`
          * carrying a static `DirectReplyPeer` callback and a single shared
          * 128-byte isolated gather target with exact-once branch-settlement

@@ -23,7 +23,7 @@
         :tao3k/kontinuum/runtime/wavefront/gdn-lineage-pool
         :tao3k/kontinuum/runtime/residency/cross-turn-cartridge
         :tao3k/kontinuum/runtime/residency/epistemic-chat-session
-        :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-bridge
+        :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-session
         :tao3k/kontinuum/runtime/inference-context/ics-types
         :tao3k/kontinuum/runtime/inference-context/features/parser-plugins/plugin-engine
         :tao3k/kontinuum/runtime/inference-context/features/kv-hit-lattice/objects

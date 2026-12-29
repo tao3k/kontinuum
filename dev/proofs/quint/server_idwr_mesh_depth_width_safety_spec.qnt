@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
-// Quint Specification for `server/idwr-mesh/depth-width-wavefront.ss`:
+// Quint Specification for `server/http-plane/features/cluster-gateway/depth-width-wavefront.ss`:
 // Fail-closed 4D depth-width controller bounds, early-exit confidence gates,
 // delimited-continuation tail-resume parity validity, and finite equal-length
 // activation relative-PPM checks.

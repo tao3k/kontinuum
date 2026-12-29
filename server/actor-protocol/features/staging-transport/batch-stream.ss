@@ -24,7 +24,7 @@
                  staging-arena-acquire-tx-offset! staging-arena-release-tx-offset!)
         (only-in :tao3k/kontinuum/runtime/concurrency/features/oneshot-io-ticket/objects
                  oneshot-ticket-slot oneshot-ticket-acquire! oneshot-ticket-release! oneshot-ticket-harvest-batch!)
-        "./objects.ss" "./shannon-roofline-policy.ss" "./ensemble-wire-adapter.ss"
+        "./objects.ss" "./shannon-channel-policy.ss" "./ensemble-wire-adapter.ss"
         "./pd-staging-handoff.ss" "./batch-direct-tx.ss")
 
 (export +staging-batch-max-wrs+ (struct-out staging-batch-tx-receipt)
@@ -477,7 +477,7 @@
              (pol (staging-ensemble-wire-transport-policy tr))
              (sbytes (if (fx>= src-len-opt 0) src-len-opt (u8vector-length (:- (vector-ref slabs-vec 0) :u8vector))))
              (plan (staging-shannon-select-plan pol raw-floor-q16 fresh? live-h-mbits margin-milli sbytes risk-mnats congestion-level: congestion-level))
-             (roof (staging-roofline-evaluate pol flops (fx* (staging-framing-plan-effective-payload-bytes plan) n) latency-us achieved-gb-s)))
+             (cdec (staging-channel-evaluate pol flops (fx* (staging-framing-plan-effective-payload-bytes plan) n) latency-us achieved-gb-s)))
         (cond
           ((fx< (staging-framing-plan-bucket-class plan) 0) (make-staging-batch-tx-receipt 'fail-closed-oversize n 0 0 0 0 0 0 0 0 '#()))
           ((not (staging-framing-plan-admitted-by-law3? plan))
@@ -485,7 +485,7 @@
            (make-staging-batch-tx-receipt 'fail-closed-law3 n 0 0 0 0 0 0 0 0 '#()))
           (else
            (let* ((sid   (atomic-fxbox-fetch-add! (pd-staging-handoff-coordinator-stream-id-af coord) 1 (memory-order relaxed)))
-                  (chunk (if (eq? (staging-roofline-decision-dispatch-mode roof) 'coalesce-batch) (fxmax 1 (fxmin +staging-batch-max-wrs+ max-batch-wrs)) 1))
+                  (chunk (if (eq? (staging-channel-decision-dispatch-mode cdec) 'coalesce-batch) (fxmax 1 (fxmin +staging-batch-max-wrs+ max-batch-wrs)) 1))
                   (br    (staging-wire-transport-send-encoded-kv-batch!
                            tr peer-did actor-name "pd-delta-kv-batch" sid block-idx-base
                            (staging-framing-plan-stratum plan) slabs-vec risk-mnats peer-slot-override chunk

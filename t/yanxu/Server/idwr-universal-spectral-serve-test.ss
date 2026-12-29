@@ -9,14 +9,14 @@
 ;;;   2. Manifold-Offset Quotient Discrimination: verifies high shared-basis capture
 ;;;      on BOTH models (`>= 8000 bps`), high orthogonal offset on out-of-manifold
 ;;;      probe (`> 2500 bps`), compact `256 B` EMMU Cache seam publish & PackStore!
-;;;   3. Module-Owned `server/idwr-mesh/idwr-mesh-serve.ss` live self-check via
+;;;   3. Module-Owned `server/http-plane/features/cluster-gateway/idwr-mesh-serve.ss` live self-check via
 ;;;      Gerbil `:std/encoding/json` (ZERO top-level `bin/` launchers!).
 
 (import (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
-        :tao3k/kontinuum/server/idwr-mesh/universal-spectral-basis
-        :tao3k/kontinuum/server/idwr-mesh/mesh-gateway
-        :tao3k/kontinuum/server/idwr-mesh/idwr-mesh-serve)
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-http-router
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/universal-spectral-basis
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-gateway
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/idwr-mesh-serve)
 
 (def QWEN-GGUF  ".cache/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf")
 (def QWEN-KIDX  "/tmp/idwr_p24_qwen35b_s1.kidx")
@@ -35,7 +35,7 @@
                                       port: TEST-PORT wave: 32 k-max: 4 pack-path: PACK-PATH)))
     (start-mesh-gateway-http! gw)
     (thread-sleep! 0.1)
-    ;; 1. Verify CLI argument parser of module-owned `server/idwr-mesh/idwr-mesh-serve.ss`
+    ;; 1. Verify CLI argument parser of module-owned `server/http-plane/features/cluster-gateway/idwr-mesh-serve.ss`
     (let* ((cfg (parse-idwr-mesh-serve-args '("--port" "19499" "--self-check" "--max-seconds" "5")))
            (cli-ok? (and (= (.@ cfg port) 19499)
                          (.@ cfg self-check?)

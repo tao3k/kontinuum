@@ -11,8 +11,8 @@
         (only-in :clan/poo/type validate)
         :tao3k/kontinuum/std/contracts/host-device-port-capability
         :tao3k/kontinuum/std/lease/emmu-slab-arena
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-interconnect-adapter
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-interconnect-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter
         :tao3k/kontinuum/runtime/inference-engine/model-objects
         :tao3k/kontinuum/runtime/inference-engine/forward-kernels
         :tao3k/kontinuum/runtime/jepa/quotient-manifold
@@ -32,8 +32,8 @@
         :tao3k/kontinuum/router/weave-fabric/types
         :tao3k/kontinuum/router/weave-handoff/objects
         :tao3k/kontinuum/router/weave-handoff/interface
-        :tao3k/kontinuum/server/idwr-mesh/weave-epistemic-gateway
-        :tao3k/kontinuum/server/idwr-mesh/weave-pareto-forest-governor)
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/weave-epistemic-gateway
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/weave-pareto-forest-governor)
 
 (export run-live-weave-subturn-migration-and-pareto-forest-crucible)
 

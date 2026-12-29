@@ -10,3 +10,13 @@ weakLeanArgs = ["-j2", "-M2048"]
 name = "LeanPoo"
 git = "https://github.com/tao3k/lean-poo.git"
 rev = "fa354961b878904bf1b8a9a37b55bb5639a3ac13"
+
+[[lean_lib]]
+name = "DomainEquivalenceOracle"
+roots = [
+  "BeyondTransformerEdvm.MconeSessionCoherentNeuralResyncSoundness",
+  "BeyondTransformerEdvm.MconeNeuralSpineHorizonAndAsyncPrefetchSoundness",
+  "BeyondTransformerEdvm.MconeConcurrentRecurrenceAndNeuralForkSoundness",
+  "BeyondTransformerEdvm.MconeStreamingCalibratorAndZeroAllocTreeSoundness",
+  "BeyondTransformerEdvm.DomainEquivalenceOracle"
+]

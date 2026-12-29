@@ -6,7 +6,7 @@
 ;;;   Pure Gerbil-Scheme Distributed EMMU Control & Compute Plane vs Prior
 ;;;   FFI-Marshaled C11 Baseline (`Runtime.emmu +scheme-pure-boundary`).
 
-(import :tao3k/kontinuum/runtime/emmu-kv/distributed-protocol-bridge
+(import :tao3k/kontinuum/runtime/emmu-kv/distributed-protocol-codec
         :tao3k/kontinuum/runtime/emmu-kv/distributed-handoff-mesh
         :tao3k/kontinuum/runtime/emmu-kv/cluster-quorum-failover
         :tao3k/kontinuum/runtime/emmu-kv/federated-quorum-reconciler

@@ -27,10 +27,10 @@
         :tao3k/kontinuum/std/protocols/objects
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/pipelines/objects
-        :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
-        :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-http-router
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/packstore-daemon-lifecycle
         :tao3k/kontinuum/runtime/emmu-kv/features/protocol-registry/registry
-        :tao3k/kontinuum/server/idwr-mesh/state-handoff-protocol)
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/state-handoff-protocol)
 
 (def (%make-mock-gw (port 19688) (node-id "mock-handoff-node-a"))
   (let ((lc (make-gateway-lifecycle-state "/tmp/mock_handoff_pack.kpack" -1)))

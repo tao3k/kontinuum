@@ -66,7 +66,7 @@
                  c4-rewriter-stack-active-logit-entropy-sensor)
         (only-in :tao3k/kontinuum/runtime/wavefront/logit-entropy-sensor
                  logit-entropy-sensor? logit-entropy-sensor-stats logit-entropy-sensor-poll-wave!)
-        (only-in :tao3k/kontinuum/runtime/wavefront/entropy-certificate-bridge
+        (only-in :tao3k/kontinuum/runtime/wavefront/entropy-certificate-sync
                  entropy-certificate-bridge? entropy-certificate-bridge-observe-wave!)
         (only-in :tao3k/kontinuum/std/algorithms/entropy-tree-governor
                  entropy-governor-observe-silicon-entropy!)

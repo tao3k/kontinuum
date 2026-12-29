@@ -10,11 +10,11 @@
 
 (import :std/encoding/json
         (only-in :clan/poo/object .@ .ref)
-        :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
-        :tao3k/kontinuum/server/idwr-mesh/packstore-tenant-auth-policy
-        :tao3k/kontinuum/server/idwr-mesh/distributed-cache-affinity
-        :tao3k/kontinuum/server/idwr-mesh/mesh-gateway
-        :tao3k/kontinuum/server/idwr-mesh/cluster-router-epp)
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-http-router
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/packstore-tenant-auth-policy
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/distributed-cache-affinity
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/mesh-gateway
+        :tao3k/kontinuum/server/http-plane/features/cluster-gateway/cluster-router-epp)
 
 (def QWEN-GGUF  ".cache/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf")
 (def QWEN-KIDX  "/tmp/idwr_p24_qwen35b_s1.kidx")
@@ -165,7 +165,7 @@
   (let* ((node-b-proc
            (open-process
              (list path: "gxi"
-                   arguments: (list "server/idwr-mesh/idwr-mesh-serve.ss"
+                   arguments: (list "server/http-plane/features/cluster-gateway/idwr-mesh-serve.ss"
                                     "--port" (number->string PORT-NODE-B)
                                     "--node-id" "kontinuum-node-b"
                                     "--pack-path" PACK-B
