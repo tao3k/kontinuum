@@ -226,6 +226,11 @@
                                 (string-append core-dir "/interactive-gql-unfold-controller.ss")
                                 (string-append core-dir "/star-causal-org-kv-projector.ss")
                                 (string-append core-dir "/memory-reasoning-policy.ss")
+                                (string-append core-dir "/swa-envelope-policy.ss")
+                                (string-append core-dir "/epistemic-causal-lineage-frontier.ss")
+                                (string-append core-dir "/org-fold-atomic-store.ss")
+                                (string-append core-dir "/org-fold-lineage-router.ss")
+                                (string-append core-dir "/org-fold-kv-unfold-projector.ss")
                                 (string-append bench-dir "/kontinuum-memory-system.ss")))
                         '()))
            (eq-rec   (if ver-eq?

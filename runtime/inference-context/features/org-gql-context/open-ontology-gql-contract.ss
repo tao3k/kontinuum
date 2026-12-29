@@ -16,20 +16,14 @@
 (import (only-in :clan/poo/object .def .mix)
         (only-in :std/string/misc string-trim)
         (only-in :gerbil-parser/languages/gql/parser parse-gql)
-        (only-in :tao3k/agentic-ai-lab/modules/ai-agentic-context/features/ontology/types
-                 context-ontology-contract
-                 context-ontology-contract?
-                 context-ontology-contract-node-roles
-                 context-ontology-contract-edge-roles
-                 context-ontology-contract-id-prop-keys
-                 context-ontology-contract-val-prop-keys
-                 context-ontology-contract-quote-prop-keys
-                 context-ontology-contract-cascade-prop-keys
-                 context-ontology-contract-custom-label-count)
+        :tao3k/agentic-ai-lab/modules/ai-agentic-context/features/ontology/types
         (only-in :tao3k/agentic-ai-lab/modules/ai-agentic-context/features/ontology/func
                  make-default-context-ontology-contract
                  context-ontology-contract-extend
                  parse-org-context-ontology-contract
+                 parse-org-ast-ontology-projection-rules
+                 context-ontology-valid-algebraic-role?
+                 context-ontology-role-plane
                  context-ontology-resolve-node-role
                  context-ontology-resolve-edge-role
                  context-ontology-resolve-node-props
@@ -44,12 +38,17 @@
 
 (export
   OpenOntologyGqlContract.
+  +context-ontology-eight-roles+
   ics-gql-ontology-contract?
   ics-gql-ontology-contract-custom-label-count
+  (struct-out ast-ontology-projection-rule)
   (struct-out ics-gql-match-unfold-receipt)
   ics-make-default-open-ontology-contract
   ics-gql-ontology-contract-extend
   ics-parse-org-ontology-contract
+  ics-parse-org-ast-ontology-projection-rules
+  ics-ontology-valid-algebraic-role?
+  ics-ontology-role-plane
   ics-ontology-resolve-node-role
   ics-ontology-resolve-edge-role
   ics-ontology-resolve-node-props
@@ -76,6 +75,9 @@
 (def ics-make-default-open-ontology-contract make-default-context-ontology-contract)
 (def ics-gql-ontology-contract-extend context-ontology-contract-extend)
 (def ics-parse-org-ontology-contract parse-org-context-ontology-contract)
+(def ics-parse-org-ast-ontology-projection-rules parse-org-ast-ontology-projection-rules)
+(def ics-ontology-valid-algebraic-role? context-ontology-valid-algebraic-role?)
+(def ics-ontology-role-plane context-ontology-role-plane)
 (def ics-ontology-resolve-node-role context-ontology-resolve-node-role)
 (def ics-ontology-resolve-edge-role context-ontology-resolve-edge-role)
 (def ics-ontology-resolve-node-props context-ontology-resolve-node-props)
