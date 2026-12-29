@@ -33,7 +33,9 @@
         :tao3k/kontinuum/runtime/wavefront/device-program-waves
         :tao3k/kontinuum/runtime/wavefront/gdn-lineage-pool
         :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
-        :tao3k/kontinuum/runtime/wavefront/per-expert-sliced-driver
+        (only-in :tao3k/kontinuum/runtime/wavefront/per-expert-sliced-driver
+                 gguf-header-requests-per-expert-sliced?
+                 gguf-store-supports-per-expert-sliced?)
         :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
         (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner
                  +oopp-prefill-rc-timeout+ oopp-run-prefill-wave! oopp-run-prefill-chunks-async!
@@ -183,29 +185,20 @@
                 (gguf-mmap-store-close! store)
                 (error "open-model-session: failed to create device program" gguf-path arch))
               (.call (active-graph-pipeline-profile) .stage-libraries! g)
-              (let* ((use-pool? (and req-sliced? (gguf-header-requests-pre-wired-pool? gguf-path)))
-                     (pdrv      (and use-pool? (pre-wired-expert-slab-driver-create g store gguf-path)))
-                     (sdrv      (and req-sliced? (not use-pool?) (per-expert-sliced-driver-create g store))))
+              (let* ((pdrv (and req-sliced? (pre-wired-expert-slab-driver-create g store gguf-path))))
                 (let-values (((encode-turns-fn raw-eos-ids clean-bytes-fn)
-                              (cond
-                                (pdrv
-                                 (parameterize ((current-gpu-prog-bind-weight-hook (pre-wired-expert-slab-driver-bind-hook pdrv)))
-                                   (builder store g max-seq-len)))
-                                (sdrv
-                                 (parameterize ((current-gpu-prog-bind-weight-hook (per-expert-sliced-driver-bind-hook sdrv)))
-                                   (builder store g max-seq-len)))
-                                (else
-                                 (builder store g max-seq-len)))))
+                              (if pdrv
+                                (parameterize ((current-gpu-prog-bind-weight-hook (pre-wired-expert-slab-driver-bind-hook pdrv)))
+                                  (builder store g max-seq-len))
+                                (builder store g max-seq-len))))
                   (let* ((_ (gpu-prog-reset! g))
                          (mtp (concurrent-table-ref +graph-mtp-hooks+ g #f))
                          (tenc (make-metal-tape-encoder g DispatchPolicy.)))
                     (when pdrv (pre-wired-expert-slab-driver-finalize! pdrv tenc))
-                    (when sdrv (per-expert-sliced-driver-finalize! sdrv tenc))
                     (let* ((tr  (thread-join! tok-th))
                            (tok (and (pair? tr) (eq? (car tr) 'ok) (cdr tr))))
                       (unless tok
                         (when pdrv (pre-wired-expert-slab-driver-close! pdrv))
-                        (when sdrv (per-expert-sliced-driver-close! sdrv))
                         (gpu-prog-close! g)
                         (gguf-mmap-store-close! store)
                         (if (and (pair? tr) (eq? (car tr) 'err))
@@ -222,7 +215,7 @@
                                                     (make-u32vector 4 0) (make-u8vector 256 0)))))
                           (concurrent-table-set! +session-uma-leases+ sess uma-hdl) sess)))))))))))
     per-expert-sliced-gpu?: req-sliced?
-    pre-wired-elastic?: (and req-sliced? (gguf-header-requests-pre-wired-pool? gguf-path))))
+    pre-wired-elastic?: req-sliced?))
 
 (def (open-model-session gguf-path (max-seq-len 2048) (tok-gguf-path #f) (resolve-builder #f))
   (%open-model-session-impl gguf-path max-seq-len tok-gguf-path resolve-builder
@@ -237,7 +230,6 @@
     (when (vector-ref sess 3) (tok-destroy! (vector-ref sess 3)) (vector-set! sess 3 #f))
     (when (vector-ref sess 2)
       (let ((p (pre-wired-expert-slab-driver-for-prog (vector-ref sess 2)))) (when p (pre-wired-expert-slab-driver-close! p)))
-      (let ((d (per-expert-sliced-driver-for-prog (vector-ref sess 2)))) (when d (per-expert-sliced-driver-close! d)))
       (gpu-prog-close! (vector-ref sess 2)) (vector-set! sess 2 #f))
     (when (vector-ref sess 1) (gguf-mmap-store-close! (vector-ref sess 1)) (vector-set! sess 1 #f))
     (let ((uma-hdl (concurrent-table-ref +session-uma-leases+ sess #f)))

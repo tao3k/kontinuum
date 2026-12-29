@@ -21,6 +21,8 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver-for-prog
                  pre-wired-expert-slab-driver-inram-strided?
+                 pre-wired-expert-slab-driver-coal-ready?
+                 pre-wired-expert-slab-driver-set-certificate!
                  pre-wired-expert-slab-driver-dense-bytes
                  pre-wired-expert-slab-driver-layers
                  pre-wired-expert-slab-driver-pool
@@ -59,12 +61,17 @@
                  recurrent-open-span-rewind-action)
         (only-in :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
                  c4-rewriter-stack? c4-rewriter-stack-super32-bank
+                 c4-rewriter-stack-active-certified-super32
+                 c4-rewriter-stack-active-holographic-moe-corouter
                  c4-rewriter-stack-active-logit-entropy-sensor)
         (only-in :tao3k/kontinuum/runtime/wavefront/logit-entropy-sensor
                  logit-entropy-sensor? logit-entropy-sensor-stats
                  logit-entropy-sensor-poll-wave! logit-entropy-sensor-poll-accepted!)
         (only-in :tao3k/kontinuum/runtime/wavefront/entropy-certificate-bridge
+                 create-entropy-certificate-bridge
                  entropy-certificate-bridge? entropy-certificate-bridge-observe-wave!)
+        (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
+                 BoundedKlCert. ZeroUlpExactCert.)
         (only-in :tao3k/kontinuum/std/algorithms/entropy-tree-governor
                  entropy-governor-observe-silicon-entropy!)
         (only-in :tao3k/kontinuum/std/algorithms/entropy-feedback-telemetry-policy
@@ -156,7 +163,27 @@
          (egov  ((.@ jl pb-entropy-gov) ws))
          (sens  (and (c4-rewriter-stack? c4-opt)
                      (c4-rewriter-stack-active-logit-entropy-sensor c4-opt)))
-         (cb    (and (entropy-certificate-bridge? cb-opt) cb-opt))
+         (df-ok0? (and ((.@ jl dflash-engine?) df) #t))
+         (pdrv0 (and prog (pre-wired-expert-slab-driver-for-prog prog)))
+         (asym0? (and (not cb-opt) pdrv0 df-ok0?
+                      (pre-wired-expert-slab-driver-inram-strided? pdrv0)
+                      (pre-wired-expert-slab-driver-coal-ready? pdrv0)))
+         (_asym-sync (when asym0?
+                       (pre-wired-expert-slab-driver-set-certificate! pdrv0 BoundedKlCert.)))
+         (cb    (cond
+                  ((entropy-certificate-bridge? cb-opt) cb-opt)
+                  (asym0?
+                   (create-entropy-certificate-bridge
+                     caller-floor: BoundedKlCert.
+                     span-guard-cert: ZeroUlpExactCert.
+                     initial-protected-span?: #f
+                     asym-root-exact?: #t
+                     cs32-opt: (and (c4-rewriter-stack? c4-opt) (c4-rewriter-stack-active-certified-super32 c4-opt))
+                     holo-opt: (and (c4-rewriter-stack? c4-opt) (c4-rewriter-stack-active-holographic-moe-corouter c4-opt))
+                     tenc-opt: tenc
+                     slab-drv-opt: pdrv0
+                     entropy-slab-drv-opt: pdrv0))
+                  (else #f)))
          (ds    (.@ FullRtWorkerFeatures. dynamical-stability))
          (cjkf  (.@ FullRtWorkerFeatures. cjk-stability))
          (cac   (.@ FullRtWorkerFeatures. causal-anti-collapse))

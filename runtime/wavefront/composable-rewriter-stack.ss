@@ -51,7 +51,10 @@
                  host-memory-telemetry-total-ram-mib
                  host-memory-telemetry-effective-avail-mib
                  host-memory-telemetry-swap-used-mib
+                 host-memory-telemetry-swapout-pages-per-s
                  host-memory-telemetry-kernel-pressure-level)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/residency-stratum-policy
+                 wavefront-scale-invariant-arena-admissible?)
         (only-in "device-program.ss" gpu-prog-has-recurrent? gpu-program-has-moe?)
         (only-in "pre-wired-expert-slab-driver.ss"
                  pre-wired-expert-slab-driver-for-prog
@@ -380,18 +383,15 @@
          (q4-min-b (wave-gov-q4gpu-arena-min-batch has-rec? has-moe?))
          (est-b    (if (and prog (or (not has-moe?) inram?)) (q4gpu-arena-estimate-bytes prog) 0))
          (est-mb   (quotient (+ est-b 1048575) 1048576))
+         (tel-ar   (host-os-detailed-memory-telemetry))
+         (tram-mb  (host-memory-telemetry-total-ram-mib tel-ar))
+         (swp-pps  (host-memory-telemetry-swapout-pages-per-s tel-ar))
          (da-flr   (:- (.@ WaveExecutionGovernorSpec. dense-arena-headroom-floor-mib) :fixnum))
-         (da-swp   (:- (.@ WaveExecutionGovernorSpec. dense-arena-max-idle-swap-mib) :fixnum))
          (admit-q4 (and (<= est-b +q4gpu-auto-max-dense-bytes+)
-                        (turn-allow-sync-arena-pack? allow-pack? 0 avail-ram-mb est-mb floor-ram-mb)
-                        (if has-moe?
-                          (q4gpu-arena-moe-inram-headroom-admissible?
-                            #t inram? #f allow-pack? 0 avail-ram-mb est-mb
-                            (fxmin floor-ram-mb da-flr) swap-used-mb pressure-level da-swp
-                            +q4gpu-moe-inram-max-pack-mib+)
-                          (wave-gov-dense-arena-admissible?
-                            #f #f allow-pack? 0 avail-ram-mb est-mb
-                            (fxmin floor-ram-mb da-flr) swap-used-mb pressure-level da-swp))))
+                        (wavefront-scale-invariant-arena-admissible?
+                          has-moe? inram? #f allow-pack? 0 tram-mb avail-ram-mb est-mb
+                          (fxmin floor-ram-mb da-flr) pressure-level swp-pps
+                          +q4gpu-moe-inram-max-pack-mib+)))
          (q4ar     (and admit-q4
                         (with-catch
                           (lambda (e)
@@ -410,17 +410,10 @@
          (est-kmb  (quotient (+ est-kb 1048575) 1048576))
          (admit-q4k (and (fx> est-kmb 0)
                          (<= est-kb +q4gpu-auto-max-dense-bytes+)
-                         (turn-allow-sync-arena-pack? allow-pack? 0 avail-ram-mb est-kmb floor-ram-mb)
-                         (if has-moe?
-                           (and (fx>= (host-memory-telemetry-total-ram-mib (host-os-detailed-memory-telemetry)) 49152)
-                                (fx>= avail-ram-mb (fx+ est-kmb 16384))
-                                (q4gpu-arena-moe-inram-headroom-admissible?
-                                  #t inram? #f allow-pack? 0 avail-ram-mb est-kmb
-                                  (fxmin floor-ram-mb da-flr) swap-used-mb pressure-level da-swp
-                                  +q4gpu-moe-inram-max-pack-mib+))
-                           (wave-gov-dense-arena-admissible?
-                             #f #f allow-pack? 0 avail-ram-mb est-kmb
-                             (fxmin floor-ram-mb da-flr) swap-used-mb pressure-level da-swp))))
+                         (wavefront-scale-invariant-arena-admissible?
+                           has-moe? inram? #f allow-pack? 0 tram-mb avail-ram-mb est-kmb
+                           (fxmin floor-ram-mb da-flr) pressure-level swp-pps
+                           +q4gpu-moe-inram-max-pack-mib+)))
          (q4kar    (and admit-q4k
                         (with-catch
                           (lambda (e)
@@ -499,17 +492,15 @@
                        (q4gpu-arena-estimate-bytes prog)
                        0))
            (est-mb   (quotient (+ est-b 1048575) 1048576))
+           (tel-ar   (host-os-detailed-memory-telemetry))
+           (tram-mb  (host-memory-telemetry-total-ram-mib tel-ar))
+           (swp-pps  (host-memory-telemetry-swapout-pages-per-s tel-ar))
            (da-flr   (:- (.@ WaveExecutionGovernorSpec. dense-arena-headroom-floor-mib) :fixnum))
-           (da-swp   (:- (.@ WaveExecutionGovernorSpec. dense-arena-max-idle-swap-mib) :fixnum))
            (admit-q4 (and (<= est-b +q4gpu-auto-max-dense-bytes+)
-                          (if has-moe?
-                            (q4gpu-arena-moe-inram-headroom-admissible?
-                              #t inram? has-q4? allow-pack? active-turns avail-ram-mb est-mb
-                              (fxmin floor-ram-mb da-flr) swap-used-mb pressure-level da-swp
-                              +q4gpu-moe-inram-max-pack-mib+)
-                            (wave-gov-dense-arena-admissible?
-                              #f has-q4? allow-pack? active-turns avail-ram-mb est-mb
-                              (fxmin floor-ram-mb da-flr) swap-used-mb pressure-level da-swp))))
+                          (wavefront-scale-invariant-arena-admissible?
+                            has-moe? inram? has-q4? allow-pack? active-turns tram-mb avail-ram-mb est-mb
+                            (fxmin floor-ram-mb da-flr) pressure-level swp-pps
+                            +q4gpu-moe-inram-max-pack-mib+)))
            (q4-ok?   (if (not admit-q4)
                        #f
                        (let* ((q4ar (with-catch
@@ -545,16 +536,10 @@
            (est-kmb  (quotient (+ est-kb 1048575) 1048576))
            (admit-q4k (and (fx> est-kmb 0)
                            (<= est-kb +q4gpu-auto-max-dense-bytes+)
-                           (if has-moe?
-                             (and (fx>= (host-memory-telemetry-total-ram-mib (host-os-detailed-memory-telemetry)) 49152)
-                                  (fx>= avail-ram-mb (fx+ est-kmb 16384))
-                                  (q4gpu-arena-moe-inram-headroom-admissible?
-                                    #t inram? has-q4k? allow-pack? active-turns avail-ram-mb est-kmb
-                                    (fxmin floor-ram-mb da-flr) swap-used-mb pressure-level da-swp
-                                    +q4gpu-moe-inram-max-pack-mib+))
-                             (wave-gov-dense-arena-admissible?
-                               #f has-q4k? allow-pack? active-turns avail-ram-mb est-kmb
-                               (fxmin floor-ram-mb da-flr) swap-used-mb pressure-level da-swp))))
+                           (wavefront-scale-invariant-arena-admissible?
+                             has-moe? inram? has-q4k? allow-pack? active-turns tram-mb avail-ram-mb est-kmb
+                             (fxmin floor-ram-mb da-flr) pressure-level swp-pps
+                             +q4gpu-moe-inram-max-pack-mib+)))
            (q4k-ok?  (if (not admit-q4k)
                        #f
                        (let ((a (with-catch

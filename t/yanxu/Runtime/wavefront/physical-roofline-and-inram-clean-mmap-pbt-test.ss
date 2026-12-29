@@ -8,6 +8,8 @@
 
 (import :std/test
         :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/residency-stratum-policy
+        :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy
+        :tao3k/kontinuum/runtime/epistemic-collapse/dflash-governance-policy
         :tao3k/kontinuum/runtime/wavefront/gpu-weight-arena
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/persistent-megakernel-vm-ast)
 
@@ -61,4 +63,32 @@
       (let ((msl (emit-persistent-megakernel-vm-msl)))
         (check (and (string? msl) (fx> (string-length msl) 1000)) => #t)
         (check (not (not (string-contains msl "kont_direct_rmsnorm_qkv_vm_q4gpu_m1"))) => #t)
-        (check (not (not (string-contains msl "as_type<float>(dims1.y)"))) => #t)))))
+        (check (not (not (string-contains msl "as_type<float>(dims1.y)"))) => #t)))
+
+    (test-case "PC-1..PC-4: Scale-invariant arena admission, decoupled B=16 draft, B=2 reg Hot-MoE & anti-regression"
+      ;; PC-1: 32 GiB M2 Pro admits Gemma4-26B Q4_K dense spine (830 MiB) & OpenJEV-4B Q4_0 (2254 MiB)
+      (check (wavefront-scale-invariant-arena-admissible? #t #t #f #t 0 32768 6000 830  4096 0 0 2048) => #t)
+      (check (wavefront-scale-invariant-arena-admissible? #f #f #f #t 0 32768 6000 2254 4096 0 0 2048) => #t)
+      ;; Over-RAM MoE (inram=#f) strictly rejected (0 B extra); pressure/swapout/active-turn fail closed
+      (check (wavefront-scale-invariant-arena-admissible? #t #f #f #t 0 32768 12000 830  4096 0 0 2048) => #f)
+      (check (wavefront-scale-invariant-arena-admissible? #t #t #f #t 0 32768 12000 830  4096 1 0 2048) => #f)
+      (check (wavefront-scale-invariant-arena-admissible? #t #t #f #t 0 32768 12000 830  4096 0 3 2048) => #f)
+      (check (wavefront-scale-invariant-arena-admissible? #f #f #f #t 1 32768 16000 2254 4096 0 0 2048) => #f)
+      ;; 16 GiB edge host rejects > 10% total RAM (1800 > 1638) MoE dense spine
+      (check (wavefront-scale-invariant-arena-admissible? #t #t #f #t 0 16384 10000 1800 4096 0 0 2048) => #f)
+      ;; PC-2: Decoupled wide-block async drafting stays at 16 for In-RAM Strided, 8 for Over-RAM
+      (check (dflash-decoupled-draft-block-size #t 16 8 16) => 16)
+      (check (dflash-decoupled-draft-block-size #f 16 8 16) => 8)
+      ;; PC-3: B=2 zero-barrier register-hoisted Hot-MoE admissible for Gemma4-26B (H=2816, ff_e=704)
+      (check (wavefront-coal-hot-reg-gu-q4k-admissible? 2 2816 704) => #t)
+      (check (wavefront-coal-hot-reg-dn-q8-admissible?  2 2816 704) => #t)
+      (check (wavefront-inram-dflash-asymmetric-floor-rank #t #t #t 0 2) => 0)
+      (check (wavefront-inram-dflash-asymmetric-floor-rank #t #t #t 2 2) => 2)
+      ;; PC-4: Fail-closed In-RAM anti-regression audit rejects silent fallback to 3-7 tok/s slow path
+      (check (wavefront-inram-anti-regression-ok? #t #t 128 128 30  30 0 0 0) => #t)
+      (check (wavefront-inram-anti-regression-ok? #t #f 57  128 192 30 0 0 0) => #f)
+      (check (wavefront-inram-anti-regression-ok? #t #t 128 128 192 30 0 0 0) => #f)
+      (check (wavefront-inram-anti-regression-ok? #t #t 128 128 30  30 1 0 0) => #f)
+      (check (wavefront-inram-anti-regression-ok? #t #t 128 128 30  30 0 1 0) => #f)
+      (check (wavefront-inram-anti-regression-ok? #t #t 128 128 30  30 0 0 1) => #f)
+      (check (wavefront-inram-anti-regression-ok? #f #f 57  128 192 30 5 5 5) => #t))))

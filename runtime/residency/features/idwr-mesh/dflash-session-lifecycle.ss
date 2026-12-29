@@ -220,8 +220,13 @@
                                                    (c4-rewriter-stack-active-certified-super32 c4-opt)))
                                 (cs32         (and (certified-super32-bank? cs32-raw) cs32-raw))
                                 (with-mode!   (.@ (.@ FullRtWorkerFeatures. idwr-tape-prewarm) with-prewarm-mode!))
-                                (sl-widths    ((.@ (.@ FullRtWorkerFeatures. silence-warm) shortlist-prewarm-widths)))
-                                (sl-pos       (inram-shortlist-prewarm-positions (and cs32 #t))))
+                                (bg-warm?     (procedure? should-yield?-fn))
+                                (sl-widths    (if bg-warm?
+                                                ((.@ (.@ FullRtWorkerFeatures. silence-warm) shortlist-prewarm-widths))
+                                                '(1 2 4 8)))
+                                (sl-pos       (if bg-warm?
+                                                (inram-shortlist-prewarm-positions (and cs32 #t))
+                                                '(0))))
                            (dynamic-wind
                              (lambda () (graph-tape-set-shortlist! tenc slbid kfr))
                              (lambda ()

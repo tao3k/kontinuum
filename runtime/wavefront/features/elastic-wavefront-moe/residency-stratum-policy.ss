@@ -35,6 +35,8 @@
   wavefront-thermodynamic-stratum-over-ram-regime?
   wavefront-inram-clean-mmap-admissible?
   wavefront-inram-staging-cap-clamp
+  wavefront-scale-invariant-arena-admissible?
+  wavefront-inram-anti-regression-ok?
   wavefront-fisher-boundary-cap
   wavefront-fisher-middle-cap
   wavefront-fisher-layer-caps
@@ -443,6 +445,54 @@
     0
     (:- (quotient (* read-mib 1000) ssd-bw-mib-s) :fixnum)))
 
+(def (wavefront-scale-invariant-arena-admissible?
+       (has-moe? : :boolean)
+       (inram-strided? : :boolean)
+       (arena-attached? : :boolean)
+       (allow-sync-pack? : :boolean)
+       (active-turns : :fixnum)
+       (total-ram-mib : :fixnum)
+       (avail-ram-mib : :fixnum)
+       (est-pack-mib : :fixnum)
+       (caller-floor-mib : :fixnum := 4096)
+       (pressure-level : :fixnum := 0)
+       (swapout-pps : :fixnum := 0)
+       (max-moe-pack-mib : :fixnum := 2048)) => :boolean
+  (let* ((cap-flr (fxmin (fxmax 0 caller-floor-mib) 8192))
+         (prop-fl (fxquotient (fx* (fxmax 0 total-ram-mib) 10) 100))
+         (flr     (fxmax 2048 (fxmin cap-flr prop-fl)))
+         (moe-cap (fxmin (fxmax 0 max-moe-pack-mib) prop-fl))
+         (base?   (and (not arena-attached?)
+                       allow-sync-pack?
+                       (fx= active-turns 0)
+                       (fx> est-pack-mib 0)
+                       (fx> total-ram-mib 0)
+                       (fx= pressure-level 0)
+                       (fx= swapout-pps 0)
+                       (fx>= avail-ram-mib (fx+ est-pack-mib flr)))))
+    (if has-moe?
+      (and base? inram-strided? (fx<= est-pack-mib moe-cap))
+      base?)))
+
+(def (wavefront-inram-anti-regression-ok?
+       (clean-mmap-admissible? : :boolean)
+       (inram-strided? : :boolean)
+       (cap : :fixnum)
+       (n-experts : :fixnum)
+       (staging-slots : :fixnum)
+       (sc-min : :fixnum)
+       (stage-copies : :fixnum)
+       (slice-binds : :fixnum)
+       (micro-waves : :fixnum)) => :boolean
+  (or (not clean-mmap-admissible?)
+      (and inram-strided?
+           (fx> n-experts 0)
+           (fx= cap n-experts)
+           (fx<= staging-slots (fx* 2 (fxmax 1 sc-min)))
+           (fx= stage-copies 0)
+           (fx= slice-binds 0)
+           (fx= micro-waves 0))))
+
 (def (wavefront-residency-stratum-spec-valid? spec) => :boolean
   (and (boolean? (.@ spec require-residency-contract))
        (.@ spec require-residency-contract)
@@ -495,6 +545,8 @@
   thermodynamic-stratum-over-ram-regime?:   wavefront-thermodynamic-stratum-over-ram-regime?
   inram-clean-mmap-admissible?:             wavefront-inram-clean-mmap-admissible?
   inram-staging-cap-clamp:                  wavefront-inram-staging-cap-clamp
+  scale-invariant-arena-admissible?:        wavefront-scale-invariant-arena-admissible?
+  inram-anti-regression-ok?:                wavefront-inram-anti-regression-ok?
   fisher-layer-caps:               wavefront-fisher-layer-caps
   over-ram-prefill-cold-cap:       wavefront-over-ram-prefill-cold-cap
   over-ram-prefill-batch-cold-cap: wavefront-over-ram-prefill-batch-cold-cap

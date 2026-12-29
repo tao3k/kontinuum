@@ -33,6 +33,7 @@
                  wavefront-thermodynamic-stratum-over-ram-regime?
                  wavefront-inram-clean-mmap-admissible?
                  wavefront-inram-staging-cap-clamp
+                 wavefront-inram-anti-regression-ok?
                  wavefront-fisher-layer-caps
                  overram-fused-spine-compact-admissible?
                  overram-fused-shortlist-spine-bounded-kl-admissible?)
@@ -579,6 +580,8 @@
                 (set! (pre-wired-transient-staging-cold-dontneed? stg)
                   (and over-ev? (ect-moe-cold-mmap-dontneed-required? tot-mb 2048))))
               (set! (pre-wired-expert-slab-driver-staging drv) stg) (set! (pre-wired-expert-slab-driver-split-up drv) stg-up)
+              (set! (pre-wired-expert-slab-driver-clean-mmap-admissible? drv) (and clean-ir? #t))
+              (set! (pre-wired-expert-slab-driver-sc-min-slots drv) sc-min)
               (set! (pre-wired-expert-slab-driver-be-env-cap drv) cap) (set! (pre-wired-expert-slab-driver-be-safe-budget-mib drv) eff-bud) (set! (pre-wired-expert-slab-driver-pso-redk drv) p-redk)
               (if (pre-wired-slab-layer-split-gu? lay0)
                 (begin
@@ -730,4 +733,16 @@
               (cons 'cert-kind (pre-wired-expert-slab-driver-cert-kind drv)) (cons 'res-mass-floor-q16 (pre-wired-expert-slab-driver-res-mass-floor-q16 drv)) (cons 'hr-zero-w-skipped (pre-wired-expert-slab-driver-hr-zero-w-skipped drv))
               (cons 'hr-cold-dropped (pre-wired-expert-slab-driver-hr-cold-dropped drv)) (cons 'hr-rows-pruned (pre-wired-expert-slab-driver-hr-rows-pruned drv)) (cons 'hr-rows-exact (pre-wired-expert-slab-driver-hr-rows-exact drv))
               (cons 'hr-renorm-writes (pre-wired-expert-slab-driver-hr-renorm-writes drv)) (cons 'be-prefill-pruned (pre-wired-expert-slab-driver-be-prefill-pruned drv)) (cons 'be-env-cap (pre-wired-expert-slab-driver-be-env-cap drv))
-              (cons 'be-safe-budget-mib (pre-wired-expert-slab-driver-be-safe-budget-mib drv)) (cons 'eg-grouped-waves (pre-wired-expert-slab-driver-eg-grouped-waves drv)) (cons 'eg-grouped-tiles (pre-wired-expert-slab-driver-eg-grouped-tiles drv)) (cons 'live-entropy-mbits (pre-wired-expert-slab-driver-live-entropy-mbits drv)) (cons 'entropy-updates (pre-wired-expert-slab-driver-entropy-updates drv)) (cons 'closed? (pre-wired-expert-slab-driver-closed? drv)))))))
+              (cons 'be-safe-budget-mib (pre-wired-expert-slab-driver-be-safe-budget-mib drv)) (cons 'eg-grouped-waves (pre-wired-expert-slab-driver-eg-grouped-waves drv)) (cons 'eg-grouped-tiles (pre-wired-expert-slab-driver-eg-grouped-tiles drv)) (cons 'live-entropy-mbits (pre-wired-expert-slab-driver-live-entropy-mbits drv)) (cons 'entropy-updates (pre-wired-expert-slab-driver-entropy-updates drv))
+              (cons 'inram-anti-regression-ok?
+                    (wavefront-inram-anti-regression-ok?
+                      (pre-wired-expert-slab-driver-clean-mmap-admissible? drv)
+                      (pre-wired-expert-slab-driver-inram-strided? drv)
+                      (if (pre-wired-pool-state? pool) (pre-wired-pool-state-cap-per-layer (:- pool pre-wired-pool-state)) 0)
+                      (if (pre-wired-pool-state? pool) (pre-wired-pool-state-n-experts (:- pool pre-wired-pool-state)) 0)
+                      (if (pre-wired-transient-staging? stg) (pre-wired-transient-staging-stage-cap (:- stg pre-wired-transient-staging)) 0)
+                      (pre-wired-expert-slab-driver-sc-min-slots drv)
+                      (if (pre-wired-transient-staging? stg) (pre-wired-transient-staging-stage-copies (:- stg pre-wired-transient-staging)) 0)
+                      (pre-wired-expert-slab-driver-slice-binds drv)
+                      (pre-wired-expert-slab-driver-micro-waves drv)))
+              (cons 'closed? (pre-wired-expert-slab-driver-closed? drv)))))))
