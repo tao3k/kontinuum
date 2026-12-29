@@ -36,6 +36,8 @@
   DFlashBlockTopKEntropyOp.
   DFlashBlockTopKSplitKOp.
   DFlashBlockTopKMergeOp.
+  DFlashFrSpecQ4GpuTop2Op.
+  DFlashFrSpecQ4GpuTop2MergeOp.
   +dflash-block-op-catalog+
   emit-dflash-block-diffusion-tiles-ast)
 
@@ -394,7 +396,10 @@
     DFlashFrSpecPackQ6KToQ4GpuOp.
     DFlashBlockTopKEntropyOp.
     DFlashBlockTopKSplitKOp.
-    DFlashBlockTopKMergeOp.))
+    DFlashBlockTopKMergeOp.
+    (.cc DFlashFrSpecQ4GpuTop2Op. bm: 8  min-batch: 1 max-batch: 8)
+    (.cc DFlashFrSpecQ4GpuTop2Op. bm: 16 min-batch: 9 max-batch: 16)
+    DFlashFrSpecQ4GpuTop2MergeOp.))
 
 (def (emit-dflash-block-diffusion-tiles-ast (L MetalTileLowering.))
   (map (lambda (op) ((.@ op .emit-ast) L)) +dflash-block-op-catalog+))

@@ -59,6 +59,7 @@
   lmhead-pruner-bounded-ovf-cap
   lmhead-pruner-fused-batch-admissible?
   lmhead-shortlist-amx-admissible?
+  lmhead-shortlist-q4gpu-admissible?
   lmhead-shortlist-tile-m
   router-proj-amx-admissible?
   amx-verify-gqa-eff-span
@@ -486,6 +487,32 @@
        (fx> H 0)
        (fx= (bitwise-and H 63) 0)
        (fx>= lmB 1)))
+
+;; Pure contiguous `Q4_0_GPU` FR-Spec Target LM-Head admissibility:
+;; Strictly admits `tt == 2` (`Q4_0`, 100% bit-exact lossless tile repack, ZERO re-quantization),
+;; `2 <= lmB <= 16`, 64-aligned `H`, and matching packed `sl-q4-len == sl-len >= 256`.
+;; Never fires on `Q6_K` (`tt == 14`) or `lmB == 1`.
+(def (lmhead-shortlist-q4gpu-admissible?
+       (enable-shortlist? : :boolean)
+       (sl-buf : :fixnum)
+       (sl-len : :fixnum)
+       (sl-q4-buf : :fixnum)
+       (sl-q4-len : :fixnum)
+       (V : :fixnum)
+       (tt : :fixnum)
+       (H : :fixnum)
+       (lmB : :fixnum)) => :boolean
+  (and enable-shortlist?
+       (fx= tt 2)
+       (fx>= sl-buf 0)
+       (fx>= sl-q4-buf 0)
+       (fx>= sl-len 256)
+       (fx= sl-q4-len sl-len)
+       (fx<= sl-len V)
+       (fx> H 0)
+       (fx= (bitwise-and H 63) 0)
+       (fx>= lmB 2)
+       (fx<= lmB 16)))
 
 ;; Pure Lean-bound Single-Pass `BM = 16` Closed-Set Shortlist Tile-M Selector
 ;; (`WideVerifyBk128ShortlistHotMoeAndEarlyAdviseLaw.lean` Section 2):

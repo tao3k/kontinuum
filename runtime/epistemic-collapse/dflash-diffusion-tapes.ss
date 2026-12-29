@@ -87,10 +87,13 @@
     (using (pl plan :- tile-linear-dispatch-plan)
       (case pl.strategy
         ((q4gpu-splitk)
-         (%pack2d! tape ci p-sk pl.gx pl.gy pl.threads-tg
-                   `((0 ,(%h-dev w-bid)) (1 ,(%h-dev x-bid)) (2 ,(%h-dev e.sk-partial-bid) ,sk-off))
-                   `((3 ,(u32s->u8v-le (list N))) (4 ,(u32s->u8v-le (list K)))
-                     (5 ,(u32s->u8v-le (list g))) (6 ,(u32s->u8v-le (list pl.split-k)))))
+         (let* ((wks? (if (fx<= g 8) e.wks-sk-m8? e.wks-sk-m16?))
+                (sk-gx (if wks? (%cdiv N 32) pl.gx))
+                (sk-tg (if wks? (if (fx<= g 8) 128 256) pl.threads-tg)))
+           (%pack2d! tape ci p-sk sk-gx pl.gy sk-tg
+                     `((0 ,(%h-dev w-bid)) (1 ,(%h-dev x-bid)) (2 ,(%h-dev e.sk-partial-bid) ,sk-off))
+                     `((3 ,(u32s->u8v-le (list N))) (4 ,(u32s->u8v-le (list K)))
+                       (5 ,(u32s->u8v-le (list g))) (6 ,(u32s->u8v-le (list pl.split-k))))))
          (%pack2d! tape (fx+ ci 1) e.p-sk-red (%cdiv (fx* g N) 256) 1 256
                    `((0 ,(%h-dev e.sk-partial-bid) ,sk-off) (1 ,(%h-dev y-bid) ,y-off))
                    `((2 ,(u32s->u8v-le (list N))) (3 ,(u32s->u8v-le (list g))) (4 ,(u32s->u8v-le (list pl.split-k)))
@@ -598,7 +601,11 @@
                  (p-cbn    (if m16? e.p-cbn-m16 e.p-cbn-m8))
                  (cbn-ok?  (and e.use-full-vocab? (fx>= e.cbn-val-bid 0) (fx>= p-cbn 0) (fx>= e.p-cbn-red 0)))
                  (p-ql     (if m16? e.p-q4-lin-m16 e.p-q4-lin-m8))
+                 (p-top2   (if m16? e.p-q4-top2-m16 e.p-q4-top2-m8))
                  (use-q4l? (and (fx>= e.fr-q4gpu-bid 0) (fx>= p-ql 0)))
+                 (fused-top2? (and (not cbn-ok?) use-q4l?
+                                   (fx>= p-top2 0) (fx>= e.p-q4-top2-mg 0)
+                                   (fx>= e.splitk-f32-bid 0) (fx>= e.splitk-u32-bid 0)))
                  (sk-ok?   (and (fx>= e.p-topk-sk 0) (fx>= e.p-topk-mg 0)
                                 (fx>= e.splitk-f32-bid 0) (fx>= e.splitk-u32-bid 0)))
                  (kdrf    e.K-fr-draft)
@@ -629,64 +636,88 @@
                                     (list (make-dag-access h-otoks 'all) (make-dag-access h-ometa 'all)) #f))
                    (set! ci (fx+ ci 1))))
                 (else
-                 (let ((h-log (%h-dev e.logits-bid))
-                       (h-frs (%h-dev e.frspec-ids-bid)))
-                   (case lp.strategy
-                     ((frspec-q4gpu-m8 frspec-q4gpu-m16)
-                      (%pack2d! tape ci p-ql lp.proj-gx lp.proj-gy lp.proj-threads-tg
-                                `((0 ,(%h-dev e.fr-q4gpu-bid)) (1 ,h-nrm) (2 ,h-log))
-                                `((3 ,(u32s->u8v-le (list kdrf))) (4 ,(u32s->u8v-le (list H))) (5 ,(u32s->u8v-le (list bd)))
-                                  (6 ,(u32s->u8v-le '(0))) (7 ,(u32s->u8v-le '(0)))))
-                      (vector-set! dnodes ci
-                        (make-dag-node (list (make-dag-access h-nrm 'all))
-                                       (list (make-dag-access h-log 'all)) #f)))
-                     ((frspec-blk)
-                      (%pack2d! tape ci e.p-frspec-blk lp.proj-gx lp.proj-gy lp.proj-threads-tg
-                                `((0 ,(%h-w tp.lm-wid)) (1 ,h-nrm) (2 ,h-frs) (3 ,h-log))
-                                `((4 ,(u32s->u8v-le (list kdrf))) (5 ,(u32s->u8v-le (list H))) (6 ,(u32s->u8v-le (list bd)))
-                                  (7 ,(u32s->u8v-le (list tp.lm-softcap)))))
-                      (vector-set! dnodes ci
-                        (make-dag-node (list (make-dag-access h-nrm 'all) (make-dag-access h-frs 'all))
-                                       (list (make-dag-access h-log 'all)) #f)))
-                     (else
-                      (%pack2d! tape ci e.p-frspec lp.proj-gx lp.proj-gy lp.proj-threads-tg
-                                `((0 ,(%h-w tp.lm-wid)) (1 ,h-nrm) (2 ,h-frs) (3 ,h-log))
-                                `((4 ,(u32s->u8v-le (list kdrf))) (5 ,(u32s->u8v-le (list H))) (6 ,(u32s->u8v-le (list bd)))
-                                  (7 ,(u32s->u8v-le (list tp.lm-softcap)))))
-                      (vector-set! dnodes ci
-                        (make-dag-node (list (make-dag-access h-nrm 'all) (make-dag-access h-frs 'all))
-                                       (list (make-dag-access h-log 'all)) #f))))
-                   (set! ci (fx+ ci 1))
-                   (let ((sc-u (if lp.softcap-in-topk? tp.lm-softcap 0)))
-                     (if (eq? lp.topk-strategy 'topk-splitk)
-                       (let ((h-sf (%h-dev e.splitk-f32-bid))
-                             (h-su (%h-dev e.splitk-u32-bid)))
-                         (%pack2d! tape ci e.p-topk-sk lp.red-gx lp.red-gy lp.red-threads-tg
-                                   `((0 ,h-log) (1 ,h-sf) (2 ,h-su))
-                                   `((3 ,(u32s->u8v-le (list kdrf))) (4 ,(u32s->u8v-le (list bd)))
-                                     (5 ,(u32s->u8v-le (list lp.topk-splits))) (6 ,(u32s->u8v-le (list sc-u)))))
-                         (vector-set! dnodes ci
-                           (make-dag-node (list (make-dag-access h-log 'all))
-                                          (list (make-dag-access h-sf 'all) (make-dag-access h-su 'all)) #f))
-                         (set! ci (fx+ ci 1))
-                         (%pack2d! tape ci e.p-topk-mg lp.mg-gx lp.mg-gy lp.mg-threads-tg
-                                   `((0 ,h-sf) (1 ,h-su) (2 ,h-frs) (3 ,h-otoks) (4 ,h-ometa))
-                                   `((5 ,(u32s->u8v-le (list kdrf))) (6 ,(u32s->u8v-le (list bd)))
-                                     (7 ,(u32s->u8v-le (list lp.topk-splits)))))
-                         (vector-set! dnodes ci
-                           (make-dag-node (list (make-dag-access h-sf 'all) (make-dag-access h-su 'all)
-                                                (make-dag-access h-frs 'all))
-                                          (list (make-dag-access h-otoks 'all) (make-dag-access h-ometa 'all)) #f))
-                         (set! ci (fx+ ci 1)))
-                       (begin
-                         (%pack2d! tape ci e.p-topk lp.red-gx lp.red-gy lp.red-threads-tg
-                                   `((0 ,h-log) (1 ,h-frs) (2 ,h-otoks) (3 ,h-ometa))
-                                   `((4 ,(u32s->u8v-le (list kdrf))) (5 ,(u32s->u8v-le (list bd)))
-                                     (6 ,(u32s->u8v-le (list sc-u)))))
-                         (vector-set! dnodes ci
-                           (make-dag-node (list (make-dag-access h-log 'all) (make-dag-access h-frs 'all))
-                                          (list (make-dag-access h-otoks 'all) (make-dag-access h-ometa 'all)) #f))
-                         (set! ci (fx+ ci 1))))))))))
+                 (if fused-top2?
+                   ;; Zero-Logits-Traffic Fused Q4_0_GPU FR-Spec Top-2 + Exact Shannon Entropy (2 dispatches, 0 logits write/read!)
+                   (let* ((h-sf  (%h-dev e.splitk-f32-bid))
+                          (h-su  (%h-dev e.splitk-u32-bid))
+                          (h-frs (%h-dev e.frspec-ids-bid))
+                          (nblks (%cdiv kdrf 64)))
+                     (%pack2d! tape ci p-top2 nblks 1 256
+                               `((0 ,(%h-dev e.fr-q4gpu-bid)) (1 ,h-nrm) (2 ,h-sf) (3 ,h-su))
+                               `((4 ,(u32s->u8v-le (list kdrf))) (5 ,(u32s->u8v-le (list H)))
+                                 (6 ,(u32s->u8v-le (list bd))) (7 ,(u32s->u8v-le (list tp.lm-softcap)))
+                                 (8 ,(u32s->u8v-le (list nblks)))))
+                     (vector-set! dnodes ci
+                       (make-dag-node (list (make-dag-access h-nrm 'all))
+                                      (list (make-dag-access h-sf 'all) (make-dag-access h-su 'all)) #f))
+                     (set! ci (fx+ ci 1))
+                     (%pack2d! tape ci e.p-q4-top2-mg bd 1 256
+                               `((0 ,h-sf) (1 ,h-su) (2 ,h-frs) (3 ,h-otoks) (4 ,h-ometa))
+                               `((5 ,(u32s->u8v-le (list kdrf))) (6 ,(u32s->u8v-le (list bd)))
+                                 (7 ,(u32s->u8v-le (list nblks)))))
+                     (vector-set! dnodes ci
+                       (make-dag-node (list (make-dag-access h-sf 'all) (make-dag-access h-su 'all)
+                                            (make-dag-access h-frs 'all))
+                                      (list (make-dag-access h-otoks 'all) (make-dag-access h-ometa 'all)) #f))
+                     (set! ci (fx+ ci 1)))
+                   (let ((h-log (%h-dev e.logits-bid))
+                         (h-frs (%h-dev e.frspec-ids-bid)))
+                     (case lp.strategy
+                       ((frspec-q4gpu-m8 frspec-q4gpu-m16)
+                        (%pack2d! tape ci p-ql lp.proj-gx lp.proj-gy lp.proj-threads-tg
+                                  `((0 ,(%h-dev e.fr-q4gpu-bid)) (1 ,h-nrm) (2 ,h-log))
+                                  `((3 ,(u32s->u8v-le (list kdrf))) (4 ,(u32s->u8v-le (list H))) (5 ,(u32s->u8v-le (list bd)))
+                                    (6 ,(u32s->u8v-le '(0))) (7 ,(u32s->u8v-le '(0)))))
+                        (vector-set! dnodes ci
+                          (make-dag-node (list (make-dag-access h-nrm 'all))
+                                         (list (make-dag-access h-log 'all)) #f)))
+                       ((frspec-blk)
+                        (%pack2d! tape ci e.p-frspec-blk lp.proj-gx lp.proj-gy lp.proj-threads-tg
+                                  `((0 ,(%h-w tp.lm-wid)) (1 ,h-nrm) (2 ,h-frs) (3 ,h-log))
+                                  `((4 ,(u32s->u8v-le (list kdrf))) (5 ,(u32s->u8v-le (list H))) (6 ,(u32s->u8v-le (list bd)))
+                                    (7 ,(u32s->u8v-le (list tp.lm-softcap)))))
+                        (vector-set! dnodes ci
+                          (make-dag-node (list (make-dag-access h-nrm 'all) (make-dag-access h-frs 'all))
+                                         (list (make-dag-access h-log 'all)) #f)))
+                       (else
+                        (%pack2d! tape ci e.p-frspec lp.proj-gx lp.proj-gy lp.proj-threads-tg
+                                  `((0 ,(%h-w tp.lm-wid)) (1 ,h-nrm) (2 ,h-frs) (3 ,h-log))
+                                  `((4 ,(u32s->u8v-le (list kdrf))) (5 ,(u32s->u8v-le (list H))) (6 ,(u32s->u8v-le (list bd)))
+                                    (7 ,(u32s->u8v-le (list tp.lm-softcap)))))
+                        (vector-set! dnodes ci
+                          (make-dag-node (list (make-dag-access h-nrm 'all) (make-dag-access h-frs 'all))
+                                         (list (make-dag-access h-log 'all)) #f))))
+                     (set! ci (fx+ ci 1))
+                     (let ((sc-u (if lp.softcap-in-topk? tp.lm-softcap 0)))
+                       (if (eq? lp.topk-strategy 'topk-splitk)
+                         (let ((h-sf (%h-dev e.splitk-f32-bid))
+                               (h-su (%h-dev e.splitk-u32-bid)))
+                           (%pack2d! tape ci e.p-topk-sk lp.red-gx lp.red-gy lp.red-threads-tg
+                                     `((0 ,h-log) (1 ,h-sf) (2 ,h-su))
+                                     `((3 ,(u32s->u8v-le (list kdrf))) (4 ,(u32s->u8v-le (list bd)))
+                                       (5 ,(u32s->u8v-le (list lp.topk-splits))) (6 ,(u32s->u8v-le (list sc-u)))))
+                           (vector-set! dnodes ci
+                             (make-dag-node (list (make-dag-access h-log 'all))
+                                            (list (make-dag-access h-sf 'all) (make-dag-access h-su 'all)) #f))
+                           (set! ci (fx+ ci 1))
+                           (%pack2d! tape ci e.p-topk-mg lp.mg-gx lp.mg-gy lp.mg-threads-tg
+                                     `((0 ,h-sf) (1 ,h-su) (2 ,h-frs) (3 ,h-otoks) (4 ,h-ometa))
+                                     `((5 ,(u32s->u8v-le (list kdrf))) (6 ,(u32s->u8v-le (list bd)))
+                                       (7 ,(u32s->u8v-le (list lp.topk-splits)))))
+                           (vector-set! dnodes ci
+                             (make-dag-node (list (make-dag-access h-sf 'all) (make-dag-access h-su 'all)
+                                                  (make-dag-access h-frs 'all))
+                                            (list (make-dag-access h-otoks 'all) (make-dag-access h-ometa 'all)) #f))
+                           (set! ci (fx+ ci 1)))
+                         (begin
+                           (%pack2d! tape ci e.p-topk lp.red-gx lp.red-gy lp.red-threads-tg
+                                     `((0 ,h-log) (1 ,h-frs) (2 ,h-otoks) (3 ,h-ometa))
+                                     `((4 ,(u32s->u8v-le (list kdrf))) (5 ,(u32s->u8v-le (list bd)))
+                                       (6 ,(u32s->u8v-le (list sc-u)))))
+                           (vector-set! dnodes ci
+                             (make-dag-node (list (make-dag-access h-log 'all) (make-dag-access h-frs 'all))
+                                            (list (make-dag-access h-otoks 'all) (make-dag-access h-ometa 'all)) #f))
+                           (set! ci (fx+ ci 1)))))))))))
           (let ((cvec (list->vector (reverse ctx-offs))))
             (let-values (((cp out-ci rem-offs)
                           (if dag?

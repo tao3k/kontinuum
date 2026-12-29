@@ -32,11 +32,13 @@
   +q4gpu-sa-stride+
   +q4gpu-sb-stride+
   emit-q4-gpu-unpack-ktrans-u2
+  emit-q4-gpu-unpack-ktrans-u2-stride
   emit-q4-gpu-unpack-ktrans-reg4
   Q4GpuTilePackOp.
   Q4GpuTileLinearOp.
   Q4GpuTileGluOp.
   Q4GpuTileLmHeadOp.
+  Q4GpuTileFrSpecLmHeadOp.
   Q4GpuRegLinearOp.
   Q4GpuRegGluOp.
   Q4GpuRegLmHeadOp.
@@ -53,8 +55,8 @@
 (def +q4gpu-sb-stride+        36) ;; 32 + 4 half padding (8B aligned, bank-conflict-free)
 
 ;; Unpack K-major pre-swizzled `uint2 (vx, vy)` + `half4 hd` into 4 consecutive
-;; `k`-rows of `sB[64][36]` (`half4` coalesced stores, `0-ULP` exact `(n - 8) * d`).
-(def (emit-q4-gpu-unpack-ktrans-u2 L vx-sym vy-sym hd-sym dst-expr)
+;; `k`-rows of `sB` with configurable row stride `sb-stride` (`0-ULP` exact `(n - 8) * d`).
+(def (emit-q4-gpu-unpack-ktrans-u2-stride L vx-sym vy-sym hd-sym dst-expr sb-stride)
   (let ((pair (lambda (v sh)
                 (let ((shifted (if (= sh 0) v `(shr ,v (u ,sh)))))
                   `(- ,(.call L .u32-as-f16x2
@@ -64,12 +66,15 @@
     (tile-ir-stmts L
       (st-local half4 ,dst-expr
         (* (call half4 ,(pair vx-sym 0) ,(pair vx-sym 4)) ,hd-sym))
-      (st-local half4 (+ ,dst-expr (u ,+q4gpu-sb-stride+))
+      (st-local half4 (+ ,dst-expr (u ,sb-stride))
         (* (call half4 ,(pair vx-sym 8) ,(pair vx-sym 12)) ,hd-sym))
-      (st-local half4 (+ ,dst-expr (u ,(fx* 2 +q4gpu-sb-stride+)))
+      (st-local half4 (+ ,dst-expr (u ,(fx* 2 sb-stride)))
         (* (call half4 ,(pair vy-sym 0) ,(pair vy-sym 4)) ,hd-sym))
-      (st-local half4 (+ ,dst-expr (u ,(fx* 3 +q4gpu-sb-stride+)))
+      (st-local half4 (+ ,dst-expr (u ,(fx* 3 sb-stride)))
         (* (call half4 ,(pair vy-sym 8) ,(pair vy-sym 12)) ,hd-sym)))))
+
+(def (emit-q4-gpu-unpack-ktrans-u2 L vx-sym vy-sym hd-sym dst-expr)
+  (emit-q4-gpu-unpack-ktrans-u2-stride L vx-sym vy-sym hd-sym dst-expr +q4gpu-sb-stride+))
 
 ;; Unpack K-major pre-swizzled `uint2 (vx, vy)` + `half4 hd` directly into 4 FP32
 ;; `float4` weight registers (`w0..w3`), ZERO `sB` SRAM and ZERO barriers!
@@ -421,21 +426,159 @@
             ((mma-store c0 sC1 32 sg_n (u 0))
              (when-compile m16? (mma-store c1 sC1 32 sg_n (u 8)))))
           (barrier)
-          (if (< tid bm)
-            ((decl float bv (neg (f 1e+30))) (decl uint bi (u 0)) (decl uint ro (* tid (u 32)))
-             (for (decl uint c (u 0)) (< c (u 32)) (++ c)
-               (if (< (+ n0_base c) V)
-                 ((decl float lv (ref sC0 (+ ro c)))
-                  (if (> softcap (f 0.0)) ((set! lv (* softcap (call tanh (call clamp (/ lv softcap) (neg (f 20.0)) (f 20.0)))))))
-                  (if (> lv bv) ((set! bv lv) (set! bi (+ n0_base c)))))))
-             (for (decl uint c (u 0)) (< c (u 32)) (++ c)
-               (decl uint col (+ n0_base (+ (u 32) c)))
-               (if (< col V)
-                 ((decl float lv (ref sC1 (+ ro c)))
-                  (if (> softcap (f 0.0)) ((set! lv (* softcap (call tanh (call clamp (/ lv softcap) (neg (f 20.0)) (f 20.0)))))))
-                  (if (> lv bv) ((set! bv lv) (set! bi col))))))
-             (set! (ref blk_val (+ (* (+ b0 tid) n_blks) gx)) bv)
-             (set! (ref blk_idx (+ (* (+ b0 tid) n_blks) gx)) bi)))))))
+          (scope
+            (decl uint r sg)
+            (if (< r bm)
+              ((decl uint ro (shl r (int 5)))
+               (decl uint col0 (+ n0_base lane))
+               (decl uint col1 (+ n0_base (+ (u 32) lane)))
+               (decl float va (?: (< col0 V) (ref sC0 (+ ro lane)) (neg (f 1e+30))))
+               (decl float vb (?: (< col1 V) (ref sC1 (+ ro lane)) (neg (f 1e+30))))
+               (decl float lv (?: (> vb va) vb va))
+               (decl uint  li (?: (> vb va) col1 col0))
+               (decl float bv (warp-max lv))
+               (decl uint  bi (warp-min (?: (== lv bv) li (u 4294967295))))
+               (if (== lane (u 0))
+                 ((if (> softcap (f 0.0)) ((set! bv (* softcap (call tanh (call clamp (/ bv softcap) (neg (f 20.0)) (f 20.0)))))))
+                  (set! (ref blk_val (+ (* (+ b0 r) n_blks) gx)) bv)
+                  (set! (ref blk_idx (+ (* (+ b0 r) n_blks) gx)) bi))))))
+          (when-compile m16?
+            (scope
+              (decl uint r (+ sg (u 8)))
+              (if (< r bm)
+                ((decl uint ro (shl r (int 5)))
+                 (decl uint col0 (+ n0_base lane))
+                 (decl uint col1 (+ n0_base (+ (u 32) lane)))
+                 (decl float va (?: (< col0 V) (ref sC0 (+ ro lane)) (neg (f 1e+30))))
+                 (decl float vb (?: (< col1 V) (ref sC1 (+ ro lane)) (neg (f 1e+30))))
+                 (decl float lv (?: (> vb va) vb va))
+                 (decl uint  li (?: (> vb va) col1 col0))
+                 (decl float bv (warp-max lv))
+                 (decl uint  bi (warp-min (?: (== lv bv) li (u 4294967295))))
+                 (if (== lane (u 0))
+                   ((if (> softcap (f 0.0)) ((set! bv (* softcap (call tanh (call clamp (/ bv softcap) (neg (f 20.0)) (f 20.0)))))))
+                    (set! (ref blk_val (+ (* (+ b0 r) n_blks) gx)) bv)
+                    (set! (ref blk_idx (+ (* (+ b0 r) n_blks) gx)) bi)))))))))))
+
+;; ---------------------------------------------------------------------------
+;; 4b. `256t` Dual-N `BN=64` Contiguous `Q4_0_GPU` FR-Spec Target `LM-Head` Argmax
+;;     (`mg_lmhead_q4gpu_frspec_m{8,16}`): reuses pre-packed contiguous `fr-q4gpu-bid`
+;;     (`0 B` extra RAM, `0-ULP` bit-exact on `Q4_0`) and remaps winning `bi -> frspec_ids[bi]`.
+;; ---------------------------------------------------------------------------
+
+(.def (Q4GpuTileFrSpecLmHeadOp. self [TileOpBase.])
+  op-family: 'q4-gpu-native-mma
+  feature-name: 'q4-gpu-native-mma
+  tile-family: 'coalesced-ktrans-notrans-mma
+  op-kind: 'lm-head staged-weights: 1 dtype-sym: 'q4_0 qname: "q4_0" pso-prefix: "mg_lmhead_q4gpu_frspec"
+  accum-prec: 'fp32-zero-ulp
+  bm: 16 bn: 64 bk: 64 bank-pad: 4 warps: 8 min-batch: 2 max-batch: 16
+  operand-a-reuse: 8
+  pso-name: (string-append "mg_lmhead_q4gpu_frspec_m" (number->string (.@ self bm)))
+  .emit-ast:
+    (lambda (L)
+      (let* ((BM   (.@ self bm))
+             (m16? (fx= BM 16))
+             (nm   (string->symbol (.@ self pso-name))))
+        (tile-kernel-2d-tid L nm
+          ((ro uchar W_gpu 0) (ro float X 1) (ro uint frspec_ids 2) (rw float blk_val 3) (rw uint blk_idx 4)
+           (const uint K_fr 5) (const uint K 6) (const uint B 7)
+           (const float softcap 8) (const uint n_blks 9))
+          (decl uint gx (gid-x))
+          (decl uint n0_base (shl gx (int 6)))
+          (decl uint b0 (* (gid-y) (u ,BM)))
+          (if (or (>= n0_base K_fr) (>= b0 B)) ((return)))
+          (decl uint bm (call min (u ,BM) (- B b0)))
+          (decl uint nt32 (shr (+ K_fr (u 31)) (int 5)))
+          (decl uint nk64 (shr K (int 6)))
+          (local-array half sA  (* BM +q4gpu-sa-stride+))
+          (local-array half sB0 (* 64 +q4gpu-sb-stride+))
+          (local-array half sB1 (* 64 +q4gpu-sb-stride+))
+          (mma-acc-typed #f c0)
+          (when-compile m16? (mma-acc-typed #f c1))
+          (decl uint is_n1_sg (shr sg (int 2)))
+          (decl uint sg_n (* (bit-and sg (u 3)) (u 8)))
+          (decl uint is_n1 (shr tid (int 7)))
+          (decl uint ltid  (bit-and tid (u 127)))
+          (decl uint a_r (shr tid (int 4)))
+          (decl uint a_c (shl (bit-and tid (u 15)) (int 2)))
+          (decl uint nc4 (bit-and ltid (u 7)))
+          (decl uint kg  (shr ltid (int 3)))
+          (decl uint tn_safe (call min (+ (shl gx (int 1)) is_n1) (- nt32 (u 1))))
+          (decl (lptr-rw half) sb_dst (+ (?: (!= is_n1 (u 0)) sB1 sB0)
+                                         (+ (* (shl kg (int 2)) (u ,+q4gpu-sb-stride+)) (shl nc4 (int 2)))))
+          (decl (gptr-ro uchar) tptr (+ W_gpu (* (* (call ulong tn_safe) (call ulong nk64)) (ul 1152))))
+          (decl uint hs4_idx (bit-or (shl (shr ltid (int 6)) (int 3)) nc4))
+          (decl half2 h1032 (call half2 (f16-lit 1032.0)))
+          (decl uint2 v_cur  (ref (cast-ro uint2 tptr) ltid))
+          (decl half4 hd_cur (ref (cast-ro half4 (+ tptr (ul 1024))) hs4_idx))
+          (for (decl uint kp (u 0)) (< kp nk64) (++ kp)
+            (decl uint k0 (shl kp (int 6)))
+            (if (< a_r (u ,BM))
+              ((if (and (< a_r bm) (< (+ k0 a_c) K))
+                 ((st-local half4 (+ sA (+ (* a_r (u ,+q4gpu-sa-stride+)) a_c))
+                    (f32x4->f16x4 (ld-ro float4 (+ (+ X (* (call ulong (+ b0 a_r)) (call ulong K))) (+ k0 a_c))))))
+                 ((st-local half4 (+ sA (+ (* a_r (u ,+q4gpu-sa-stride+)) a_c)) (call half4 (f16-lit 0.0)))))))
+            (decl uint vx (field v_cur x))
+            (decl uint vy (field v_cur y))
+            (splice (emit-q4-gpu-unpack-ktrans-u2 L 'vx 'vy 'hd_cur 'sb_dst))
+            (barrier)
+            (decl uint kp1 (+ kp (u 1)))
+            (if (< kp1 nk64)
+              ((decl (gptr-ro uchar) tnx (+ tptr (* (call ulong kp1) (ul 1152))))
+               (set! v_cur  (ref (cast-ro uint2 tnx) ltid))
+               (set! hd_cur (ref (cast-ro half4 (+ tnx (ul 1024))) hs4_idx))))
+            (decl (lptr-rw half) sb_my (?: (!= is_n1_sg (u 0)) sB1 sB0))
+            (pragma-unroll)
+            (for (decl uint kk (u 0)) (< kk (u 64)) (+= kk (u 8))
+              (mma-frag mb)  (mma-load mb sb_my +q4gpu-sb-stride+ sg_n kk #f)
+              (mma-frag ma0) (mma-load ma0 sA +q4gpu-sa-stride+ kk (u 0) #f)
+              (mma-mulacc c0 ma0 mb)
+              (when-compile m16?
+                (mma-frag ma1) (mma-load ma1 sA +q4gpu-sa-stride+ kk (u 8) #f)
+                (mma-mulacc c1 ma1 mb)))
+            (barrier))
+          (decl (lptr-rw float) sC0 (lcast float sB0))
+          (decl (lptr-rw float) sC1 (lcast float sB1))
+          (if (== is_n1_sg (u 0))
+            ((mma-store c0 sC0 32 sg_n (u 0))
+             (when-compile m16? (mma-store c1 sC0 32 sg_n (u 8))))
+            ((mma-store c0 sC1 32 sg_n (u 0))
+             (when-compile m16? (mma-store c1 sC1 32 sg_n (u 8)))))
+          (barrier)
+          (scope
+            (decl uint r sg)
+            (if (< r bm)
+              ((decl uint ro (shl r (int 5)))
+               (decl uint col0 (+ n0_base lane))
+               (decl uint col1 (+ n0_base (+ (u 32) lane)))
+               (decl float va (?: (< col0 K_fr) (ref sC0 (+ ro lane)) (neg (f 1e+30))))
+               (decl float vb (?: (< col1 K_fr) (ref sC1 (+ ro lane)) (neg (f 1e+30))))
+               (decl float lv (?: (> vb va) vb va))
+               (decl uint  li (?: (> vb va) col1 col0))
+               (decl float bv (warp-max lv))
+               (decl uint  bi (warp-min (?: (== lv bv) li (u 4294967295))))
+               (if (== lane (u 0))
+                 ((if (> softcap (f 0.0)) ((set! bv (* softcap (call tanh (call clamp (/ bv softcap) (neg (f 20.0)) (f 20.0)))))))
+                  (set! (ref blk_val (+ (* (+ b0 r) n_blks) gx)) bv)
+                  (set! (ref blk_idx (+ (* (+ b0 r) n_blks) gx)) (?: (< bi K_fr) (ref frspec_ids bi) (u 0))))))))
+          (when-compile m16?
+            (scope
+              (decl uint r (+ sg (u 8)))
+              (if (< r bm)
+                ((decl uint ro (shl r (int 5)))
+                 (decl uint col0 (+ n0_base lane))
+                 (decl uint col1 (+ n0_base (+ (u 32) lane)))
+                 (decl float va (?: (< col0 K_fr) (ref sC0 (+ ro lane)) (neg (f 1e+30))))
+                 (decl float vb (?: (< col1 K_fr) (ref sC1 (+ ro lane)) (neg (f 1e+30))))
+                 (decl float lv (?: (> vb va) vb va))
+                 (decl uint  li (?: (> vb va) col1 col0))
+                 (decl float bv (warp-max lv))
+                 (decl uint  bi (warp-min (?: (== lv bv) li (u 4294967295))))
+                 (if (== lane (u 0))
+                   ((if (> softcap (f 0.0)) ((set! bv (* softcap (call tanh (call clamp (/ bv softcap) (neg (f 20.0)) (f 20.0)))))))
+                    (set! (ref blk_val (+ (* (+ b0 r) n_blks) gx)) bv)
+                    (set! (ref blk_idx (+ (* (+ b0 r) n_blks) gx)) (?: (< bi K_fr) (ref frspec_ids bi) (u 0)))))))))))))
 
 ;; ---------------------------------------------------------------------------
 ;; 5. Zero-Barrier Register-Tile `Q4_0_GPU` Linear / GLU / LM-Head (`BM in {4, 8}`, `BN=32`)
@@ -703,6 +846,8 @@
     (.cc Q4GpuRegLmHeadOp.  bm: 4  bn: 32 warps: 4 min-batch: 2 max-batch: 4)
     (.cc Q4GpuTileLmHeadOp. bm: 8  bn: 64 warps: 8 min-batch: 5 max-batch: 8)
     (.cc Q4GpuTileLmHeadOp. bm: 16 bn: 64 warps: 8 min-batch: 9 max-batch: 16)
+    (.cc Q4GpuTileFrSpecLmHeadOp. bm: 8  bn: 64 warps: 8 min-batch: 2 max-batch: 8)
+    (.cc Q4GpuTileFrSpecLmHeadOp. bm: 16 bn: 64 warps: 8 min-batch: 9 max-batch: 16)
     F32DualConcatLinearOp.))
 
 (def (emit-gpu-quant-tiles-ast (lowering MetalTileLowering.))

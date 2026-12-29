@@ -15,6 +15,9 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/kmajor-prefetch-moe-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/kmajor-prefetch-moe-v16-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/moe-gdn-decode-tiles
+        :tao3k/kontinuum/std/algorithms/expert-slab-single-cb-and-cold-boot-policy
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/gpu-quant-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/dflash-ast/dflash-block-diffusion-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/split-k-quant-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/hc-ssm-pre
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
@@ -241,4 +244,38 @@
       (check (%dflash-inram-strided? #f) => #f)
       ;; 4. Decoupled verify cap admits B=16 for dense/In-RAM while preserving Over-RAM cliff
       (check (dflash-decoupled-verify-cap #t 16 16 8) => 16)
-      (check (dflash-decoupled-verify-cap #f 16 16 8) => 8))))
+      (check (dflash-decoupled-verify-cap #f 16 16 8) => 8))
+
+    (test-case "Contiguous Q4_0_GPU FR-Spec target shortlist, fused DFlash Top-2, & WKS Split-K m16"
+      ;; 1. Contiguous Q4_0_GPU shortlist strictly admits Q4_0 (tt=2), 2<=B<=16, H%64==0, matching lengths
+      (check (lmhead-shortlist-q4gpu-admissible? #t 10 65536 11 65536 262144 2 2816 8)  => #t)
+      (check (lmhead-shortlist-q4gpu-admissible? #t 10 65536 11 65536 262144 2 2816 16) => #t)
+      (check (lmhead-shortlist-q4gpu-admissible? #t 10 65536 11 65536 262144 2 2816 2)  => #t)
+      ;; Fail-closed on Q6_K (tt=14), B=1, B>16, mismatched lengths, or disabled shortlist
+      (check (lmhead-shortlist-q4gpu-admissible? #t 10 65536 11 65536 262144 14 2816 8) => #f)
+      (check (lmhead-shortlist-q4gpu-admissible? #t 10 65536 11 65536 262144 2 2816 1)  => #f)
+      (check (lmhead-shortlist-q4gpu-admissible? #t 10 65536 11 65536 262144 2 2816 17) => #f)
+      (check (lmhead-shortlist-q4gpu-admissible? #t 10 88064 11 65536 262144 2 2816 8)  => #f)
+      (check (lmhead-shortlist-q4gpu-admissible? #f 10 65536 11 65536 262144 2 2816 8)  => #f)
+      ;; 2. Kernel AST emission & safety invariants across Metal/CUDA lowerings
+      (let* ((qtxt (object->string (emit-gpu-quant-tiles-ast)))
+             (stxt (object->string (emit-split-k-quant-tiles-ast)))
+             (dtxt (object->string (emit-dflash-block-diffusion-tiles-ast))))
+        (check (not (not (string-contains qtxt "mg_lmhead_q4gpu_frspec_m8"))) => #t)
+        (check (not (not (string-contains qtxt "mg_lmhead_q4gpu_frspec_m16"))) => #t)
+        (check (not (not (string-contains stxt "mg_qmm_q4gpu_wks_sk_m16"))) => #t)
+        (check (not (not (string-contains dtxt "mg_dflash_lmhead_q4gpu_top2_m8"))) => #t)
+        (check (not (not (string-contains dtxt "mg_dflash_lmhead_q4gpu_top2_m16"))) => #t)
+        (check (not (not (string-contains dtxt "mg_dflash_lmhead_top2_merge_b"))) => #t)
+        ;; Full MSL lowering & epilogue aliasing safety for Q4_0_GPU FR-Spec & WKS-m16 kernels
+        (let ((msl-wks16 (emit-msl-sexpr (list 'msl-unit ((.@ Q4GpuWksSplitKLinearM16Op. .emit-ast) MetalTileLowering.))))
+              (msl-top2  (emit-msl-sexpr (list 'msl-unit ((.@ DFlashFrSpecQ4GpuTop2Op. .emit-ast) MetalTileLowering.))))
+              (msl-t2mg  (emit-msl-sexpr (list 'msl-unit ((.@ DFlashFrSpecQ4GpuTop2MergeOp. .emit-ast) MetalTileLowering.))))
+              (msl-frlm  (emit-msl-sexpr (list 'msl-unit ((.@ Q4GpuTileFrSpecLmHeadOp. .emit-ast) MetalTileLowering.)))))
+          (check (not (not (string-contains msl-wks16 "simdgroup_barrier(mem_flags::mem_threadgroup)"))) => #t)
+          (check (not (not (string-contains msl-wks16 "threadgroup_barrier(mem_flags::mem_threadgroup)"))) => #t)
+          (check (not (not (string-contains msl-top2  "simd_max"))) => #t)
+          (check (not (not (string-contains msl-top2  "simd_min"))) => #t)
+          (check (not (not (string-contains msl-top2  "simd_sum"))) => #t)
+          (check (not (not (string-contains msl-t2mg  "mg_dflash_lmhead_top2_merge_b"))) => #t)
+          (check (not (not (string-contains msl-frlm  "frspec_ids"))) => #t))))))

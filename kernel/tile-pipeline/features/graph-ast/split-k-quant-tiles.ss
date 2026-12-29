@@ -20,6 +20,7 @@
 (export
   Q4GpuSplitKLinearOp.
   Q4GpuWksSplitKLinearOp.
+  Q4GpuWksSplitKLinearM16Op.
   SplitKReduceOp.
   Q4GpuRegDualKLinearOp.
   Q4GpuRegDualKLmHeadOp.
@@ -551,11 +552,111 @@
                                 (+ (ref sC (+ i (u 512))) (ref sC (+ i (u 768))))))
              (set! (ref P (+ p_base (+ (* (call ulong r) (call ulong N)) (call ulong (+ n0 c))))) val)))))))
 
+;; Warp-Autonomous K-Split AMX `Q4_0_GPU` Split-K Linear `BM=16` (`256t` = `4` K-slices x `2` N-halves,
+;; `BN=32`, `BM=16`, `4` live FP32 MMAs/warp -> ZERO register spill, `13.0 KiB` SRAM,
+;; ZERO cross-warp K-loop barriers via portable `(warp-barrier)`).
+(.def (Q4GpuWksSplitKLinearM16Op. self [TileOpBase.])
+  op-family: 'q4-gpu-native-mma
+  feature-name: 'q4-gpu-native-mma
+  tile-family: 'coalesced-ktrans-warp-ksplit-splitk-mma
+  op-kind: 'linear staged-weights: 1 dtype-sym: 'q4_0 qname: "q4_0" pso-prefix: "mg_qmm_wks_sk"
+  accum-prec: 'fp32-zero-ulp
+  bm: 16 bn: 32 bk: 64 bank-pad: 4 warps: 8 min-batch: 9 max-batch: 16
+  operand-a-reuse: 4
+  pso-name: "mg_qmm_q4gpu_wks_sk_m16"
+  .emit-ast:
+    (lambda (L)
+      (tile-kernel-2d-tid L 'mg_qmm_q4gpu_wks_sk_m16
+        ((ro uchar W_gpu 0) (ro float X 1) (rw float P 2)
+         (const uint N 3) (const uint K 4) (const uint B 5) (const uint S 6))
+        (decl uint tn (gid-x))
+        (decl uint s  (gid-y))
+        (decl uint n0 (* tn (u 32)))
+        (if (or (>= n0 N) (>= s S) (== B (u 0))) ((return)))
+        (decl uint bm (call min (u 16) B))
+        (decl uint nk64 (shr K (int 6)))
+        (decl uint kp_lo (/ (* s nk64) S))
+        (decl uint kp_hi (/ (* (+ s (u 1)) nk64) S))
+        (if (>= kp_lo kp_hi) ((return)))
+        (local-array half sA 2560)
+        (local-array half sB 4096)
+        (mma-acc-typed #f c00) (mma-acc-typed #f c01)
+        (mma-acc-typed #f c10) (mma-acc-typed #f c11)
+        (decl uint sg_k (bit-and sg (u 3)))
+        (decl uint nh   (shr sg (int 2)))
+        (decl (lptr-rw half) sA_w (+ sA (* sg (u 320))))
+        (decl (lptr-rw half) sB_w (+ sB (* sg (u 320))))
+        (decl uint a_r0 (shr lane (int 2)))
+        (decl uint a_r1 (+ a_r0 (u 8)))
+        (decl uint a_c  (shl (bit-and lane (u 3)) (int 2)))
+        (decl uint k_sg (shl sg_k (int 4)))
+        (decl (lptr-rw half) sa_dst0 (+ sA_w (+ (* a_r0 (u 20)) a_c)))
+        (decl (lptr-rw half) sa_dst1 (+ sA_w (+ (* a_r1 (u 20)) a_c)))
+        (decl uint kg_l  (shr lane (int 2)))
+        (decl uint nc4_l (bit-and lane (u 3)))
+        (decl uint nc4   (bit-or (shl nh (int 2)) nc4_l))
+        (decl uint w_idx (bit-or (shl (bit-or (shl sg_k (int 2)) kg_l) (int 3)) nc4))
+        (decl (lptr-rw half) sb_dst (+ sB_w (+ (* (shl kg_l (int 2)) (u 20)) (shl nc4_l (int 2)))))
+        (decl (gptr-ro uchar) tptr (+ W_gpu (* (* (call ulong tn) (call ulong nk64)) (ul 1152))))
+        (decl uint hs4_idx (bit-or (shl (shr sg_k (int 1)) (int 3)) nc4))
+        (decl half2 h1032 (call half2 (f16-lit 1032.0)))
+        (decl (gptr-ro uchar) t0 (+ tptr (* (call ulong kp_lo) (ul 1152))))
+        (decl uint2 v_cur  (?: (< lane (u 16)) (ref (cast-ro uint2 t0) w_idx) (call uint2 (u 0) (u 0))))
+        (decl half4 hd_cur (?: (< lane (u 16)) (ref (cast-ro half4 (+ t0 (ul 1024))) hs4_idx) (call half4 (f16-lit 0.0))))
+        (decl (gptr-ro float) x_r0 (+ X (* (call ulong (call min a_r0 (- bm (u 1)))) (call ulong K))))
+        (decl (gptr-ro float) x_r1 (+ X (* (call ulong (call min a_r1 (- bm (u 1)))) (call ulong K))))
+        (for (decl uint kp kp_lo) (< kp kp_hi) (++ kp)
+          (decl uint k0 (+ (shl kp (int 6)) k_sg))
+          (if (and (< a_r0 bm) (< (+ k0 a_c) K))
+            ((st-local half4 sa_dst0 (f32x4->f16x4 (ld-ro float4 (+ x_r0 (+ k0 a_c))))))
+            ((st-local half4 sa_dst0 (call half4 (f16-lit 0.0)))))
+          (if (and (< a_r1 bm) (< (+ k0 a_c) K))
+            ((st-local half4 sa_dst1 (f32x4->f16x4 (ld-ro float4 (+ x_r1 (+ k0 a_c))))))
+            ((st-local half4 sa_dst1 (call half4 (f16-lit 0.0)))))
+          (if (< lane (u 16))
+            ((decl uint vx (field v_cur x)) (decl uint vy (field v_cur y))
+             (splice (emit-q4-gpu-unpack-ktrans-u2-stride L 'vx 'vy 'hd_cur 'sb_dst 20))))
+          (warp-barrier)
+          (decl uint kp1 (+ kp (u 1)))
+          (if (and (< lane (u 16)) (< kp1 kp_hi))
+            ((decl (gptr-ro uchar) tnx (+ tptr (* (call ulong kp1) (ul 1152))))
+             (set! v_cur  (ref (cast-ro uint2 tnx) w_idx))
+             (set! hd_cur (ref (cast-ro half4 (+ tnx (ul 1024))) hs4_idx))))
+          (pragma-unroll)
+          (for (decl uint kk (u 0)) (< kk (u 16)) (+= kk (u 8))
+            (mma-frag ma0) (mma-load ma0 sA_w 20 kk (u 0) #f)
+            (mma-frag ma1) (mma-load ma1 sA_w 20 kk (u 8) #f)
+            (mma-frag mb0) (mma-load mb0 sB_w 20 (u 0) kk #f)
+            (mma-frag mb1) (mma-load mb1 sB_w 20 (u 8) kk #f)
+            (mma-mulacc c00 ma0 mb0)
+            (mma-mulacc c01 ma0 mb1)
+            (mma-mulacc c10 ma1 mb0)
+            (mma-mulacc c11 ma1 mb1))
+          (warp-barrier))
+        ;; Full TG barrier required before aliasing `sB` (`4096h = 8192B`) as `sC` (`2048f = 8192B`).
+        (barrier)
+        (decl (lptr-rw float) sC (lcast float sB))
+        (decl (lptr-rw float) sC_k (+ sC (* sg_k (u 512))))
+        (decl uint n_off (shl nh (int 4)))
+        (mma-store c00 sC_k 32 n_off (u 0))
+        (mma-store c01 sC_k 32 (+ n_off (u 8)) (u 0))
+        (mma-store c10 sC_k 32 n_off (u 8))
+        (mma-store c11 sC_k 32 (+ n_off (u 8)) (u 8))
+        (barrier)
+        (decl ulong p_base (* (* (call ulong s) (call ulong B)) (call ulong N)))
+        (for (decl uint i tid) (< i (* bm (u 32))) (+= i (u 256))
+          (decl uint r (shr i (int 5))) (decl uint c (bit-and i (u 31)))
+          (if (< (+ n0 c) N)
+            ((decl float val (+ (+ (ref sC i) (ref sC (+ i (u 512))))
+                                (+ (ref sC (+ i (u 1024))) (ref sC (+ i (u 1536))))))
+             (set! (ref P (+ p_base (+ (* (call ulong r) (call ulong N)) (call ulong (+ n0 c))))) val)))))))
+
 (def +q4-gpu-splitk-op-catalog+
   (list
     (.cc Q4GpuSplitKLinearOp. bm: 8  min-batch: 3 max-batch: 8)
     (.cc Q4GpuSplitKLinearOp. bm: 16 min-batch: 9 max-batch: 16)
     Q4GpuWksSplitKLinearOp.
+    Q4GpuWksSplitKLinearM16Op.
     SplitKReduceOp.
     Q4GpuRegDualKLinearOp.
     Q4GpuRegDualKLmHeadOp.

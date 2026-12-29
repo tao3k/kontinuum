@@ -311,6 +311,8 @@
                 (and rw (car rw)) (and ph (car ph)) (graph-tape-rewriter-subtags enc)
                 (if lm? (graph-tape-encoder-shortlist-buf-id enc) -1)
                 (if lm? (graph-tape-encoder-shortlist-len enc) 0)
+                (if lm? (graph-tape-shortlist-q4gpu-buf-id enc) -1)
+                (if lm? (graph-tape-shortlist-q4gpu-len enc) 0)
                 (if lm? (fp-lmhead-row-offset B) 0)
                 (graph-tape-encoder-moe-verify-count enc) (graph-tape-encoder-moe-confine-buf-id enc)
                 tokb planb mtmp ooppb bk-buf))))))

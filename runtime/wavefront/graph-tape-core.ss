@@ -29,6 +29,7 @@
   graph-tape-set-policy! graph-tape-adapt-residency!
   graph-tape-invalidate-library! graph-tape-invalidate-tapes! graph-tape-invalidate-b1-tapes! graph-tape-cache-stats
   graph-tape-set-shortlist! graph-tape-clear-shortlist!
+  graph-tape-shortlist-q4gpu-buf-id graph-tape-shortlist-q4gpu-len
   graph-tape-set-op-rewriter! graph-tape-clear-op-rewriter!
   graph-tape-set-rewriter-subtag! graph-tape-clear-rewriter-subtag! graph-tape-rewriter-subtags
   graph-tape-set-post-op-hook! graph-tape-clear-post-op-hook!
@@ -181,12 +182,27 @@
       cached-tapes: (hash-length (graph-tape-encoder-tape-cache enc))
       cached-psos: (hash-length (graph-tape-encoder-pso-cache enc))))
 
-(def (graph-tape-set-shortlist! (enc : graph-tape-encoder) (buf-id : :fixnum) (v-short : :fixnum))
+(def +graph-tape-shortlist-q4gpu+ (make-concurrent-table 16 eq? eq?-hash))
+
+(def (graph-tape-shortlist-q4gpu-buf-id (enc : graph-tape-encoder)) => :fixnum
+  (let ((p (concurrent-table-ref +graph-tape-shortlist-q4gpu+ enc #f)))
+    (if (pair? p) (:- (car p) :fixnum) -1)))
+
+(def (graph-tape-shortlist-q4gpu-len (enc : graph-tape-encoder)) => :fixnum
+  (let ((p (concurrent-table-ref +graph-tape-shortlist-q4gpu+ enc #f)))
+    (if (pair? p) (:- (cdr p) :fixnum) 0)))
+
+(def (graph-tape-set-shortlist! (enc : graph-tape-encoder) (buf-id : :fixnum) (v-short : :fixnum)
+                                (q4gpu-buf-id : :fixnum := -1) (q4gpu-len : :fixnum := 0))
   (set! (graph-tape-encoder-shortlist-buf-id enc) buf-id)
-  (set! (graph-tape-encoder-shortlist-len enc) (fxmax 0 v-short)))
+  (set! (graph-tape-encoder-shortlist-len enc) (fxmax 0 v-short))
+  (if (and (fx>= q4gpu-buf-id 0) (fx> q4gpu-len 0))
+    (concurrent-table-set! +graph-tape-shortlist-q4gpu+ enc (cons q4gpu-buf-id q4gpu-len))
+    (concurrent-table-delete! +graph-tape-shortlist-q4gpu+ enc)))
 (def (graph-tape-clear-shortlist! (enc : graph-tape-encoder))
   (set! (graph-tape-encoder-shortlist-buf-id enc) -1)
-  (set! (graph-tape-encoder-shortlist-len enc) 0))
+  (set! (graph-tape-encoder-shortlist-len enc) 0)
+  (concurrent-table-delete! +graph-tape-shortlist-q4gpu+ enc))
 (def (graph-tape-set-op-rewriter! (enc : graph-tape-encoder) tag fn)
   (set! (graph-tape-encoder-op-rewriter enc) (cons tag fn)))
 (def (graph-tape-clear-op-rewriter! (enc : graph-tape-encoder))

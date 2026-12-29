@@ -135,7 +135,12 @@
    (oov-waves-since-repack : :fixnum)
    (ground-tape-cache : :t)
    (K-fr-draft : :fixnum)
-   (tau16-obs-mask : :fixnum))
+   (tau16-obs-mask : :fixnum)
+   (p-q4-top2-m8 : :fixnum)
+   (p-q4-top2-m16 : :fixnum)
+   (p-q4-top2-mg : :fixnum)
+   (wks-sk-m8? : :boolean)
+   (wks-sk-m16? : :boolean))
   transparent: #t final: #t)
 
 (def (%dflash-drain-prefetch! (e : dflash-block-engine)) => :void
@@ -214,7 +219,14 @@
                (p-aswred (%pso1 prog "mg_dflash_bidir_attn_sw_sk_reduce_f16_b"))
                (p-cb8 (%cbn-pso-for-dtype prog tp.lm-dtype #f))
                (p-cb16 (%cbn-pso-for-dtype prog tp.lm-dtype #t)) (p-cbr (%pso1 prog "mg_dflash_cbn_reduce_top2_b")) (nblks (%cdiv V 32))
-               (p-sk8 (%pso1 prog "mg_qmm_q4gpu_sk_m8")) (p-sk16 (%pso1 prog "mg_qmm_q4gpu_sk_m16"))
+               (p-wks8 (%pso1 prog "mg_qmm_q4gpu_wks_sk_m8"))
+               (p-wks16 (%pso1 prog "mg_qmm_q4gpu_wks_sk_m16"))
+               (p-sk8 (if (fx>= p-wks8 0) p-wks8 (%pso1 prog "mg_qmm_q4gpu_sk_m8")))
+               (p-sk16 (if (fx>= p-wks16 0) p-wks16 (%pso1 prog "mg_qmm_q4gpu_sk_m16")))
+               (wks8? (fx>= p-wks8 0)) (wks16? (fx>= p-wks16 0))
+               (p-top2-m8 (%pso1 prog "mg_dflash_lmhead_q4gpu_top2_m8"))
+               (p-top2-m16 (%pso1 prog "mg_dflash_lmhead_q4gpu_top2_m16"))
+               (p-top2-mg (%pso1 prog "mg_dflash_lmhead_top2_merge_b"))
                (p-skr (%pso1 prog "mg_splitk_reduce_f32")) (p-qknd (%pso1 prog "mg_dflash_qk_rmsnorm_dual_b"))
                (p-bf16m8 (%pso1 prog "mg_qmm_spec_bf16_m8"))
                (p-bf16v4-1 (%pso1 prog "mg_qmm_bf16_v4_m1"))
@@ -243,8 +255,14 @@
                 (gpu-prog-alloc-raw-buf! prog (fx* (fx* bd H) 4) 0) (gpu-prog-alloc-raw-buf! prog (fx* (fx* bd H) 4) 0)
                 -1 -1 (gpu-prog-alloc-raw-buf! prog (fx* (fx* bd H) 4) 0) -1 -1 -1 fr-bid -1
                 (if use-cbn? -1 (gpu-prog-alloc-raw-buf! prog (dflash-logits-buf-bytes bd kfr-draft) 0))
-                (if use-cbn? -1 (gpu-prog-alloc-raw-buf! prog (fx* (fx* bd 32) 24) 0))
-                (if use-cbn? -1 (gpu-prog-alloc-raw-buf! prog (fx* (fx* bd 32) 8) 0))
+                (let ((sk-slots (if (and (fx>= p-top2-m8 0) (fx>= p-top2-m16 0) (fx>= p-top2-mg 0))
+                                  (fxmax 32 (%cdiv kfr-draft 64))
+                                  32)))
+                  (if use-cbn? -1 (gpu-prog-alloc-raw-buf! prog (fx* (fx* bd sk-slots) 24) 0)))
+                (let ((sk-slots (if (and (fx>= p-top2-m8 0) (fx>= p-top2-m16 0) (fx>= p-top2-mg 0))
+                                  (fxmax 32 (%cdiv kfr-draft 64))
+                                  32)))
+                  (if use-cbn? -1 (gpu-prog-alloc-raw-buf! prog (fx* (fx* bd sk-slots) 8) 0)))
                 sk-bid sk-bytes
                 (if use-cbn? (gpu-prog-alloc-raw-buf! prog (fx* (fx* bd nblks) 4) 0) -1)
                 (if use-cbn? (gpu-prog-alloc-raw-buf! prog (fx* (fx* bd nblks) 4) 0) -1) nblks
@@ -278,7 +296,8 @@
                 (create-dflash-tree-scratch 32 (fxmax 32 block-size))
                 bd 0 0 #f
                 p-bf16v4-1 p-bf16v4-2 p-bf16v4-4 p-bf16v4-8
-                0 1.2 0 (make-hash-table-eqv) '() 8 (make-hash-table) kfr-draft 0))))))))
+                0 1.2 0 (make-hash-table-eqv) '() 8 (make-hash-table) kfr-draft 0
+                p-top2-m8 p-top2-m16 p-top2-mg wks8? wks16?))))))))
 
 
 ;; Coordinate-aligned rollback (`ADS-DF-2` + `SB-20`) preserving `base-pos + ctx-len + pending-stash <= target-pos`.

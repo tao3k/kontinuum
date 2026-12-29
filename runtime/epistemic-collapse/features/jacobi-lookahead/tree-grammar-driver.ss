@@ -26,7 +26,7 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/wavefront-residency-algebra ect-moe-cold-probe-batch-cap)
         "../../cegar-early-exit-driver.ss"
         :tao3k/kontinuum/runtime/wavefront/moe-certified-sparse-driver
-        (only-in "../../eagle-keg3-codec.ss" eagle-hidden-taps-vocab-size)
+        (only-in "../../eagle-keg3-codec.ss" eagle-hidden-taps-vocab-size eagle-hidden-taps-lm-dtype)
         "../../eagle-tree-draft-engine.ss"
         (only-in "../../dflash-config-and-taps.ss" dflash-aligned-verify-cap)
         (only-in "../../dflash-governance-policy.ss" lmhead-shortlist-cert-admissible? dflash-shortlist-prewarm-admissible? dflash-b1-t1-calibration-mode)
@@ -871,9 +871,20 @@
                             (t-ver0  (%now-us)))
                      (let-values (((n-acc nanf jn _drops)
                                    (if df-sl?
-                                     (let ((df (:- s.dflash-opt dflash-block-engine)))
+                                     (let* ((df (:- s.dflash-opt dflash-block-engine))
+                                            (tp (dflash-block-engine-taps df))
+                                            (q4-bid (dflash-block-engine-fr-q4gpu-bid df))
+                                            (k-drf  (dflash-block-engine-K-fr-draft df))
+                                            (use-q4-sl? (and (fx= (eagle-hidden-taps-lm-dtype tp) 2)
+                                                             (fx>= q4-bid 0)
+                                                             (fx>= k-drf 65536)
+                                                             (fx>= eff-vn 2)
+                                                             (fx<= eff-vn 16))))
                                        (dynamic-wind
-                                         (lambda () (graph-tape-set-shortlist! tenc (dflash-block-engine-frspec-ids-bid df) (dflash-block-engine-K-fr df)))
+                                         (lambda ()
+                                           (if use-q4-sl?
+                                             (graph-tape-set-shortlist! tenc (dflash-block-engine-frspec-ids-bid df) k-drf q4-bid k-drf)
+                                             (graph-tape-set-shortlist! tenc (dflash-block-engine-frspec-ids-bid df) (dflash-block-engine-K-fr df))))
                                          (lambda ()
                                            (jacobi-device-exec-wave!
                                              d s.v-toks-buf s.v-pars-buf v-n out-accepted 0 eff-cap 0

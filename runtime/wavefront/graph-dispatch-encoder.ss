@@ -12,6 +12,7 @@
         (only-in :tao3k/kontinuum/std/lease/fused-prefill-verify-and-hotcore-closure fp-gdn-narrow-linear-admissible? fp-lmhead-row-offset)
         (only-in :tao3k/kontinuum/std/algorithms/expert-slab-single-cb-and-cold-boot-policy
                  lmhead-shortlist-amx-admissible?
+                 lmhead-shortlist-q4gpu-admissible?
                  lmhead-shortlist-tile-m
                  router-proj-amx-admissible?
                  amx-verify-gqa-eff-span
@@ -32,7 +33,7 @@
 (export +gpu-disp-bytes+ +gpu-disp-tg+ +gpu-disp-threads+ +gpu-disp-indirect+ +gpu-disp-blit-copy+ +gpu-disp-blit-zero+
         +gpu-buf-scratch+ +gpu-buf-weight+ +gpu-buf-none+ +gpu-op-meta-u32s+ DispatchPolicy. (struct-out graph-tape-encoder)
         new-graph-tape-encoder graph-tape-set-policy! graph-tape-adapt-residency! graph-tape-invalidate-library! graph-tape-invalidate-tapes! graph-tape-invalidate-b1-tapes! graph-tape-cache-stats
-        graph-tape-set-shortlist! graph-tape-clear-shortlist! graph-tape-set-op-rewriter! graph-tape-clear-op-rewriter! graph-tape-set-rewriter-subtag! graph-tape-clear-rewriter-subtag! graph-tape-rewriter-subtags
+        graph-tape-set-shortlist! graph-tape-clear-shortlist! graph-tape-shortlist-q4gpu-buf-id graph-tape-shortlist-q4gpu-len graph-tape-set-op-rewriter! graph-tape-clear-op-rewriter! graph-tape-set-rewriter-subtag! graph-tape-clear-rewriter-subtag! graph-tape-rewriter-subtags
         graph-tape-set-post-op-hook! graph-tape-clear-post-op-hook! graph-tape-set-pre-submit-hook! graph-tape-clear-pre-submit-hook! graph-tape-run-pre-submit!
         graph-tape-set-range-submit-hook! graph-tape-clear-range-submit-hook! graph-tape-has-range-submit-hook?
         graph-tape-set-oopp-moe-hook! graph-tape-clear-oopp-moe-hook! graph-tape-oopp-moe-hook graph-tape-append-raw-tape!
@@ -484,8 +485,15 @@
                 (lm-off (fp-lmhead-row-offset B)) (lmB (fx- B lm-off)) (x-off (fx* lm-off H 4)) (o-off (fx* lm-off 4))
                 (_nd    (when (fx> lm-off 0) (tape-patch-collector-mark-non-dyadic! col)))
                 (sl-buf (graph-tape-encoder-shortlist-buf-id enc)) (sl-len (graph-tape-encoder-shortlist-len enc))
-                (sl-amx-ok? (lmhead-shortlist-amx-admissible?
-                              (dispatch-policy-snapshot-enable-shortlist? ps) sl-buf sl-len V tt H lmB))
+                (sl-q4-buf (graph-tape-shortlist-q4gpu-buf-id enc)) (sl-q4-len (graph-tape-shortlist-q4gpu-len enc))
+                (sl-q4-ok? (lmhead-shortlist-q4gpu-admissible?
+                             (dispatch-policy-snapshot-enable-shortlist? ps)
+                             sl-buf sl-len sl-q4-buf sl-q4-len V tt H lmB))
+                (sl-q4-v16 (and sl-q4-ok? (fx>= lmB 9) (%pso enc 1 "mg_lmhead_q4gpu_frspec_m16")))
+                (sl-q4-pid (or sl-q4-v16 (and sl-q4-ok? (%pso enc 1 "mg_lmhead_q4gpu_frspec_m8"))))
+                (sl-amx-ok? (and (not sl-q4-pid)
+                                 (lmhead-shortlist-amx-admissible?
+                                   (dispatch-policy-snapshot-enable-shortlist? ps) sl-buf sl-len V tt H lmB)))
                 (sl-km-ok?  (and sl-amx-ok? (fx= tt 14) (fx= (fxand H 255) 0)))
                 (sl-km-v16  (and sl-km-ok? (fx>= lmB 9) (%pso enc 1 "mg_lmhead_shortlist_kmajor_pf_f32_q6_k_m16")))
                 (sl-km-pid  (or sl-km-v16 (and sl-km-ok? (%pso enc 1 "mg_lmhead_shortlist_kmajor_pf_f32_q6_k_m8"))))
@@ -514,6 +522,11 @@
                                 (and p (not (and (= tt 2) (>= lmB 3) (string-prefix? "mg_lmhead_spec_" (plan-name p)))) p))))
                 (lm-sp-p (and lm-sp (%pso enc 1 (plan-name lm-sp)))))
            (cond
+             (sl-q4-pid (let ((nb (%ceil-div sl-len 64))
+                              (tm (if sl-q4-v16 16 8)))
+                          (%emit-btg! enc col sl-q4-pid nb (%ceil-div lmB tm) 256
+                                      `((0 ,(%h-scratch sl-q4-buf)) (1 ,(%h-scratch b0) ,x-off) (2 ,(%h-scratch sl-buf)) (3 ,(%h-scratch b2)) (4 ,(%h-scratch b3)))
+                                      `((5 ,sl-len) (6 ,H) (7 ,lmB) (8 ,f0) (9 ,nb)) 184 tm) (emit-red! nb #f)))
              (sl-amx-pid (let ((nb (%ceil-div sl-len sl-amx-bn)))
                            (%emit-btg! enc col sl-amx-pid nb (%ceil-div lmB sl-amx-tm) 256
                                        `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0) ,x-off) (2 ,(%h-scratch sl-buf)) (3 ,(%h-scratch b2)) (4 ,(%h-scratch b3)))
@@ -774,6 +787,8 @@
                ;; across every shortlist transition.
                (sl-b   (if run-lm? (graph-tape-encoder-shortlist-buf-id enc) -1))
                (sl-l   (if run-lm? (graph-tape-encoder-shortlist-len enc) 0))
+               (sl-q4b (if run-lm? (graph-tape-shortlist-q4gpu-buf-id enc) -1))
+               (sl-q4l (if run-lm? (graph-tape-shortlist-q4gpu-len enc) 0))
                (tokb   (%rt-slot enc 0)) (mtmp (%rt-slot enc 3)) (gdn0 (if (fx= op-start 0) 0 (graph-tape-encoder-gdn-idx enc)))
                (rh-b   (graph-tape-encoder-moe-rho-buf-id enc))
                (vc-tag (let ((vc (graph-tape-encoder-moe-verify-count enc)))
@@ -782,8 +797,8 @@
                          (and (or rw ph st) (if st (vector (and rw (car rw)) (and ph (car ph)) st) (cons (and rw (car rw)) (and ph (car ph)))))))
                (lm-tag (if run-lm? (fp-lmhead-row-offset B) 0))
                (aq-tag (amx-verify-gqa-pos-tier B pos0))
-               (dkey   (list 'dyadic op-start op-end b-cls run-lm? akb sl-b sl-l save-r gdn-ro tokb mtmp gdn0 rh-b vc-tag rw-tag (prefill-audit-exact?) comp? lm-tag aq-tag))
-               (ekey   (list 'exact  op-start op-end B     run-lm? akb sl-b sl-l save-r gdn-ro tokb mtmp gdn0 rh-b vc-tag rw-tag (prefill-audit-exact?) comp? lm-tag aq-tag))
+               (dkey   (list 'dyadic op-start op-end b-cls run-lm? akb sl-b sl-l sl-q4b sl-q4l save-r gdn-ro tokb mtmp gdn0 rh-b vc-tag rw-tag (prefill-audit-exact?) comp? lm-tag aq-tag))
+               (ekey   (list 'exact  op-start op-end B     run-lm? akb sl-b sl-l sl-q4b sl-q4l save-r gdn-ro tokb mtmp gdn0 rh-b vc-tag rw-tag (prefill-audit-exact?) comp? lm-tag aq-tag))
                (ht     (graph-tape-encoder-tape-cache enc)) (hit (or (hash-get ht dkey) (hash-get ht ekey))))
           (if hit
             (begin
