@@ -51,6 +51,7 @@
   horizon-realized-demand
   adaptive-diffusion-block-size
   super-wave-block-size
+  bellman-horizon-block-size
   robust-tau-obs-ratio
   lmhead-shortlist-cert-admissible?
   shortlist-prewarm-admissible?
@@ -469,6 +470,51 @@
       ((fx<= cur 8) (if (fx>= sat-streak 3) 16 8))
       ((fx<= max-need-k 8) 8)
       (else 16))))
+
+;; Exact Bellman Geometric Renewal-Reward horizon transition with Jensen convexity
+;; bonus (`E[N(16)] / E[N(8)] = 1 + p^8` vs `(tau16 + c_d) / (tau8 + c_d)`):
+;; promotes `8 -> 16` once empirical acceptance `emp-p >= 0.85` makes `B=16`
+;; renewal-reward profitable (or on sustained saturation `sat-streak >= 3`),
+;; stays strictly at `B=8` on moderate/low acceptance (e.g. `p ~ 0.65`), and
+;; demotes `16 -> 8` with hysteresis when both realized demand and `emp-p` drop.
+(def (bellman-horizon-block-size
+       (cfg-blk : :fixnum)
+       (cur-blk : :fixnum)
+       (max-need-k : :fixnum)
+       (obs-waves : :fixnum)
+       (sat-streak : :fixnum)
+       (emp-p : :flonum)
+       (tau8 : :flonum)
+       (tau16 : :flonum)
+       (c-draft : :flonum)
+       (max-verify-cap : :fixnum := 0)) => :fixnum
+  (let* ((top (dec.dead-token-horizon-cap cfg-blk max-verify-cap))
+         (cur (fxmin top (cond ((fx>= cur-blk 16) 16) ((fx>= cur-blk 8) 8) (else 4)))))
+    (cond
+      ((fx<= top 8) top)
+      ((fx< obs-waves 2) cur)
+      (else
+       (let* ((p    (flmax 0.0 (flmin 0.999 emp-p)))
+              (p2   (fl* p p))
+              (p4   (fl* p2 p2))
+              (p8   (fl* p4 p4))
+              (gain (fl+ 1.0 p8))
+              (cd   (flmax 0.0 (flmin 2.0 c-draft)))
+              (t8   (flmax 1.0 tau8))
+              (t16  (flmax t8 tau16))
+              (cost (fl/ (fl+ t16 cd) (fl+ t8 cd))))
+         (if (fx<= cur 8)
+           (if (or (fx>= sat-streak 3)
+                   (and (fx>= obs-waves 3)
+                        (fl>= p 0.85)
+                        (fl> gain (fl* 0.94 cost))))
+             16
+             8)
+           (if (and (fx<= max-need-k 8)
+                    (or (fl< p 0.82)
+                        (fl< gain (fl* 0.90 cost))))
+             8
+             16)))))))
 
 (def (lmhead-shortlist-cert-admissible?
        (cert-rank : :fixnum)

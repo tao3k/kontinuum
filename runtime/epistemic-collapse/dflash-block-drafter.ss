@@ -74,7 +74,7 @@
         dflash-tap-hamming-in-flight-action
         dflash-init-tau-for-cert dflash-init-tau-for-regime
         dflash-frspec-head-size dflash-adaptive-frspec-k dflash-draft-frspec-k dflash-logits-buf-bytes dflash-effective-block-size dflash-initial-active-block-size
-        dflash-horizon-realized-demand dflash-adaptive-diffusion-block-size dflash-super-wave-block-size dflash-robust-tau-obs-ratio lmhead-shortlist-cert-admissible?
+        dflash-horizon-realized-demand dflash-adaptive-diffusion-block-size dflash-super-wave-block-size dflash-bellman-horizon-block-size dflash-robust-tau-obs-ratio lmhead-shortlist-cert-admissible?
         dflash-chunk-stale-rollback-required? dflash-prefill-sync-rollback-required? dflash-turn-horizon-preserved-block-size
         dflash-engine-sync-turn-prefill!
         dflash-shortlist-prewarm-admissible?
@@ -578,8 +578,14 @@
                (need-k   (dflash-horizon-realized-demand n-acc prop-n))
                (nobs     (fx+ e.horizon-obs-waves 1))
                (nsat     (dflash-next-horizon-sat-streak need-k e.block-size e.horizon-sat-streak))
-               (nblk     (dflash-super-wave-block-size e.max-block-size e.block-size need-k nobs nsat max-verify-cap)))
-          (set! e.emp-p-ewma (dflash-next-emp-p-ewma e.emp-p-ewma #t obs))
+               (next-p   (dflash-next-emp-p-ewma e.emp-p-ewma #t obs))
+               (t1-ms    (flmax 1.0 (entropy-tree-governor-t1-ms-ewma e.governor)))
+               (c-d      (fl/ (fl+ (flmax 0.0 e.clean-diff-ms-ewma) (flmax 0.0 e.clean-ground-ms-ewma)) t1-ms))
+               (nblk     (dflash-bellman-horizon-block-size
+                           e.max-block-size e.block-size need-k nobs nsat
+                           next-p (%dflash-tau-for-width e 8) (%dflash-tau-for-width e 16)
+                           c-d max-verify-cap)))
+          (set! e.emp-p-ewma next-p)
           (set! e.diff-cal-b2-q16 (dflash-update-decoupled-b2-cal-q16 e.diff-cal-b2-q16 core-acc (fl+ 1.0 e.last-p1-prob) core-sw))
           (set! e.diff-cal-q16 (dflash-update-decoupled-frechet-cal-q16 e.diff-cal-q16 core-acc core-el core-sw))
           (set! e.horizon-obs-waves nobs)

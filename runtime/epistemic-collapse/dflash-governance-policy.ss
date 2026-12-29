@@ -56,6 +56,7 @@
   dflash-horizon-realized-demand
   dflash-adaptive-diffusion-block-size
   dflash-super-wave-block-size
+  dflash-bellman-horizon-block-size
   dflash-robust-tau-obs-ratio
   lmhead-shortlist-cert-admissible?
   dflash-shortlist-prewarm-admissible?
@@ -167,6 +168,7 @@
 (def dflash-horizon-realized-demand               dfg.horizon-realized-demand)
 (def dflash-adaptive-diffusion-block-size         dfg.adaptive-diffusion-block-size)
 (def dflash-super-wave-block-size                 dfg.super-wave-block-size)
+(def dflash-bellman-horizon-block-size            dfg.bellman-horizon-block-size)
 (def dflash-robust-tau-obs-ratio                  dfg.robust-tau-obs-ratio)
 (def lmhead-shortlist-cert-admissible?            dfg.lmhead-shortlist-cert-admissible?)
 (def dflash-shortlist-prewarm-admissible?         dfg.shortlist-prewarm-admissible?)

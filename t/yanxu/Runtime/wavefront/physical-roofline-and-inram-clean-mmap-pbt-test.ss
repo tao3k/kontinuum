@@ -128,4 +128,18 @@
              (txt (object->string ast)))
         (check (fx>= (length ast) 7) => #t)
         (check (not (not (string-contains txt "mg_moe_gu_ind_hot_kmajor_pf_w8_f32_q4_0"))) => #t)
-        (check (not (not (string-contains txt "mg_moe_down_ind_hot_kmajor_pf_w4_f32_q4_0"))) => #t)))))
+        (check (not (not (string-contains txt "mg_moe_down_ind_hot_kmajor_pf_w4_f32_q4_0"))) => #t)))
+
+    (test-case "Bellman geometric renewal-reward B=8->16 horizon promotion & hysteresis"
+      ;; Moderate prose acceptance (p=0.68): 1 + p^8 = 1.046 << 0.94 * cost -> stays strictly at B=8
+      (check (dflash-bellman-horizon-block-size 16 8 4 5 0 0.68 1.86 2.85 0.44 16) => 8)
+      ;; High code acceptance (p=0.90): 1 + p^8 = 1.430 > 0.94 * 1.430 = 1.344 -> promotes to B=16
+      (check (dflash-bellman-horizon-block-size 16 8 6 5 0 0.90 1.86 2.85 0.44 16) => 16)
+      ;; Hysteresis at B=16: single dip in need-k while emp-p stays 0.89 stays at B=16 (no thrash)
+      (check (dflash-bellman-horizon-block-size 16 16 6 6 0 0.89 1.86 2.85 0.44 16) => 16)
+      ;; Real drop in acceptance (p=0.72, need-k=5) demotes cleanly back to B=8
+      (check (dflash-bellman-horizon-block-size 16 16 5 6 0 0.72 1.86 2.85 0.44 16) => 8)
+      ;; Hard verify cap <= 8 is never exceeded even at p=0.99
+      (check (dflash-bellman-horizon-block-size 16 8 8 6 5 0.99 1.86 2.85 0.44 8) => 8)
+      ;; Sustained saturation streak >= 3 still promotes cleanly
+      (check (dflash-bellman-horizon-block-size 16 8 8 3 3 0.80 1.86 2.85 0.44 16) => 16))))
