@@ -1,30 +1,32 @@
-#+TITLE: NVIDIA CUDA / PTX Blind GPU Actuator Slot (Placeholder)
+#+TITLE: NVIDIA CUDA / NVRTC Blind 256-Byte Dispatch-Tape Actuator
 #+AUTHOR: tao3k team and Contributors
 #+OPTIONS: toc:nil num:nil
 
 * Purpose
 
-This directory reserves Kontinuum's future NVIDIA CUDA / PTX blind hardware
-actuator slot (ADR-0204). Legacy model-aware `.cu`/`.cuh` inference kernels were
-excised in Wave-13 so that future CUDA support lands strictly as a thin,
-model-blind 256-byte dispatch-tape driver matching the Apple Metal actuator
-architecture.
+This directory implements Kontinuum's Zero-Graph Blind NVIDIA CUDA Driver &
+NVRTC Hardware Actuator (`ADR-0204`, `ADR-0207`, symmetric to `csrc/backends/metal/`).
+All model graphs, layer schedules, KV coherence, speculative trees, and hygienic
+`gpu-dsl-unit` (`cuda? = #t`) shader synthesis remain 100% in pure Gerbil Scheme.
 
 * Contract & Wiring
 
-- *Blind Device & Tape ABI*: `csrc/include/kont_gpu_device.h` and
-  `csrc/include/kont_gpu_dispatch.h` (`sizeof(kont_gpu_dispatch_t) == 256`).
-- *Scheme Hardware Profile*: `DiscreteTensorProfile.` in
-  `runtime/decode/platform-profile.ss` (`runtime/decode/platforms/discrete-tensor.json`).
-- *Scheme Portable Tile Lowering*: `CudaTileLowering.` (`warp-size: 32`) in
-  `kernel/tile-pipeline/portable-tile-lowering.ss`.
-- *Scheme POO/MOP Engine Prototype*: `CudaExecutionEngineProto.` in
-  `runtime/inference-engine/execution-engine.ss`.
-
-* Boundary Rules
-
-- Positive-Allowlist Boundary v6 permits strictly this `README.org` placeholder
-  (`0` `.c`/`.h`/`.cu`/`.cuh` files) until a blind CUDA/PTX tape driver is
-  admitted by a dedicated ADR.
-- Control-plane policy, BPE tokenization, WBT/KDT resolution, and scheduler logic
-  remain 100% in Gerbil Scheme.
+- *Blind Device & Tape ABI*: `csrc/include/kont_gpu_device.h` (strictly `13` FFI
+  primitives, `0` new entry points) and `csrc/include/kont_gpu_dispatch.h`
+  (`sizeof(kont_gpu_dispatch_t) == 256`, `policy_bits == 0`).
+- *Zero Compile-Time CUDA SDK Lock-In*: Dynamically loads `libcuda.so.1` and
+  `libnvrtc.so` via `dlopen`, returning `NULL` cleanly on CPU-only Linux hosts.
+- *Zero-Shackle Thin Hardware Shim*: Strictly `0` OS mutexes or rwlocks
+  (concurrency owned 100% by Scheme's M:N green-thread scheduler + lock-free
+  `std::atomic` wake-pipe callbacks), `0` C-side disk cache or hidden staging
+  policy; exposes Scheme-directed thin hardware passthroughs (`reserved[0]`
+  dynamic shared memory, `bit 56` L2 persistence window, `bit 55` async DMA
+  copy-stream event sync, explicit Scheme-owned `CUgraph` slots `0..15`, and
+  direct `.version` PTX load or in-memory NVRTC targeting live silicon).
+- *Zero-Hardcoding Silicon Probing*: Queries physical `CUdevice_attribute`
+  registers at runtime (compute capability, SMs, opt-in shared memory, L2 cache,
+  persisting L2 cap, memory bus width & clocks) and exposes the 64-byte register
+  block via `read_buf` sentinel `0x7FFFFFFF`.
+- *Modular 4-File Budget*: Strictly `README.org`, `cuda_device_types.h`,
+  `cuda_nvrtc_and_buffers.h`, and `cuda_device_actuator.cc` (`< 800` LOC each,
+  `0` `.c` files, `0` hardcoded shaders).

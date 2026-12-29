@@ -32,8 +32,18 @@ extern "C" {
 #define KONT_GPU_DISP_USE_WEIGHTS 5u /* Declare live dedicated read-only buffers resident on encoder */
 #define KONT_GPU_DISP_BARRIER     6u /* Explicit device memory barrier inside concurrent encoder */
 
-/* Hardware-blind per-record flags byte (offset 42; policy_bits == 0). */
-#define KONT_GPU_FLAG_CONCURRENT  0x01u /* Request concurrent compute encoder dispatch mode */
+/* Hardware-blind per-record flags byte (offset 42; policy_bits == 0).
+ *   - bit 0 (`0x01`): Request concurrent compute encoder dispatch mode (Metal/etc.)
+ *   - bit 1 (`0x02`): Scheme-directed tape graph capture into slot `reserved[1]`
+ *   - bit 2 (`0x04`): Scheme-directed tape graph replay of slot `reserved[1]`
+ *   - bit 3 (`0x08`): Scheme-directed tape graph destroy of slot `reserved[1]`
+ * Reserved POD words (offsets 240..255; zero ML semantics):
+ *   - `reserved[0]`: dynamic shared-memory bytes passed verbatim to kernel launch
+ *   - `reserved[1]`: explicit Scheme-owned graph slot index (`0..15`) */
+#define KONT_GPU_FLAG_CONCURRENT     0x01u
+#define KONT_GPU_FLAG_GRAPH_CAPTURE  0x02u
+#define KONT_GPU_FLAG_GRAPH_REPLAY   0x04u
+#define KONT_GPU_FLAG_GRAPH_DESTROY  0x08u
 
 /* High 4-bit buffer handle namespace tags (lower 28 bits = index). */
 #define KONT_GPU_BUF_TAG_MASK    0xF0000000u

@@ -91,7 +91,12 @@
                             "metal_device_types.h"
                             "metal_shader_cache.h"
                             "metal_mmap_and_buffers.h"))
+        (allowed-cuda     '("README.org"
+                            "cuda_device_actuator.cc"
+                            "cuda_device_types.h"
+                            "cuda_nvrtc_and_buffers.h"))
         (metal-dir        (string-append srcdir "/csrc/backends/metal"))
+        (cuda-dir         (string-append srcdir "/csrc/backends/cuda"))
         (max-gpu-ffi      13)
         (max-ic-ffi       7)
         (max-pk-ffi       22)
@@ -102,9 +107,10 @@
     (set! leaks (%check-entries (string-append srcdir "/csrc") "csrc" allowed-ss #f ".ss" "UNALLOWLISTED_CSRC_FILE" leaks))
     (set! leaks (%check-entries (string-append srcdir "/csrc/include") "csrc/include" allowed-inc #f #f "UNALLOWLISTED_CSRC_FILE" leaks))
     (set! leaks (%check-entries metal-dir "csrc/backends/metal" allowed-metal #f #f "UNALLOWLISTED_CSRC_FILE" leaks))
+    (set! leaks (%check-entries cuda-dir  "csrc/backends/cuda"  allowed-cuda  #f #f "UNALLOWLISTED_CSRC_FILE" leaks))
     (for-each
       (lambda (sub)
-        (unless (string=? sub "metal")
+        (unless (or (string=? sub "metal") (string=? sub "cuda"))
           (let ((bdir (string-append srcdir "/csrc/backends/" sub))
                 (bpfx (string-append "csrc/backends/" sub)))
             (set! leaks (%check-entries bdir bpfx '() #t #f "UNALLOWLISTED_CSRC_SUBDIR" leaks))
@@ -188,6 +194,39 @@
                             leaks)))
         (when (fx> n-files 4)
           (set! leaks (cons (string-append "METAL_DIR_FILE_CAP_EXCEEDED: "
+                                           (number->string n-files) " > 4")
+                            leaks)))))
+    ;; 3b. CUDA actuator: <= 1 `.cc` TU, <= 4 modular files (< 800L each),
+    ;;     zero `.c` files, and zero hardcoded `kernel void` / `__global__ void` shaders.
+    (when (and (file-exists? cuda-dir) (eq? (file-type cuda-dir) 'directory))
+      (let ((n-files 0) (n-cc-files 0)
+            (gkw (string-append "__global__" " " "void")))
+        (for-each
+          (lambda (name)
+            (let ((full (string-append cuda-dir "/" name)))
+              (when (and (file-exists? full) (not (eq? (file-type full) 'directory)))
+                (set! n-files (fx+ n-files 1))
+                (when (string-suffix? ".cc" name)
+                  (set! n-cc-files (fx+ n-cc-files 1)))
+                (call-with-input-file full
+                  (lambda (p)
+                    (let lp ((n-lines 0))
+                      (let ((ln (read-line p)))
+                        (if (eof-object? ln)
+                          (when (fx> n-lines 800)
+                            (set! leaks (cons (string-append "CUDA_FILE_LINE_CAP_EXCEEDED: " name " (" (number->string n-lines) " > 800)") leaks)))
+                          (begin
+                            (when (or (%sub-contains? ln "kernel void")
+                                      (%sub-contains? ln gkw))
+                              (set! leaks (cons (string-append "HARDCODED_CUDA_SHADER: " name) leaks)))
+                            (lp (fx+ n-lines 1)))))))))))
+          (directory-files cuda-dir))
+        (when (fx> n-cc-files 1)
+          (set! leaks (cons (string-append "CUDA_CC_TU_CAP_EXCEEDED: "
+                                           (number->string n-cc-files) " > 1")
+                            leaks)))
+        (when (fx> n-files 4)
+          (set! leaks (cons (string-append "CUDA_DIR_FILE_CAP_EXCEEDED: "
                                            (number->string n-files) " > 4")
                             leaks)))))
     ;; 4. Tri-blind-edge FFI confinement across ALL 8 production planes:

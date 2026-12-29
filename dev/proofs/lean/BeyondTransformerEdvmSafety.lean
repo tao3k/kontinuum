@@ -94,6 +94,8 @@ import BeyondTransformerEdvm.DeferredKvAndFp16WeightBandwidthLaw
 import BeyondTransformerEdvm.PrebakedTapeVectorFp16AndGpuArgmaxLaw
 import BeyondTransformerEdvm.WholeModelMoeMultiTgArgmaxAndTiledPrefillLaw
 import BeyondTransformerEdvm.MultiLayerSuperblockAndPolicyPipelineLaw
+import BeyondTransformerEdvm.CudaBlindTapeAndDynamicShannonProbeLaw
+import BeyondTransformerEdvm.CudaHardwareCeilingAndShannonBreakthroughLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors

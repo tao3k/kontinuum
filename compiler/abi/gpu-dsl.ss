@@ -36,7 +36,7 @@
 (def +gpu-dsl-lit-kinds+      '(u ul int f half))
 (def +gpu-dsl-unary-ops+      '(neg addr sizeof sqrtf rsqrt expf f16-bits-to-f32))
 (def +gpu-dsl-binary-ops+
-  '(+ - * / % == != > >= < <= bit-and bit-or shl shr and or
+  '(+ - * / % == != > >= < <= bit-and bit-or bit-xor shl shr and or
     fadd-rn fmul-rn min2 warp-shfl-down warp-shfl-xor warp-bcast))
 (def +gpu-dsl-barrier-scopes+ '(threadgroup device))
 
@@ -144,7 +144,7 @@
          (if (or (null? args)
                  (and (= (length args) 1) (%dsl-dim-datum-valid? (car args))))
            #t #f))
-        ((continue break tg-barrier dev-barrier)
+        ((continue break tg-barrier sg-barrier dev-barrier)
          (null? args))
         ((return)
          (if (or (null? args)
@@ -228,7 +228,7 @@
   (def +dsl-lits+       '(u ul int f half))
   (def +dsl-unary-ops+  '(neg addr sizeof sqrtf rsqrt expf f16-bits-to-f32))
   (def +dsl-binary-ops+
-    '(+ - * / % == != > >= < <= bit-and bit-or shl shr and or
+    '(+ - * / % == != > >= < <= bit-and bit-or bit-xor shl shr and or
       fadd-rn fmul-rn min2 warp-shfl-down warp-shfl-xor warp-bcast))
 
   (def (%type-stx stx)
@@ -471,6 +471,10 @@
           (syntax-case #'(arg ...) ()
             (() (with-syntax ((c cu)) #'(c-lower-barrier 'threadgroup c)))
             (_ (raise-syntax-error #f "gpu-dsl (tg-barrier) takes 0 args" stx))))
+         ((sg-barrier)
+          (syntax-case #'(arg ...) ()
+            (() (with-syntax ((c cu)) #'(c-lower-barrier 'simdgroup c)))
+            (_ (raise-syntax-error #f "gpu-dsl (sg-barrier) takes 0 args" stx))))
          ((dev-barrier)
           (syntax-case #'(arg ...) ()
             (() (with-syntax ((c cu)) #'(c-lower-barrier 'device c)))

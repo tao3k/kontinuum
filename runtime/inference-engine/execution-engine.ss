@@ -55,7 +55,7 @@
         CudaExecutionEngineProto. AscendExecutionEngineProto. RocmExecutionEngineProto.
         VulkanExecutionEngineProto. *execution-engine-prototypes* resolve-execution-engine-proto
         engine-backend-ready? engine-actuator-placeholder? engine-actuator-dir
-        backend-available metal-available
+        backend-available metal-available cuda-available
         ExecutionEngineTelemetryCollector. make-execution-engine-telemetry-collector engine-telemetry-sink
         (struct-out exec-plan) (struct-out exec-ticket)
         (struct-out batch-context) (struct-out decode-context)
@@ -584,16 +584,20 @@
              (lrows (engine-runtime-state-logits-rows est))
              (lfnv  (engine-runtime-state-logits-fnv64 est))
              (lcap  (vector-length lrows))
-             (n     (parameterize ((current-metal-resident-ctx
-                                     (and (string=? (engine-backend-name eng) "metal")
-                                          (metal-resident-acquire-for-owner! est))))
-                      (batch-exec-rows-core!
-                        model bc compute-logits
-                        (lambda (i logits fnv)
-                          (when (fx< i lcap)
-                            (with-completion-fifo-gate lmu
-                              (vector-set! lrows i logits)
-                              (u64vector-set! lfnv i fnv)))))))
+             (bname (engine-backend-name eng))
+             (cuda? (string=? bname "cuda"))
+             (gpu?  (or cuda? (string=? bname "metal")))
+             (n     (parameterize ((current-resident-gpu-target-cuda?
+                                     (if gpu? cuda? (current-resident-gpu-target-cuda?))))
+                      (parameterize ((current-metal-resident-ctx
+                                       (and gpu? (metal-resident-acquire-for-owner! est))))
+                        (batch-exec-rows-core!
+                          model bc compute-logits
+                          (lambda (i logits fnv)
+                            (when (fx< i lcap)
+                              (with-completion-fifo-gate lmu
+                                (vector-set! lrows i logits)
+                                (u64vector-set! lfnv i fnv))))))))
              (dt    (max 0.001 (* (- (host-clock-now-s) t0) 1000.0))))
         (atomic-fxbox-fetch-add! (engine-runtime-state-gpu-cmds-box est) 1 (memory-order relaxed))
         (telemetry-sink-record-slot! (engine-runtime-state-telemetry-sink est)

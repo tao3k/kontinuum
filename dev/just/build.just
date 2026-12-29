@@ -28,7 +28,7 @@ generate-metal-shaders:
     need=$(printf '%s' "$need" | sed '/^$/d'); [ -n "$need" ] || exit 0; \
     printf '%s\n' $need | xargs -P 6 -n 1 bash -c '{{ run_env }} gerbil env gxi "'"$root"'/dev/codegen/metal-shader-gen.ss" --group="$1" "'"$gen"'" && touch "'"$gen"'/.group-$1.stamp"' _
 
-# Build the blind Apple Metal actuator shared library (1 Objective-C `.m` file, 0 `.c` files).
+# Build the blind Apple Metal (Darwin) or NVIDIA CUDA Driver/NVRTC (Linux) actuator shared library (0 `.c` files).
 [private]
 build-native-lib: generate-metal-shaders
     @set -euo pipefail; \
@@ -41,6 +41,14 @@ build-native-lib: generate-metal-shaders
         cc_cmd="cc"; command -v ccache >/dev/null 2>&1 && cc_cmd="ccache cc"; \
         {{ darwin_env }} $cc_cmd -O3 -fobjc-arc -Wall -Wextra -fPIC -MMD -MF "$dep" -c -I"$gen" -I"$root/csrc/include" -I"$root/csrc/backends/metal" -DKONT_ENABLE_METAL "$src" -o "$obj"; \
         {{ darwin_env }} cc -shared "$obj" -framework Accelerate -framework Metal -framework MetalPerformanceShaders -framework Foundation -lpthread -lm -install_name "$lib" -o "$lib"; \
+      fi; \
+    elif [ "$(uname -s)" = "Linux" ]; then \
+      src="$root/csrc/backends/cuda/cuda_device_actuator.cc"; \
+      obj="$rt/backends_cuda_cuda_device_actuator.o"; dep="${obj}.d"; \
+      if [ ! -f "$lib" ] || [ ! -f "$obj" ] || [ -n "$(find "$src" "$root/csrc/include" "$root/csrc/backends/cuda" -name '*.cc' -o -name '*.h' | xargs -I{} sh -c '[ "$1" -nt "$2" ] && echo 1' _ {} "$lib" | head -n 1)" ]; then \
+        cxx_cmd="c++"; command -v ccache >/dev/null 2>&1 && cxx_cmd="ccache c++"; \
+        $cxx_cmd -O3 -std=c++17 -D_GNU_SOURCE -Wall -Wextra -Werror -fPIC -MMD -MF "$dep" -c -I"$root/csrc/include" -I"$root/csrc/backends/cuda" "$src" -o "$obj"; \
+        c++ -shared "$obj" -ldl -lpthread -lm -o "$lib"; \
       fi; \
     elif [ ! -f "$lib" ]; then \
       printf 'int kont_substrate_abi_version(void){return 13;}\n' | {{ darwin_env }} cc -x c -O2 -std=c11 -fPIC -shared - -o "$lib"; \
@@ -71,8 +79,8 @@ verify-portable-c11:
     for d in "$root/csrc/backends"/*; do \
       [ -d "$d" ] || continue; bn=$(basename "$d"); \
       case "$bn" in \
-        metal) ;; \
-        cuda|ascend|rocm|vulkan) \
+        metal|cuda) ;; \
+        ascend|rocm|vulkan) \
           test "$(find "$d" -type f \( -name '*.c' -o -name '*.h' -o -name '*.cu' -o -name '*.cuh' -o -name '*.cc' -o -name '*.cpp' -o -name '*.hpp' -o -name '*.m' \) | wc -l | tr -d ' ')" -eq 0 ;; \
         *) echo "UNALLOWLISTED_BACKEND_SUBDIR: $bn"; exit 1 ;; \
       esac; \

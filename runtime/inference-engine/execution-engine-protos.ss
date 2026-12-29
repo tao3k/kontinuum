@@ -26,6 +26,8 @@
                  AppleUmaChannelProto.
                  NvidiaHopperChannelProto.
                  AscendDavinciChannelProto.)
+        (only-in :tao3k/kontinuum/runtime/inference-engine/metal-resident-executor
+                 current-resident-gpu-target-cuda?)
         :tao3k/kontinuum/runtime/inference-engine/device-evaluator :std/sync/atomic)
 
 (export ExecutionEngineProto.
@@ -42,6 +44,7 @@
         engine-actuator-dir
         backend-available
         metal-available
+        cuda-available
         ExecutionEngineTelemetryCollector. execution-engine-protos-fault-count reset-execution-engine-protos-fault-count!)
 (def *execution-engine-protos-fault-count* (make-atomic-fxbox 0)) (def (execution-engine-protos-fault-count) => :fixnum (atomic-fxbox-ref *execution-engine-protos-fault-count* (memory-order acquire))) (def (reset-execution-engine-protos-fault-count!) => :void (atomic-fxbox-set! *execution-engine-protos-fault-count* 0 (memory-order release)) (void)) (def (%execution-engine-protos-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *execution-engine-protos-fault-count* 1 (memory-order relaxed)) #f)
 
@@ -50,7 +53,14 @@
 (def (%metal-hw-available?)
   (with-catch %execution-engine-protos-record-fault-false!
     (lambda ()
-      (fx= (metal-eval-is-healthy) 1))))
+      (and (not (current-resident-gpu-target-cuda?))
+           (fx= (metal-eval-is-healthy) 1)))))
+
+(def (%cuda-hw-available?)
+  (with-catch %execution-engine-protos-record-fault-false!
+    (lambda ()
+      (and (current-resident-gpu-target-cuda?)
+           (fx= (metal-eval-is-healthy) 1)))))
 
 (.defgeneric (engine-backend-ready-fn self) slot: .ready-check)
 (.defgeneric (engine-actuator-placeholder? self) slot: .placeholder?)
@@ -94,16 +104,16 @@
   zero-copy-arena: 1
   .ready-check: %metal-hw-available?)
 
-;; Reserved future blind-256B-tape hardware actuator slots (ADR-0204)
 (.def (CudaExecutionEngineProto. self [ExecutionEngineProto. NvidiaHopperChannelProto.])
-  implementation-name: 'nvidia-cuda-blind-actuator-slot
+  implementation-name: 'nvidia-cuda-blind-engine
   backend-name: "cuda"
-  device-name: "NVIDIA-CUDA-PTX-Slot"
+  device-name: "NVIDIA-CUDA-Blind-Actuator"
   profile-name: "discrete-tensor"
   actuator-dir: "csrc/backends/cuda"
   supports-async-pipeline: 1
   zero-copy-arena: 0
-  .placeholder?: #t)
+  .ready-check: %cuda-hw-available?
+  .placeholder?: #f)
 
 (.def (AscendExecutionEngineProto. self [ExecutionEngineProto. AscendDavinciChannelProto.])
   implementation-name: 'huawei-ascend-blind-actuator-slot
@@ -146,9 +156,10 @@
 (def (resolve-execution-engine-proto name)
   (and (string? name)
        (if (string=? name "auto")
-         (if (engine-backend-ready? MetalExecutionEngineProto.)
-           MetalExecutionEngineProto.
-           CpuExecutionEngineProto.)
+         (cond
+           ((engine-backend-ready? MetalExecutionEngineProto.) MetalExecutionEngineProto.)
+           ((engine-backend-ready? CudaExecutionEngineProto.)  CudaExecutionEngineProto.)
+           (else CpuExecutionEngineProto.))
          (hash-get *execution-engine-prototypes* name))))
 
 (def (backend-available name)
@@ -157,6 +168,9 @@
 
 (def (metal-available)
   (backend-available "metal"))
+
+(def (cuda-available)
+  (backend-available "cuda"))
 
 ;; Open CLOS-MOP protocol methods upgraded to ADR-0203 `defmethod/tracked`.
 (defmethod/tracked (engine-capabilities (eng (prototype ExecutionEngineProto.)))
@@ -171,6 +185,10 @@
   (qualifier policy-append)
   '(metal-blind-actuator async-ticket-pipeline zero-copy-uma))
 
+(defmethod/tracked (engine-capabilities (eng (prototype CudaExecutionEngineProto.)))
+  (qualifier policy-append)
+  '(cuda-blind-actuator nvrtc-ptx-jit async-ticket-pipeline dynamic-shannon-register-probe))
+
 ;; 2-Arg CLOS-MOP Multi-Dispatch over `(ExecutionEngineProto., ServingRegimeBase.)`.
 (defmethod/tracked (engine-specialize (eng (prototype CpuExecutionEngineProto.))
                                       (r (prototype EpistemicServingRegime.)))
@@ -184,6 +202,14 @@
   (list (cons 'backend 'metal)
         (cons 'regime (.@ r regime-name))
         (cons 'dispatch 'forced-first-metal-blind-actuator)
+        (cons 'async-pipeline? #t)
+        (cons 'dram-bypass? #t)))
+
+(defmethod/tracked (engine-specialize (eng (prototype CudaExecutionEngineProto.))
+                                      (r (prototype EpistemicServingRegime.)))
+  (list (cons 'backend 'cuda)
+        (cons 'regime (.@ r regime-name))
+        (cons 'dispatch 'forced-first-cuda-blind-actuator)
         (cons 'async-pipeline? #t)
         (cons 'dram-bypass? #t)))
 

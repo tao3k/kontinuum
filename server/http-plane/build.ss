@@ -14,8 +14,9 @@
 
 ;; Resolve native C-sidecar search paths from standard `(gerbil-path)` (zero hardcoded `.gerbil/runtime`, zero build-time disk probe).
 (def %exe-cc-opts
-  (string-append "-I" (path-expand "csrc/include" %repo-root) " -D___SINGLE_HOST_LIMIT=512"
-                 (cond-expand (darwin " -fno-asynchronous-unwind-tables -fno-unwind-tables -Wno-disabled-optimization") (else ""))))
+  (string-append "-I" (path-expand "csrc/include" %repo-root)
+                 (cond-expand (darwin " -fno-asynchronous-unwind-tables -fno-unwind-tables -Wno-disabled-optimization")
+                              (else   " -Wno-disabled-optimization"))))
 
 (def %exe-ld-opts
   (let ((gp (gerbil-path)))

@@ -225,19 +225,34 @@
 
 (def (c-lower-cuda-builtins (builtin-specs : :list)) => :list
   (map (lambda (sp)
-         (let ((nm (cadr sp)) (at (caddr sp)))
+         (let* ((ty   (car sp))
+                (nm   (cadr sp))
+                (at   (caddr sp))
+                (vec? (and (memq ty '(uint2 uint3 ushort2 ushort3 int2 int3)) #t)))
            (case at
              ((threadgroup_position_in_grid)
-              (c-var-decl (c-type-spec '(const) 'dim3) (list (c-declarator nm #f (c-ident 'blockIdx)))))
+              (if vec?
+                (c-var-decl (c-type-spec '(const) 'dim3) (list (c-declarator nm #f (c-ident 'blockIdx))))
+                (c-var-decl (c-type-spec '(const) 'uint32_t)
+                            (list (c-declarator nm #f (c-member (c-ident 'blockIdx) 'x))))))
              ((thread_position_in_grid)
-              (c-var-decl (c-type-spec '(const) 'uint32_t)
-                          (list (c-declarator nm #f
-                                  (c-binary "+"
-                                    (c-binary "*" (c-member (c-ident 'blockIdx) 'x) (c-member (c-ident 'blockDim) 'x))
-                                    (c-member (c-ident 'threadIdx) 'x))))))
+              (if vec?
+                (c-var-decl (c-type-spec '(const) 'uint3)
+                  (list (c-declarator nm #f
+                          (c-call 'make_uint3
+                            (list (c-binary "+" (c-binary "*" (c-member (c-ident 'blockIdx) 'x) (c-member (c-ident 'blockDim) 'x)) (c-member (c-ident 'threadIdx) 'x))
+                                  (c-binary "+" (c-binary "*" (c-member (c-ident 'blockIdx) 'y) (c-member (c-ident 'blockDim) 'y)) (c-member (c-ident 'threadIdx) 'y))
+                                  (c-binary "+" (c-binary "*" (c-member (c-ident 'blockIdx) 'z) (c-member (c-ident 'blockDim) 'z)) (c-member (c-ident 'threadIdx) 'z)))))))
+                (c-var-decl (c-type-spec '(const) 'uint32_t)
+                            (list (c-declarator nm #f
+                                    (c-binary "+"
+                                      (c-binary "*" (c-member (c-ident 'blockIdx) 'x) (c-member (c-ident 'blockDim) 'x))
+                                      (c-member (c-ident 'threadIdx) 'x)))))))
              ((thread_index_in_threadgroup thread_position_in_threadgroup)
-              (c-var-decl (c-type-spec '(const) 'uint32_t)
-                          (list (c-declarator nm #f (c-member (c-ident 'threadIdx) 'x)))))
+              (if vec?
+                (c-var-decl (c-type-spec '(const) 'dim3) (list (c-declarator nm #f (c-ident 'threadIdx))))
+                (c-var-decl (c-type-spec '(const) 'uint32_t)
+                            (list (c-declarator nm #f (c-member (c-ident 'threadIdx) 'x))))))
              ((simdgroup_index_in_threadgroup)
               (c-var-decl (c-type-spec '(const) 'uint32_t)
                           (list (c-declarator nm #f (c-binary ">>" (c-member (c-ident 'threadIdx) 'x) (c-number "5u"))))))

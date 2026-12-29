@@ -20,7 +20,7 @@
   (headers "kont_gpu_device.h" "<stdlib.h>" "<string.h>")
   (ptr-types kont_gpu_device_t)
   (decls
-    "#if !defined(__APPLE__)
+    "#if !defined(__APPLE__) && !defined(__linux__)
       kont_gpu_device_t *kont_gpu_dev_create(void) { return NULL; }
       void     kont_gpu_dev_close(kont_gpu_device_t *d) { (void)d; }
       int32_t  kont_gpu_dev_alloc_buf(kont_gpu_device_t *d, uint64_t nb, uint32_t k) { (void)d;(void)nb;(void)k; return -1; }

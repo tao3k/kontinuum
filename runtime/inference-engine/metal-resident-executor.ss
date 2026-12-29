@@ -24,7 +24,7 @@
                  host-wake-pipe-open host-wake-pipe-drain!
                  host-wake-pipe-wait-input! host-wake-pipe-close! host-device-foreign-handle?))
 
-(export current-metal-resident-ctx metal-resident-ctx?
+(export current-metal-resident-ctx current-resident-gpu-target-cuda? metal-resident-ctx?
         metal-resident-ctx-tape-u8 metal-resident-ctx-kv-tbl
         metal-resident-ctx-dev metal-resident-ctx-sbufs
         metal-resident-ctx-weight-tbl metal-resident-ctx-weight-f16-tbl
@@ -55,6 +55,7 @@
 (declare (block) (standard-bindings) (extended-bindings))
 
 (def current-metal-resident-ctx (make-parameter #f))
+(def current-resident-gpu-target-cuda? (make-parameter (cond-expand (darwin #f) (else #t))))
 (def *mr-roofline-mac-floor*    (make-atomic-fxbox 131072))
 (def *mr-weight-dtype*          (make-atomic-box 'f32))
 (def *mr-kv-flush-hook*         (make-atomic-box #f))
@@ -113,18 +114,19 @@
   (let lp ((i (fx- (vector-length +mr-tkeys+) 1))
            (acc (list (cons 'roofline_mac_floor (metal-resident-roofline-mac-floor)))))
     (if (fx< i 0) acc (lp (fx- i 1) (cons (cons (vector-ref +mr-tkeys+ i) (%mr-get i)) acc)))))
-(def *mr-compiled-msl-src* (make-atomic-box #f))
-(def *mr-compiled-attn-msl-src* (make-atomic-box #f))
-(def *mr-compiled-f16-msl-src* (make-atomic-box #f))
-(def *mr-compiled-moe-msl-src* (make-atomic-box #f))
+(def +mr-src-caches+
+  (let ((v (make-vector 8 #f)))
+    (let lp ((i 0)) (when (fx< i 8) (vector-set! v i (make-atomic-box #f)) (lp (fx+ i 1)))) v))
 (def +mr-ext-knames+
   '#("kont_res_moe_topk_route_f32" "kont_res_moe_routed_glu_f32" "kont_res_moe_routed_glu_f16w_f32"
      "kont_res_moe_routed_down_accum_f32" "kont_res_moe_routed_down_accum_f16w_f32"
      "kont_res_argmax_top2_part_f32" "kont_res_argmax_top2_merge_f32"
      "kont_res_gemm_m8_f32" "kont_res_gemm_m8_f16w_f32"))
-(def (%mr-cached-src! box fn)
-  (or (atomic-box-ref box (memory-order acquire))
-      (let ((s (fn #f))) (atomic-box-set! box s (memory-order release)) s)))
+(def (%mr-cached-src! (slot : :fixnum) fn)
+  (let* ((cuda? (and (current-resident-gpu-target-cuda?) #t))
+         (box   (vector-ref +mr-src-caches+ (fx+ (if cuda? 4 0) slot))))
+    (or (atomic-box-ref box (memory-order acquire))
+        (let ((s (fn cuda?))) (atomic-box-set! box s (memory-order release)) s))))
 
 ;; Scratch slots: 0=X, 1=Y0/Q/Logits, 2=Y1/K, 3=Y2/V, 4=Act, 5=H(resident), 6=O, 7=Y3/AO.
 (defstruct metal-resident-ctx
@@ -152,10 +154,10 @@
     (lambda ()
       (let ((dev (blind-gpu-dev-create)))
         (if (not dev) #f
-          (let* ((l0 (blind-gpu-dev-load-library! dev 0 (%mr-cached-src! *mr-compiled-msl-src* render-resident-uma-kernels-source) 0))
-                 (l1 (and (fx>= l0 0) (blind-gpu-dev-load-library! dev 1 (%mr-cached-src! *mr-compiled-attn-msl-src* render-resident-attention-kernels-source) 0)))
-                 (l2 (and l1 (fx>= l1 0) (blind-gpu-dev-load-library! dev 2 (%mr-cached-src! *mr-compiled-f16-msl-src* render-resident-fp16-weights-source) 0)))
-                 (l3 (and l2 (fx>= l2 0) (blind-gpu-dev-load-library! dev 3 (%mr-cached-src! *mr-compiled-moe-msl-src* render-resident-moe-and-tiled-source) 0)))
+          (let* ((l0 (blind-gpu-dev-load-library! dev 0 (%mr-cached-src! 0 render-resident-uma-kernels-source) 0))
+                 (l1 (and (fx>= l0 0) (blind-gpu-dev-load-library! dev 1 (%mr-cached-src! 1 render-resident-attention-kernels-source) 0)))
+                 (l2 (and l1 (fx>= l1 0) (blind-gpu-dev-load-library! dev 2 (%mr-cached-src! 2 render-resident-fp16-weights-source) 0)))
+                 (l3 (and l2 (fx>= l2 0) (blind-gpu-dev-load-library! dev 3 (%mr-cached-src! 3 render-resident-moe-and-tiled-source) 0)))
                  (res (lambda (ok s nm) (and (fixnum? ok) (fx>= ok 0) (blind-gpu-dev-resolve-pso! dev s nm 0 0 0 0))))
                  (pg (res l3 0 "kont_res_gemm_f32")) (pglu (res pg 0 "kont_res_fused_glu_act_f32"))
                  (prms (res pglu 0 "kont_res_rmsnorm_f32")) (pres (res prms 0 "kont_res_resadd_f32"))

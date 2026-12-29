@@ -53,6 +53,8 @@ import QuintProjection.DelimitedThinkToGrammarHandoffSpec
 import QuintProjection.ElasticSparseMoeAdmissionSpec
 import QuintProjection.PhysicalRooflineAndInRamCleanMmapSpec
 import QuintProjection.BeyondTransformerMultiLayerPolicyPipelineSpec
+import QuintProjection.BeyondTransformerCudaBlindTapeSpec
+import QuintProjection.BeyondTransformerCudaCeilingBreakthroughSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -288,6 +290,14 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/beyond_transformer_multilayer_policy_pipeline_spec.qnt"
       "beyond_transformer_multilayer_policy_pipeline_positive"
-      (fun _ => BeyondTransformerMultiLayerPolicyPipeline.artifact) ]
+      (fun _ => BeyondTransformerMultiLayerPolicyPipeline.artifact),
+    mkTarget
+      "dev/proofs/quint/beyond_transformer_cuda_blind_tape_spec.qnt"
+      "beyond_transformer_cuda_blind_tape_positive"
+      (fun _ => BeyondTransformerCudaBlindTape.artifact),
+    mkTarget
+      "dev/proofs/quint/beyond_transformer_cuda_ceiling_breakthrough_spec.qnt"
+      "beyond_transformer_cuda_ceiling_breakthrough_positive"
+      (fun _ => BeyondTransformerCudaCeilingBreakthrough.artifact) ]
 
 end Kontinuum.QuintProjection.EmmuAndSecurityRegistry

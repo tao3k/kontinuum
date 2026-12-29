@@ -39,6 +39,6 @@ verify-dev *args: build-serve verify-portable-c11
 verify-script script model_dir=".cache/models/Qwen2.5-3B-Instruct" workers="4": build-serve
     @out="{{ GERBIL_PATH }}/bin/kontinuum-$(basename "{{ script }}" .ss)"; \
     {{ run_env }} gerbil env gxc -O -exe -o "$out" \
-      -cc-options "-I{{ justfile_directory() }}/csrc/include -D___SINGLE_HOST_LIMIT=512{{ darwin_cc_extra }}" \
+      -cc-options "-I{{ justfile_directory() }}/csrc/include{{ darwin_cc_extra }}" \
       -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ darwin_ld_extra }}" "{{ script }}"; \
     KONTINUUM_SERVE_BIN="{{ serve_bin }}" KONTINUUM_MODEL_DIR="{{ model_dir }}" "$out" "-:p{{ workers }},max-heap={{ gerbil_max_heap }}"

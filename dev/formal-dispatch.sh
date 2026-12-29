@@ -231,7 +231,7 @@ case "$cmd" in
           "$GPATH/lib/tao3k/kontinuum/runtime/config/config-evolution"*
     (cd "$ROOT" && \
       gxc -d "$GPATH/lib" -O \
-        -cc-options "-O2 -I$ROOT/csrc/include -D___SINGLE_HOST_LIMIT=512${DARWIN_CC}" \
+        -cc-options "-O2 -I$ROOT/csrc/include${DARWIN_CC}" \
         -ld-options "${DARWIN_LD}${LEAN_RPATH_LD}" \
         std/contracts/formal-proof-kernel-capability.ss \
         csrc/ffi-proof-kernel.ss \

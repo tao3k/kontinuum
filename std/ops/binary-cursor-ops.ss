@@ -37,6 +37,9 @@
   pack-gpu-blit-zero-256b!
   pack-gpu-barrier-256b!
   tape-record-set-concurrent!
+  +gpu-flag-graph-capture+ +gpu-flag-graph-replay+ +gpu-flag-graph-destroy+
+  tape-record-set-dynamic-smem!
+  tape-record-set-graph-mode!
   ;; Little-Endian & Big-Endian u8vector readers/writers (`:std/vector/u8vector`)
   host-little-endian?
   f32vector-blit-to-u8-le! u8-le-blit-to-f32vector!
@@ -65,6 +68,9 @@
 (def +gpu-dispatch-record-bytes+ 256)
 (def +gpu-disp-barrier+          6)
 (def +gpu-flag-concurrent+       1)
+(def +gpu-flag-graph-capture+    2)
+(def +gpu-flag-graph-replay+     4)
+(def +gpu-flag-graph-destroy+    8)
 
 ;;; ============================================================================
 ;;; 1. MOP Receiver Generics & Syntax Helpers
@@ -657,6 +663,26 @@
       (if on?
         (fxior cur +gpu-flag-concurrent+)
         (fxand cur (fxnot +gpu-flag-concurrent+)))))
+  (void))
+
+(def (tape-record-set-dynamic-smem! (tape : :u8vector) (rec-idx : :fixnum) (smem-bytes : :fixnum))
+  (when (fx< smem-bytes 0)
+    (error "binary-cursor: negative dynamic shared-memory size" smem-bytes))
+  (let ((base (%ensure-tape-record-bounds! tape rec-idx)))
+    (u8-put-u32-le! tape (fx+ base 240) smem-bytes))
+  (void))
+
+(def (tape-record-set-graph-mode! (tape : :u8vector) (rec-idx : :fixnum)
+                                  (graph-flags : :fixnum) (graph-slot : :fixnum))
+  (when (or (fx< graph-slot 0) (fx>= graph-slot 16))
+    (error "binary-cursor: graph slot out of range [0..15]" graph-slot))
+  (let* ((base (%ensure-tape-record-bounds! tape rec-idx))
+         (cur  (##u8vector-ref tape (fx+ base 42)))
+         (mask (fxior +gpu-flag-graph-capture+
+                      (fxior +gpu-flag-graph-replay+ +gpu-flag-graph-destroy+))))
+    (##u8vector-set! tape (fx+ base 42)
+      (fxior (fxand cur (fxnot mask)) (fxand graph-flags mask)))
+    (u8-put-u32-le! tape (fx+ base 244) graph-slot))
   (void))
 
 (.def (FloatParityOps. @ BinaryCursorOps.)

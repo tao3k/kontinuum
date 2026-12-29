@@ -20,7 +20,7 @@
                                          (string-split (getenv "GERBIL_LOADPATH" "") #\:)))))))
     (or (find file-exists? cands) (car cands))))
 
-(def %darwin-cc (cond-expand (darwin " -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-tree-loop-distribute-patterns -Wno-disabled-optimization") (else "")))
+(def %darwin-cc (cond-expand (darwin " -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-tree-loop-distribute-patterns -Wno-disabled-optimization") (else " -Wno-disabled-optimization")))
 (def %darwin-ld (cond-expand (darwin "-Wl,-no_compact_unwind") (else "")))
 (def (%std-flag name)
   (let ((v (getenv name "")))
@@ -66,7 +66,7 @@
               (string-append " -Wl,-rpath," (path-normalize dir) lake-flag)
               lake-flag)))))))
 
-(def (%cc) (string-append "-O2 -I" (path-expand "csrc/include" %root) " -D___SINGLE_HOST_LIMIT=512" %darwin-cc (%std-flag "CFLAGS")))
+(def (%cc) (string-append "-O2 -I" (path-expand "csrc/include" %root) %darwin-cc (%std-flag "CFLAGS")))
 (def (%ld) (string-append "-L" (native-runtime-dir) " -lkontinuum_substrate" (if (fx> (string-length %darwin-ld) 0) (string-append " " %darwin-ld) "") (%std-flag "LDFLAGS")))
 
 (def (%ffi-row m)
@@ -89,7 +89,7 @@
                             mid
                             (if (member "csrc/ffi" mods) '("csrc/ffi") '()))))))
 
-;; Match `%exe-cc-opts` (`-I<repo>/csrc/include -D___SINGLE_HOST_LIMIT=512 ...`) so
+;; Match `%exe-cc-opts` (`-I<repo>/csrc/include ...`) so
 ;; native `:std/make` `resolve-exe-shared-stage` reuses `.bundle-obj/*.o` during
 ;; `just build-serve` without recompiling pure Scheme modules. Omit redundant
 ;; `-ld-options -Wl,-no_compact_unwind` on pure Scheme modules (`csrc/ffi*` already
@@ -99,8 +99,9 @@
     `(gxc: ,m ,(car extra) "-cc-options" ,(%cc) ,@(cdr extra))
     `(gxc: ,m "-cc-options" ,(%cc) ,@extra)))
 
-;; Only `csrc/ffi*` sidecar entries get `-lkontinuum_substrate`; pure Scheme caps GCC single-host
-;; blocks (`-D___SINGLE_HOST_LIMIT=512`) without C sidecar linkage; `exe:` passes through unchanged.
+;; Only `csrc/ffi*` sidecar entries get `-lkontinuum_substrate`; pure Scheme modules compile under
+;; upstream Multiple-Hosts TCO (`--enable-trust-c-tco --enable-inline-jumps --enable-c-entries`)
+;; without legacy single-host flags or C sidecar linkage; `exe:` passes through unchanged.
 (def (attach-ffi-sidecar-flags raw include-exe?)
   (filter-map (lambda (e)
                 (cond

@@ -28,9 +28,15 @@
         (sysml-contract
           "compiler/structural-context/edvm-vocab-centroid-epilogue-and-tri-fabric-scheduler"
           "requirement <'REQ-EDVM-50'> RouterTriFabricTb5OverflowAndHonestTieQuarantineReq"
-          "calc def VocabCentroidEpilogueAndTriFabricAdmitted"))
+          "calc def VocabCentroidEpilogueAndTriFabricAdmitted")
+        (sysml-contract
+          "compiler/structural-context/edvm-cuda-blind-tape-and-dynamic-shannon-probe"
+          "requirement <'REQ-EDVM-59'> CudaZeroGraphBlindDispatchTapeActuatorReq"
+          "requirement <'REQ-EDVM-60'> DynamicCudaSiliconRegisterShannonProbeReq"
+          "calc def CudaBlindTapeAndDynamicShannonProbeAdmitted"))
       (list "KontinuumHeterogeneousEpistemicFederationAndCartridgeProtocol"
-            "KontinuumEdvmVocabCentroidEpilogueAndTriFabricScheduler")
+            "KontinuumEdvmVocabCentroidEpilogueAndTriFabricScheduler"
+            "KontinuumEdvmCudaBlindTapeAndDynamicShannonProbe")
       (list
         (lean-proof "BeyondTransformerEdvm/CrossSiliconShannonChannelLaw"
           "shannon_source_channel_subsumes_degenerate_roofline"
@@ -53,19 +59,29 @@
         (lean-proof "BeyondTransformerEdvm/VocabCentroidEpilogueAndTriFabricSchedulerLaw"
           "tfs1_tb5_overflow_conservation_2m_scaling_and_honest_tie_zero_false_slashes"
           "tfs_f1_naive_tie_slashing_of_honest_cross_silicon_peer_refuted"
-          "vce_tfs4_selective_recertification_discharges_one_of_five"))
+          "vce_tfs4_selective_recertification_discharges_one_of_five")
+        (lean-proof "BeyondTransformerEdvm/CudaBlindTapeAndDynamicShannonProbeLaw"
+          "cbt1_cuda_blind_256b_tape_zero_new_ffi_and_single_stream_cost_dominance"
+          "cbt_f1_naive_hardcoded_sm_or_extra_ffi_actuator_refuted"
+          "dsp1_zero_hardcoding_64b_register_probe_and_shannon_channel_soundness"
+          "dsp_f1_naive_hardcoded_sku_table_or_unvalidated_magic_refuted"
+          "cbt_dsp4_selective_recertification_discharges_one_of_five"))
       (list
         (quint-model "beyond_transformer_frontier_falsification_spec"
           "positiveBeyondTransformerFrontierFalsificationLifecycleTest")
         (quint-model "beyond_transformer_vocab_centroid_tri_fabric_spec"
-          "positiveBeyondTransformerVocabCentroidTriFabricLifecycleTest"))
+          "positiveBeyondTransformerVocabCentroidTriFabricLifecycleTest")
+        (quint-model "beyond_transformer_cuda_blind_tape_spec"
+          "positiveBeyondTransformerCudaBlindTapeLifecycleTest"))
       (list
         (cbmc-harness "epistemic-federation-staging-ring-c11" "int main")
-        (cbmc-harness "vocab-centroid-epilogue-tri-fabric-c11" "int main"))
+        (cbmc-harness "vocab-centroid-epilogue-tri-fabric-c11" "int main")
+        (cbmc-harness "cuda-blind-tape-shannon-probe-c11" "int main"))
       "8" #t
       ["std/contracts/shannon-channel.ss" "runtime/edvm/silicon-channel.ss"
        "runtime/edvm/shannon-channel-ablation.ss" "std/algorithms/epistemic-federation.ss"
        "runtime/edvm/federation.ss" "runtime/edvm/cartridge-graduation.ss"
        "router/epistemic-fabric-scheduler/objects.ss"
-       "server/http-plane/weave-epistemic-fabric-epilogue-ingress.ss"]
+       "server/http-plane/weave-epistemic-fabric-epilogue-ingress.ss"
+       "runtime/inference-engine/cuda-silicon-probe.ss"]
       ["SHANNON_SUBSUMES_ROOFLINE" "TWO_SORT_2M_SCALING" "TIER0_ZERO_GPU_MOUNT" "TIERC_ZERO_HONEST_SLASH"])))
