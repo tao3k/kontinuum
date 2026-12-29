@@ -68,29 +68,22 @@
        base-core-cap:    (base-core-cap : :fixnum := 4)
        vsync-quantum-ms: (vsync-quantum-ms : :fixnum := +coexistent-vsync-quantum-ms+)
        corouter:         (corouter-opt #f)) => coexistent-wavefront-governor
-  (let* ((nl   (if (and (pre-wired-expert-slab-driver? slab-drv)
-                        (vector? (pre-wired-expert-slab-driver-layers slab-drv)))
-                 (vector-length (pre-wired-expert-slab-driver-layers slab-drv))
-                 0))
-         (q4m  (if (fx> model-q4-mib 0)
-                 model-q4-mib
-                 (if (pre-wired-expert-slab-driver? slab-drv)
-                   (let ((db (pre-wired-expert-slab-driver-dense-bytes slab-drv)))
-                     (fxmax 1024 (:- (quotient (+ db 1048575) 1048576) :fixnum)))
-                   1024))))
+  (let* ((nl (if (and (pre-wired-expert-slab-driver? slab-drv)
+                      (vector? (pre-wired-expert-slab-driver-layers slab-drv)))
+               (vector-length (pre-wired-expert-slab-driver-layers slab-drv)) 0))
+         (q4m (if (fx> model-q4-mib 0) model-q4-mib
+                (if (pre-wired-expert-slab-driver? slab-drv)
+                  (fxmax 1024 (:- (quotient (+ (pre-wired-expert-slab-driver-dense-bytes slab-drv) 1048575) 1048576) :fixnum))
+                  1024))))
     (make-coexistent-wavefront-governor
       slab-drv corouter-opt q4m (fxmax 1 base-core-cap) (fxmax 1 vsync-quantum-ms)
       0 0 (make-vector (fxmax 1 nl) '()) (make-hash-table)
-      'nominal +coexistent-macbook-active-cap-mib+ (fxmax 1 nl) 0
-      0 0 0 0.0 0)))
+      'nominal +coexistent-macbook-active-cap-mib+ (fxmax 1 nl) 0 0 0 0 0.0 0)))
 
 (def (%hints-for-layer hints (li : :fixnum)) => :list
-  (cond
-    ((vector? hints)
-     (if (and (fx>= li 0) (fx< li (vector-length hints)))
-       (let ((x (vector-ref hints li))) (if (list? x) x '())) '()))
-    ((list? hints) hints)
-    (else '())))
+  (cond ((vector? hints) (if (and (fx>= li 0) (fx< li (vector-length hints)) (list? (vector-ref hints li))) (vector-ref hints li) '()))
+        ((list? hints) hints)
+        (else '())))
 
 ;; Purge one cold non-Base-Core slot via real epoch-quiesced `bit 61`
 ;; (`MTLPurgeableStateEmpty`) unbind in `kont_gpu_dev_bind_file_range`.
@@ -299,6 +292,10 @@
                              (lays (pre-wired-slab-layer-merge-lo
                                      (:- (vector-ref lays (fx- li 1)) pre-wired-slab-layer)))
                              (else (fx+ op-start (fxquotient (fx* li total-op) n-layers))))))
+           (tail-op  (and lays (fx> n-layers 0)
+                          (let ((mo (fx+ (pre-wired-slab-layer-moe-dn-op
+                                           (:- (vector-ref lays (fx- n-layers 1)) pre-wired-slab-layer)) 1)))
+                            (and (fx> mo op-start) (fx< mo op-end) mo))))
            (n-spans  (length spans))
            (max-ms   0.0)
            (rc       0))
@@ -316,14 +313,20 @@
              (let* ((sp    (car xs))
                     (last? (null? (cdr xs)))
                     (o0    (b-op (car sp)))
-                    (o1    (if last? op-end (b-op (cdr sp)))))
-               (when (fx> o1 o0)
-                 (let* ((t0 (host-clock-now-s))
-                        (tk (graph-tape-submit-range! tenc o0 o1 B pos0 (if last? run-lm? 0) akb))
-                        (wr (if (fx>= tk 0) (gpu-prog-wait-ticket! prog tk) -1))
-                        (ms (fl* 1000.0 (fl- (host-clock-now-s) t0))))
-                   (set! rc wr) (when (fl> ms max-ms) (set! max-ms ms))
-                   (when (fl> ms g.max-cb-ms) (set! g.max-cb-ms ms))))
+                    (o1    (if last? (if (and tail-op (fx> tail-op o0)) tail-op op-end) (b-op (cdr sp))))
+                    (sub!  (lambda (a b lm?)
+                             (when (fx> b a)
+                               (let* ((t0 (host-clock-now-s))
+                                      (tk (graph-tape-submit-range! tenc a b B pos0 lm? akb))
+                                      (wr (if (fx>= tk 0) (gpu-prog-wait-ticket! prog tk) -1))
+                                      (ms (fl* 1000.0 (fl- (host-clock-now-s) t0))))
+                                 (set! rc wr) (when (fl> ms max-ms) (set! max-ms ms))
+                                 (when (fl> ms g.max-cb-ms) (set! g.max-cb-ms ms)))))))
+               (sub! o0 o1 (if (and last? (fx= o1 op-end)) run-lm? 0))
+               (when (and last? (fx= rc 0) tail-op (fx> op-end o1))
+                 (host-thread-yield!) (set! g.vsync-yields (fx+ g.vsync-yields 1))
+                 (sub! o1 op-end run-lm?)
+                 (set! idx (fx+ idx 1)))
                (unless last? (host-thread-yield!) (set! g.vsync-yields (fx+ g.vsync-yields 1)))
                (lp (cdr xs) (fx+ idx 1))))))))))
 
@@ -389,9 +392,8 @@
 
 (def (coexistent-wavefront-governor-stats (gov : coexistent-wavefront-governor)) => :list
   (using (g gov :- coexistent-wavefront-governor)
-    (list (cons 'last-regime g.last-regime) (cons 'last-target-mib g.last-target-mib)
-          (cons 'last-chunk-layers g.last-chunk-layers) (cons 'last-ucap g.last-ucap)
-          (cons 'active-intent-id g.active-intent-id) (cons 'active-clause-id g.active-clause-id)
-          (cons 'bit61-purges g.bit61-purges) (cons 'bit63-advises g.bit63-advises)
-          (cons 'vsync-yields g.vsync-yields) (cons 'max-cb-ms g.max-cb-ms)
-          (cons 'sync-calls g.sync-calls))))
+    `((last-regime . ,g.last-regime) (last-target-mib . ,g.last-target-mib)
+      (last-chunk-layers . ,g.last-chunk-layers) (last-ucap . ,g.last-ucap)
+      (active-intent-id . ,g.active-intent-id) (active-clause-id . ,g.active-clause-id)
+      (bit61-purges . ,g.bit61-purges) (bit63-advises . ,g.bit63-advises)
+      (vsync-yields . ,g.vsync-yields) (max-cb-ms . ,g.max-cb-ms) (sync-calls . ,g.sync-calls))))

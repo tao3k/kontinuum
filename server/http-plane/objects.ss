@@ -21,6 +21,7 @@
         (prefix-in "./features/microkernel-gateway/objects.ss" mgw.)
         (prefix-in "./features/cluster-gateway/objects.ss" cgw.)
         (prefix-in "./features/delimited-gateway/objects.ss" dgw.)
+        (prefix-in "./features/l0-morphism-gateway/objects.ss" l0gw.)
         "./func.ss")
 
 (export
@@ -55,7 +56,8 @@
      (mcone-serving       (.o (refine := ms.EnableMconeServing))         #t)
      (microkernel-gateway (.o (refine := mgw.EnableMicrokernelGateway))  #t)
      (cluster-gateway     (.o (refine := cgw.EnableClusterGateway))      #t)
-     (delimited-gateway   (.o (refine := dgw.EnableDelimitedGateway))    #t)))
+     (delimited-gateway   (.o (refine := dgw.EnableDelimitedGateway))    #t)
+     (l0-morphism-gateway (.o (refine := l0gw.EnableL0MorphismGateway))  #t)))
 
 (def (http-plane-enabled-features) => :list
   (feature-assembly-enabled-list HttpPlaneWithFeatures.))
@@ -72,5 +74,6 @@
        (http-plane-feature-enabled? 'microkernel-gateway)
        (http-plane-feature-enabled? 'cluster-gateway)
        (http-plane-feature-enabled? 'delimited-gateway)
+       (http-plane-feature-enabled? 'l0-morphism-gateway)
        (object? HttpPlaneWithFeatures.)
        #t))

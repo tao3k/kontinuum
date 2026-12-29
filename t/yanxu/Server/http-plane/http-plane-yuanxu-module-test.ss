@@ -12,14 +12,15 @@
 
 (def http-plane-yuanxu-module-test
   (test-suite "Server.HttpPlane Yuanxu POO Contract, Feature Refinement & prefix-in Discipline"
-    (test-case "HttpPlaneProto. inherits Shannon + EpistemicEnvelope and refines all 7 features including +mcone-serving"
+    (test-case "HttpPlaneProto. inherits Shannon + EpistemicEnvelope and refines all 8 features including +mcone-serving & +l0-morphism-gateway"
       (check (mg.mtl-graph-engine-admissible?) => #t)
       (check (hp.http-plane-admissible?) => #t)
       (check (element? hp.HttpPlaneScopeType (.@ (.@ hp.HttpPlane core) exports)) => #t)
       (check (hp.http-plane-enabled-features)
              => '(decision-stream escalation-stream causal-operator mcone-serving
-                  microkernel-gateway cluster-gateway delimited-gateway))
+                  microkernel-gateway cluster-gateway delimited-gateway l0-morphism-gateway))
       (check (object? (.@ hp.HttpPlaneWithFeatures. mcone-serving)) => #t)
+      (check (object? (.@ hp.HttpPlaneWithFeatures. l0-morphism-gateway)) => #t)
       (check (object? (.@ hp.HttpPlaneWithFeatures. cluster-gateway)) => #t)
       (check (object? (.@ hp.HttpPlaneWithFeatures. delimited-gateway)) => #t)
       (check (object? (.@ hp.HttpPlaneWithFeatures. microkernel-gateway)) => #t)

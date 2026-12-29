@@ -38,5 +38,6 @@
               core-schedulers
               elastic-wavefront-moe
               latent-depth-loop
+              quaternary-state-manifold
               spine-migration
               device-slab))

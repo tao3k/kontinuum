@@ -20,7 +20,8 @@
         "./func.ss"
         "./objects.ss"
         "./stream.ss"
-        "./spacetime-unifier.ss")
+        "./spacetime-unifier.ss"
+        "./quaternary-cot-session.ss")
 
 (export MconeCompleteExports
         EnableMconeCompleteFeature
@@ -38,7 +39,8 @@
         (import: "./func.ss")
         (import: "./objects.ss")
         (import: "./stream.ss")
-        (import: "./spacetime-unifier.ss"))
+        (import: "./spacetime-unifier.ss")
+        (import: "./quaternary-cot-session.ss"))
 
 (def MconeCompleteExports
   (.cc MconeFeatureExports
@@ -56,7 +58,11 @@
        spacetime-proto:                UnifiedSpeculativeSpacetimeProto.
        plan-spacetime-wave:            unified-spacetime-plan-wave
        step-spacetime!:                unified-spacetime-step!
-       verify-prefix-quotient:         mcone-verify-winning-subtree-prefix-quotient))
+       verify-prefix-quotient:         mcone-verify-winning-subtree-prefix-quotient
+       quaternary-manifold:            mtl-graph-session-quaternary-manifold
+       capture-pre-think!:             mtl-graph-session-capture-pre-think!
+       compact-cot-turn!:              mtl-graph-session-compact-cot-turn!
+       release-pre-think!:             mtl-graph-session-release-pre-think!))
 
 (def (EnableMconeCompleteFeature (base :~ object?))
   (.cc base mcone: MconeCompleteExports))

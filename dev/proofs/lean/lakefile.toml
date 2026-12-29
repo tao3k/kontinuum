@@ -19,5 +19,6 @@ roots = [
   "BeyondTransformerEdvm.MconeConcurrentRecurrenceAndNeuralForkSoundness",
   "BeyondTransformerEdvm.MconeStreamingCalibratorAndZeroAllocTreeSoundness",
   "BeyondTransformerEdvm.UnifiedSpeculativeSpacetimeAndCoexistentElasticMoeLaw",
+  "BeyondTransformerEdvm.QuaternaryGpuManifoldAndL0MorphismLaw",
   "BeyondTransformerEdvm.DomainEquivalenceOracle"
 ]

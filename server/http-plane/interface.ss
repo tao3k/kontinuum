@@ -32,4 +32,5 @@
               mcone-serving
               microkernel-gateway
               cluster-gateway
-              delimited-gateway))
+              delimited-gateway
+              l0-morphism-gateway))

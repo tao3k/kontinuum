@@ -254,7 +254,14 @@
         "features/mcone-serving/types"
         "features/mcone-serving/objects"
         "features/mcone-serving/interface"
+        ;; +l0-morphism-gateway feature
+        "features/l0-morphism-gateway/types"
+        "features/l0-morphism-gateway/func"
+        "features/l0-morphism-gateway/objects"
+        "features/l0-morphism-gateway/interface"
         ;; Top-level http-plane server, POO scope & sole unified executable
+        "serve-request-dispatch"
+        "serve-runtime-boot"
         "kontinuum-serve"
         "func"
         "types"

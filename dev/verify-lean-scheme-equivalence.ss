@@ -16,6 +16,7 @@
         (prefix-in :tao3k/kontinuum/runtime/wavefront/device-program-waves wf.)
         (prefix-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/coexistent-spacetime-policy csp.)
         (prefix-in :tao3k/kontinuum/runtime/wavefront/features/latent-depth-loop/interface ldl.)
+        (prefix-in :tao3k/kontinuum/runtime/wavefront/features/quaternary-state-manifold/interface qsm.)
         (prefix-in :tao3k/kontinuum/models/mtl-graph/features/mcone/interface mc.))
 
 (export main verify-all-lean-scheme-equivalences!)
@@ -32,7 +33,11 @@
         %lean-sc3-union-cap
         %lean-quotient-prefix-accept
         %lean-coexistent-budget-and-quantum
-        %lean-latent-bellman-verdict)
+        %lean-latent-bellman-verdict
+        %lean-sgpt-fault-dispatch-mode
+        %lean-cot-turn-compaction-plan
+        %lean-plasticity-commit-gate
+        %lean-l0-morphism-admissible)
 
 (begin-foreign
   (namespace ("tao3k/kontinuum/dev/verify-lean-scheme-equivalence#"
@@ -46,7 +51,11 @@
               %lean-sc3-union-cap
               %lean-quotient-prefix-accept
               %lean-coexistent-budget-and-quantum
-              %lean-latent-bellman-verdict))
+              %lean-latent-bellman-verdict
+              %lean-sgpt-fault-dispatch-mode
+              %lean-cot-turn-compaction-plan
+              %lean-plasticity-commit-gate
+              %lean-l0-morphism-admissible))
   (c-declare #<<END-C
 #include <dlfcn.h>
 #include <stdint.h>
@@ -65,6 +74,10 @@ static uint64_t (*g_fn_sc3_ucap)(uint8_t, uint64_t, uint64_t, uint64_t, uint64_t
 static uint64_t (*g_fn_quot_acc)(uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
 static uint64_t (*g_fn_coexist)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
 static uint64_t (*g_fn_latent)(uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_sgpt_mode)(uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_cot_plan)(uint8_t, uint8_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_plast_gate)(uint8_t, uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_l0_admit)(uint8_t, uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
 
 static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     if (g_fn_resync != NULL) return 1;
@@ -100,11 +113,16 @@ static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     g_fn_regime   = dlsym(h, "kont_eq_calibrator_regime");
     g_fn_sc3_ucap = dlsym(h, "kont_eq_sc3_union_cap");
     g_fn_quot_acc = dlsym(h, "kont_eq_quotient_prefix_accept");
-    g_fn_coexist  = dlsym(h, "kont_eq_coexistent_budget_and_quantum");
-    g_fn_latent   = dlsym(h, "kont_eq_latent_bellman_verdict");
+    g_fn_coexist    = dlsym(h, "kont_eq_coexistent_budget_and_quantum");
+    g_fn_latent     = dlsym(h, "kont_eq_latent_bellman_verdict");
+    g_fn_sgpt_mode  = dlsym(h, "kont_eq_sgpt_fault_dispatch_mode");
+    g_fn_cot_plan   = dlsym(h, "kont_eq_cot_turn_compaction_plan");
+    g_fn_plast_gate = dlsym(h, "kont_eq_plasticity_quiescent_commit_gate");
+    g_fn_l0_admit   = dlsym(h, "kont_eq_l0_morphism_admissible");
     return (g_fn_resync && g_fn_root_w && g_fn_horizon &&
             g_fn_scratch && g_fn_ewma && g_fn_regime &&
-            g_fn_sc3_ucap && g_fn_quot_acc && g_fn_coexist && g_fn_latent) ? 1 : 0;
+            g_fn_sc3_ucap && g_fn_quot_acc && g_fn_coexist && g_fn_latent &&
+            g_fn_sgpt_mode && g_fn_cot_plan && g_fn_plast_gate && g_fn_l0_admit) ? 1 : 0;
 }
 
 static int64_t kont_call_resync(int so, int es, int cg, int64_t db, int64_t da, int64_t tp) {
@@ -146,6 +164,18 @@ static int64_t kont_call_latent(int ta, int64_t rc, int64_t ra, int64_t md, int6
                                 (uint64_t)lh, (uint64_t)ch, (uint64_t)tc, (uint64_t)sc, (uint64_t)ca,
                                 (uint64_t)mg, (uint64_t)bw);
 }
+static int64_t kont_call_sgpt_mode(int64_t gr, int64_t vm, int64_t dt) {
+    return (int64_t)g_fn_sgpt_mode((uint64_t)gr, (uint64_t)vm, (uint64_t)dt);
+}
+static int64_t kont_call_cot_plan(int ht, int sv, int64_t ts, int64_t uf, int64_t bl) {
+    return (int64_t)g_fn_cot_plan((uint8_t)ht, (uint8_t)sv, (uint64_t)ts, (uint64_t)uf, (uint64_t)bl);
+}
+static int64_t kont_call_plast_gate(int q, int a, int b, int64_t rk, int64_t tc, int64_t ds, int64_t rs, int64_t cm, int64_t fm) {
+    return (int64_t)g_fn_plast_gate((uint8_t)q, (uint8_t)a, (uint8_t)b, (uint64_t)rk, (uint64_t)tc, (uint64_t)ds, (uint64_t)rs, (uint64_t)cm, (uint64_t)fm);
+}
+static int64_t kont_call_l0_admit(int d, int n, int c, int64_t ed, int64_t ld, int64_t ep, int64_t lp, int64_t rs, int64_t rk, int64_t tc) {
+    return (int64_t)g_fn_l0_admit((uint8_t)d, (uint8_t)n, (uint8_t)c, (uint64_t)ed, (uint64_t)ld, (uint64_t)ep, (uint64_t)lp, (uint64_t)rs, (uint64_t)rk, (uint64_t)tc);
+}
 END-C
 )
   (define %oracle-load! (c-lambda (UTF-8-string UTF-8-string) int "kont_oracle_load"))
@@ -158,7 +188,11 @@ END-C
   (define %lean-sc3-union-cap (c-lambda (int int64 int64 int64 int64) int64 "kont_call_sc3_ucap"))
   (define %lean-quotient-prefix-accept (c-lambda (int int64 int64 int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_quot_acc"))
   (define %lean-coexistent-budget-and-quantum (c-lambda (int64 int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_coexist"))
-  (define %lean-latent-bellman-verdict (c-lambda (int int64 int64 int64 int64 int64 int64 int64 int64 int64 int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_latent")))
+  (define %lean-latent-bellman-verdict (c-lambda (int int64 int64 int64 int64 int64 int64 int64 int64 int64 int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_latent"))
+  (define %lean-sgpt-fault-dispatch-mode (c-lambda (int64 int64 int64) int64 "kont_call_sgpt_mode"))
+  (define %lean-cot-turn-compaction-plan (c-lambda (int int int64 int64 int64) int64 "kont_call_cot_plan"))
+  (define %lean-plasticity-commit-gate (c-lambda (int int int int64 int64 int64 int64 int64 int64) int64 "kont_call_plast_gate"))
+  (define %lean-l0-morphism-admissible (c-lambda (int int int int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_l0_admit")))
 
 (def (%lcg-next (s : :fixnum)) => :fixnum
   (fxand (fx+ (fx* (fxand s #x7fffff) 1103515245) 12345) #x3fffffff))
@@ -282,8 +316,37 @@ END-C
                   (ldl.latent-bellman-verdict ta? rc ra md d1 d2 d3 eps si ms lh ch tc sc ca mg bw)
                   (%lean-latent-bellman-verdict (if ta? 1 0) rc ra md d1 d2 d3 eps si ms lh ch tc sc ca mg bw)
                   (list ta? rc ra md d1 d2 d3 eps si ms lh ch tc sc ca mg bw)))
+          ;; 11. `sgptFaultDispatchMode`
+          (let* ((gr (next-r! 2000)) (vm (next-r! 2000)) (dt (next-r! 4000000)))
+            (chk! "sgpt-fault-dispatch-mode"
+                  (qsm.quaternary-sgpt-fault-dispatch-mode gr vm dt)
+                  (%lean-sgpt-fault-dispatch-mode gr vm dt)
+                  (list gr vm dt)))
+          ;; 12. `cotTurnCompactionPlan`
+          (let* ((ht? (fx= (next-r! 2) 1)) (sv? (fx= (next-r! 2) 1))
+                 (ts (next-r! 2048)) (uf (next-r! 2048)) (bl (next-r! 512)))
+            (chk! "cot-turn-compaction-plan"
+                  (qsm.quaternary-cot-turn-compaction-plan ht? sv? ts uf bl)
+                  (%lean-cot-turn-compaction-plan (if ht? 1 0) (if sv? 1 0) ts uf bl)
+                  (list ht? sv? ts uf bl)))
+          ;; 13. `plasticityQuiescentCommitGate`
+          (let* ((q? (fx= (next-r! 2) 1)) (a? (fx= (next-r! 2) 1)) (b? (fx= (next-r! 2) 1))
+                 (rk (next-r! 200)) (tc (next-r! 160)) (ds (next-r! 900)) (rs (next-r! 800))
+                 (cm (if (fx= (next-r! 2) 0) #b1111 (next-r! 16))) (fm #b1111))
+            (chk! "plasticity-quiescent-commit-gate"
+                  (if (qsm.quaternary-plasticity-commit-gate q? a? b? rk tc ds rs cm fm) 1 0)
+                  (%lean-plasticity-commit-gate (if q? 1 0) (if a? 1 0) (if b? 1 0) rk tc ds rs cm fm)
+                  (list q? a? b? rk tc ds rs cm fm)))
+          ;; 14. `l0MorphismAdmissible`
+          (let* ((d? (fx= (next-r! 2) 1)) (n? (fx= (next-r! 2) 1)) (c? (fx= (next-r! 2) 1))
+                 (ed (next-r! 10)) (ld (next-r! 10)) (ep (next-r! 10)) (lp (next-r! 10))
+                 (rs (if (fx= (next-r! 3) 0) 0 (next-r! 4))) (rk (next-r! 180)) (tc 105))
+            (chk! "l0-morphism-admissible"
+                  (if (qsm.l0-serving-short-circuit-admissible? d? n? c? ed ld ep lp rs rk tc) 1 0)
+                  (%lean-l0-morphism-admissible (if d? 1 0) (if n? 1 0) (if c? 1 0) ed ld ep lp rs rk tc)
+                  (list d? n? c? ed ld ep lp rs rk tc)))
           (lp (fx+ i 1))))
-      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=10 samples_per_law=" samples
+      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=14 samples_per_law=" samples
                  " total_checks=" total " mismatches=" mismatches)
       total)))
 

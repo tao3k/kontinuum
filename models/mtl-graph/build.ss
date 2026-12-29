@@ -25,6 +25,7 @@
         "features/mcone/objects"
         "features/mcone/stream"
         "features/mcone/spacetime-unifier"
+        "features/mcone/quaternary-cot-session"
         "mcone-zero-seed-frontier"
         "features/mcone/complete-exports"
         "features/mcone/interface"

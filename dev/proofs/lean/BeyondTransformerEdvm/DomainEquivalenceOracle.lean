@@ -4,6 +4,7 @@ import BeyondTransformerEdvm.MconeNeuralSpineHorizonAndAsyncPrefetchSoundness
 import BeyondTransformerEdvm.MconeConcurrentRecurrenceAndNeuralForkSoundness
 import BeyondTransformerEdvm.MconeStreamingCalibratorAndZeroAllocTreeSoundness
 import BeyondTransformerEdvm.UnifiedSpeculativeSpacetimeAndCoexistentElasticMoeLaw
+import BeyondTransformerEdvm.QuaternaryGpuManifoldAndL0MorphismLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -27,6 +28,7 @@ open BeyondTransformerEdvm.MconeNeuralSpineHorizonAndAsyncPrefetchSoundness
 open BeyondTransformerEdvm.MconeConcurrentRecurrenceAndNeuralForkSoundness
 open BeyondTransformerEdvm.MconeStreamingCalibratorAndZeroAllocTreeSoundness
 open BeyondTransformerEdvm.UnifiedSpeculativeSpacetimeAndCoexistentElasticMoeLaw
+open BeyondTransformerEdvm.QuaternaryGpuManifoldAndL0MorphismLaw
 
 /-- Canonical 2-bit C-ABI encoding of `ResyncAction`:
     `0 = noop`, `1 = syncPrefill`, `2 = rollbackPrefix`, `3 = purgeReset`. -/
@@ -116,6 +118,39 @@ def kontEqLatentBellmanVerdict
       (trainedAdapter != 0)
       rc.toNat ra.toNat md.toNat d1.toNat d2.toNat d3.toNat eps.toNat
       si.toNat ms.toNat lh.toNat ch.toNat tc.toNat sc.toNat ca.toNat mg.toNat bw.toNat)
+
+@[export kont_eq_sgpt_fault_dispatch_mode]
+def kontEqSgptFaultDispatchMode (gramRes vMax deltaTol : UInt64) : UInt64 :=
+  UInt64.ofNat (sgptFaultDispatchMode gramRes.toNat vMax.toNat deltaTol.toNat)
+
+@[export kont_eq_cot_turn_compaction_plan]
+def kontEqCotTurnCompactionPlan
+    (hasThinkSpan slotValid : UInt8)
+    (thinkStart unifiedFloor bodyLen : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (cotTurnCompactionPlan
+      (hasThinkSpan != 0) (slotValid != 0)
+      thinkStart.toNat unifiedFloor.toNat bodyLen.toNat)
+
+@[export kont_eq_plasticity_quiescent_commit_gate]
+def kontEqPlasticityQuiescentCommitGate
+    (quiescent ascentOk baseUntouched : UInt8)
+    (riskMnats tauCertMnats deltaNormSq trustRadiusSq closePendingMask fullOblMask : UInt64) : UInt64 :=
+  if plasticityQuiescentCommitGate
+       (quiescent != 0) (ascentOk != 0) (baseUntouched != 0)
+       riskMnats.toNat tauCertMnats.toNat deltaNormSq.toNat trustRadiusSq.toNat
+       closePendingMask.toNat fullOblMask.toNat
+  then 1 else 0
+
+@[export kont_eq_l0_morphism_admissible]
+def kontEqL0MorphismAdmissible
+    (detReq noStopOrBan notContam : UInt8)
+    (entryDred liveDred entryPlast livePlast residual riskMnats tauCertMnats : UInt64) : UInt64 :=
+  if l0MorphismAdmissible
+       (detReq != 0) (noStopOrBan != 0) (notContam != 0)
+       entryDred.toNat liveDred.toNat entryPlast.toNat livePlast.toNat
+       residual.toNat riskMnats.toNat tauCertMnats.toNat
+  then 1 else 0
 
 /-- `encodeResyncAction` is injective across all 4 `ResyncAction` constructors. -/
 theorem encode_resync_action_injective (a b : ResyncAction)
