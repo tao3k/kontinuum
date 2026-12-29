@@ -26,7 +26,7 @@
                  ics-interactive-unfold-loop-receipt-swa-slack-preserved?
                  ics-interactive-unfold-loop-receipt-unfold-tokens
                  ics-interactive-unfold-loop-receipt-detail)
-        (only-in :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/epistemic-dred-unfold-bridge
+        (only-in :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/epistemic-dred-unfold
                  make-ics-dred-gql-unfold-context-receipt)
         (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-multilingual-structural-atoms
                  epistemic-estimate-calibrated-bpe-tokens))

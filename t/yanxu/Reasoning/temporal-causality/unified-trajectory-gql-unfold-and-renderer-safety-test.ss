@@ -22,7 +22,7 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-multilingual-structural-atoms
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/epistemic-dred-org-renderer
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/epistemic-dred-ledger
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/epistemic-dred-unfold-bridge
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/epistemic-dred-unfold
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/memory-architecture-contract
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/memory-bench-adapter
         :tao3k/kontinuum/runtime/inference-context/features/memory-bench/interface)

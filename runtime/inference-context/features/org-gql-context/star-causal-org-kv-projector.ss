@@ -11,7 +11,7 @@
 ;;;     anchored on declarative Org Templates from `agentic-ai-lab`
 ;;;     (`epistemic-memory-templates.ss`) + `OrgContextLayer.` contract admission.
 ;;;   - Supports runtime model-authored child `.org` templates, custom `:PROPERTIES:`,
-;;;     `#+TODO:` workflows, `#+BEGIN_SRC ascent` rules, and child `:org-contract`
+;;;     `#+TODO:` workflows, `#+BEGIN_SRC scheme :dialect gerbil :dsl ascent` rules, and child `:org-contract`
 ;;;     extensions via `ics-admit-model-memory-template-extension` (`ast-auto-repair`
 ;;;     + fail-closed parent physical boundary preservation).
 ;;;
@@ -472,7 +472,7 @@
 
 ;;; Runtime Model-Extensible Template & Contract Admission (`agentic-ai-lab` + `org-contract.ss`):
 ;;; Allows the LLM at runtime to author a child `.org` memory template (custom
-;;; headlines, custom `:PROPERTIES:`, custom `#+TODO:` states, `#+BEGIN_SRC ascent`
+;;; headlines, custom `:PROPERTIES:`, custom `#+TODO:` states, `#+BEGIN_SRC scheme :dialect gerbil :dsl ascent`
 ;;; rules) and optional child `:org-contract` rules extending `memory-template.org`
 ;;; + `memory-contract.org`. Applies zero-token `ast-auto-repair`, validates
 ;;; monotonic contract inheritance via `extend-epistemic-memory-template-layer`,

@@ -38,6 +38,10 @@
                  epistemic-org-build-planning-pairs)
         (only-in "./org-babel-gql-eval.ss"
                  ics-org-babel-attach-results-to-org)
+        (only-in "./open-ontology-gql-contract.ss"
+                 ascent-ontology-spec?
+                 make-base-ascent-ontology-spec
+                 render-ascent-ontology-spec-babel-block)
         "./memory-reasoning-policy.ss")
 
 (export
@@ -178,6 +182,7 @@
        (verbatim-quotes : :list)
        (max-vt : :integer)
        active-changes:      (act-chgs : :list := '())
+       ontology-spec:       (ont-spec : :t := #f)
        memory-template-org: (tmpl-org : :t := #f)
        section-level:       (lvl : :fixnum := 2)) => :string
   (let* ((secrets  (ics-dred-collect-deleted-secrets tombstones base-facts))
@@ -321,6 +326,14 @@
                                  #f
                                  (list "ACTIVE" e (hash-ref lat-ht e (cdr p)) "sediment"))))
                            (c4-stable-sort act (lambda (a b) (string<? (car a) (car b)))))))))
+      ;; Homoiconic `:gerbil-ascent` + Dusa Finite-Choice Ontology Org-Babel section
+      (let ((eff-ont (if (ascent-ontology-spec? ont-spec) ont-spec (make-base-ascent-ontology-spec))))
+        (push-sec! "ACTIVE" 2 '("causal")
+                   "dred_ascent_dusa_ontology"
+                   "ASCENT & DUSA FINITE-CHOICE ONTOLOGY"
+                   '()
+                   (list (render-ascent-ontology-spec-babel-block
+                           eff-ont block-name: "epistemic_ascent_dusa_ontology" compact?: #t))))
       (when (or (pair? deps) (pair? rules) (pair? eval-rows))
         (let ((act-chg-ht (let ((h (make-hash-table)))
                             (for-each (lambda (e) (hash-put! h e #t)) act-chgs)

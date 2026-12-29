@@ -19,7 +19,7 @@
 (import :std/test
         (only-in :std/string/misc string-contains)
         :tao3k/agentic-ai-lab/modules/ai-agentic-context/org-contract/epistemic-memory-templates
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/epistemic-dred-unfold-bridge
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/epistemic-dred-unfold
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/interactive-gql-unfold-controller
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/memory-architecture-contract
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/memory-bench-adapter

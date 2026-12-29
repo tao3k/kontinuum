@@ -27,7 +27,8 @@
     desktop-interactive-cli
     streaming-token-emit
     openai-http-sse-gateway
-    dynamic-config-catalog-sync))
+    dynamic-config-catalog-sync
+    ontology-dred-cone-revocation))
 
 (def library-roots
   '("control-plane" "resilient-search" "checkpoint" "streaming"

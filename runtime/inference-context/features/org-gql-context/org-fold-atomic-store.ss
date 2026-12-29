@@ -84,10 +84,16 @@
     (reverse acc)))
 
 (def (org-fold-section-searchable-blob (doc : ics-org-fold-document) (sec : ics-org-fold-section)) => :string
-  (let* ((anc  (ics-org-fold-section-anchor sec))
-         (dstr (ics-org-fold-document-date-str doc))
+  (let* ((anc   (ics-org-fold-section-anchor sec))
+         (dstr  (ics-org-fold-document-date-str doc))
+         (secs  (ics-org-fold-document-sections doc))
+         (solo? (or (null? secs) (null? (cdr secs))))
+         (tit   (if solo? (ics-org-fold-document-title doc) ""))
+         (dom   (ics-org-fold-document-domain doc))
          (use-anc? (and (fx> (string-length anc) 0) (not (string=? anc dstr)))))
     (string-append
+      (if (fx> (string-length dom) 0) (string-append dom "\n") "")
+      (if (fx> (string-length tit) 0) (string-append tit "\n") "")
       (ics-org-fold-section-heading sec) "\n"
       (if use-anc? (string-append anc "\n") "")
       (ics-org-fold-section-note sec) "\n"
@@ -165,7 +171,7 @@
       (lambda (sec)
         (let* ((sk    (org-fold-sec-key did (ics-org-fold-section-sec-idx sec)))
                (blob  (org-fold-section-searchable-blob doc sec))
-               (atoms (%dedup-atoms (epistemic-extract-multilingual-atoms blob min-len: 3))))
+               (atoms (%dedup-atoms (epistemic-extract-multilingual-atoms blob))))
           (hash-put! sht sk sec)
           (hash-put! saht sk atoms)
           (ics-unified-org-fold-store-total-sections-set!

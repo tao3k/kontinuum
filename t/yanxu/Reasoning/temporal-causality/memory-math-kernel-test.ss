@@ -17,7 +17,7 @@
         (only-in :std/string/misc string-contains)
         (prefix-in :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter pk.)
         (prefix-in :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/memory-math-kernel math.)
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/epistemic-dred-unfold-bridge
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/epistemic-dred-unfold
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/interactive-gql-unfold-controller
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/unified-org-fold-memory)
 

@@ -2,22 +2,22 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/epistemic-dred-unfold-bridge
+;;; Namespace: :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/epistemic-dred-unfold
 ;;;
-;;; Unified Model-Driven GQL `MATCH ... RETURN` Fold/Unfold Bridge for
-;;; 4-Stratum Ascent DReD + EMUU-KV (`Theorems 138a-138b`):
-;;;   - Extracts tenant-scoped materialized atoms from `ics-blind-dred-store`
-;;;     (active, cascaded, verbatim quotes, retracted tombstones).
-;;;   - Evaluates model-authored `#+BEGIN_SRC gql` `MATCH ... RETURN` queries
-;;;     under the active `$LAB` `(ai-agentic-context +ontology)` Open-Ontology.
-;;;   - Enforces strict tenant non-interference, AGM tombstone exclusion, and
-;;;     bounded token conservation (`unfold-tokens <= unfold-budget`, `Theorem 138b`).
-;;;   - Appends AST-native `#+RESULTS:` strictly inside Stratum-2 via `orgize`
-;;;     while verifying byte-identical Stratum-0/1 canonical prefix conservation
-;;;     (`prefix-conserved? = #t`, `evicted-prefix-slabs = 0`, `Theorem 138a`).
+;;; First-Class Component of `(inference-context +org-gql-jump-materializer)`:
+;;;   Unified Model-Driven GQL `MATCH ... RETURN` Stratum-2 Unfold Engine for
+;;;   4-Stratum Ascent DReD + EMUU-KV (`Theorems 138a-138b, 151c, 154b, 158`):
+;;;     - Extracts tenant-scoped materialized atoms from `ics-blind-dred-store`.
+;;;     - Evaluates model-authored `#+BEGIN_SRC gql` `MATCH ... RETURN` queries
+;;;       under the active `$LAB` `(ai-agentic-context +ontology)` Open-Ontology.
+;;;     - Enforces strict tenant non-interference, AGM tombstone exclusion, and
+;;;       bounded token conservation (`unfold-tokens <= unfold-budget`).
+;;;     - Appends AST-native `#+RESULTS:` strictly inside Stratum-2 via `orgize`
+;;;       while certifying byte-identical Stratum-0/1 canonical prefix conservation.
 
 (import (only-in :clan/poo/object .def .ref)
-        (only-in :std/string/misc string-trim)
+        (only-in :std/list/list filter)
+        (only-in :std/string/misc string-trim string-join)
         (only-in :orgize/languages/org/modules/org-edit/func
                  make-org-section-spec
                  org-edit-append-section
@@ -35,10 +35,11 @@
         "./open-ontology-gql-contract.ss"
         "./org-babel-gql-eval.ss"
         "./epistemic-dred-ledger.ss"
+        (only-in "./star-causal-org-kv-projector.ss" ics-sanitize-org-section-body)
         (prefix-in "./memory-math-kernel.ss" math.))
 
 (export
-  EpistemicDredUnfoldBridge.
+  EpistemicDredUnfold.
   (struct-out ics-dred-gql-unfold-context-receipt)
   ics-dred-store->unfold-records
   ics-eval-gql-match-unfold-records-into-context
@@ -46,8 +47,8 @@
 
 (declare (block) (standard-bindings) (extended-bindings))
 
-(.def EpistemicDredUnfoldBridge.
-  feature-name:                    'epistemic-dred-unfold-bridge
+(.def EpistemicDredUnfold.
+  feature-name:                    'epistemic-dred-unfold
   emuu-kv-prefix-conserving?:      #t
   stratum2-ast-native-results?:    #t
   tenant-non-interference?:        #t
@@ -89,33 +90,44 @@
         rep
         (substring hay (fx+ idx (string-length needle)) (string-length hay))))))
 
-;;; Byte-Exact Orgize Stratum-2 Append (`Theorem 158`):
-;;; Renders the new Stratum-2 section independently via `orgize` on `""` and
-;;; appends it strictly AFTER `base-org` — NEVER re-normalizing trailing
-;;; newlines inside `base-org`, guaranteeing 100% byte-identical `[0, |base|)`
-;;; EMUU-KV prefix conservation (`pfx_ok = #t`) across ALL strings & UTF-8!
 (def (%apply-org-section-append
-       (base-org : :string)
-       (lvl : :fixnum)
-       (ttl : :string)
-       (props : :list)
-       (body : :string)) => :string
+       (base-org : :string) (lvl : :fixnum) (ttl : :string) (props : :list) (body : :string)
+       todo: (todo : :t := "DONE") priority: (prio : :t := "A") tags: (tags : :list := '("unfold"))) => :string
   (let* ((marker "__ORGIZE_UTF8_BODY_SLOT__")
-         (shell  (make-org-section-spec lvl ttl properties: props body: marker))
+         (shell  (make-org-section-spec lvl ttl todo: todo priority: prio tags: tags properties: props body: marker))
          (s      (org-apply-edits "" (list (org-edit-append-section shell))
                                   todo-keywords: '("ACTIVE" "HYPOTHESIS" "TODO")
                                   done-keywords: '("SUPERSEDED" "RETRACTED" "UNCERTAIN" "DONE")))
          (sec-txt (%replace-once (if (string? s) s (.ref s 'output)) marker body))
          (n       (string-length base-org))
-         (sep     (if (and (fx> n 0) (char=? (string-ref base-org (fx- n 1)) #\newline))
-                    ""
-                    "\n")))
+         (sep     (if (and (fx> n 0) (char=? (string-ref base-org (fx- n 1)) #\newline)) "" "\n")))
     (string-append base-org sep sec-txt)))
 
-;;; Converts the materialized 4-Stratum Ascent DReD store into canonical
-;;; 5-tuple unfold records `(list status key value origin tenant)` + tombstone list.
-;;; Optional `extra-records` allows callers/tests to supply multi-tenant rows
-;;; (e.g. foreign-tenant rows) to verify strict isolation (`Theorem 138b`).
+(def (%normalize-unfold-src-block (query-org : :string) (bname : :string)) => :string
+  (let* ((lns (string-split (string-trim query-org) #\newline))
+         (out '())
+         (named? #f))
+    (for-each
+      (lambda (ln)
+        (let ((t (string-trim ln)))
+          (cond
+            ((and (fx>= (string-length t) 7)
+                  (string-ci=? (substring t 0 7) "#+NAME:"))
+             (set! named? #t)
+             (set! out (cons (string-append "#+NAME: " bname) out)))
+            ((and (fx>= (string-length t) 11)
+                  (string-ci=? (substring t 0 11) "#+BEGIN_SRC"))
+             (unless named?
+               (set! named? #t)
+               (set! out (cons (string-append "#+NAME: " bname) out)))
+             (let ((has-res? (and (%find-substr (string-downcase t) ":results") #t)))
+               (set! out (cons (if has-res? t (string-append t " :dialect iso-39075 :eval yes :results table"))
+                               out))))
+            (else
+             (set! out (cons ln out))))))
+      lns)
+    (string-append (string-join (reverse out) "\n") "\n")))
+
 (def (ics-dred-store->unfold-records
        (st : ics-blind-dred-store)
        tenant:        (tenant : :string := "tenant_primary")
@@ -160,11 +172,6 @@
             tombs
             (ics-blind-dred-store-dep-edges st))))
 
-;;; Query-centered Optimal Information-Density Row Packer (`Theorems 151c, 154b`):
-;;; Never silently drops an oversized matched row to `()`; when `query-text` is
-;;; supplied and a row exceeds `rem`, selects the globally optimal Shannon-IDF
-;;; contiguous line window via `ics-optimal-density-window-select` (`O(L)` two-pointer)
-;;; strictly within `val-cap`, keeping the row's 1st metadata line anchored!
 (def (%build-query-idf-ht (qtext : :string))
   (if (or (not (string? qtext)) (fx= (string-length (string-trim qtext)) 0))
     #f
@@ -172,8 +179,13 @@
       (for-each
         (lambda (a)
           (hash-put! ht a (fx+ 24 (min 40 (fx* (string-length a) 3)))))
-        (epistemic-extract-multilingual-atoms qtext min-len: 3))
+        (epistemic-extract-multilingual-atoms qtext))
       ht)))
+
+(def (%ast-header-line? (ln : :string)) => :boolean
+  (let ((n (string-length ln)))
+    (or (and (fx>= n 26) (string=? (substring ln 0 26) "COMPLETE_PAGE_AST_CONTROLS"))
+        (and (fx>= n 3) (char=? (string-ref ln 0) #\space) (char=? (string-ref ln 1) #\space)))))
 
 (def (%slice-row-payload-optimal (payload : :string) (val-cap : :fixnum) (q-idf : :t)) => :string
   (if (not (hash-table? q-idf))
@@ -184,10 +196,16 @@
       (if (fx<= (length lns) 2)
         (let-values (((clipped _rb _fb) (epistemic-truncate-to-calibrated-bpe payload val-cap)))
           clipped)
-        (let* ((hdr     (car lns))
-               (body    (cdr lns))
-               (hdr-bpe (min (max 12 (fxquotient val-cap 3))
-                             (max 4 (epistemic-estimate-calibrated-bpe-tokens hdr))))
+        ;; Pin line 1 (`heading=...`) AND any enriched `COMPLETE_PAGE_AST_CONTROLS` block lines!
+        (let* ((pinned (let lp ((xs (cdr lns)) (acc (list (car lns))))
+                         (if (and (pair? xs) (%ast-header-line? (car xs)))
+                           (lp (cdr xs) (cons (car xs) acc))
+                           (cons (reverse acc) xs))))
+               (hdr0    (string-join (car pinned) "\n"))
+               (body    (cdr pinned))
+               (hdr-cap (max 36 (fxquotient (fx* val-cap 62) 100)))
+               (hdr     (let-values (((ch _r _f) (epistemic-truncate-to-calibrated-bpe hdr0 hdr-cap))) ch))
+               (hdr-bpe (max 4 (epistemic-estimate-calibrated-bpe-tokens hdr)))
                (rem-cap (max 24 (fx- val-cap hdr-bpe))))
           (let-values (((sel-lns _bl _br _bv _bc)
                         (math.optimal-density-window-select body rem-cap idf-table: q-idf)))
@@ -221,15 +239,9 @@
             (else
              (lp (cdr xs) used acc))))))))
 
-;;; Generic prefix-conserving Stratum-2 GQL `MATCH ... RETURN` unfold engine
-;;; over ANY canonical 5-tuple record stream (DReD stores, LME-V2 trajectory
-;;; monoid stores, or custom open-ontology corpora, `Theorems 138a-b, 141a`).
 (def (ics-eval-gql-match-unfold-records-into-context
-       (records : :list)
-       (tombs : :list)
-       (dep-edges : :list)
-       (base-context-org : :string)
-       (query-org : :string)
+       (records : :list) (tombs : :list) (dep-edges : :list)
+       (base-context-org : :string) (query-org : :string)
        block-name:        (bname : :string := "gql_match_unfold")
        active-tenant:     (tenant : :string := "tenant_primary")
        unfold-budget:     (budget : :fixnum := 1200)
@@ -249,17 +261,21 @@
                       (ics-gql-match-unfold-receipt-matched-rows mrec)
                       budget
                       qtext)))
-        (let* ((bounded-doc (ics-org-babel-attach-results-to-org query-org bname bounded-rows))
-               (closure-hdr (string-append
-                              "UNFOLD_COMPLETE (FINAL TURN — DO NOT EMIT ANOTHER GQL BLOCK):\n"
-                              "Use the unfolded L1/L2 evidence below together with the context above to output ONLY your final grounded answer now.\n\n"))
-               (sec-ttl     (string-append "GQL MATCH Unfold Results (" bname ")"))
+        (let* ((safe-rows   (map (lambda (r)
+                                   (map (lambda (cell)
+                                          (if (string? cell) (ics-sanitize-org-section-body cell) cell))
+                                        r))
+                                 bounded-rows))
+               (norm-qorg   (%normalize-unfold-src-block query-org bname))
+               (bounded-doc (ics-org-babel-attach-results-to-org norm-qorg bname safe-rows))
                (sec-props   `(("ID" . ,(string-append "stratum2_unfold_" bname))
                               ("EMUU_STRATUM" . "2")
                               ("TENANT_DOMAIN" . ,tenant)
                               ("UNFOLD_TOKENS" . ,(number->string used-toks))))
-               (sec-body    (string-append closure-hdr (string-trim bounded-doc)))
-               (updated-org (%apply-org-section-append base-context-org 1 sec-ttl sec-props sec-body))
+               (sec-body    (string-trim bounded-doc))
+               (updated-org (%apply-org-section-append
+                              base-context-org 1 bname sec-props sec-body
+                              todo: "DONE" priority: "A" tags: '("unfold")))
                (pfx-after   (if (fx>= (string-length updated-org) pfx-len)
                               (substring updated-org 0 pfx-len)
                               ""))
@@ -288,12 +304,6 @@
                         "theorem-138-emuu-kv-prefix-conserving-gql-unfold-verified"
                         "gql-unfold-prefix-or-budget-violation")))))))))
 
-;;; Evaluates a model-authored Org-Babel `MATCH ... RETURN` query (`query-org`)
-;;; against `st` under `active-tenant` & optional `ontology-contract`, packs
-;;; matched rows within `unfold-budget`, and appends the AST-native Stratum-2
-;;; unfold section (with `#+RESULTS:`) onto `base-context-org` via `orgize`
-;;; WITHOUT touching `base-context-org`'s Stratum-0/1 prefix (`Theorem 138a-b`).
-;;; Returns `(values updated-context-org receipt)`.
 (def (ics-dred-eval-gql-match-unfold-into-context
        (st : ics-blind-dred-store)
        (base-context-org : :string)

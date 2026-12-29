@@ -21,7 +21,7 @@
 ;;;      - Refuted / idle-GC'd rule drops to `active-bytes = 0`, emits `0` ghost defeats, and
 ;;;        cleanly revives previously suppressed nodes!
 ;;;   6. Cold-Restart Homoiconic `.org` Babel SSOT Re-Verification & Cross-Tenant Fence (`SE-6a..6b`, `[RED-NEG-SE-6]`):
-;;;      - Persisted `#+BEGIN_SRC ascent` rule survives cold restart strictly from single `.org` SSOT (`0` sidecars),
+;;;      - Persisted `#+BEGIN_SRC scheme :dialect gerbil :dsl ascent` rule survives cold restart strictly from single `.org` SSOT (`0` sidecars),
 ;;;      - Tampered `.org` `sensor/*` or self-endorsed block FAILS CLOSED on cold hydration,
 ;;;      - `:tenant_flight_a:` rule has `0` bleed onto `:tenant_flight_b:`!
 
@@ -244,7 +244,7 @@
                       ":PROPERTIES:\n:ID: ascent-rule-tampered-sensor\n:RULE_ID: tampered-sensor\n"
                       ":PROPOSER: attacker\n:ENDORSER: auditor/rank3\n:ENDORSER_RANK: 3\n"
                       ":RULE_LIFECYCLE: active-persistent\n:END:\n"
-                      "#+BEGIN_SRC ascent\n"
+                      "#+BEGIN_SRC scheme :dialect gerbil :dsl ascent\n"
                       "(proto-rule (id \"tampered-sensor\") (author \"attacker\") (authority 3) "
                       "(when (match-proto memory-node (($id ?t)) (min-rank 0))) "
                       "(then (emit sensor/hack ?t 0 \"pwn\")) (witness stratified-defeater-derivation))\n"
@@ -253,7 +253,7 @@
                       ":PROPERTIES:\n:ID: ascent-rule-self-end\n:RULE_ID: self-end\n"
                       ":PROPOSER: llm/rogue\n:ENDORSER: llm/rogue\n:ENDORSER_RANK: 3\n"
                       ":RULE_LIFECYCLE: active-persistent\n:END:\n"
-                      "#+BEGIN_SRC ascent\n"
+                      "#+BEGIN_SRC scheme :dialect gerbil :dsl ascent\n"
                       "(proto-rule (id \"self-end\") (author \"llm/rogue\") (authority 2) "
                       "(when (match-proto memory-node (($id ?t) (tag \"open_advisory\")) (min-rank 0))) "
                       "(then (emit derived/open-defeater ?t 0 \"self-endorsed\")) (witness stratified-defeater-derivation))\n"

@@ -11,18 +11,21 @@
         "./org-mrr-graphar-merkle-index.ss"
         "./org-mrr-graphar-merkle-store.ss"
         "./org-mrr-graphar-delta-compactor.ss"
-        "./emmu-kv-disk-accelerator-port.ss")
+        "./emmu-kv-disk-accelerator-port.ss"
+        "./kontgar-streaming-sediment.ss")
 
 (export
   GraphArSedimentFeature.
   graphar-sediment-feature
-  EnableGraphArSediment)
+  EnableGraphArSediment
+  (import: "./kontgar-streaming-sediment.ss"))
 
 (.def GraphArSedimentFeature.
-  sediment-adapter: OrgMrrGraphArSedimentAdapter.
-  duckdb-view:      MrrDataDuckDbViewDescriptor.
-  disk-store:       PersistentMrrGraphArStore.
-  emmu-slab-store:  PersistentEmmuKvSlabStore.)
+  sediment-adapter:  OrgMrrGraphArSedimentAdapter.
+  duckdb-view:       MrrDataDuckDbViewDescriptor.
+  disk-store:        PersistentMrrGraphArStore.
+  emmu-slab-store:   PersistentEmmuKvSlabStore.
+  kontgar-streaming: KontgarStreamingSediment.)
 
 (.def graphar-sediment-feature
   feature:        'graphar-sediment

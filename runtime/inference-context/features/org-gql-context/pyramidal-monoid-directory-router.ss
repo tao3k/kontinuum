@@ -73,7 +73,7 @@
          (msk (fxarithmetic-shift-left 1 off)))
     (vector-set! bs w (fxior (vector-ref bs w) msk))))
 
-;;; Pure 60-bit fixnum double-hash (ZERO bignum & ZERO string allocation! `Theorem 120`):
+;;; Pure 32-bit FNV-1a fixnum double-hash (ZERO bignum, ZERO overflow in 62-bit fixnums! `Theorem 120`):
 ;;; Maps a structural identifier uniformly to 2 independent bits in `[0, 240)`.
 (def (%fx-hash-string (s : :string)) => :fixnum
   (let ((n (string-length s)))
@@ -81,13 +81,15 @@
       (if (fx>= i n)
         h
         (lp (fx+ i 1)
-            (fxand (fx* (fxxor h (char->integer (string-ref s i))) 16777619)
-                   #x0FFFFFFFFFFFFFFF))))))
+            (fxand (fx* (fxand (fxxor h (char->integer (string-ref s i))) #xFFFFFFFF)
+                        16777619)
+                   #xFFFFFFFF))))))
 
 (def (ics-monoid-bitset-add-token! (bs : :t) (tok : :string))
   (let* ((h1 (%fx-hash-string tok))
-         (h2 (fxand (fx* (fxxor h1 (fxarithmetic-shift-right h1 17)) 2654435761)
-                    #x0FFFFFFFFFFFFFFF))
+         (h2 (fxand (fx* (fxand (fxxor h1 (fxarithmetic-shift-right h1 15)) #x0FFFFFFF)
+                         2654435761)
+                    #xFFFFFFFF))
          (p1 (fxmodulo h1 240))
          (p2 (fxmodulo h2 240)))
     (%set-bit! bs p1)
@@ -127,8 +129,8 @@
 ;;    ZERO stopwords, ZERO dictionaries, ZERO regex, native CJK bigram + ASCII!
 ;; ============================================================================
 
-(def (ics-monoid-extract-identifiers (txt : :string) min-len: (mlen : :fixnum := 3)) => :list
-  (epistemic-extract-multilingual-atoms txt min-len: mlen))
+(def (ics-monoid-extract-identifiers (txt : :string)) => :list
+  (epistemic-extract-multilingual-atoms txt))
 
 ;; ============================================================================
 ;; 3. Persistent O(log_B N) Path-Copy Monoid Pyramid (`Theorems 100a & 102`)

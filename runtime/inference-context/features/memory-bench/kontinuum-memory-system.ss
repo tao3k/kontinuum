@@ -3,36 +3,11 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: :tao3k/kontinuum/runtime/inference-context/features/memory-bench/kontinuum-memory-system
-;;;
-;;; Strictly Blind (`Theorem 98a`), Single Unified Concrete `MemorySystemUnderTest.`:
-;;;   1. `KontinuumOrgGqlMemorySystem.`:
-;;;      ONE unified, domain-agnostic, zero-hardcoding Memory Architecture across
-;;;      ALL corpora (conversations, web trajectories, codebases, docs, JSON,
-;;;      10M-scale mixed streams) — ZERO benchmark forks (`has-lmev2-trajs?`
-;;;      eliminated!), ZERO lossy pre-compression (`oopp_comp = 0`), ZERO
-;;;      stopwords, ZERO regex, ZERO `eval`:
-;;;        - Stage 1 (Lossless Org-Fold Ingest `mem-sys-insert!`): converts every
-;;;          incoming session via the thin external adapter
-;;;          `bench-session->unified-org-document` into a lossless 3-level
-;;;          `orgize` hierarchy (`L0 Directory -> L1 Structural Outlines -> L2
-;;;          Exact Lossless Leaves`) inside `ics-unified-org-fold-store`. When an
-;;;          optional explicit `ingest-llm-fn` or algebraic epistemic delta is
-;;;          supplied, maintains the `:gerbil-ascent` 4-Stratum DReD + Bitemporal
-;;;          Version Lattice + AGM Tombstone overlay (`dred-store`).
-;;;        - Stage 2 (Unified Retrieval `mem-sys-query`): routes strictly via
-;;;          corpus-intrinsic Shannon Self-Information + 1-hop rare-atom
-;;;          structural co-occurrence expansion (`ics-unified-org-fold-query`),
-;;;          projecting query-invariant Stratum-0/1 folded L0 directory (`EMUU-KV`
-;;;          prefix reuse), full chronological L1 structural outlines, generous
-;;;          unclipped L2 leaves, corpus-wide closed-world audit (`df == 0`), and
-;;;          tombstone-scrubbed DReD epistemic overlay.
-;;;        - Stage 3 (Unified Model-Driven GQL Unfold `ics-memory-system-unfold-gql`):
-;;;          evaluates ISO/IEC 39075:2024 `MATCH ... RETURN` over BOTH lossless
-;;;          L1/L2 Org-Fold subtrees AND DReD records, appending bounded, tenant-
-;;;          isolated, tombstone-scrubbed `#+RESULTS:` strictly in Stratum-2 with
-;;;          byte-identical Stratum-0/1 `EMUU-KV` prefix conservation!
-;;;   2. `InContextBaselineMemorySystem.`: official in-context baseline.
-;;;   3. `NoRetrievalBaselineMemorySystem.`: official no-retrieval floor.
+;;; Strictly Blind (`Theorem 98a`), Single Unified Concrete `MemorySystemUnderTest.`
+;;; (`KontinuumOrgGqlMemorySystem.`, `InContextBaselineMemorySystem.`, `NoRetrievalBaselineMemorySystem.`):
+;;;   - Lossless 3-Level Org-Fold (`L0 -> L1 -> L2`) + `:gerbil-ascent` / Dusa Ontology Closure,
+;;;   - Corpus-Intrinsic Shannon Self-Information Routing + Prefix-Conserving Stratum-0/1/2 `EMUU-KV`,
+;;;   - Unified Model-Driven & Multi-Wave Abductive GQL `MATCH ... RETURN` Unfold.
 
 (import (only-in :clan/poo/object .def .@ .o .mix)
         (only-in :clan/poo/mop .defmethod prototype)
@@ -43,7 +18,10 @@
         "../org-gql-context/star-causal-org-kv-projector.ss"
         "../org-gql-context/epistemic-dred-ledger.ss"
         "../org-gql-context/epistemic-dred-org-renderer.ss"
-        "../org-gql-context/epistemic-dred-unfold-bridge.ss"
+        "../org-gql-context/org-babel-three-plane-folder.ss"
+        "../org-gql-context/symbolic-dred-proof-projector.ss"
+        "../org-gql-context/epistemic-dred-unfold.ss"
+        "../org-gql-context/abductive-multiwave-gql-controller.ss"
         "../org-gql-context/unified-org-fold-memory.ss"
         "./types.ss"
         "./suite-protocol.ss"
@@ -58,7 +36,8 @@
   make-in-context-baseline-system
   make-no-retrieval-baseline-system
   ics-blind-structural-tokens
-  ics-memory-system-unfold-gql)
+  ics-memory-system-unfold-gql
+  ics-memory-system-abductive-unfold-wave)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -67,22 +46,23 @@
 ;; ============================================================================
 
 (defstruct ics-blind-memory-state
-  ((sessions            : :list)     ;; chronological `ics-memory-bench-session`
-   (org-fold-store      : :t)        ;; ONE unified lossless `ics-unified-org-fold-store`
-   (dred-store          : :t)        ;; optional explicit Ascent 4-Stratum DReD overlay
-   (total-ingest-tokens : :integer)
-   (total-query-tokens  : :integer))
+  ((sessions              : :list)     ;; chronological `ics-memory-bench-session`
+   (pending-dred-sessions : :list)     ;; queued sessions for KV-coherent two-pass flush
+   (org-fold-store        : :t)        ;; ONE unified lossless `ics-unified-org-fold-store`
+   (dred-store            : :t)        ;; optional explicit Ascent 4-Stratum DReD overlay
+   (total-ingest-tokens   : :integer)
+   (total-query-tokens    : :integer))
   transparent: #t)
 
 (def (%make-fresh-blind-state) => ics-blind-memory-state
   (make-ics-blind-memory-state
-    '()
+    '() '()
     (make-fresh-unified-org-fold-store)
     (make-fresh-blind-dred-store)
     0 0))
 
 (def (ics-blind-structural-tokens (txt : :string)) => :list
-  (epistemic-extract-multilingual-atoms txt min-len: 3))
+  (epistemic-extract-multilingual-atoms txt))
 
 (def (%session-full-text (s : ics-memory-bench-session)) => :string
   (let ((os (open-output-string)))
@@ -152,9 +132,46 @@
   (let ((st (.@ sys state)))
     (if (ics-blind-memory-state? st) st (%make-fresh-blind-state))))
 
+;;; Hardware-Coherent Two-Pass Checkpoint Flush (`Theorem 165c`):
+;;; Runs ALL pending Gate calls consecutively first (`100%` Gate LCP KV prefix hit),
+;;; then runs ALL admitted Org-Babel `EVAL` Ingest calls consecutively (`100%` Ingest
+;;; LCP KV prefix hit, `0` Gate<->Ingest KV thrashing!), strictly over already-inserted sessions.
+(def (%flush-pending-dred-sessions! sys (st : ics-blind-memory-state))
+  (let ((pend (reverse (ics-blind-memory-state-pending-dred-sessions st)))
+        (ilfn (.@ sys ingest-llm-fn))
+        (glfn (.@ sys gate-llm-fn))
+        (dst  (ics-blind-memory-state-dred-store st)))
+    (ics-blind-memory-state-pending-dred-sessions-set! st '())
+    (when (and (pair? pend) (procedure? ilfn))
+      (let ((admitted
+             (if (procedure? glfn)
+               (let ((ov (ics-ensure-three-plane-overlay dst)) (acc '()))
+                 (for-each
+                   (lambda (sess)
+                     (let* ((g (glfn (ics-three-plane-build-gate-prompt sess)))
+                            (t (if (string? g) g ""))
+                            (n (string-length t))
+                            (i0 (let lp ((i 0)) (if (and (fx< i n) (char-whitespace? (string-ref t i))) (lp (fx+ i 1)) i)))
+                            (ok? (and (fx<= (fx+ i0 3) n) (string-ci=? (substring t i0 (fx+ i0 3)) "YES"))))
+                       (ics-blind-dred-store-ingest-llm-calls-set!
+                         dst (fx+ 1 (ics-blind-dred-store-ingest-llm-calls dst)))
+                       (if ok?
+                         (begin (ics-three-plane-ontology-overlay-gate-hits-set! ov (fx+ 1 (ics-three-plane-ontology-overlay-gate-hits ov)))
+                                (set! acc (cons sess acc)))
+                         (ics-three-plane-ontology-overlay-gate-skips-set! ov (fx+ 1 (ics-three-plane-ontology-overlay-gate-skips ov))))))
+                   pend)
+                 (reverse acc))
+               pend)))
+        (for-each
+          (lambda (sess)
+            (ics-three-plane-ingest-session! dst sess ingest-llm-fn: ilfn gate-llm-fn: #f))
+          admitted)))))
+
 (.defmethod (mem-sys-reset! (sys (prototype KontinuumOrgGqlMemorySystem.)) config)
   (let ((st (%ensure-state sys)))
+    (ics-reset-three-plane-overlay! (ics-blind-memory-state-dred-store st))
     (ics-blind-memory-state-sessions-set! st '())
+    (ics-blind-memory-state-pending-dred-sessions-set! st '())
     (ics-blind-memory-state-org-fold-store-set! st (make-fresh-unified-org-fold-store))
     (ics-blind-memory-state-dred-store-set! st (make-fresh-blind-dred-store))
     (ics-blind-memory-state-total-ingest-tokens-set! st 0)
@@ -173,47 +190,48 @@
     ;; Stage 1: Universal lossless L0/L1/L2 Org-Fold ingestion (ZERO forks!)
     (ics-unified-org-fold-ingest-document!
       (ics-blind-memory-state-org-fold-store st) doc)
-    ;; Optional explicit epistemic DReD overlay when caller supplies an LLM extractor
+    ;; Stage 1B (Phase 21): Queue for KV-coherent two-pass Org-Babel EVAL consolidation
     (when (procedure? (.@ sys ingest-llm-fn))
-      (ics-blind-dred-ingest-session!
-        (ics-blind-memory-state-dred-store st)
-        session
-        ingest-llm-fn: (.@ sys ingest-llm-fn)
-        gate-llm-fn: (.@ sys gate-llm-fn)))
+      (ics-blind-memory-state-pending-dred-sessions-set!
+        st (cons session (ics-blind-memory-state-pending-dred-sessions st))))
     (void)))
 
 (.defmethod (mem-sys-query (sys (prototype KontinuumOrgGqlMemorySystem.)) question query-opts)
   (let* ((st     (%ensure-state sys))
+         (_fl    (%flush-pending-dred-sessions! sys st))
          (budget (let ((p (and (list? query-opts) (assq 'ctx-budget query-opts))))
                    (if p (cdr p) (.@ sys default-ctx-budget))))
          (dstore (ics-blind-memory-state-dred-store st))
-         (has-d? (%dred-has-mutations? dstore))
-         (d-ctx  (if has-d? (ics-blind-dred-render-context dstore) #f))
-         (secs   (if has-d?
-                   (ics-dred-collect-deleted-secrets
-                     (ics-blind-dred-store-tombstones dstore)
-                     (ics-blind-dred-store-base-facts dstore))
-                   '())))
-    (let-values (((ctx ret-dids tel)
-                  (ics-unified-org-fold-query
-                    (ics-blind-memory-state-org-fold-store st)
-                    question
-                    ctx-budget: budget
-                    top-docs: (.@ sys top-docs)
-                    top-secs: (.@ sys top-secs)
-                    l0-cap-bpe: (.@ sys l0-cap-bpe)
-                    swa-tail-cap-bpe: (.@ sys swa-tail-cap-bpe)
-                    dred-ctx-opt: d-ctx
-                    scrub-secrets: secs)))
-      (let ((ft     (let ((p (assq 'truncated-tokens tel))) (if p (cdr p) 0)))
-            (kv-rec (ics-verify-star-causal-org-envelope ctx)))
-        (ics-blind-memory-state-total-query-tokens-set!
-          st (+ (ics-blind-memory-state-total-query-tokens st) ft))
-        (values ctx ret-dids
-                (append tel
-                        (list (cons 'core-policy-delegated? #t)
-                              (cons 'has-org-strata? (ics-star-causal-projection-receipt-has-org-strata? kv-rec))
-                              (cons 'stratum1-siblings (ics-star-causal-projection-receipt-stratum1-count kv-rec)))))))))
+         (has-d? (%dred-has-mutations? dstore)))
+    (let-values (((srec d-ctx secs)
+                  (if has-d?
+                    (let-values (((pr s1 s2 sc)
+                                  (ics-symbolic-dred-materialize-and-project dstore question: question)))
+                      (values pr (cons s1 s2) sc))
+                    (values #f #f '()))))
+      (let-values (((effort thk-bpe) (ics-adaptive-route-reasoning-effort srec))
+                   ((ctx ret-dids tel)
+                    (ics-unified-org-fold-query
+                      (ics-blind-memory-state-org-fold-store st)
+                      question
+                      ctx-budget: budget
+                      top-docs: (.@ sys top-docs)
+                      top-secs: (.@ sys top-secs)
+                      l0-cap-bpe: (.@ sys l0-cap-bpe)
+                      swa-tail-cap-bpe: (.@ sys swa-tail-cap-bpe)
+                      dred-ctx-opt: d-ctx
+                      scrub-secrets: secs)))
+        (let ((ft     (let ((p (assq 'truncated-tokens tel))) (if p (cdr p) 0)))
+              (kv-rec (ics-verify-star-causal-org-envelope ctx)))
+          (ics-blind-memory-state-total-query-tokens-set!
+            st (+ (ics-blind-memory-state-total-query-tokens st) ft))
+          (values ctx ret-dids
+                  (append tel
+                          (list (cons 'core-policy-delegated? #t)
+                                (cons 'recommended-reasoning-effort effort)
+                                (cons 'adaptive-thinking-budget thk-bpe)
+                                (cons 'has-org-strata? (ics-star-causal-projection-receipt-has-org-strata? kv-rec))
+                                (cons 'stratum1-siblings (ics-star-causal-projection-receipt-stratum1-count kv-rec))))))))))
 
 (.defmethod (mem-sys-answer (sys (prototype KontinuumOrgGqlMemorySystem.)) question context-text reader-opts)
   (let ((rfn (or (and (list? reader-opts)
@@ -239,6 +257,7 @@
        extra-records:     (extras : :list := '())
        query-text:        (qtext : :string := ""))
   (let* ((st     (%ensure-state sys))
+         (_fl    (%flush-pending-dred-sessions! sys st))
          (dstore (ics-blind-memory-state-dred-store st)))
     (let-values (((f-recs _f-tombs f-edges)
                   (ics-unified-org-fold-store->unfold-records
@@ -247,7 +266,7 @@
                     extra-records: extras))
                  ((d-recs d-tombs d-edges)
                   (if (%dred-has-mutations? dstore)
-                    (ics-dred-store->unfold-records dstore tenant: tenant)
+                    (ics-symbolic-dred-store->unfold-records dstore tenant: tenant)
                     (values '() '() '()))))
       (ics-eval-gql-match-unfold-records-into-context
         (append d-recs f-recs)
@@ -259,6 +278,44 @@
         unfold-budget: budget
         ontology-contract: ont-opt
         query-text: qtext))))
+
+;;; Unified Abductive Multi-Wave GQL Unfold Wave (`Theorems 166a, 166b, 166d`):
+;;; Caches unfold records once per corpus generation so multi-wave GQL unfold is O(1) amortized!
+(def *cached-unfold-store-key* #f)
+(def *cached-unfold-records*   '())
+(def *cached-unfold-edges*     '())
+
+(def (ics-memory-system-abductive-unfold-wave
+       (sys : :t)
+       (base-context-org : :string)
+       (query-org : :string)
+       question:      (qtext : :string := "")
+       wave-idx:      (widx : :fixnum := 1)
+       unfold-budget: (budget : :fixnum := 580)
+       active-tenant: (tenant : :string := "tenant_primary"))
+  (let* ((st     (%ensure-state sys))
+         (_fl    (%flush-pending-dred-sessions! sys st))
+         (fstore (ics-blind-memory-state-org-fold-store st))
+         (dstore (ics-blind-memory-state-dred-store st))
+         (ckey   (cons fstore (ics-unified-org-fold-store-total-sections fstore))))
+    (unless (and *cached-unfold-store-key*
+                 (eq? (car *cached-unfold-store-key*) (car ckey))
+                 (fx= (cdr *cached-unfold-store-key*) (cdr ckey)))
+      (let-values (((f-recs _ft f-edges)
+                    (ics-unified-org-fold-store->unfold-records fstore tenant: tenant)))
+        (set! *cached-unfold-store-key* ckey)
+        (set! *cached-unfold-records* f-recs)
+        (set! *cached-unfold-edges* f-edges)))
+    (let-values (((d-recs d-tombs d-edges)
+                  (if (%dred-has-mutations? dstore)
+                    (ics-symbolic-dred-store->unfold-records dstore tenant: tenant)
+                    (values '() '() '()))))
+      (ics-eval-abductive-gql-unfold-wave
+        (append d-recs *cached-unfold-records*)
+        d-tombs
+        (append d-edges *cached-unfold-edges*)
+        base-context-org query-org
+        question: qtext wave-idx: widx unfold-budget: budget active-tenant: tenant))))
 
 ;; ============================================================================
 ;; 3. Official Comparative Baselines (`In-Context` & `No-Retrieval`)

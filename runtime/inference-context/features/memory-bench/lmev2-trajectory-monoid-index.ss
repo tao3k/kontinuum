@@ -169,7 +169,7 @@
                               tid idx n-st env outc goal url act th ui-ls app dis))
                    (tok-src (string-append goal "\n" url "\n" act "\n" th "\n"
                                            (string-join ui-ls "\n")))
-                   (raw-toks (epistemic-extract-multilingual-atoms tok-src min-len: 3))
+                   (raw-toks (epistemic-extract-multilingual-atoms tok-src))
                    ;; Deduplicate per-slice tokens & maintain corpus-intrinsic DF (`Theorem 147`)
                    (toks    (let ((uht (make-hash-table)) (acc '()))
                               (for-each
@@ -272,7 +272,7 @@
           (let lp ((ps phrases) (k 0))
             (if (null? ps) k
                 (let* ((ph (car ps))
-                       (ph-w (let sum-p ((ts (epistemic-extract-multilingual-atoms ph min-len: 3)) (s 0))
+                       (ph-w (let sum-p ((ts (epistemic-extract-multilingual-atoms ph)) (s 0))
                                (if (null? ts) (max 64 s)
                                    (sum-p (cdr ts) (fx+ s (hash-ref idf-ht (car ts) 32))))))
                        (in-meta? (bench-ci-contains? blob-meta ph))
@@ -289,7 +289,7 @@
          (app-hits
           (let lp ((ls app-ls) (s 0))
             (if (null? ls) s
-                (let ((toks (epistemic-extract-multilingual-atoms (car ls) min-len: 3)))
+                (let ((toks (epistemic-extract-multilingual-atoms (car ls))))
                   (for-each
                     (lambda (w)
                       (when (and (not (hash-key? app-seen w))
@@ -535,7 +535,7 @@
        top-slices:     (top-k : :fixnum := 3)
        swa-ring-slack: (swa-slack : :t := #f))
   (let* ((pyr        (%get-or-build-monoid-pyramid st))
-         (q-toks     (epistemic-extract-multilingual-atoms question min-len: 3))
+         (q-toks     (epistemic-extract-multilingual-atoms question))
          (eff-budget (min (:- budget :fixnum) 4000))
          (bpe-plan   (ics-project-bpe-calibrated-budget-plan eff-budget swa-win: 1024))
          (prefix-cap (if (and (fixnum? swa-slack) (fx> swa-slack 128))

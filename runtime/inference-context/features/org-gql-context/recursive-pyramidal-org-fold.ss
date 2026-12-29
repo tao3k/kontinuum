@@ -5,23 +5,12 @@
 ;;; Namespace: :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/recursive-pyramidal-org-fold
 ;;;
 ;;; True Recursive B-ary Modality-Stratified Pyramidal Org-Fold Tree &
-;;; Interleaved 8M-10M+ Heterogeneous Context Continuity Engine (`Theorems 94-95`).
-;;;
-;;; Formal Verification:
+;;; Interleaved 8M-10M+ Heterogeneous Context Continuity Engine (`Theorems 94-95`):
 ;;;   - Lean 4: `RecursivePyramidalHeterogeneousContextCalculus.lean`
-;;;     (Refutations 94-95 & Theorems 94a-94c, 95a-95c)
 ;;;   - Quint:  `recursive_pyramidal_heterogeneous_context_spec.qnt`
-;;;     (Apalache unbounded inductive SMT + 1M-step simulation)
-;;;
-;;; Architectural Guarantees:
-;;;   - ZERO synthetic distractor tags required (operates over arbitrarily large
-;;;     untagged heterogeneous codebases, markdown docs, JSON payloads & dialogue).
-;;;   - ZERO lossy compression (`oopp_comp = 0`): EVERY internal pyramid menu at
-;;;     EVERY depth `0 .. d-1` stays strictly `< 640` BPE tokens.
-;;;   - ZERO Turn-1 KV-slab eviction under arbitrary mid-conversation interleaving:
-;;;     modality-stratified subtrees isolate `episodic-turn`, `code-module`,
-;;;     `doc-markdown`, `structured-json`, and `operational-archive` slabs.
-;;;   - ZERO keyword/stopword tables, ZERO TF-IDF rerankers, ZERO regex, ZERO `eval`.
+;;;   - ZERO synthetic distractor tags, ZERO lossy compression (`< 640` BPE/menu),
+;;;     ZERO Turn-1 KV-slab eviction under arbitrary mid-stream modality interleaving,
+;;;     ZERO keyword/stopword tables, ZERO regex, ZERO `eval`.
 
 (import (only-in :clan/poo/object .def)
         (only-in :std/list/list filter)
@@ -728,23 +717,33 @@
       (ics-recursive-pyramid-tree-node-table tree))
     (values ok? cnt mx)))
 
-;;; Parses an LLM's selected child ID(s) from its reply without regex.
+;;; Parses an LLM's selected child ID(s) from its reply without regex,
+;;; canonicalizing `-` <-> `_` separator spelling between modality labels and IDs.
+(def (%norm-node-id-token (s : :string)) => :string
+  (let* ((n (string-length s)) (out (make-string n #\space)))
+    (do ((i 0 (fx+ i 1))) ((fx>= i n) out)
+      (let ((c (char-downcase (string-ref s i))))
+        (string-set! out i (if (char=? c #\-) #\_ c))))))
+
 (def (ics-pyramid-parse-child-choice
        (reply : :string)
        (children : :list)) => :list
-  (let* ((rl  (string-downcase reply))
+  (let* ((rl     (%norm-node-id-token reply))
          (rl-len (string-length rl))
-         (has-ci? (lambda (needle)
-                    (let* ((nd (string-downcase needle))
-                           (nl (string-length nd)))
-                      (and (fx> nl 0) (fx<= nl rl-len)
-                           (let lp ((i 0))
-                             (cond ((fx> (fx+ i nl) rl-len) #f)
-                                   ((string=? (substring rl i (fx+ i nl)) nd) #t)
-                                   (else (lp (fx+ i 1)))))))))
-         (hits (filter (lambda (ch) (has-ci? (ics-pyramid-fold-node-node-id ch))) children)))
-    (if (pair? hits)
-      hits
+         (last-pos (lambda (needle)
+                     (let* ((nd (%norm-node-id-token needle))
+                            (nl (string-length nd)))
+                       (if (or (fx= nl 0) (fx> nl rl-len)) #f
+                         (let lp ((i (fx- rl-len nl)))
+                           (cond ((fx< i 0) #f)
+                                 ((string=? (substring rl i (fx+ i nl)) nd) i)
+                                 (else (lp (fx- i 1)))))))))
+         (scored (filter (lambda (p) (car p))
+                         (map (lambda (ch) (cons (last-pos (ics-pyramid-fold-node-node-id ch)) ch))
+                              children)))
+         (sorted (c4-stable-sort scored (lambda (a b) (fx> (car a) (car b))))))
+    (if (pair? sorted)
+      (map cdr sorted)
       (if (pair? children) (list (car children)) '()))))
 
 ;;; Autonomous `O(log_B N)` multi-hop drill-down from `P:ROOT` to leaf ID(s):

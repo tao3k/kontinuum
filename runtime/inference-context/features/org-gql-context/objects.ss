@@ -28,6 +28,11 @@
         "./org-babel-gql-eval.ss"
         "./org-gql-delta-ast-parser.ss"
         "./epistemic-dred-ledger.ss"
+        "./epistemic-dred-unfold.ss"
+        "./org-babel-three-plane-folder.ss"
+        "./symbolic-dred-proof-projector.ss"
+        "./counterfactual-gotcha-consolidator.ss"
+        "./abductive-multiwave-gql-controller.ss"
         "./org-babel-gql-compressor.ss"
         "./residency-resonance.ss"
         "./holographic-corouting.ss"
@@ -40,6 +45,7 @@
         "../graphar-sediment/org-mrr-graphar-sediment.ss"
         "../graphar-sediment/org-mrr-graphar-disk-store.ss"
         "../graphar-sediment/emmu-kv-disk-accelerator-port.ss"
+        "../graphar-sediment/kontgar-streaming-sediment.ss"
         :tao3k/kontinuum/reasoning/evolution/epistemic-dsl-self-evolution
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-memory-belief-revision
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-micro-graphar
@@ -71,6 +77,12 @@
   MrrDataDuckDbViewDescriptor.
   PersistentMrrGraphArStore.
   PersistentEmmuKvSlabStore.
+  KontgarStreamingSediment.
+  EpistemicDredUnfold.
+  OrgBabelThreePlaneFolder.
+  SymbolicDredProofProjector.
+  CounterfactualGotchaConsolidator.
+  AbductiveMultiWaveGqlController.
   SymbioticDslCalibrator.
   EpistemicHomoiconicRuleEngine.
   EpistemicMemoryBeliefReviser.
@@ -86,7 +98,9 @@
   (import: "./memory-architecture-contract.ss")
   (import: "./org-babel-gql-eval.ss")
   (import: "./org-gql-delta-ast-parser.ss")
-  (import: "./epistemic-dred-ledger.ss"))
+  (import: "./epistemic-dred-ledger.ss")
+  (import: "./epistemic-dred-unfold.ss")
+  (import: "../graphar-sediment/kontgar-streaming-sediment.ss"))
 
 (.def OrgGqlJumpMaterializer.
   reuses-native-iso-gql-parser?: #t

@@ -173,7 +173,7 @@
              (q-ht  (let ((h (make-hash-table))) (hash-put! h "无关" #t) h))
              (a-ht  (let ((h (make-hash-table)))
                       (for-each (lambda (t) (hash-put! h t #t))
-                                (epistemic-extract-multilingual-atoms "删除客户 返回列表" min-len: 2))
+                                (epistemic-extract-multilingual-atoms "删除客户 返回列表"))
                       h))
              (sel   (ics-lmev2-select-control-group-lines lines q-ht a-ht '() 4)))
         (check (and (member "button '删除客户'" sel) #t) => #t)

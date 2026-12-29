@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 ;;; Declarative Yuanxu Build role for standalone `Runtime.InferenceContext`.
-;;; Strictly acyclic DAG across Core -> 8 orthogonal zero-bridge features -> `system`.
+;;; Strictly acyclic DAG across Core -> 9 orthogonal POO features -> `system`.
 (import (only-in :clan/poo/object .def .o))
 
 (.def Build
@@ -62,16 +62,20 @@
         "features/org-gql-context/org-gql-delta-ast-parser"
         "features/org-gql-context/epistemic-dred-org-renderer"
         "features/org-gql-context/epistemic-dred-ledger"
+        "features/org-gql-context/org-babel-three-plane-folder"
+        "features/org-gql-context/symbolic-dred-proof-projector"
         "features/org-gql-context/memory-math-kernel"
         "features/org-gql-context/swa-envelope-policy"
         "features/org-gql-context/epistemic-causal-lineage-frontier"
         "features/org-gql-context/reasoning-lineage-evidence-memory"
-        "features/org-gql-context/epistemic-dred-unfold-bridge"
+        "features/org-gql-context/epistemic-dred-unfold"
         "features/org-gql-context/org-fold-atomic-store"
         "features/org-gql-context/org-fold-lineage-router"
+        "features/org-gql-context/counterfactual-gotcha-consolidator"
         "features/org-gql-context/org-fold-kv-unfold-projector"
         "features/org-gql-context/unified-org-fold-memory"
         "features/org-gql-context/interactive-gql-unfold-controller"
+        "features/org-gql-context/abductive-multiwave-gql-controller"
         "features/org-gql-context/zero-fold-hierarchical-gql-planner"
         "features/org-gql-context/recursive-pyramidal-org-fold"
         "features/org-gql-context/pyramidal-monoid-directory-router"
@@ -87,6 +91,7 @@
         "features/graphar-sediment/org-mrr-graphar-merkle-store"
         "features/graphar-sediment/org-mrr-graphar-delta-compactor"
         "features/graphar-sediment/emmu-kv-disk-accelerator-port"
+        "features/graphar-sediment/kontgar-streaming-sediment"
         "features/graphar-sediment/types"
         "features/graphar-sediment/objects"
         "features/graphar-sediment/interface"

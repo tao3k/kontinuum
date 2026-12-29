@@ -169,6 +169,15 @@
                                  "'});'}" "'});'})")))
                   (lp (cdr args)))))))
 
+(def (%is-arbitrary-min-len-filter-call? form (_source-label : :string)) => :boolean
+  (and (pair? form)
+       (symbol? (car form))
+       (string=? (symbol->string (car form)) "epistemic-extract-multilingual-atoms")
+       (let lp ((xs (cdr form)))
+         (and (pair? xs)
+              (or (and (keyword? (car xs)) (string=? (keyword->string (car xs)) "min-len"))
+                  (lp (cdr xs)))))))
+
 (def (%is-benchmark-modality-leak-literal? form (source-label : :string)) => :boolean
   (and (let ((low (string-downcase source-label)))
          ;; Enforce strictly inside core `org-gql-context/` modules (adapters live outside core!)
@@ -209,6 +218,8 @@
           (set! viols (cons (string-append "CORE_HARDCODED_PROMPT_LITERAL: " source-label) viols)))
         (when (%is-string-typo-bandage-call? x)
           (set! viols (cons (string-append "STRING_TYPO_BANDAGE_TABLE: " source-label) viols)))
+        (when (%is-arbitrary-min-len-filter-call? x source-label)
+          (set! viols (cons (string-append "ARBITRARY_MIN_LEN_TOKEN_FILTER: " source-label) viols)))
         (when (memq (car x) '(or cond))
           (let ((nl-branches
                  (let lp ((bs (cdr x)) (k 0))

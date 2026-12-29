@@ -10,7 +10,7 @@
 ;;;
 ;;; Unifies (ZERO built-in or injected prompts, ZERO sidecars, ZERO `eval`):
 ;;;   1. `Runtime.InferenceContext` CLOS-MOP `orgize` AST `.org` SSOT +
-;;;      `OrgHomoiconicDslSsot.` (`#+TODO:` workflows + `#+BEGIN_SRC ascent` rules),
+;;;      `OrgHomoiconicDslSsot.` (`#+TODO:` workflows + `#+BEGIN_SRC scheme :dialect gerbil :dsl ascent` rules),
 ;;;   2. `Reasoning.evolution` `EpistemicHomoiconicRuleEngine.` (`SymbioticDslCalibrator.`
 ;;;      + `StrictFourGateCompiler.` + Quarantined Shadow Isolation + independent
 ;;;      `Rank-3` `Proposer != Endorser` graduation + 0-byte Probationary GC),
@@ -109,7 +109,7 @@
 
 ;; Open an immutable `.org` SSOT memory corpus on a live Metal 3 `EpistemicChatLazyC4Session.`
 ;; (`0 B` GPU VRAM on open!), attach `EpistemicMemorySelfEvolutionController.`, and
-;; automatically hydrate & 4-Gate re-verify ALL persisted `#+BEGIN_SRC ascent` rules
+;; automatically hydrate & 4-Gate re-verify ALL persisted `#+BEGIN_SRC scheme :dialect gerbil :dsl ascent` rules
 ;; and `#+TODO:` workflows directly from the single `.org` SSOT (`Theorem SE-6a`, `0` sidecars!).
 (def (epistemic-memory-session-open!
        (ekv : epistemic-chat-ics-emmu-kv)
@@ -271,7 +271,7 @@
 ;;   - `(org-workflow ...)` -> compiles POO `.mix` policy & upserts `#+TODO:` in `.org` SSOT!
 ;;   - `(proto-rule ...)` -> runs 4-Gate Static Meta-Compiler -> admits strictly into
 ;;     `'quarantined` (ZERO live `DRed`/KV mutation until independent `Rank-3` endorsement!)
-;;     and persists homoiconically as `#+BEGIN_SRC ascent` in `.org` SSOT via `orgize`!
+;;     and persists homoiconically as `#+BEGIN_SRC scheme :dialect gerbil :dsl ascent` in `.org` SSOT via `orgize`!
 ;;   - Malformed / `eval` / `sensor/*` / negative cycle -> FAILS CLOSED (`0` SSOT mutation)!
 (def (epistemic-memory-session-ingest-llm-dsl!
        (msess : epistemic-memory-live-session)

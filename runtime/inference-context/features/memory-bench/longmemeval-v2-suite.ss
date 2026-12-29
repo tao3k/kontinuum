@@ -464,9 +464,9 @@
          (not (string=? t "abstain: insufficient_grounded_evidence"))
          (or (bench-ci-contains? t "premise_flaw:")
              (bench-ci-contains? t "refuted:")
-             (let* ((anchors (append (epistemic-extract-multilingual-atoms q-txt min-len: 3)
-                                     (epistemic-extract-multilingual-atoms gold min-len: 3)))
-                    (ptoks   (epistemic-extract-multilingual-atoms trimmed min-len: 3)))
+             (let* ((anchors (append (epistemic-extract-multilingual-atoms q-txt)
+                                     (epistemic-extract-multilingual-atoms gold)))
+                    (ptoks   (epistemic-extract-multilingual-atoms trimmed)))
                (if (null? anchors)
                  (fx>= (length ptoks) 3)
                  (let ((ah (make-hash-table)))
@@ -544,8 +544,8 @@
            (else
             ;; Language-agnostic multilingual structural atom overlap (`Theorem 143`,
             ;; ZERO hardcoded English stopwords; `Theorem 98b` still enforces UNKNOWN=0!).
-            (let* ((gtoks (epistemic-extract-multilingual-atoms gold min-len: 4))
-                   (ptoks (epistemic-extract-multilingual-atoms pred min-len: 4))
+            (let* ((gtoks (epistemic-extract-multilingual-atoms gold))
+                   (ptoks (epistemic-extract-multilingual-atoms pred))
                    (ph    (let ((h (make-hash-table)))
                             (for-each (lambda (w) (hash-put! h w #t)) ptoks) h))
                    (hits  (length (filter (lambda (w) (hash-key? ph w)) gtoks))))

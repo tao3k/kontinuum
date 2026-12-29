@@ -110,17 +110,16 @@
 ;; 2. Script-Agnostic Multilingual Structural Atomizer (`Theorem 124`)
 ;; ============================================================================
 
-;;; Extracts deduplicated structural atoms from arbitrary UTF-8 text in ONE pass:
-;;;   - Spaced scripts (English, French, German, Russian, code, numbers, URLs):
-;;;     lowercase identifier tokens of length >= `min-len` (or len >= 2 when
-;;;     containing a digit, e.g. `v2`, `s1`) plus compound `_/-/.` whole tokens.
+;;; Extracts deduplicated structural atoms from arbitrary UTF-8 text in ONE pass
+;;; with ZERO character-length cutoff (`len >= 1`):
+;;;   - Spaced scripts (all alphabetic scripts, code, numbers, URLs):
+;;;     every non-empty lowercase token (`len >= 1`) plus compound `_/-/.` spans;
+;;;     discriminative weight is governed purely by corpus-intrinsic Shannon
+;;;     Self-Information `-log_2((df + 1)/(N + 1))` (ZERO length heuristics!).
 ;;;   - Unspaced CJK / Kana / Hangul runs:
 ;;;     overlapping 2-char bigrams (or 1-char atom for isolated singletons),
-;;;     mathematically guaranteeing 0 false negatives for any CJK query >= 2 chars
-;;;     without any dictionary or language-specific word list (`Theorem 124a`).
-(def (epistemic-extract-multilingual-atoms
-       (txt : :string)
-       min-len: (mlen : :fixnum := 3)) => :list
+;;;     mathematically guaranteeing 0 false negatives across scripts (`Theorem 124a`).
+(def (epistemic-extract-multilingual-atoms (txt : :string)) => :list
   (let* ((low  (string-downcase txt))
          (n    (string-length low))
          (seen (make-hash-table))
@@ -133,11 +132,8 @@
         (hash-put! seen w #t)
         (set! out (cons w out))))
     (def (emit-spaced! s e)
-      (when (fx>= s 0)
-        (let ((len (fx- e s)))
-          (when (or (fx>= len mlen)
-                    (and (fx>= len 2) (%has-digit-in-slice? low s e)))
-            (emit-atom! (substring low s e))))))
+      (when (and (fx>= s 0) (fx> e s))
+        (emit-atom! (substring low s e))))
     (def (flush-spaced! pos)
       (when (fx>= sub-st 0)
         (emit-spaced! sub-st pos)
@@ -205,7 +201,7 @@
     (def (record-phrase! raw)
       (let* ((t   (string-trim raw))
              (len (string-length t)))
-        (when (and (fx>= len 2) (fx<= len max-len))
+        (when (and (fx>= len 1) (fx<= len max-len))
           (let ((low (string-downcase t)))
             (unless (hash-key? p-seen low)
               (hash-put! p-seen low #t)
@@ -215,7 +211,7 @@
               (unless (hash-key? a-seen a)
                 (hash-put! a-seen a #t)
                 (set! atoms (cons a atoms))))
-            (epistemic-extract-multilingual-atoms t min-len: 3)))))
+            (epistemic-extract-multilingual-atoms t)))))
     (let lp ((i 0))
       (when (fx< i n)
         (let ((close-c (%matching-close-quote (string-ref txt i))))

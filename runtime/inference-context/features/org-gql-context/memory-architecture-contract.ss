@@ -178,7 +178,7 @@
                             (lp (fx+ lno 1)))))))))))
           '("epistemic-dred-org-renderer.ss"
             "epistemic-dred-ledger.ss"
-            "epistemic-dred-unfold-bridge.ss"
+            "epistemic-dred-unfold.ss"
             "interactive-gql-unfold-controller.ss"
             "star-causal-org-kv-projector.ss")))
       (values (null? leaks) (reverse leaks) checked (null? cog-leaks)))))
@@ -222,15 +222,20 @@
                                 (string-append core-dir "/org-babel-gql-eval.ss")
                                 (string-append core-dir "/epistemic-dred-org-renderer.ss")
                                 (string-append core-dir "/epistemic-dred-ledger.ss")
-                                (string-append core-dir "/epistemic-dred-unfold-bridge.ss")
+                                (string-append core-dir "/epistemic-dred-unfold.ss")
                                 (string-append core-dir "/interactive-gql-unfold-controller.ss")
+                                (string-append core-dir "/abductive-multiwave-gql-controller.ss")
+                                (string-append core-dir "/counterfactual-gotcha-consolidator.ss")
                                 (string-append core-dir "/star-causal-org-kv-projector.ss")
                                 (string-append core-dir "/memory-reasoning-policy.ss")
+                                (string-append core-dir "/org-babel-three-plane-folder.ss")
+                                (string-append core-dir "/symbolic-dred-proof-projector.ss")
                                 (string-append core-dir "/swa-envelope-policy.ss")
                                 (string-append core-dir "/epistemic-causal-lineage-frontier.ss")
                                 (string-append core-dir "/org-fold-atomic-store.ss")
                                 (string-append core-dir "/org-fold-lineage-router.ss")
                                 (string-append core-dir "/org-fold-kv-unfold-projector.ss")
+                                (path-expand "../graphar-sediment/kontgar-streaming-sediment.ss" bench-dir)
                                 (string-append bench-dir "/kontinuum-memory-system.ss")))
                         '()))
            (eq-rec   (if ver-eq?

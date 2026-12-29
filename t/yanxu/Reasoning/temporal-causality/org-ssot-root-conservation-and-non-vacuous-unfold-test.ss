@@ -21,6 +21,7 @@
                  epistemic-memory-templates-root
                  reload-epistemic-memory-templates!
                  base-context-contract-org
+                 epistemic-memory-ontology-org
                  epistemic-memory-ingest-template-org
                  epistemic-memory-unfold-template-org
                  epistemic-memory-reader-template-org)
@@ -28,7 +29,7 @@
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/gql-ast-contract-validator
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-babel-gql-eval
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/epistemic-dred-ledger
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/epistemic-dred-unfold-bridge
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/epistemic-dred-unfold
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/unified-org-fold-memory
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/interactive-gql-unfold-controller
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/equivariance-ast-verifier
@@ -161,7 +162,8 @@
       (reload-epistemic-memory-templates!)
       (check (string? (epistemic-memory-templates-root)) => #t)
       (check (%ci-has? (base-context-contract-org) "contract.base-context.v1") => #t)
-      (check (%ci-has? (epistemic-memory-ingest-template-org) "AFFECTS") => #t)
+      (check (%ci-has? (epistemic-memory-ingest-template-org) "DEPENDS_ON") => #t)
+      (check (%ci-has? (epistemic-memory-ontology-org) "AFFECTS") => #t)
       (check (%ci-has? (epistemic-memory-ingest-template-org) "CASCADES_TO") => #t)
       (check (%ci-has? (epistemic-memory-unfold-template-org) "MATCH (n:Entity") => #t)
       (check (%ci-has? (epistemic-memory-reader-template-org) "context.epistemic.memory.reader.v1") => #t)
@@ -242,7 +244,7 @@
           (check (and (member "trace_web" dids2) #t) => #t)
           (check (%ci-has? ctx2 "500 GB [add $300.00]") => #t)
           (check (%ci-has? ctx2 "L1 STRUCTURAL OUTLINES") => #t)
-          (check (%ci-has? ctx2 "doc_id='trace_web'") => #t)
+          (check (%ci-has? ctx2 "id='trace_web'") => #t)
           (let ((q-where "#+NAME: unfold_step_1\n#+BEGIN_SRC gql :dialect iso-39075 :eval yes :results drawer\nMATCH (n:Entity) WHERE n.id = 'trace_web#0' RETURN n;\n#+END_SRC\n"))
             (let-values (((upd-ctx urec)
                           (ics-memory-system-unfold-gql
@@ -253,7 +255,10 @@
               (check (ics-dred-gql-unfold-context-receipt-prefix-conserved? urec) => #t)
               (check (ics-dred-gql-unfold-context-receipt-budget-respected? urec) => #t)
               (check (ics-dred-gql-unfold-context-receipt-unfolded-entity-ids urec) => '("trace_web#0"))
-              (check (%ci-has? upd-ctx "UNFOLD_COMPLETE (FINAL TURN") => #t)
+              (check (%ci-has? upd-ctx "* DONE [#A] unfold_step_1") => #t)
+              (check (%ci-has? upd-ctx ":unfold:") => #t)
+              (check (%ci-has? upd-ctx "UNFOLD_COMPLETE") => #f)
+              (check (%ci-has? upd-ctx "Eval Results:") => #f)
               (check (%ci-has? upd-ctx "500 GB [add $300.00]") => #t)))
           ;; Theorem 153b negative check: WHERE with nonexistent id MUST return 0 rows (NEVER unfiltered record #0!)
           (let ((q-miss "#+NAME: unfold_miss\n#+BEGIN_SRC gql :dialect iso-39075 :eval yes :results drawer\nMATCH (n:Entity) WHERE n.id = 'nonexistent_999' RETURN n;\n#+END_SRC\n"))

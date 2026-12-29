@@ -26,6 +26,8 @@
         "gateway-dynamic-config"
         "stratum-graph-wire"
         "epistemic-collapse-gateway"
+        "features/ontology-dred-cone/types"
+        "features/ontology-dred-cone/objects"
         "http-agent-routes"
         "http-session-routes"
         "http-proof-routes"
@@ -60,4 +62,5 @@
         "features/preemption/interface"
         "features/streaming-emit/interface"
         "features/tool-park/interface"
+        "features/ontology-dred-cone/interface"
         "interface")))

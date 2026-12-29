@@ -17,7 +17,7 @@
         (only-in :std/string/misc string-trim)
         (prefix-in :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/reasoning-lineage-evidence-memory rle.)
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/unified-org-fold-memory
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/epistemic-dred-unfold-bridge)
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/epistemic-dred-unfold)
 
 (export reasoning-lineage-evidence-memory-test)
 

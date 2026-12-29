@@ -247,26 +247,28 @@
             (when (string? resolved-id)
               (set! last-mid resolved-id)
               (when (string? vname) (hash-put! var->id vname resolved-id)))))))
-    (def (record-node-fact! lbl props)
+    (def (record-node-fact! lbl props standalone?)
       (let ((nrole (ics-ontology-resolve-node-role ont lbl)))
         (let-values (((eid val qtxt) (ics-ontology-resolve-node-props ont props)))
-          (cond
-            ((and (eq? nrole 'quote) (string? eid) (string? (or qtxt val)))
-             (let ((t (string-trim (or qtxt val)))
-                   (k (%norm-id eid)))
-               (when (and (fx>= (string-length k) 2) (fx>= (string-length t) 4))
-                 (set! quotes (cons (list k t ts sid) quotes)))))
-            ((and (string? eid) (string? val))
-             (let ((k (%norm-id eid)) (v (string-trim val)))
-               (when (and (fx>= (string-length k) 2) (fx>= (string-length v) 1))
-                 (set! facts (cons (list k v ts sid) facts)))))))))
+          (let ((eff-val (or val (and standalone? (not (eq? nrole 'quote)) "active"))))
+            (cond
+              ((and (eq? nrole 'quote) (string? eid) (string? (or qtxt val)))
+               (let ((t (string-trim (or qtxt val)))
+                     (k (%norm-id eid)))
+                 (when (and (fx>= (string-length k) 2) (fx>= (string-length t) 4))
+                   (set! quotes (cons (list k t ts sid) quotes)))))
+              ((and (string? eid) (string? eff-val))
+               (let ((k (%norm-id eid)) (v (string-trim eff-val)))
+                 (when (and (fx>= (string-length k) 2) (fx>= (string-length v) 1))
+                   (set! facts (cons (list k v ts sid) facts))))))))))
     (def (flush-insert-path!)
-      (let ((items (reverse path-items)))
+      (let* ((items (reverse path-items))
+             (solo? (and (pair? items) (null? (cdr items)))))
         ;; 1. Standalone node `INSERT (:AnyLabel { ... })`
         (for-each
           (lambda (it)
             (when (eq? (car it) 'node)
-              (record-node-fact! (caddr it) (cadddr it))))
+              (record-node-fact! (caddr it) (cadddr it) solo?)))
           items)
         ;; 2. Open-Ontology edge patterns `(a)-[e]->(b)` / `(a)<-[e]-(b)`
         (let lp ((xs items))
@@ -591,6 +593,14 @@
                 (or (member (string-trim (car ws)) '("silent" "none" "discard"))
                     (lp (cdr ws))))))))
 
+(def (%results-handling-table? (header-args : :list)) => :boolean
+  (let ((rv (%header-arg-ref header-args "results")))
+    (and (string? rv)
+         (let lp ((ws (string-split (string-downcase rv) #\space)))
+           (and (pair? ws)
+                (or (string=? (string-trim (car ws)) "table")
+                    (lp (cdr ws))))))))
+
 ;;; Convenience wrapper returning `(values scanned section-specs babel-graph)`
 ;;; for any Org document string via native `org-scan-projection-document` +
 ;;; `ics-extract-org-element-sections-from-scanned` + `ics-extract-org-babel-graph`.
@@ -623,28 +633,25 @@
       ((and blk (%results-handling-silent? (ics-org-babel-block-header-args blk)))
        ;; `BabelEvalResultPatchKind::Noop`
        org-doc)
+      ((and blk (%results-handling-table? (ics-org-babel-block-header-args blk)))
+       ;; Native drawerless `:results table` `OrgTable` via `upsert-org-babel-table-results`!
+       (upsert-org-babel-table-results
+         org-doc block-name '("status" "entity" "value" "lineage") rows))
       (blk
        ;; `BabelEvalResultPatchKind::Insert` / `Replace` via parser-verified `orgize` AST edit!
        (with-catch
          (lambda (_e)
-           (string-append (string-trim org-doc) "\n\n" (ics-org-babel-render-results-drawer block-name rows)))
+           (upsert-org-babel-table-results
+             org-doc block-name '("status" "entity" "value" "lineage") rows))
          (lambda ()
            (org-apply-edit org-doc (org-edit-upsert-babel-results block-name body-txt)))))
       (else
-       (with-catch
-         (lambda (_e)
-           (string-append (string-trim org-doc) "\n\n" (ics-org-babel-render-results-drawer block-name rows)))
-         (lambda ()
-           (org-apply-edit
-             org-doc
-             (org-edit-append-section
-               (make-org-section-spec 1 (string-append "Eval Results: " block-name)
-                 properties: (list (cons "ID" (string-append "babel_results_" block-name)))
-                 body: (ics-org-babel-render-results-drawer block-name rows))))))))))
+       (upsert-org-babel-table-results
+         org-doc block-name '("status" "entity" "value" "lineage") rows)))))
 
 ;;; Model-Driven Org-Babel `MATCH ... RETURN` Unfold Evaluator (`Theorem 137a`).
 ;;; Optional `attach-results?: #f` skips premature unbounded table formatting
-;;; when the caller (`epistemic-dred-unfold-bridge`) packs rows to budget first!
+;;; when the caller (`epistemic-dred-unfold`) packs rows to budget first!
 (def (ics-org-babel-eval-gql-match-unfold
        (org-doc : :string)
        (dred-records : :list)

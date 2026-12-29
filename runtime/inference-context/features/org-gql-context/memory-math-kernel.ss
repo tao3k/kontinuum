@@ -122,7 +122,7 @@
             (when (and (hash-key? idf-ht w) (not (hash-key? seen w)))
               (hash-put! seen w #t)
               (set! s (fx+ s (hash-ref idf-ht w 16)))))
-          (atoms.epistemic-extract-multilingual-atoms ln min-len: 3))))
+          (atoms.epistemic-extract-multilingual-atoms ln))))
     s))
 
 ;;; Exact O(L) two-pointer monotone sliding-window selector (`Theorem 154b`):

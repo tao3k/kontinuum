@@ -21,7 +21,7 @@
                  epistemic-memory-gate-template-org
                  extend-epistemic-memory-template-layer)
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/epistemic-dred-ledger
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/epistemic-dred-unfold-bridge
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/epistemic-dred-unfold
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/equivariance-ast-verifier
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/memory-bench-adapter
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/memory-architecture-contract

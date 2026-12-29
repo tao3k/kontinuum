@@ -9,13 +9,13 @@
 ;;;
 ;;; Owned strictly by `Runtime.InferenceContext` (Rule 7 & Rule 8):
 ;;;   - Persists admitted `Proto-Ascent-TC` rules directly into `.org` SSOT as
-;;;     native Org-Babel `#+BEGIN_SRC ascent ... #+END_SRC` sections via CLOS-MOP
+;;;     native Org-Babel `#+BEGIN_SRC scheme :dialect gerbil :dsl ascent ... #+END_SRC` sections via CLOS-MOP
 ;;;     `orgize` (`make-org-section-spec` + `org-edit-append-section` +
 ;;;     `org-edit-upsert-properties` + `org-apply-edits`, `0` sidecars,
 ;;;     `0` `display` Org concatenation!).
 ;;;   - Persists dynamically synthesized `(org-workflow ...)` policies directly
 ;;;     as native `#+TODO:` headers reusing upstream `orgize`/`agentic-ai-lab`!
-;;;   - On cold restart, extracts all `#+BEGIN_SRC ascent` blocks via upstream
+;;;   - On cold restart, extracts all `#+BEGIN_SRC scheme :dialect gerbil :dsl ascent` blocks via upstream
 ;;;     `org-scan-projection-document` and RE-VERIFIES every rule through
 ;;;     `SymbioticDslCalibrator.` + `StrictFourGateCompiler.` + independent
 ;;;     `Rank-3` `Proposer != Endorser` (`Theorem SE-6a` — tampered `.org` rules
@@ -116,7 +116,7 @@
       (list "ascent_rule"))))
 
 (def (%render-ascent-babel-body (canonical-sexpr : :string)) => :string
-  (string-append "#+BEGIN_SRC ascent\n" canonical-sexpr "\n#+END_SRC"))
+  (string-append "#+BEGIN_SRC scheme :dialect gerbil :dsl ascent\n" canonical-sexpr "\n#+END_SRC"))
 
 ;; POO child prototype inheriting `OrgSymbioticEnrichPersister.` & specializing
 ;; CLOS-MOP `org-emit-section-spec` for `org-rule-ssot-descriptor`!
@@ -256,7 +256,7 @@
           (lp (cdr hs) h)
           (lp (cdr hs) best))))))
 
-;; Hydrate ALL `#+BEGIN_SRC ascent` rules & `#+TODO:` workflows from a single
+;; Hydrate ALL `#+BEGIN_SRC scheme :dialect gerbil :dsl ascent` rules & `#+TODO:` workflows from a single
 ;; `.org` SSOT string into `eng`, RE-RUNNING `SymbioticDslCalibrator.` +
 ;; `StrictFourGateCompiler.` + independent `Rank-3` `Proposer != Endorser`
 ;; verification on every single persisted block (`Theorem SE-6a`)!
@@ -276,9 +276,19 @@
            (rej-ids-r  '()))
       (for-each
         (lambda (sb)
-          (let ((lang (string-trim (or (.ref sb 'language) ""))))
-            (when (or (string-ci=? lang "ascent")
-                      (string-ci=? lang "proto-ascent"))
+          (let* ((lang  (string-trim (or (.ref sb 'language) "")))
+                 (akeys (or (.ref sb 'argument-keys) '()))
+                 (araws (or (.ref sb 'argument-raws) '()))
+                 (ascent-dsl?
+                  (and (string-ci=? lang "scheme")
+                       (let lp ((ks akeys) (rs araws))
+                         (and (pair? ks) (pair? rs)
+                              (or (and (string-ci=? (string-trim (car ks)) "dsl")
+                                       (let ((r (string-downcase (string-trim (car rs)))))
+                                         (or (string=? r ":dsl ascent")
+                                             (string=? r ":dsl proto-ascent"))))
+                                  (lp (cdr ks) (cdr rs))))))))
+            (when ascent-dsl?
               (set! scanned-n (fx+ scanned-n 1))
               (let* ((body      (or (.ref sb 'raw-body) ""))
                      (pos       (.ref sb 'start))

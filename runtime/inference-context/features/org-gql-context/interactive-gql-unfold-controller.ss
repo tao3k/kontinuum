@@ -29,7 +29,7 @@
                  epistemic-estimate-calibrated-bpe-tokens)
         "./gql-ast-contract-validator.ss"
         "./org-babel-gql-eval.ss"
-        "./epistemic-dred-unfold-bridge.ss")
+        "./epistemic-dred-unfold.ss")
 
 (export
   InteractiveGqlUnfoldController.

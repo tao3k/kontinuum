@@ -28,8 +28,14 @@
                  context-ontology-resolve-edge-role
                  context-ontology-resolve-node-props
                  context-ontology-resolve-cascade-value)
+        :tao3k/agentic-ai-lab/modules/ai-agentic-context/org-table-spec
+        :tao3k/agentic-ai-lab/modules/ai-agentic-context/features/ontology/ascent-ontology-dsl
+        :tao3k/agentic-ai-lab/modules/ai-agentic-context/features/ontology/ascent-ontology-compiler
+        :tao3k/agentic-ai-lab/modules/ai-agentic-context/features/ontology/ascent-ontology-choice
         (only-in :tao3k/agentic-ai-lab/modules/ai-agentic-context/features/ontology/objects
                  ContextOntologyExports)
+        (only-in :tao3k/agentic-ai-lab/modules/ai-agentic-context/org-contract/epistemic-memory-templates
+                 epistemic-memory-aria-trajectory-ast-contract-org)
         (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-multilingual-structural-atoms
                  epistemic-normalize-multilingual-key)
         (only-in "./gql-ast-contract-validator.ss"
@@ -39,6 +45,10 @@
 (export
   OpenOntologyGqlContract.
   +context-ontology-eight-roles+
+  (import: :tao3k/agentic-ai-lab/modules/ai-agentic-context/org-table-spec)
+  (import: :tao3k/agentic-ai-lab/modules/ai-agentic-context/features/ontology/ascent-ontology-dsl)
+  (import: :tao3k/agentic-ai-lab/modules/ai-agentic-context/features/ontology/ascent-ontology-compiler)
+  (import: :tao3k/agentic-ai-lab/modules/ai-agentic-context/features/ontology/ascent-ontology-choice)
   ics-gql-ontology-contract?
   ics-gql-ontology-contract-custom-label-count
   (struct-out ast-ontology-projection-rule)
@@ -47,6 +57,7 @@
   ics-gql-ontology-contract-extend
   ics-parse-org-ontology-contract
   ics-parse-org-ast-ontology-projection-rules
+  ics-load-aria-trajectory-ascent-ontology-spec
   ics-ontology-valid-algebraic-role?
   ics-ontology-role-plane
   ics-ontology-resolve-node-role
@@ -76,6 +87,11 @@
 (def ics-gql-ontology-contract-extend context-ontology-contract-extend)
 (def ics-parse-org-ontology-contract parse-org-context-ontology-contract)
 (def ics-parse-org-ast-ontology-projection-rules parse-org-ast-ontology-projection-rules)
+
+(def (ics-load-aria-trajectory-ascent-ontology-spec) => ascent-ontology-spec
+  (parse-org-ascent-ontology-spec
+    (epistemic-memory-aria-trajectory-ast-contract-org)
+    identity: 'ai-agentic-context/aria-trajectory-ascent-dusa-ontology))
 (def ics-ontology-valid-algebraic-role? context-ontology-valid-algebraic-role?)
 (def ics-ontology-role-plane context-ontology-role-plane)
 (def ics-ontology-resolve-node-role context-ontology-resolve-node-role)
@@ -131,8 +147,7 @@
                (in-where? #f) (saw-where? #f) (saw-prop-filter? #f)
                (w-prop #f) (w-eq? #f) (w-in-list? #f) (w-in-prop? #f) (w-in-val? #f)
                (has-edge? #f) (cur-pkey #f) (cur-props '())
-               (filter-ids '())
-               (filter-scopes '()))
+               (filter-ids '()) (filter-scopes '()) (filter-lits '()))
           (for-each
             (lambda (ev)
               (when (and (vector? ev) (fx>= (vector-length ev) 3))
@@ -161,11 +176,13 @@
                             ;; Theorem 146: Algebraic scope-property filter (`doc_id` / `traj_id` / `scope_id`)
                             (for-each
                               (lambda (kv)
-                                (when (is-scope-key? (car kv))
-                                  (let ((sv (string-trim (cdr kv))))
-                                    (when (fx> (string-length sv) 0)
-                                      (set! filter-scopes
-                                        (cons (epistemic-normalize-multilingual-key sv) filter-scopes))))))
+                                (let ((sv (string-trim (cdr kv))))
+                                  (when (fx> (string-length sv) 0)
+                                    (cond
+                                      ((is-scope-key? (car kv))
+                                       (set! filter-scopes (cons (epistemic-normalize-multilingual-key sv) filter-scopes)))
+                                      ((not (is-id-key? (car kv)))
+                                       (set! filter-lits (cons (string-downcase sv) filter-lits)))))))
                               rprops))
                           (set! in-node? #f)))
                        ((GraphPatternWhereClause ElementPatternWhereClause WhereClause FilterStatement)
@@ -191,14 +208,16 @@
                             (set! w-in-list? #t))
                            ((and in-where? w-in-list? (string=? lex "]"))
                             (set! w-in-list? #f) (set! w-prop #f))
-                           ((and in-where? (or w-eq? w-in-list?) w-prop (memq tk '(string number)))
+                           ((and in-where? (memq tk '(string number)))
                             (let ((val (string-trim (%unquote-lit-simple lex))))
                               (when (fx> (string-length val) 0)
                                 (cond
-                                  ((is-scope-key? w-prop)
+                                  ((and (or w-eq? w-in-list?) w-prop (is-scope-key? w-prop))
                                    (set! filter-scopes (cons (epistemic-normalize-multilingual-key val) filter-scopes)))
-                                  ((is-id-key? w-prop)
-                                   (set! filter-ids (cons (epistemic-normalize-multilingual-key val) filter-ids))))))
+                                  ((and (or w-eq? w-in-list?) w-prop (is-id-key? w-prop))
+                                   (set! filter-ids (cons (epistemic-normalize-multilingual-key val) filter-ids)))
+                                  (else
+                                   (set! filter-lits (cons (string-downcase val) filter-lits))))))
                             (when w-eq?
                               (set! w-prop #f) (set! w-eq? #f) (set! w-in-val? #f)))))))))))
             evts)
@@ -206,7 +225,21 @@
                             (for-each (lambda (k) (hash-put! h (epistemic-normalize-multilingual-key k) #t)) tombstone-keys)
                             h))
                  (want-ht (let ((h (make-hash-table)))
-                            (for-each (lambda (fid) (hash-put! h fid #t)) filter-ids)
+                            (for-each
+                              (lambda (fid)
+                                (hash-put! h fid #t)
+                                ;; 1-step forward causal state transition `doc#k -> doc#(k+1)` (`(PreState, Action_k) -> PostState_{k+1}`):
+                                (let ((n (string-length fid)))
+                                  (let lp-h ((i (fx- n 1)))
+                                    (cond ((fx<= i 0) (void))
+                                          ((char=? (string-ref fid i) #\#)
+                                           (let ((idx (string->number (substring fid (fx+ i 1) n))))
+                                             (when (and (fixnum? idx) (fx>= idx 0))
+                                               (hash-put! h (string-append (substring fid 0 (fx+ i 1))
+                                                                           (number->string (fx+ idx 1))) #t))))
+                                          ((char-numeric? (string-ref fid i)) (lp-h (fx- i 1)))
+                                          (else (void))))))
+                              filter-ids)
                             (when (and has-edge? (pair? filter-ids))
                               (for-each
                                 (lambda (e)
@@ -221,7 +254,19 @@
                              h))
                  ;; Theorem 153b (Fail-Closed Non-Degeneracy): NEVER fall back to unfiltered
                  ;; record #0 when the query explicitly specified a `WHERE` or property filter!
-                 (unfiltered? (and (null? filter-ids) (null? filter-scopes)
+                 (lit-match? (lambda (s)
+                               (and (pair? filter-lits) (string? s)
+                                    (let ((low (string-downcase s)))
+                                      (let lp ((ls filter-lits))
+                                        (and (pair? ls)
+                                             (or (let ((nd (car ls)) (nl (string-length (car ls))) (hl (string-length low)))
+                                                   (and (fx> nl 0)
+                                                        (let sc ((i 0))
+                                                          (cond ((fx> (fx+ i nl) hl) #f)
+                                                                ((string=? (substring low i (fx+ i nl)) nd) #t)
+                                                                (else (sc (fx+ i 1)))))))
+                                                 (lp (cdr ls)))))))))
+                 (unfiltered? (and (null? filter-ids) (null? filter-scopes) (null? filter-lits)
                                    (not saw-where?) (not saw-prop-filter?)))
                  (rows '()) (u-ids '()) (seen-id (make-hash-table))
                  (tomb-blocked 0) (foreign-blocked 0))
@@ -241,8 +286,11 @@
                                   r-ent))
                        (match?  (or unfiltered?
                                     (hash-key? want-ht r-ent)
+                                    (hash-key? want-ht r-scope)
                                     (hash-key? scope-ht r-scope)
-                                    (hash-key? scope-ht r-ent))))
+                                    (hash-key? scope-ht r-ent)
+                                    (and (null? filter-ids) (null? filter-scopes)
+                                         (or (lit-match? r-val) (lit-match? r-ent-raw))))))
                   (when match?
                     (cond
                       ((not (string=? r-ten tenant))
