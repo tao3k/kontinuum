@@ -37,5 +37,6 @@
               spine-lda-wavefront
               core-schedulers
               elastic-wavefront-moe
+              latent-depth-loop
               spine-migration
               device-slab))

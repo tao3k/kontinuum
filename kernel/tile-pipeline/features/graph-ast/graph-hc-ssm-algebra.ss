@@ -7,7 +7,10 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/hc-ssm-gdn-wy
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/hc-ssm-gdn-ser
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-split-ind-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-split-ind-mrow-tiles)
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-split-ind-mrow-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/q2-eora-elastic-moe-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/latent-loop-bellman-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/vocab-quotient-lmhead-tiles)
 
 (export emit-graph-hc-ssm-ast)
 
@@ -17,4 +20,7 @@
             (emit-hc-ssm-gdn-wy-ast)
             (emit-hc-ssm-gdn-ser-ast))
           (emit-per-expert-sliced-moe-split-ind-tiles-ast)
-          (emit-per-expert-sliced-moe-split-ind-mrow-tiles-ast)))
+          (emit-per-expert-sliced-moe-split-ind-mrow-tiles-ast)
+          (emit-q2-eora-elastic-moe-tiles-ast)
+          (emit-latent-loop-bellman-tiles-ast)
+          (emit-vocab-quotient-lmhead-tiles-ast)))

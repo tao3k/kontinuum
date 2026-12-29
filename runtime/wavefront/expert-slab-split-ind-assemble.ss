@@ -20,6 +20,8 @@
                  default-ws-pool-for-each-range!)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy
                  wavefront-inram-concurrent-dag-enabled?)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/coexistent-spacetime-policy
+                 pack-split-ind-bk-with-ucap)
         (only-in :tao3k/kontinuum/std/algorithms/expert-slab-single-cb-and-cold-boot-policy
                  bounded-kl-b1-effective-floor-q16 bounded-kl-effective-k-min
                  single-cb-mode-b-block-outcome current-fused-lmhead-tail-tape)
@@ -271,8 +273,8 @@
                     ;; 1-TG Fused Plan/Gate + Zero-Spill Compact Indirect GU + 4-Warp Compact Down (`B in 1..8`).
                     ;; Leverages Apple Silicon's 16 MiB SLC/L2 for hardware cross-row coalescing at full occupancy
                     ;; (~34 regs/thread, 0 register spill, 0 inner-loop branch divergence).
-                    (let* ((bk-pack (fxior (fxand B #xFFFF)
-                                           (fxarithmetic-shift-left (fxand K #x3FFF) 16)))
+                    (let* ((u-cap   (if (fx> B 1) (fxmax 0 (fxmin 255 (current-split-ind-sc3-ucap))) 0))
+                           (bk-pack (pack-split-ind-bk-with-ucap B K u-cap #f))
                            (et-pack (fxior (fxand E #xFFFF) (fxarithmetic-shift-left (fxand (%cdiv ff-e 4) #xFFFF) 16)))
                            (gu-pso  (s32vector-ref p-guc-v li))
                            (dn-pso  (s32vector-ref p-dnc-v li)))
@@ -519,12 +521,13 @@
     lay-idx-fn lay-gu-op-fn lay-merge-lo-fn lay-b-hm-fn lay-b-ids-fn lay-b-w-fn
     lay-b-act-fn lay-b-ym-fn lay-H-fn lay-ffe-fn lay-E-fn lay-K-fn lay-act-fn))
 
-;; In-Place Floor/KMin Tape Patching:
-;; Patches `fl-root-q16`, `fl-spec-q16`, and `kmin` bits `8..15` directly in the cached
-;; superblock tape (`< 1 us`, ZERO `sb-cache` misses when live entropy switches strata!).
+;; In-Place Floor/KMin/SC-3-UCap Tape Patching:
+;; Patches `fl-root-q16`, `fl-spec-q16`, `kmin` bits `8..15`, and `u_cap` bits `22..29`
+;; directly in the cached superblock tape (`< 1 us`, ZERO `sb-cache` misses!).
 (def (%patch-sb-floors! (u : :u8vector) (fl-v : :u32vector) (use-gg? : :boolean)
                         (K : :fixnum) (sl-len : :fixnum)
-                        (fl-root-q16 : :fixnum) (fl-spec-q16 : :fixnum) (kmin-root : :fixnum)) => :void
+                        (fl-root-q16 : :fixnum) (fl-spec-q16 : :fixnum) (kmin-root : :fixnum)
+                        (use-cmp? : :boolean := #f) (u-cap : :fixnum := 0)) => :void
   (let ((n    (u32vector-length fl-v))
         (kmin (fxmax 1 (fxmin K kmin-root))))
     (if use-gg?
@@ -541,9 +544,18 @@
                (old  (u8-ref-u32-le u (fx+ boff 200)))
                (nmpk (fxior (fxand old #xFFFF00FF)
                             (fxarithmetic-shift-left (fxand kmin 255) 8))))
+          (when use-cmp?
+            (let* ((obk  (u8-ref-u32-le u (fx+ boff 176)))
+                   (ob   (fxand obk #xFFFF))
+                   (ok   (fxand (fxarithmetic-shift-right obk 16) #x3F))
+                   (mrow (not (fx= (fxand (fxarithmetic-shift-right obk 30) 1) 0))))
+              (u8-put-u32-le! u (fx+ boff 176) (pack-split-ind-bk-with-ucap ob ok u-cap mrow))))
           (u8-put-u32-le! u (fx+ boff 192) fl-root-q16)
           (u8-put-u32-le! u (fx+ boff 196) fl-spec-q16)
           (u8-put-u32-le! u (fx+ boff 200) nmpk))))))
+
+;; Dynamic RFC-0007 SC-3 bounded-union expert cap (`0` = disabled; `K <= u_cap <= 255`).
+(def current-split-ind-sc3-ucap (make-parameter 0))
 
 ;; Dynamic hook bound by `pre-wired-expert-slab-driver` for Single-CB In-Place `Plan(m)`
 ;; miss-resume staging: `(stager miss-li B root-b fl-root fl-spec kmin-r) => :boolean`.

@@ -40,6 +40,7 @@
               (extra-inputs: ("runtime/wavefront/features/elastic-wavefront-moe/specs/residency-stratum-default.json")))
         (gxc: "features/elastic-wavefront-moe/inram-strided-policy"
               (extra-inputs: ("runtime/wavefront/features/elastic-wavefront-moe/specs/inram-strided-shannon-default.json")))
+        "features/elastic-wavefront-moe/coexistent-spacetime-policy"
         "features/epistemic-wave-governor/types"
         "features/expert-planner/types"
         "features/expert-planner/planner"
@@ -89,6 +90,10 @@
         "graph-dispatch-spec"
         "graph-tape-core"
         "graph-dispatch-encoder"
+        "features/latent-depth-loop/types"
+        "features/latent-depth-loop/func"
+        "features/latent-depth-loop/objects"
+        "features/latent-depth-loop/interface"
         "certified-mimo-splitk-plan"
         "certified-super32-driver"
         "exact-lmhead-pruner"
@@ -120,6 +125,7 @@
         "residency-stratum-governor"
         "layer-residency-pipeline"
         "pre-wired-expert-slab-driver-core"
+        "features/elastic-wavefront-moe/coexistent-wavefront-governor"
         "pre-wired-expert-slab-driver"
         "entropy-certificate-sync"
         "expert-overlay-loader"

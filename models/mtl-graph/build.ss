@@ -24,6 +24,7 @@
         "features/mcone/func"
         "features/mcone/objects"
         "features/mcone/stream"
+        "features/mcone/spacetime-unifier"
         "mcone-zero-seed-frontier"
         "features/mcone/complete-exports"
         "features/mcone/interface"

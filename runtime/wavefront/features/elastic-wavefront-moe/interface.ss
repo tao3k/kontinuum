@@ -6,9 +6,11 @@
 
 (import (only-in :clan/poo/object .def)
         "./types.ss"
-        "./objects.ss")
+        "./objects.ss"
+        "./coexistent-spacetime-policy.ss")
 
-(export Feature)
+(export Feature
+        (import: "./types.ss" "./objects.ss" "./coexistent-spacetime-policy.ss"))
 
 (.def Feature
   requires: '(wavefront/expert-planner wavefront/wavefront-runtime wavefront/spine-lda-wavefront)

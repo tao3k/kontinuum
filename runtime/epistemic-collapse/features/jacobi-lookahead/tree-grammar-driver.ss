@@ -21,7 +21,9 @@
                  pre-wired-expert-slab-driver-maybe-midturn-promote!
                  pre-wired-expert-slab-driver-pool pre-wired-expert-slab-driver-staging
                  pre-wired-expert-slab-driver-live-entropy-mbits pre-wired-expert-slab-driver-res-mass-floor-q16)
-        (only-in :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool pre-wired-pool-state pre-wired-pool-state? pre-wired-pool-state-cap-per-layer pre-wired-pool-state-n-experts)
+        (only-in :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool pre-wired-pool-state pre-wired-pool-state? pre-wired-pool-state-cap-per-layer pre-wired-pool-state-n-experts pre-wired-pool-state-top-k)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/coexistent-spacetime-policy sc3-speculative-union-cap)
+        (only-in :tao3k/kontinuum/runtime/wavefront/expert-slab-split-ind-assemble current-split-ind-sc3-ucap)
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-transient-staging pre-wired-transient-staging? pre-wired-transient-layer-live-hot)
         (only-in :tao3k/kontinuum/runtime/wavefront/wavefront-residency-algebra ect-moe-cold-probe-batch-cap)
         "../../cegar-early-exit-driver.ss"
@@ -868,35 +870,46 @@
                                                 (.call RateDistortionContractMixin. open-span-recur-snapshot-required?
                                                        has-r? eff-vn))
                                        (s.pre-multi-token-hook-opt)))
+                            (sc3-ucap (let ((cur-u (current-split-ind-sc3-ucap)))
+                                        (cond
+                                          ((fx> cur-u 0) cur-u)
+                                          ((and has-m? over-m? (fx> eff-vn 1) (pre-wired-expert-slab-driver? pdrv-r))
+                                           (let* ((pl (pre-wired-expert-slab-driver-pool pdrv-r))
+                                                  (k0 (if (pre-wired-pool-state? pl) (pre-wired-pool-state-top-k pl) 8))
+                                                  (e0 (if (pre-wired-pool-state? pl) (pre-wired-pool-state-n-experts pl) 256))
+                                                  (hl (fxmax 0 (pre-wired-expert-slab-driver-live-entropy-mbits pdrv-r))))
+                                             (sc3-speculative-union-cap #t eff-vn k0 e0 hl)))
+                                          (else 0))))
                             (t-ver0  (%now-us)))
                      (let-values (((n-acc nanf jn _drops)
-                                   (if df-sl?
-                                     (let* ((df (:- s.dflash-opt dflash-block-engine))
-                                            (tp (dflash-block-engine-taps df))
-                                            (q4-bid (dflash-block-engine-fr-q4gpu-bid df))
-                                            (k-drf  (dflash-block-engine-K-fr-draft df))
-                                            (use-q4-sl? (and (fx= (eagle-hidden-taps-lm-dtype tp) 2)
-                                                             (fx>= q4-bid 0)
-                                                             (fx>= k-drf 65536)
-                                                             (fx>= eff-vn 2)
-                                                             (fx<= eff-vn 16))))
-                                       (dynamic-wind
-                                         (lambda ()
-                                           (if use-q4-sl?
-                                             (graph-tape-set-shortlist! tenc (dflash-block-engine-frspec-ids-bid df) k-drf q4-bid k-drf)
-                                             (graph-tape-set-shortlist! tenc (dflash-block-engine-frspec-ids-bid df) (dflash-block-engine-K-fr df))))
-                                         (lambda ()
-                                           (jacobi-device-exec-wave!
-                                             d s.v-toks-buf s.v-pars-buf v-n out-accepted 0 eff-cap 0
-                                             on-gpu-inflight-fn:
-                                             (and (fx> eff-vn 1)
-                                                  (lambda () (%pb-launch-gpu-inflight-frontier! s eff-vn wave-cap)))))
-                                         (lambda () (graph-tape-clear-shortlist! tenc))))
-                                     (jacobi-device-exec-wave!
-                                       d s.v-toks-buf s.v-pars-buf v-n out-accepted 0 eff-cap 0
-                                       on-gpu-inflight-fn:
-                                       (and (fx> eff-vn 1)
-                                            (lambda () (%pb-launch-gpu-inflight-frontier! s eff-vn wave-cap)))))))
+                                   (parameterize ((current-split-ind-sc3-ucap sc3-ucap))
+                                     (if df-sl?
+                                       (let* ((df (:- s.dflash-opt dflash-block-engine))
+                                              (tp (dflash-block-engine-taps df))
+                                              (q4-bid (dflash-block-engine-fr-q4gpu-bid df))
+                                              (k-drf  (dflash-block-engine-K-fr-draft df))
+                                              (use-q4-sl? (and (fx= (eagle-hidden-taps-lm-dtype tp) 2)
+                                                               (fx>= q4-bid 0)
+                                                               (fx>= k-drf 65536)
+                                                               (fx>= eff-vn 2)
+                                                               (fx<= eff-vn 16))))
+                                         (dynamic-wind
+                                           (lambda ()
+                                             (if use-q4-sl?
+                                               (graph-tape-set-shortlist! tenc (dflash-block-engine-frspec-ids-bid df) k-drf q4-bid k-drf)
+                                               (graph-tape-set-shortlist! tenc (dflash-block-engine-frspec-ids-bid df) (dflash-block-engine-K-fr df))))
+                                           (lambda ()
+                                             (jacobi-device-exec-wave!
+                                               d s.v-toks-buf s.v-pars-buf v-n out-accepted 0 eff-cap 0
+                                               on-gpu-inflight-fn:
+                                               (and (fx> eff-vn 1)
+                                                    (lambda () (%pb-launch-gpu-inflight-frontier! s eff-vn wave-cap)))))
+                                           (lambda () (graph-tape-clear-shortlist! tenc))))
+                                       (jacobi-device-exec-wave!
+                                         d s.v-toks-buf s.v-pars-buf v-n out-accepted 0 eff-cap 0
+                                         on-gpu-inflight-fn:
+                                         (and (fx> eff-vn 1)
+                                              (lambda () (%pb-launch-gpu-inflight-frontier! s eff-vn wave-cap))))))))
                        (collapse-frontier-await-prefetch! s.frontier-cache)
                        (if (or (fx<= n-acc 0) (fx> nanf 0))
                          (values 0 1 'wave-error)

@@ -75,6 +75,7 @@
   split-ind-plan-resume-admissible?
   split-ind-plan-select-non-t1
   current-split-ind-plan-resume-stager
+  current-split-ind-sc3-ucap
   current-bt-mcde-active?
   expert-slab-split-ind-close!
   expert-slab-split-ind-stats)
@@ -333,7 +334,9 @@
                                   (apply-tape-pos-patches! u (vector-ref ent 2) (vector-ref ent 3) pos0)
                                   (%patch-sb-floors! u (vector-ref ent 5) (vector-ref ent 6)
                                                      (expert-slab-split-ind-table-top-k tbl) sl-len
-                                                     fl-root-q16 fl-spec-q16 kmin-root)
+                                                     fl-root-q16 fl-spec-q16 kmin-root
+                                                     (and cm #t)
+                                                     (if (fx> B 1) (fxmax 0 (fxmin 255 (current-split-ind-sc3-ucap))) 0))
                                   (if (or (not comp?)
                                           (graph-tape-patch-oopp-kv-pos! enc u (vector-ref ent 2) (vector-ref ent 3)))
                                     (values #t u n (vector s u n sdv (if (u32vector? su) (u32vector-length su) 0) cc cm (vector-ref ent 5)) su cc cm)

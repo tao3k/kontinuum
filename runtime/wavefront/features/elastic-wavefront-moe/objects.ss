@@ -9,7 +9,8 @@
         "./slab-convergence.ss"
         "./grouped-gemm-policy.ss"
         "./residency-stratum-policy.ss"
-        "./inram-strided-policy.ss")
+        "./inram-strided-policy.ss"
+        "./coexistent-spacetime-policy.ss")
 
 (export DecodeElasticWavefrontMoeExports
         EnableDecodeElasticWavefrontMoe)
@@ -28,7 +29,8 @@
       (SlabConvergencePolicy. := SlabConvergencePolicy.)
       (WavefrontGroupedGemmPolicy. := WavefrontGroupedGemmPolicy.)
       (WavefrontResidencyStratumPolicy. := WavefrontResidencyStratumPolicy.)
-      (WavefrontInRamStridedPolicy. := WavefrontInRamStridedPolicy.)))
+      (WavefrontInRamStridedPolicy. := WavefrontInRamStridedPolicy.)
+      (CoexistentElasticMoeSpacetimeProto. := CoexistentElasticMoeSpacetimeProto.)))
 
 (def (EnableDecodeElasticWavefrontMoe (inherited :~ object?))
   (.o (:: self inherited)

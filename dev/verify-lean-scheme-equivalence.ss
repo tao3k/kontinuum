@@ -10,10 +10,12 @@
 ;;; Lean 4 module once, and verifies 1-to-1 bit-exact input/output equality
 ;;; between compiled `@[export kont_eq_*]` Lean theorem functions and the live
 ;;; compiled Gerbil Scheme implementations across 10,000 randomized + boundary
-;;; inputs per law (`60,000` direct C-ABI checks, `0` JSON marshaling, `0` drift).
+;;; inputs per law (`100,000` direct C-ABI checks, `0` JSON marshaling, `0` drift).
 
 (import (only-in :clan/poo/object .cc)
         (prefix-in :tao3k/kontinuum/runtime/wavefront/device-program-waves wf.)
+        (prefix-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/coexistent-spacetime-policy csp.)
+        (prefix-in :tao3k/kontinuum/runtime/wavefront/features/latent-depth-loop/interface ldl.)
         (prefix-in :tao3k/kontinuum/models/mtl-graph/features/mcone/interface mc.))
 
 (export main verify-all-lean-scheme-equivalences!)
@@ -26,7 +28,11 @@
         %lean-neural-horizon-depth
         %lean-adaptive-scratch-width
         %lean-ewma-update-bps
-        %lean-calibrator-regime)
+        %lean-calibrator-regime
+        %lean-sc3-union-cap
+        %lean-quotient-prefix-accept
+        %lean-coexistent-budget-and-quantum
+        %lean-latent-bellman-verdict)
 
 (begin-foreign
   (namespace ("tao3k/kontinuum/dev/verify-lean-scheme-equivalence#"
@@ -36,7 +42,11 @@
               %lean-neural-horizon-depth
               %lean-adaptive-scratch-width
               %lean-ewma-update-bps
-              %lean-calibrator-regime))
+              %lean-calibrator-regime
+              %lean-sc3-union-cap
+              %lean-quotient-prefix-accept
+              %lean-coexistent-budget-and-quantum
+              %lean-latent-bellman-verdict))
   (c-declare #<<END-C
 #include <dlfcn.h>
 #include <stdint.h>
@@ -51,6 +61,10 @@ static uint64_t (*g_fn_horizon)(uint8_t, uint64_t, uint64_t, uint64_t, uint64_t)
 static uint64_t (*g_fn_scratch)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
 static uint64_t (*g_fn_ewma)(uint64_t, uint64_t, uint64_t) = NULL;
 static uint64_t (*g_fn_regime)(uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_sc3_ucap)(uint8_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_quot_acc)(uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_coexist)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_latent)(uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
 
 static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     if (g_fn_resync != NULL) return 1;
@@ -78,38 +92,59 @@ static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     if (mark_end) mark_end();
     (void)res;
 
-    g_fn_resync  = dlsym(h, "kont_eq_resync_action");
-    g_fn_root_w  = dlsym(h, "kont_eq_adaptive_root_width");
-    g_fn_horizon = dlsym(h, "kont_eq_neural_horizon_depth");
-    g_fn_scratch = dlsym(h, "kont_eq_adaptive_scratch_width");
-    g_fn_ewma    = dlsym(h, "kont_eq_ewma_update_bps");
-    g_fn_regime  = dlsym(h, "kont_eq_calibrator_regime");
+    g_fn_resync   = dlsym(h, "kont_eq_resync_action");
+    g_fn_root_w   = dlsym(h, "kont_eq_adaptive_root_width");
+    g_fn_horizon  = dlsym(h, "kont_eq_neural_horizon_depth");
+    g_fn_scratch  = dlsym(h, "kont_eq_adaptive_scratch_width");
+    g_fn_ewma     = dlsym(h, "kont_eq_ewma_update_bps");
+    g_fn_regime   = dlsym(h, "kont_eq_calibrator_regime");
+    g_fn_sc3_ucap = dlsym(h, "kont_eq_sc3_union_cap");
+    g_fn_quot_acc = dlsym(h, "kont_eq_quotient_prefix_accept");
+    g_fn_coexist  = dlsym(h, "kont_eq_coexistent_budget_and_quantum");
+    g_fn_latent   = dlsym(h, "kont_eq_latent_bellman_verdict");
     return (g_fn_resync && g_fn_root_w && g_fn_horizon &&
-            g_fn_scratch && g_fn_ewma && g_fn_regime) ? 1 : 0;
+            g_fn_scratch && g_fn_ewma && g_fn_regime &&
+            g_fn_sc3_ucap && g_fn_quot_acc && g_fn_coexist && g_fn_latent) ? 1 : 0;
 }
 
 static int64_t kont_call_resync(int so, int es, int cg, int64_t db, int64_t da, int64_t tp) {
-    return (int64_t)g_fn_resync((uint8_t)so, (uint8_t)es, (uint8_t)cg,
-                                (uint64_t)db, (uint64_t)da, (uint64_t)tp);
+    return (int64_t)g_fn_resync((uint8_t)so, (uint8_t)es, (uint8_t)cg, (uint64_t)db, (uint64_t)da, (uint64_t)tp);
 }
-static int64_t kont_call_root_w(int64_t d, int64_t m, int64_t sc, int64_t pd,
-                                int64_t mg, int64_t cm, int64_t nf, int en) {
-    return (int64_t)g_fn_root_w((uint64_t)d, (uint64_t)m, (uint64_t)sc, (uint64_t)pd,
-                                (uint64_t)mg, (uint64_t)cm, (uint64_t)nf, (uint8_t)en);
+static int64_t kont_call_root_w(int64_t d, int64_t m, int64_t sc, int64_t pd, int64_t mg, int64_t cm, int64_t nf, int en) {
+    return (int64_t)g_fn_root_w((uint64_t)d, (uint64_t)m, (uint64_t)sc, (uint64_t)pd, (uint64_t)mg, (uint64_t)cm, (uint64_t)nf, (uint8_t)en);
 }
 static int64_t kont_call_horizon(int rec, int64_t p1, int64_t mg, int64_t ew, int64_t pl) {
     return (int64_t)g_fn_horizon((uint8_t)rec, (uint64_t)p1, (uint64_t)mg, (uint64_t)ew, (uint64_t)pl);
 }
-static int64_t kont_call_scratch(int64_t cw, int64_t na, int64_t pc,
-                                 int64_t ng, int64_t rb, int64_t bb) {
-    return (int64_t)g_fn_scratch((uint64_t)cw, (uint64_t)na, (uint64_t)pc,
-                                 (uint64_t)ng, (uint64_t)rb, (uint64_t)bb);
+static int64_t kont_call_scratch(int64_t cw, int64_t na, int64_t pc, int64_t ng, int64_t rb, int64_t bb) {
+    return (int64_t)g_fn_scratch((uint64_t)cw, (uint64_t)na, (uint64_t)pc, (uint64_t)ng, (uint64_t)rb, (uint64_t)bb);
 }
 static int64_t kont_call_ewma(int64_t c, int64_t o, int64_t a) {
     return (int64_t)g_fn_ewma((uint64_t)c, (uint64_t)o, (uint64_t)a);
 }
 static int64_t kont_call_regime(int64_t ew, int64_t lo, int64_t hi) {
     return (int64_t)g_fn_regime((uint64_t)ew, (uint64_t)lo, (uint64_t)hi);
+}
+static int64_t kont_call_sc3_ucap(int ov, int64_t b, int64_t k, int64_t e, int64_t h) {
+    return (int64_t)g_fn_sc3_ucap((uint8_t)ov, (uint64_t)b, (uint64_t)k, (uint64_t)e, (uint64_t)h);
+}
+static int64_t kont_call_quot_acc(int ex, int64_t dt, int64_t wt, int64_t dc, int64_t wc,
+                                  int64_t cu, int64_t bh, int64_t dl, int64_t wl, int64_t eps) {
+    return (int64_t)g_fn_quot_acc((uint8_t)ex, (uint64_t)dt, (uint64_t)wt, (uint64_t)dc, (uint64_t)wc,
+                                  (uint64_t)cu, (uint64_t)bh, (uint64_t)dl, (uint64_t)wl, (uint64_t)eps);
+}
+static int64_t kont_call_coexist(int64_t tr, int64_t av, int64_t mq, int64_t nl,
+                                 int64_t fw, int64_t qm, int64_t sw, int64_t pl) {
+    return (int64_t)g_fn_coexist((uint64_t)tr, (uint64_t)av, (uint64_t)mq, (uint64_t)nl,
+                                 (uint64_t)fw, (uint64_t)qm, (uint64_t)sw, (uint64_t)pl);
+}
+static int64_t kont_call_latent(int ta, int64_t rc, int64_t ra, int64_t md, int64_t d1, int64_t d2, int64_t d3,
+                                int64_t eps, int64_t si, int64_t ms, int64_t lh, int64_t ch,
+                                int64_t tc, int64_t sc, int64_t ca, int64_t mg, int64_t bw) {
+    return (int64_t)g_fn_latent((uint8_t)ta, (uint64_t)rc, (uint64_t)ra, (uint64_t)md, (uint64_t)d1,
+                                (uint64_t)d2, (uint64_t)d3, (uint64_t)eps, (uint64_t)si, (uint64_t)ms,
+                                (uint64_t)lh, (uint64_t)ch, (uint64_t)tc, (uint64_t)sc, (uint64_t)ca,
+                                (uint64_t)mg, (uint64_t)bw);
 }
 END-C
 )
@@ -119,25 +154,20 @@ END-C
   (define %lean-neural-horizon-depth (c-lambda (int int64 int64 int64 int64) int64 "kont_call_horizon"))
   (define %lean-adaptive-scratch-width (c-lambda (int64 int64 int64 int64 int64 int64) int64 "kont_call_scratch"))
   (define %lean-ewma-update-bps (c-lambda (int64 int64 int64) int64 "kont_call_ewma"))
-  (define %lean-calibrator-regime (c-lambda (int64 int64 int64) int64 "kont_call_regime")))
+  (define %lean-calibrator-regime (c-lambda (int64 int64 int64) int64 "kont_call_regime"))
+  (define %lean-sc3-union-cap (c-lambda (int int64 int64 int64 int64) int64 "kont_call_sc3_ucap"))
+  (define %lean-quotient-prefix-accept (c-lambda (int int64 int64 int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_quot_acc"))
+  (define %lean-coexistent-budget-and-quantum (c-lambda (int64 int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_coexist"))
+  (define %lean-latent-bellman-verdict (c-lambda (int int64 int64 int64 int64 int64 int64 int64 int64 int64 int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_latent")))
 
 (def (%lcg-next (s : :fixnum)) => :fixnum
   (fxand (fx+ (fx* (fxand s #x7fffff) 1103515245) 12345) #x3fffffff))
 
 (def (%encode-resync-sym sym) => :fixnum
-  (case sym
-    ((noop)            0)
-    ((sync-prefill)    1)
-    ((rollback-prefix) 2)
-    ((purge-reset)     3)
-    (else             -1)))
+  (case sym ((noop) 0) ((sync-prefill) 1) ((rollback-prefix) 2) ((purge-reset) 3) (else -1)))
 
 (def (%encode-regime-sym sym) => :fixnum
-  (case sym
-    ((fanout-guard)      0)
-    ((balanced-adaptive) 1)
-    ((aggressive-deep)   2)
-    (else               -1)))
+  (case sym ((fanout-guard) 0) ((balanced-adaptive) 1) ((aggressive-deep) 2) (else -1)))
 
 (def (%resolve-oracle-dylib root) => :string
   (let ((cands (list (string-append root "/dev/proofs/lean/.lake/build/lib/libKontinuumProofs_DomainEquivalenceOracle.dylib")
@@ -145,10 +175,7 @@ END-C
                      (string-append root "/dev/proofs/lean/.lake/build/lib/libDomainEquivalenceOracle.dylib")
                      (string-append root "/dev/proofs/lean/.lake/build/lib/libDomainEquivalenceOracle.so"))))
     (:- (let lp ((xs cands))
-          (cond
-           ((null? xs) (car cands))
-           ((file-exists? (car xs)) (car xs))
-           (else (lp (cdr xs)))))
+          (cond ((null? xs) (car cands)) ((file-exists? (car xs)) (car xs)) (else (lp (cdr xs)))))
         :string)))
 
 (def (%resolve-leanpoo-dylib root) => :string
@@ -157,10 +184,7 @@ END-C
                      (string-append root "/dev/proofs/lean/.lake/build/lib/libLeanPoo_LeanPoo.dylib")
                      (string-append root "/dev/proofs/lean/.lake/build/lib/libLeanPoo_LeanPoo.so"))))
     (:- (let lp ((xs cands))
-          (cond
-           ((null? xs) "")
-           ((file-exists? (car xs)) (car xs))
-           (else (lp (cdr xs)))))
+          (cond ((null? xs) "") ((file-exists? (car xs)) (car xs)) (else (lp (cdr xs)))))
         :string)))
 
 (def (verify-all-lean-scheme-equivalences! (root : :string := ".") (samples : :fixnum := 10000)) => :fixnum
@@ -168,97 +192,98 @@ END-C
         (dylib    (%resolve-oracle-dylib root)))
     (unless (fx= (%oracle-load! lp-dylib dylib) 1)
       (error "Failed to load native Lean DomainEquivalenceOracle dylib" dylib))
-    (let* ((s 1337)
-           (mismatches 0)
-           (total 0)
-           (next-r! (lambda (mod)
-                      (set! s (%lcg-next s))
-                      (fxmodulo s mod))))
+    (let* ((s 1337) (mismatches 0) (total 0)
+           (next-r! (lambda (mod) (set! s (%lcg-next s)) (fxmodulo s mod)))
+           (chk!    (lambda (tag scm ln ctx)
+                      (set! total (fx+ total 1))
+                      (unless (= scm ln)
+                        (set! mismatches (fx+ mismatches 1))
+                        (error (string-append "Lean/Scheme drift in " tag) (cons (cons scm ln) ctx))))))
       (let lp ((i 0))
         (when (fx< i samples)
-          ;; 1. `classifyResyncAction` <-> `mc.mcone-neural-spine-sync-action`
-          (let* ((so? (fx= (next-r! 2) 1))
-                 (es? (fx= (next-r! 2) 1))
-                 (cg? (fx= (next-r! 2) 1))
-                 (db  (next-r! 256))
-                 (da  (if (fx= (next-r! 4) 0) db (fx+ db (next-r! 256))))
-                 (tp  (if (fx= (next-r! 5) 0) da (next-r! 512)))
-                 (scm (%encode-resync-sym (mc.mcone-neural-spine-sync-action so? es? cg? db da tp)))
-                 (ln  (%lean-resync-action (if so? 1 0) (if es? 1 0) (if cg? 1 0) db da tp)))
-            (set! total (fx+ total 1))
-            (unless (= scm ln)
-              (set! mismatches (fx+ mismatches 1))
-              (error "Lean/Scheme drift in resync-action" (list so? es? cg? db da tp scm ln))))
-
-          ;; 2. `adaptiveRootWidth` <-> `mc.mcone-adaptive-root-width`
-          (let* ((dr  (fx+ 1 (next-r! 12)))
-                 (mr  (next-r! 6))
-                 (sc  (fx+ 4 (next-r! 29)))
-                 (pd  (fx+ 1 (next-r! 20)))
-                 (mg  (next-r! 10001))
-                 (cm  (next-r! 10001))
-                 (nf  (next-r! 6))
-                 (en? (fx= (next-r! 2) 1))
-                 (scm (mc.mcone-adaptive-root-width dr mr sc pd mg cm nf en?))
-                 (ln  (%lean-adaptive-root-width dr mr sc pd mg cm nf (if en? 1 0))))
-            (set! total (fx+ total 1))
-            (unless (= scm ln)
-              (set! mismatches (fx+ mismatches 1))
-              (error "Lean/Scheme drift in adaptive-root-width" (list dr mr sc pd mg cm nf en? scm ln))))
-
-          ;; 3. `neuralHorizonDepth` <-> `mc.mcone-neural-spine-horizon-budget`
-          (let* ((rec? (fx= (next-r! 2) 1))
-                 (p1   (next-r! 10001))
-                 (mg   (next-r! 10001))
-                 (ew   (next-r! 10001))
-                 (pl   (next-r! 20))
-                 (scm  (mc.mcone-neural-spine-horizon-budget rec? p1 mg ew pl))
-                 (ln   (%lean-neural-horizon-depth (if rec? 1 0) p1 mg ew pl)))
-            (set! total (fx+ total 1))
-            (unless (= scm ln)
-              (set! mismatches (fx+ mismatches 1))
-              (error "Lean/Scheme drift in neural-horizon-depth" (list rec? p1 mg ew pl scm ln))))
-
-          ;; 4. `adaptiveScratchWidth` <-> `wf.recur-replay-adaptive-scratch-width`
-          (let* ((cw  (next-r! 33))
-                 (na  (next-r! 33))
-                 (pc  (next-r! 65))
-                 (ng  (next-r! 40))
-                 (rb  (fx* 256 (next-r! 64)))
-                 (bb  (fx* 65536 (next-r! 128)))
-                 (scm (wf.recur-replay-adaptive-scratch-width cw na pc ng rb bb))
-                 (ln  (%lean-adaptive-scratch-width cw na pc ng rb bb)))
-            (set! total (fx+ total 1))
-            (unless (= scm ln)
-              (set! mismatches (fx+ mismatches 1))
-              (error "Lean/Scheme drift in adaptive-scratch-width" (list cw na pc ng rb bb scm ln))))
-
-          ;; 5. `ewmaUpdateBps` <-> `mc.mcone-ewma-update-bps`
-          (let* ((cb  (next-r! 12000))
-                 (ob  (next-r! 12000))
-                 (ab  (next-r! 10000))
-                 (scm (mc.mcone-ewma-update-bps cb ob ab))
-                 (ln  (%lean-ewma-update-bps cb ob ab)))
-            (set! total (fx+ total 1))
-            (unless (= scm ln)
-              (set! mismatches (fx+ mismatches 1))
-              (error "Lean/Scheme drift in ewma-update-bps" (list cb ob ab scm ln))))
-
-          ;; 6. `calibratorRegime` <-> `mc.mcone-calibrator-regime`
-          (let* ((ew  (next-r! 10001))
-                 (lo  (next-r! 9999))
-                 (hi  (fx+ lo (fx+ 1 (next-r! (fx- 10000 lo)))))
+          ;; 1. `classifyResyncAction`
+          (let* ((so? (fx= (next-r! 2) 1)) (es? (fx= (next-r! 2) 1)) (cg? (fx= (next-r! 2) 1))
+                 (db (next-r! 256)) (da (if (fx= (next-r! 4) 0) db (fx+ db (next-r! 256))))
+                 (tp (if (fx= (next-r! 5) 0) da (next-r! 512))))
+            (chk! "resync-action"
+                  (%encode-resync-sym (mc.mcone-neural-spine-sync-action so? es? cg? db da tp))
+                  (%lean-resync-action (if so? 1 0) (if es? 1 0) (if cg? 1 0) db da tp)
+                  (list so? es? cg? db da tp)))
+          ;; 2. `adaptiveRootWidth`
+          (let* ((dr (fx+ 1 (next-r! 12))) (mr (next-r! 6)) (sc (fx+ 4 (next-r! 29)))
+                 (pd (fx+ 1 (next-r! 20))) (mg (next-r! 10001)) (cm (next-r! 10001))
+                 (nf (next-r! 6)) (en? (fx= (next-r! 2) 1)))
+            (chk! "adaptive-root-width"
+                  (mc.mcone-adaptive-root-width dr mr sc pd mg cm nf en?)
+                  (%lean-adaptive-root-width dr mr sc pd mg cm nf (if en? 1 0))
+                  (list dr mr sc pd mg cm nf en?)))
+          ;; 3. `neuralHorizonDepth`
+          (let* ((rec? (fx= (next-r! 2) 1)) (p1 (next-r! 10001)) (mg (next-r! 10001))
+                 (ew (next-r! 10001)) (pl (next-r! 20)))
+            (chk! "neural-horizon-depth"
+                  (mc.mcone-neural-spine-horizon-budget rec? p1 mg ew pl)
+                  (%lean-neural-horizon-depth (if rec? 1 0) p1 mg ew pl)
+                  (list rec? p1 mg ew pl)))
+          ;; 4. `adaptiveScratchWidth`
+          (let* ((cw (next-r! 33)) (na (next-r! 33)) (pc (next-r! 65))
+                 (ng (next-r! 40)) (rb (fx* 256 (next-r! 64))) (bb (fx* 65536 (next-r! 128))))
+            (chk! "adaptive-scratch-width"
+                  (wf.recur-replay-adaptive-scratch-width cw na pc ng rb bb)
+                  (%lean-adaptive-scratch-width cw na pc ng rb bb)
+                  (list cw na pc ng rb bb)))
+          ;; 5. `ewmaUpdateBps`
+          (let* ((cb (next-r! 12000)) (ob (next-r! 12000)) (ab (next-r! 10000)))
+            (chk! "ewma-update-bps"
+                  (mc.mcone-ewma-update-bps cb ob ab)
+                  (%lean-ewma-update-bps cb ob ab)
+                  (list cb ob ab)))
+          ;; 6. `calibratorRegime`
+          (let* ((ew (next-r! 10001)) (lo (next-r! 9999))
+                 (hi (fx+ lo (fx+ 1 (next-r! (fx- 10000 lo)))))
                  (pol (.cc mc.MconeCalibratorPolicy. low-accept-bps: lo high-accept-bps: hi init-accept-bps: ew))
-                 (cal (mc.new-mcone-calibrator-state policy: pol))
-                 (scm (%encode-regime-sym (mc.mcone-calibrator-regime cal)))
-                 (ln  (%lean-calibrator-regime ew lo hi)))
-            (set! total (fx+ total 1))
-            (unless (= scm ln)
-              (set! mismatches (fx+ mismatches 1))
-              (error "Lean/Scheme drift in calibrator-regime" (list ew lo hi scm ln))))
-
+                 (cal (mc.new-mcone-calibrator-state policy: pol)))
+            (chk! "calibrator-regime"
+                  (%encode-regime-sym (mc.mcone-calibrator-regime cal))
+                  (%lean-calibrator-regime ew lo hi)
+                  (list ew lo hi)))
+          ;; 7. `sc3SpeculativeUnionCap`
+          (let* ((ov? (fx= (next-r! 2) 1)) (b (next-r! 17)) (k (next-r! 17))
+                 (e (next-r! 260)) (h (next-r! 3000)))
+            (chk! "sc3-union-cap"
+                  (csp.sc3-speculative-union-cap ov? b k e h)
+                  (%lean-sc3-union-cap (if ov? 1 0) b k e h)
+                  (list ov? b k e h)))
+          ;; 8. `quotientPrefixAccept`
+          (let* ((ex? (fx= (next-r! 2) 1)) (dt (next-r! 32))
+                 (wt (if (fx= (next-r! 4) 0) dt (next-r! 32)))
+                 (dc (next-r! 8)) (wc (if (fx= (next-r! 2) 0) dc (next-r! 8)))
+                 (cu (next-r! 20000)) (bh (next-r! 20000))
+                 (dl (next-r! 20000)) (wl (fx+ dl (fx- (next-r! 1200) 600)))
+                 (wl2 (fxmax 0 wl)) (eps (next-r! 700)))
+            (chk! "quotient-prefix-accept"
+                  (if (mc.quotient-prefix-accept? ex? dt wt dc wc cu bh dl wl2 eps) 1 0)
+                  (%lean-quotient-prefix-accept (if ex? 1 0) dt wt dc wc cu bh dl wl2 eps)
+                  (list ex? dt wt dc wc cu bh dl wl2 eps)))
+          ;; 9. `coexistentBudgetAndQuantumPack`
+          (let* ((tr (fx* 4096 (fx+ 1 (next-r! 16)))) (av (next-r! (fx+ tr 1)))
+                 (mq (fx* 1024 (fx+ 1 (next-r! 40)))) (nl (next-r! 65))
+                 (fw (next-r! 50)) (qm (next-r! 17)) (sw (next-r! 3)) (pl (next-r! 3)))
+            (chk! "coexistent-budget-and-quantum"
+                  (csp.coexistent-budget-and-quantum-pack tr av mq nl fw qm sw pl)
+                  (%lean-coexistent-budget-and-quantum tr av mq nl fw qm sw pl)
+                  (list tr av mq nl fw qm sw pl)))
+          ;; 10. `latentBellmanVerdict`
+          (let* ((ta? (fx= (next-r! 2) 1)) (rc (next-r! 2000)) (ra (fx+ 100 (next-r! 1500)))
+                 (md (fx+ 1000 (next-r! 400))) (d1 (next-r! 200)) (d2 (next-r! 200))
+                 (d3 (next-r! 200)) (eps (next-r! 100)) (si (next-r! 8)) (ms (fx+ 1 (next-r! 8)))
+                 (lh (next-r! 2500)) (ch (next-r! 1500)) (tc (fx+ 1 (next-r! 500)))
+                 (sc (next-r! 100)) (ca (next-r! 8)) (mg (next-r! 6)) (bw (fx+ 1 (next-r! 16))))
+            (chk! "latent-bellman-verdict"
+                  (ldl.latent-bellman-verdict ta? rc ra md d1 d2 d3 eps si ms lh ch tc sc ca mg bw)
+                  (%lean-latent-bellman-verdict (if ta? 1 0) rc ra md d1 d2 d3 eps si ms lh ch tc sc ca mg bw)
+                  (list ta? rc ra md d1 d2 d3 eps si ms lh ch tc sc ca mg bw)))
           (lp (fx+ i 1))))
-      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=6 samples_per_law=" samples
+      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=10 samples_per_law=" samples
                  " total_checks=" total " mismatches=" mismatches)
       total)))
 

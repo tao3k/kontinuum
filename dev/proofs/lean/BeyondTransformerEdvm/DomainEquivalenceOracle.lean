@@ -3,6 +3,7 @@ import BeyondTransformerEdvm.MconeSessionCoherentNeuralResyncSoundness
 import BeyondTransformerEdvm.MconeNeuralSpineHorizonAndAsyncPrefetchSoundness
 import BeyondTransformerEdvm.MconeConcurrentRecurrenceAndNeuralForkSoundness
 import BeyondTransformerEdvm.MconeStreamingCalibratorAndZeroAllocTreeSoundness
+import BeyondTransformerEdvm.UnifiedSpeculativeSpacetimeAndCoexistentElasticMoeLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -25,6 +26,7 @@ open BeyondTransformerEdvm.MconeSessionCoherentNeuralResyncSoundness
 open BeyondTransformerEdvm.MconeNeuralSpineHorizonAndAsyncPrefetchSoundness
 open BeyondTransformerEdvm.MconeConcurrentRecurrenceAndNeuralForkSoundness
 open BeyondTransformerEdvm.MconeStreamingCalibratorAndZeroAllocTreeSoundness
+open BeyondTransformerEdvm.UnifiedSpeculativeSpacetimeAndCoexistentElasticMoeLaw
 
 /-- Canonical 2-bit C-ABI encoding of `ResyncAction`:
     `0 = noop`, `1 = syncPrefill`, `2 = rollbackPrefix`, `3 = purgeReset`. -/
@@ -82,6 +84,38 @@ def kontEqCalibratorRegime (ewmaBps lowThreshBps highThreshBps : UInt64) : UInt6
   let lo := Nat.min 9999 lowThreshBps.toNat
   let hi := Nat.max (lo + 1) (Nat.min 10000 highThreshBps.toNat)
   UInt64.ofNat (calibratorRegime ewmaBps.toNat lo hi)
+
+@[export kont_eq_sc3_union_cap]
+def kontEqSc3UnionCap
+    (isOverRam : UInt8) (B K E entropyMbits : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (sc3SpeculativeUnionCap (isOverRam != 0) B.toNat K.toNat E.toNat entropyMbits.toNat)
+
+@[export kont_eq_quotient_prefix_accept]
+def kontEqQuotientPrefixAccept
+    (exactOnly : UInt8)
+    (dt wt dc wc cu bh dl wl eps : UInt64) : UInt64 :=
+  if quotientPrefixAccept (exactOnly != 0)
+       dt.toNat wt.toNat dc.toNat wc.toNat cu.toNat bh.toNat dl.toNat wl.toNat eps.toNat
+  then 1 else 0
+
+@[export kont_eq_coexistent_budget_and_quantum]
+def kontEqCoexistentBudgetAndQuantum
+    (totalRamMib availMib modelQ4Mib nLayers fullWaveMs quantumMs swapoutsPerS pressureLevel : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (coexistentBudgetAndQuantumPack
+      totalRamMib.toNat availMib.toNat modelQ4Mib.toNat nLayers.toNat
+      fullWaveMs.toNat quantumMs.toNat swapoutsPerS.toNat pressureLevel.toNat)
+
+@[export kont_eq_latent_bellman_verdict]
+def kontEqLatentBellmanVerdict
+    (trainedAdapter : UInt8)
+    (rc ra md d1 d2 d3 eps si ms lh ch tc sc ca mg bw : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (latentBellmanVerdict
+      (trainedAdapter != 0)
+      rc.toNat ra.toNat md.toNat d1.toNat d2.toNat d3.toNat eps.toNat
+      si.toNat ms.toNat lh.toNat ch.toNat tc.toNat sc.toNat ca.toNat mg.toNat bw.toNat)
 
 /-- `encodeResyncAction` is injective across all 4 `ResyncAction` constructors. -/
 theorem encode_resync_action_injective (a b : ResyncAction)

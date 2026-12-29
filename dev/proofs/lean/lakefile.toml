@@ -18,5 +18,6 @@ roots = [
   "BeyondTransformerEdvm.MconeNeuralSpineHorizonAndAsyncPrefetchSoundness",
   "BeyondTransformerEdvm.MconeConcurrentRecurrenceAndNeuralForkSoundness",
   "BeyondTransformerEdvm.MconeStreamingCalibratorAndZeroAllocTreeSoundness",
+  "BeyondTransformerEdvm.UnifiedSpeculativeSpacetimeAndCoexistentElasticMoeLaw",
   "BeyondTransformerEdvm.DomainEquivalenceOracle"
 ]

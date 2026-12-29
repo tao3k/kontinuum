@@ -19,7 +19,8 @@
         "./neural-spine.ss"
         "./func.ss"
         "./objects.ss"
-        "./stream.ss")
+        "./stream.ss"
+        "./spacetime-unifier.ss")
 
 (export MconeCompleteExports
         EnableMconeCompleteFeature
@@ -36,7 +37,8 @@
         (import: "./neural-spine.ss")
         (import: "./func.ss")
         (import: "./objects.ss")
-        (import: "./stream.ss"))
+        (import: "./stream.ss")
+        (import: "./spacetime-unifier.ss"))
 
 (def MconeCompleteExports
   (.cc MconeFeatureExports
@@ -50,7 +52,11 @@
        new-stream-state:               new-mcone-stream-state
        stream-reset!:                  mcone-stream-reset!
        stream-run-turn!:               mcone-stream-run-turn!
-       attach-neural-spine!:           mcone-neural-spine-attach-dflash!))
+       attach-neural-spine!:           mcone-neural-spine-attach-dflash!
+       spacetime-proto:                UnifiedSpeculativeSpacetimeProto.
+       plan-spacetime-wave:            unified-spacetime-plan-wave
+       step-spacetime!:                unified-spacetime-step!
+       verify-prefix-quotient:         mcone-verify-winning-subtree-prefix-quotient))
 
 (def (EnableMconeCompleteFeature (base :~ object?))
   (.cc base mcone: MconeCompleteExports))
