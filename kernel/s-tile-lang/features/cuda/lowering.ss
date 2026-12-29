@@ -53,6 +53,7 @@
                   (%check-lowering-len! "CudaTileLowering.local-arr" len)
                   `(cuda-shared-array ,ty ,name ,len))
   .local-sync:  (lambda () '(call-stmt __syncthreads))
+  .warp-sync:   (lambda () '(call-stmt __syncwarp))
   .warp-sum:    (lambda (expr) `(call kont_cuda_warp_sum ,expr))
   .warp-max:    (lambda (expr) `(call kont_cuda_warp_max ,expr))
   .warp-min:    (lambda (expr) `(call kont_cuda_warp_min ,expr))

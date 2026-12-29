@@ -17,6 +17,7 @@
   warp-size:    64
   warp-shift:   6
   warp-mask:    63
+  .warp-sync:   (lambda () '(call-stmt __syncthreads))
   .warp-sum:    (lambda (expr) `(call kont_hip_wave_sum ,expr))
   .warp-max:    (lambda (expr) `(call kont_hip_wave_max ,expr))
   .warp-min:    (lambda (expr) `(call kont_hip_wave_min ,expr))

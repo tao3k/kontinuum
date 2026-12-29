@@ -50,6 +50,7 @@
                   (%check-lowering-len! "VulkanTileLowering.local-arr" len)
                   `(vk-shared-array ,ty ,name ,len))
   .local-sync:  (lambda () '(call-stmt barrier))
+  .warp-sync:   (lambda () '(call-stmt subgroupMemoryBarrierShared))
   .warp-sum:    (lambda (expr) `(call subgroupAdd ,expr))
   .warp-max:    (lambda (expr) `(call subgroupMax ,expr))
   .warp-min:    (lambda (expr) `(call subgroupMin ,expr))

@@ -305,7 +305,7 @@
                                        (:- (.@ df-sp dflash-suffix-override-min-len) :fixnum)
                                        (:- (.@ df-sp dflash-verify-cap) :fixnum)
                                        (if has-m? (:- (.@ df-sp dflash-allow-moe-branch) :boolean) #t)
-                                       (if has-r? 8 16) has-r? has-m?)))))
+                                       (if (and has-r? has-m?) 8 16) has-r? has-m?)))))
                      ;; Grounded Turn-0 Admissible + Pre-Draft Hard-Escape Gate
                      ;; (`hard_escape_preempts_draft_zero_waste_and_zero_poisoning`):
                      ;; NEVER run DFlash/MTP/Suffix proposal on a hard-escape wave (`v-clamped = 1`),

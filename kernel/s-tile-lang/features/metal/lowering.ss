@@ -40,6 +40,7 @@
                   (%check-lowering-len! "MetalTileLowering.local-arr" len)
                   `(tg-array ,ty ,name ,len))
   .local-sync:  (lambda () '(tg-barrier))
+  .warp-sync:   (lambda () '(call-stmt simdgroup_barrier mem_flags::mem_threadgroup))
   .warp-sum:    (lambda (expr) `(call simd_sum ,expr))
   .warp-max:    (lambda (expr) `(call simd_max ,expr))
   .warp-min:    (lambda (expr) `(call simd_min ,expr))

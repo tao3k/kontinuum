@@ -466,8 +466,9 @@
        (has-ple? : :boolean) (is-tree? : :boolean)) => :boolean
   (and has-rec?
        (fx> eff-n 1)
-       (fx<= eff-n 8)
-       (or (not has-ple?) (not is-tree?))))
+       (if has-ple?
+         (and (fx<= eff-n 8) (not is-tree?))
+         (fx<= eff-n 16))))
 
 (def (jacobi-mtp-roi-admit-policy?
        (b1-cal? : :boolean) (mtp-aligned? : :boolean) (skip-rem : :fixnum)

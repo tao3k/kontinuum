@@ -319,7 +319,7 @@
      (let* ((has-r?   (pair? (gpu-program-recur-entries prog)))
             (is-tree? (and plan-u8-opt (= (u8vector-ref plan-u8-opt 1024) 1)))
             (save?    (and (not (= save-rec 0)) has-r? (> n 1)))
-            (ro-mode  (if (and has-r? (>= n 1) (<= n 8)
+            (ro-mode  (if (and has-r? (>= n 1) (<= n 16)
                                (or is-tree? (and (> n 1) (= save-rec 2))))
                         (if is-tree? 2 1)
                         0))

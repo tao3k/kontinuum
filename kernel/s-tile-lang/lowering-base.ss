@@ -121,6 +121,7 @@
                   (%check-lowering-len! "TileLoweringBase.local-arr" len)
                   `(local-array ,ty ,name ,len))
   .local-sync:  (lambda () '(local-barrier))
+  .warp-sync:   (lambda () (.call self .local-sync))
   .warp-sum:    (lambda (expr) `(call warp_sum ,expr))
   .warp-max:    (lambda (expr) `(call warp_max ,expr))
   .warp-min:    (lambda (expr) `(call warp_min ,expr))

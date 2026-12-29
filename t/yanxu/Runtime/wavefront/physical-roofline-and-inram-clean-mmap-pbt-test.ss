@@ -15,8 +15,15 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/kmajor-prefetch-moe-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/kmajor-prefetch-moe-v16-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/moe-gdn-decode-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/split-k-quant-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/hc-ssm-pre
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
-        :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/persistent-megakernel-vm-ast)
+        :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/persistent-megakernel-vm-ast
+        :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/msl-staging-core
+        :tao3k/kontinuum/kernel/s-tile-lang/lowering
+        :tao3k/kontinuum/kernel/s-tile-lang/dispatch-mop
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/device-driver-state-and-guards
+        (only-in :clan/poo/object .@ .call))
 
 (export physical-roofline-and-inram-clean-mmap-pbt-test)
 
@@ -173,4 +180,44 @@
       (let* ((gast (emit-moe-gdn-decode-tiles-ast))
              (gtxt (object->string gast)))
         (check (not (not (string-contains gtxt "mg_gdn_recurrence_tree_narrow_b"))) => #t)
-        (check (not (not (string-contains gtxt "is_tree_m"))) => #t)))))
+        (check (not (not (string-contains gtxt "is_tree_m"))) => #t)))
+
+    (test-case "Dense 4B vs MoE 26B roofline separation: warp-barrier, WKS-SK4, MOP cache, B<=16 GDN"
+      ;; 1. 5-backend portable (warp-barrier) / .warp-sync lowering
+      (for-each
+        (lambda (L)
+          (let ((ws (.call L .warp-sync)))
+            (check (pair? ws) => #t)))
+        (list MetalTileLowering. CudaTileLowering. RocmTileLowering.
+              VulkanTileLowering. AscendTileLowering.))
+      (let ((msl-wb (emit-msl-sexpr (list 'msl-unit ((.@ Q4GpuWksSplitKLinearOp. .emit-ast) MetalTileLowering.)))))
+        (check (not (not (string-contains msl-wb "mg_qmm_q4gpu_wks_sk_m8"))) => #t)
+        (check (not (not (string-contains msl-wb "simdgroup_barrier(mem_flags::mem_threadgroup)"))) => #t)
+        ;; Epilogue full threadgroup_barrier must guard sB -> sC alias
+        (check (not (not (string-contains msl-wb "threadgroup_barrier(mem_flags::mem_threadgroup)"))) => #t))
+      ;; 2. Wide-N RMSNorm+GLU unfusing guard at B in [3..4] (preserves small-N N=2112, unfuses N=9216)
+      (check (q4gpu-rmsnorm-glu-fused-admissible? 3 2112 #t #f) => #t)
+      (check (q4gpu-rmsnorm-glu-fused-admissible? 4 2112 #t #f) => #t)
+      (check (q4gpu-rmsnorm-glu-fused-admissible? 3 9216 #t #f) => #f)
+      (check (q4gpu-rmsnorm-glu-fused-admissible? 4 9216 #t #f) => #f)
+      ;; 3. CLOS-MOP 3-arg generation-scoped cache equivalence across linear & GLU planners
+      (let ((p1 (resolve-linear-dispatch-plan/cached MetalTileLowering. Q4_0PackedWeightFormat. BatchSmallM8Regime. 2560 9216 8 #t 1048576))
+            (p2 (plan-linear-dispatch MetalTileLowering. Q4_0PackedWeightFormat. BatchSmallM8Regime. 2560 9216 8 #t 1048576)))
+        (check (tile-linear-dispatch-plan-kernel-sym p1) => (tile-linear-dispatch-plan-kernel-sym p2))
+        (check (tile-linear-dispatch-plan-gx p1) => (tile-linear-dispatch-plan-gx p2)))
+      (let ((g1 (resolve-glu-dispatch-plan/cached MetalTileLowering. Q4_0PackedWeightFormat. BatchSmallM8Regime. 9216 8))
+            (g2 (plan-glu-dispatch MetalTileLowering. Q4_0PackedWeightFormat. BatchSmallM8Regime. 9216 8)))
+        (check (tile-glu-dispatch-plan-kernel-sym g1) => (tile-glu-dispatch-plan-kernel-sym g2)))
+      ;; 4. Non-PLE GDN scales to B <= 16 with zero register-spill (dead K_ch/Q_ch SRAM reuse)
+      (check (jacobi-ro-gdn-linear-ple-admissible? #t 16 #f #f) => #t)
+      (check (jacobi-ro-gdn-linear-ple-admissible? #t 16 #f #t) => #t)
+      (check (jacobi-ro-gdn-linear-ple-admissible? #t 17 #f #f) => #f)
+      (check (jacobi-ro-gdn-linear-ple-admissible? #t 8  #t #f) => #t)
+      (check (jacobi-ro-gdn-linear-ple-admissible? #t 9  #t #f) => #f)
+      (let* ((gast (emit-moe-gdn-decode-tiles-ast))
+             (gtxt (object->string gast))
+             (htxt (object->string (emit-hc-ssm-pre-ast))))
+        (check (not (not (string-contains gtxt "A_qk 256"))) => #t)
+        (check (not (string-contains gtxt "p0_reg")) => #t)
+        (check (not (string-contains gtxt "y0_reg")) => #t)
+        (check (not (not (string-contains htxt "(array-decl float raw 16)"))) => #t)))))

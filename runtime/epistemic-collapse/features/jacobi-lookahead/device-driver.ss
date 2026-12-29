@@ -406,7 +406,7 @@
         (gpu-prog-ensure-batch-capacity! prog tot)
         (if (not (emmu-kv-stage-tree! st pos0 stage-t stage-p
                                       tot #f (and d.has-rec? d.has-ple?)
-                                      (if d.has-rec? 8 #f)))
+                                      (if d.has-rec? (if d.has-ple? 8 16) #f)))
           (values 0 1 0 0)
           (let* ((eff-n    (emmu-kv-tree-state-eff-n st))
                  (eff-vc   (fxmin vc eff-n))

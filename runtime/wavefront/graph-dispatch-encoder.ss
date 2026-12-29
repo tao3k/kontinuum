@@ -459,7 +459,7 @@
               (wide? (= dk (dispatch-policy-snapshot-gdn-wide-tg-dk ps)))
               (b1-pid   (and (= B 1) (= gdn-ro-mode 0) (= dk 128) (%pso enc 1 "mg_gdn_recurrence_b1")))
               (nlin-pid (and (fp-gdn-narrow-linear-admissible? B gdn-ro-mode dk) (%pso enc 1 "mg_gdn_recurrence_narrow_b")))
-              (ntre-pid (and (> B 1) (<= B 8) (or (= gdn-ro-mode 1) (= gdn-ro-mode 2)) ro-ok? (%pso enc 1 "mg_gdn_recurrence_tree_narrow_b")))
+              (ntre-pid (and (> B 1) (<= B 16) (or (= gdn-ro-mode 1) (= gdn-ro-mode 2)) ro-ok? (%pso enc 1 "mg_gdn_recurrence_tree_narrow_b")))
               (c16-pid  (and wide? (= gdn-ro-mode 0) (>= B 32) (%pso enc 1 "mg_gdn_recurrence_c16_b")))
               (bufs `((0 ,(%h-scratch b0)) (1 ,(%h-scratch b1)) (2 ,(%h-weight w0)) (3 ,(%h-weight w1))
                       (4 ,(%h-weight w2)) (5 ,(%h-scratch b2)) (6 ,(%h-scratch b3)))))

@@ -84,6 +84,7 @@
       (gid-x          .gid-x)
       (gid-y          .gid-y)
       (barrier        .local-sync)
+      (warp-barrier   .warp-sync)
       (device-fence   .device-fence)
       (atomic-u32-ptr .atomic-u32-ptr)
       (gptr-ro        .gptr-ro        sym)

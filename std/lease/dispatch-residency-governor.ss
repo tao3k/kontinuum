@@ -77,7 +77,7 @@
   tape-cache-max-entries: +drg-default-tape-cache-max+
   amx-bm16-max-n:         8192
   lm-amx-bm16-max-b:      16
-  gdn-readonly-max-b:     8
+  gdn-readonly-max-b:     16
   gdn-wide-tg-dk:         128)
 
 (def DefaultDispatchPolicy. DispatchPolicy.)
