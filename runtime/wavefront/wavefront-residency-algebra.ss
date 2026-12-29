@@ -698,10 +698,12 @@
       over-ram?
       (:- (.@ sp over-ram-prefill-handoff-max-per-layer) :fixnum))))
 
-;; 29. In-RAM shared non-dedicated mmap-chunk full-slab admission (Lean 4 `DHT-14` + `EA-5`):
-;; Strictly requires BOTH static total-RAM admissibility AND live available RAM headroom
-;; (`tot-mib <= effective-avail-mib + dense-kv-mib`) so tight hosts NEVER blindly bind all
-;; `E` experts and trigger swap thrashing while `residency-stratum-governor` selected Over-RAM!
+;; 29. In-RAM shared non-dedicated mmap-chunk full-slab admission (Lean 4 `DHT-14` + `PB-1`):
+;; Admits clean read-only file-backed full-slab residency when total footprint fits within
+;; the static total-RAM ceiling (`<= in-ram-shared-chunk-max-pct%`), kernel pressure == 0,
+;; swapout == 0, AND live headroom covers the active clean working set (`45%` of `tot-m`,
+;; floor `dense-kv-mib`), preserving 1-CB on healthy shared-desktop hosts while fail-closing
+;; on Over-RAM models (`Qwen4-35B` on `32 GiB`), active pressure, or severe RAM starvation!
 (def (ect-moe-inram-shared-chunk-ok?
        (n-layers : :fixnum) (n-experts : :fixnum) (slice-bytes : :integer)
        (dense-kv-mib : :fixnum := 0) (press-opt #f) (swp-opt #f)) => :boolean
@@ -711,12 +713,16 @@
          (eav   (host-memory-telemetry-effective-avail-mib tel))
          (press (if (fixnum? press-opt) (:- press-opt :fixnum) (host-memory-telemetry-kernel-pressure-level tel)))
          (swp   (if (fixnum? swp-opt) (:- swp-opt :fixnum) (host-memory-telemetry-swapout-pages-per-s tel)))
-         (tot-b (+ (* n-layers n-experts slice-bytes) (* (fxmax 0 dense-kv-mib) 1048576)))
-         (tot-m (:- (quotient (+ tot-b 1048575) 1048576) :fixnum)))
-    (and (slab-inram-shared-chunk-admissible?
+         (dkv   (fxmax 0 dense-kv-mib))
+         (tot-b (+ (* n-layers n-experts slice-bytes) (* dkv 1048576)))
+         (tot-m (:- (quotient (+ tot-b 1048575) 1048576) :fixnum))
+         (act-m (fxmax dkv (:- (quotient (+ (* tot-m 45) 99) 100) :fixnum))))
+    (and (fx= press 0)
+         (fx= swp 0)
+         (slab-inram-shared-chunk-admissible?
            tot-b tram (:- (.@ sp in-ram-shared-chunk-max-pct) :fixnum) press swp)
          (or (fx<= eav 0)
-             (fx<= tot-m (fx+ eav (fxmax 0 dense-kv-mib)))))))
+             (fx<= act-m (fx+ eav dkv))))))
 
 ;; 30. Layer-proportional Split-Ind per-wave rollback tolerance from Dynamic Config.
 (def (ect-moe-split-ind-max-layer-misses (m : :fixnum) (raw-mm : :fixnum)) => :fixnum

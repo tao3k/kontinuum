@@ -51,6 +51,7 @@ import QuintProjection.BeyondTransformerWholeModelMoeAndTiledPrefillSpec
 import QuintProjection.DelimitedSingleDataplaneConvergenceSpec
 import QuintProjection.DelimitedThinkToGrammarHandoffSpec
 import QuintProjection.ElasticSparseMoeAdmissionSpec
+import QuintProjection.PhysicalRooflineAndInRamCleanMmapSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -278,6 +279,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/elastic_sparse_moe_admission_spec.qnt"
       "elastic_sparse_moe_admission_positive"
-      (fun _ => ElasticSparseMoeAdmission.artifact) ]
+      (fun _ => ElasticSparseMoeAdmission.artifact),
+    mkTarget
+      "dev/proofs/quint/physical_roofline_and_inram_clean_mmap_spec.qnt"
+      "physical_roofline_and_inram_clean_mmap_positive"
+      (fun _ => PhysicalRooflineAndInRamCleanMmap.artifact) ]
 
 end Kontinuum.QuintProjection.EmmuAndSecurityRegistry

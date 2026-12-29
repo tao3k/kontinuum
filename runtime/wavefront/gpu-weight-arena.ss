@@ -198,7 +198,9 @@
 (def (q4gpu-rmsnorm-glu-fused-admissible?
        (B : :fixnum) (N : :fixnum) (reg? : :boolean) (reg128-m1? : :boolean)) => :boolean
   (cond
-    ((fx= B 1) (and reg? (fx<= N 4096)))
+    ;; `PB-2a`: `mg_rmsnorm_glu_q4reg_ds_m1` tiles `N` across threadgroups and only
+    ;; reduces over `K <= 4096` (checked at dispatch), admitting up to `N <= 16384`.
+    ((fx= B 1) (and reg? (fx> N 0) (fx<= N 16384)))
     ((and (fx>= B 3) (fx<= B 4)) (not reg128-m1?))
     ((and (fx>= B 5) (fx<= B 64)) (fx< (%cdiv N 32) 48))
     (else #f)))

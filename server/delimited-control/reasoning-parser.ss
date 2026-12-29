@@ -30,7 +30,7 @@
 (declare (block) (standard-bindings) (extended-bindings))
 
 (import :std/sync/atomic
-        (only-in :clan/poo/object .def .o .@ object?)
+        (only-in :clan/poo/object .def .o .@ object? force-object)
         (only-in :std/string/misc string-trim)
         (only-in :tao3k/kontinuum/std/decoding/objects reasoning-parser-fastpath-admissible?)
         (only-in :gerbil-parser/language-support/grammar deflanguage)
@@ -200,6 +200,12 @@
   starts-in-reasoning?:     #f
   strip-spurious-thought?:  #f
   promote-unclosed-on-eof?: #f)
+
+;; Materialize immutable POO parser prototypes at module init so concurrent SMP
+;; actors never race on lazy slot memoization (`object changed during slot computation`).
+(force-object StandardThinkTagParser.)
+(force-object ChannelThoughtParser.)
+(force-object PassthroughReasoningParser.)
 
 (def (%str-contains-ci? (hay : :string) (ndl : :string)) => :boolean
   (let ((hn (string-length hay))

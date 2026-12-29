@@ -273,15 +273,14 @@
              (+= s (+ (ref sRed (+ (shl j (int 5)) tid))
                       (ref sRed (+ (u 512) (+ (shl j (int 5)) tid))))))
            (if (> softcap (f 0.0)) ((set! s (* softcap (call tanh (call clamp (/ s softcap) (neg (f 20.0)) (f 20.0)))))))
-           (set! (ref sRed tid) (?: (< (+ n0 tid) V) s (neg (f 1e+30))))))
-        (barrier)
-        (if (== tid (u 0))
-          ((decl float bv (neg (f 1e+30))) (decl uint bi (u 0))
-           (for (decl uint c (u 0)) (< c (u 32)) (++ c)
-             (decl float lv (ref sRed c))
-             (if (> lv bv) ((set! bv lv) (set! bi (+ n0 c)))))
-           (set! (ref blk_val tn) bv)
-           (set! (ref blk_idx tn) bi))))))
+           (decl float lv (?: (< (+ n0 tid) V) s (neg (f 1e+30))))
+           (decl uint  li (+ n0 tid))
+           (decl float gmax (warp-max lv))
+           (decl uint  cand (?: (== lv gmax) li (u 4294967295)))
+           (decl uint  win  (warp-min cand))
+           (if (== tid (u 0))
+             ((set! (ref blk_val tn) gmax)
+              (set! (ref blk_idx tn) win))))))))
 
 ;; ---------------------------------------------------------------------------
 ;; 4. Single-Dispatch Dual-Matrix `256t` `Q4_0_GPU` Projection (`mg_qmm_q4gpu_dual_m8/m16`,

@@ -143,6 +143,7 @@
    (p-q4gpu-t128-cat2    : :fixnum)
    (p-direct-cat2-m1     : :fixnum)
    (p-direct-qkv-m1      : :fixnum)
+   (p-direct-rms-qkv-m1  : :fixnum)
    (p-direct-qkv-m8      : :fixnum)
    (p-direct-qkv-m16     : :fixnum)
    (p-direct-rms-qkv-m8  : :fixnum)
@@ -177,6 +178,7 @@
          (fx>= b.p-q4gpu-t128-cat2 0)
          (fx>= b.p-direct-cat2-m1 0)
          (fx>= b.p-direct-qkv-m1 0)
+         (fx>= b.p-direct-rms-qkv-m1 0)
          (fx>= b.p-direct-qkv-m8 0)
          (fx>= b.p-direct-qkv-m16 0)
          (fx>= b.p-direct-rms-qkv-m8 0)
@@ -246,6 +248,7 @@
              (p-128-cat (res "kont_persistent_cat2_vm_q4gpu_t128_block"))
              (p-d-cat1  (res "kont_direct_cat2_vm_q4gpu_m1"))
              (p-d-qkv1  (res "kont_direct_qkv_vm_q4gpu_m1"))
+             (p-dr-qkv1 (res "kont_direct_rmsnorm_qkv_vm_q4gpu_m1"))
              (p-d-qkv8  (res "kont_direct_qkv_vm_q4gpu_m8"))
              (p-d-qkv16 (res "kont_direct_qkv_vm_q4gpu_m16"))
              (p-dr-qkv8 (res "kont_direct_rmsnorm_qkv_vm_q4gpu_m8"))
@@ -255,7 +258,7 @@
         (if (or (fx< p-ffn 0) (fx< p-qkv 0) (fx< p-ch2 0)
                 (fx< p-g-ffn 0) (fx< p-g-qkv 0) (fx< p-g-ch2 0) (fx< p-g-cat2 0)
                 (fx< p-128-ffn 0) (fx< p-128-qkv 0) (fx< p-128-ch2 0) (fx< p-128-cat 0)
-                (fx< p-d-cat1 0) (fx< p-d-qkv1 0) (fx< p-d-qkv8 0) (fx< p-d-qkv16 0)
+                (fx< p-d-cat1 0) (fx< p-d-qkv1 0) (fx< p-dr-qkv1 0) (fx< p-d-qkv8 0) (fx< p-d-qkv16 0)
                 (fx< p-dr-qkv8 0) (fx< p-dr-qkv16 0)
                 (fx< c-buf 0))
           (begin
@@ -263,7 +266,7 @@
             (error "failed to resolve Persistent Megakernel VM PSOs or ctrl buffer"
                    p-ffn p-qkv p-ch2 p-g-ffn p-g-qkv p-g-ch2 p-g-cat2
                    p-128-ffn p-128-qkv p-128-ch2 p-128-cat
-                   p-d-cat1 p-d-qkv1 p-d-qkv8 p-d-qkv16 p-dr-qkv8 p-dr-qkv16 c-buf))
+                   p-d-cat1 p-d-qkv1 p-dr-qkv1 p-d-qkv8 p-d-qkv16 p-dr-qkv8 p-dr-qkv16 c-buf))
           (begin
             (let ((zeros (make-u32vector (fx* +persistent-vm-max-ctrl-slots+ +persistent-vm-ctrl-slot-words+) 0)))
               (gpu-prog-write-u32! prog c-buf 0 zeros (u32vector-length zeros)))
@@ -271,7 +274,7 @@
               prog cores kr q4tg prof c-buf p-ffn p-qkv p-ch2
               wmap p-g-ffn p-g-qkv p-g-ch2 p-g-cat2
               p-128-ffn p-128-qkv p-128-ch2 p-128-cat
-              p-d-cat1 p-d-qkv1 p-d-qkv8 p-d-qkv16 p-dr-qkv8 p-dr-qkv16
+              p-d-cat1 p-d-qkv1 p-dr-qkv1 p-d-qkv8 p-d-qkv16 p-dr-qkv8 p-dr-qkv16
               (make-vector (max 1 nops) #f)
               0 0 0 0 0 0 0 0 0 0 0 0 #f)))))))
 
@@ -353,15 +356,10 @@
           (7 ,(%h-scratch (persistent-megakernel-bank-ctrl-buf-id b)) ,ctrl-off))
         `((8 ,m.H ,m.F ,m.act-kind ,flags)
           (9 ,m.eps-bits ,m.scale-bits ,active-tgs 0)))
-      (when q4gpu?
-        (set! (persistent-megakernel-bank-q4gpu-dispatches b)
-              (fx+ (persistent-megakernel-bank-q4gpu-dispatches b) 1)))
-      (set! (persistent-megakernel-bank-ffn-block-hits b)
-            (fx+ (persistent-megakernel-bank-ffn-block-hits b) 1))
-      (set! (persistent-megakernel-bank-ops-collapsed b)
-            (fx+ (persistent-megakernel-bank-ops-collapsed b) m.ops-consumed))
-      (set! (persistent-megakernel-bank-dispatches-saved b)
-            (fx+ (persistent-megakernel-bank-dispatches-saved b) (fx- m.ops-consumed 1)))
+      (when q4gpu? (set! (persistent-megakernel-bank-q4gpu-dispatches b) (fx+ (persistent-megakernel-bank-q4gpu-dispatches b) 1)))
+      (set! (persistent-megakernel-bank-ffn-block-hits b) (fx+ (persistent-megakernel-bank-ffn-block-hits b) 1))
+      (set! (persistent-megakernel-bank-ops-collapsed b) (fx+ (persistent-megakernel-bank-ops-collapsed b) m.ops-consumed))
+      (set! (persistent-megakernel-bank-dispatches-saved b) (fx+ (persistent-megakernel-bank-dispatches-saved b) (fx- m.ops-consumed 1)))
       m.ops-consumed)))
 
 ;; Emit a single `kont_persistent_ffn_vm[_q4gpu[_t128]]_chain2` dispatch (`6-8` ops -> `1`).
@@ -461,15 +459,10 @@
           (9 ,(%h-scratch (persistent-megakernel-bank-ctrl-buf-id b)) ,ctrl-off))
         `((10 ,m.H ,m.Nq ,m.Nk ,m.Nv)
           (11 ,m.eps-bits ,flags ,active-tgs 0)))
-      (when q4gpu?
-        (set! (persistent-megakernel-bank-q4gpu-dispatches b)
-              (fx+ (persistent-megakernel-bank-q4gpu-dispatches b) 1)))
-      (set! (persistent-megakernel-bank-qkv-block-hits b)
-            (fx+ (persistent-megakernel-bank-qkv-block-hits b) 1))
-      (set! (persistent-megakernel-bank-ops-collapsed b)
-            (fx+ (persistent-megakernel-bank-ops-collapsed b) 4))
-      (set! (persistent-megakernel-bank-dispatches-saved b)
-            (fx+ (persistent-megakernel-bank-dispatches-saved b) 3))
+      (when q4gpu? (set! (persistent-megakernel-bank-q4gpu-dispatches b) (fx+ (persistent-megakernel-bank-q4gpu-dispatches b) 1)))
+      (set! (persistent-megakernel-bank-qkv-block-hits b) (fx+ (persistent-megakernel-bank-qkv-block-hits b) 1))
+      (set! (persistent-megakernel-bank-ops-collapsed b) (fx+ (persistent-megakernel-bank-ops-collapsed b) 4))
+      (set! (persistent-megakernel-bank-dispatches-saved b) (fx+ (persistent-megakernel-bank-dispatches-saved b) 3))
       4)))
 
 ;; Emit a single `kont_persistent_cat2_vm_q4gpu[_t128]_block` dispatch (`4` ops -> `1`).
@@ -498,14 +491,10 @@
           (6 ,(%h-scratch (persistent-megakernel-bank-ctrl-buf-id b)) ,ctrl-off))
         `((7 ,m.H ,m.N0 ,m.N1 ,m.has-wn)
           (8 ,m.eps-bits ,active-tgs 0 0)))
-      (set! (persistent-megakernel-bank-q4gpu-dispatches b)
-            (fx+ (persistent-megakernel-bank-q4gpu-dispatches b) 1))
-      (set! (persistent-megakernel-bank-cat2-block-hits b)
-            (fx+ (persistent-megakernel-bank-cat2-block-hits b) 1))
-      (set! (persistent-megakernel-bank-ops-collapsed b)
-            (fx+ (persistent-megakernel-bank-ops-collapsed b) 4))
-      (set! (persistent-megakernel-bank-dispatches-saved b)
-            (fx+ (persistent-megakernel-bank-dispatches-saved b) 3))
+      (set! (persistent-megakernel-bank-q4gpu-dispatches b) (fx+ (persistent-megakernel-bank-q4gpu-dispatches b) 1))
+      (set! (persistent-megakernel-bank-cat2-block-hits b) (fx+ (persistent-megakernel-bank-cat2-block-hits b) 1))
+      (set! (persistent-megakernel-bank-ops-collapsed b) (fx+ (persistent-megakernel-bank-ops-collapsed b) 4))
+      (set! (persistent-megakernel-bank-dispatches-saved b) (fx+ (persistent-megakernel-bank-dispatches-saved b) 3))
       4)))
 
 (def (%direct-qkv-q4gpu-bids (b : persistent-megakernel-bank) (m : pvm-direct-qkv-match))
@@ -539,15 +528,27 @@
           (2 ,(%h-scratch m.x-buf))
           (3 ,(%h-scratch m.out-cat)))
         `((4 ,m.N0 ,m.N1 ,m.K 0)))
-      (set! (persistent-megakernel-bank-q4gpu-dispatches b)
-            (fx+ (persistent-megakernel-bank-q4gpu-dispatches b) 1))
-      (set! (persistent-megakernel-bank-direct-proj-hits b)
-            (fx+ (persistent-megakernel-bank-direct-proj-hits b) 1))
-      (set! (persistent-megakernel-bank-ops-collapsed b)
-            (fx+ (persistent-megakernel-bank-ops-collapsed b) 3))
-      (set! (persistent-megakernel-bank-dispatches-saved b)
-            (fx+ (persistent-megakernel-bank-dispatches-saved b) 2))
+      (set! (persistent-megakernel-bank-q4gpu-dispatches b) (fx+ (persistent-megakernel-bank-q4gpu-dispatches b) 1))
+      (set! (persistent-megakernel-bank-direct-proj-hits b) (fx+ (persistent-megakernel-bank-direct-proj-hits b) 1))
+      (set! (persistent-megakernel-bank-ops-collapsed b) (fx+ (persistent-megakernel-bank-ops-collapsed b) 3))
+      (set! (persistent-megakernel-bank-dispatches-saved b) (fx+ (persistent-megakernel-bank-dispatches-saved b) 2))
       3)))
+
+;; Emit barrier-free `B = 1` `4,096 B` SRAM direct-grid `RMSNorm + QKV` (`4` ops -> `1`, `PB-2b`).
+(def (%emit-direct-rms-qkv-m1! (b : persistent-megakernel-bank) (m : pvm-qkv-match) gbids emit-tg!) => :fixnum
+  (using (m :- pvm-qkv-match)
+    (let ((gx (fx+ (%ceil-div32 m.Nq) (fx+ (%ceil-div32 m.Nk) (%ceil-div32 m.Nv))))
+          (fl (fxior m.add-q (fxarithmetic-shift-left m.add-k 1) (fxarithmetic-shift-left m.add-v 2))))
+      (emit-tg! (persistent-megakernel-bank-p-direct-rms-qkv-m1 b) gx 1 1 +direct-proj-b1-tg-threads+ 1 1
+                `((0 ,(%h-scratch (vector-ref gbids 0))) (1 ,(%h-scratch (vector-ref gbids 1)))
+                  (2 ,(%h-scratch (vector-ref gbids 2))) (3 ,(%h-scratch m.x-in)) (4 ,(%h-weight m.w-norm))
+                  (5 ,(%h-scratch m.out-q)) (6 ,(%h-scratch m.out-k)) (7 ,(%h-scratch m.out-v)))
+                `((8 ,m.H ,m.Nq ,m.Nk ,m.Nv) (9 ,fl ,m.eps-bits 0 0)))
+      (set! (persistent-megakernel-bank-q4gpu-dispatches b) (fx+ (persistent-megakernel-bank-q4gpu-dispatches b) 1))
+      (set! (persistent-megakernel-bank-direct-proj-hits b) (fx+ (persistent-megakernel-bank-direct-proj-hits b) 1))
+      (set! (persistent-megakernel-bank-ops-collapsed b) (fx+ (persistent-megakernel-bank-ops-collapsed b) 4))
+      (set! (persistent-megakernel-bank-dispatches-saved b) (fx+ (persistent-megakernel-bank-dispatches-saved b) 3))
+      4)))
 
 ;; Emit barrier-free `B = 1` `4,096 B` SRAM direct-grid `QKV` (`3` ops -> `1`).
 (def (%emit-direct-qkv-m1! (b : persistent-megakernel-bank) (m : pvm-direct-qkv-match) gbids emit-tg!) => :fixnum
@@ -568,14 +569,10 @@
           (6 ,(%h-scratch m.out-v)))
         `((7 ,m.K ,m.Nq ,m.Nk ,m.Nv)
           (8 ,fl 0 0 0)))
-      (set! (persistent-megakernel-bank-q4gpu-dispatches b)
-            (fx+ (persistent-megakernel-bank-q4gpu-dispatches b) 1))
-      (set! (persistent-megakernel-bank-direct-proj-hits b)
-            (fx+ (persistent-megakernel-bank-direct-proj-hits b) 1))
-      (set! (persistent-megakernel-bank-ops-collapsed b)
-            (fx+ (persistent-megakernel-bank-ops-collapsed b) 3))
-      (set! (persistent-megakernel-bank-dispatches-saved b)
-            (fx+ (persistent-megakernel-bank-dispatches-saved b) 2))
+      (set! (persistent-megakernel-bank-q4gpu-dispatches b) (fx+ (persistent-megakernel-bank-q4gpu-dispatches b) 1))
+      (set! (persistent-megakernel-bank-direct-proj-hits b) (fx+ (persistent-megakernel-bank-direct-proj-hits b) 1))
+      (set! (persistent-megakernel-bank-ops-collapsed b) (fx+ (persistent-megakernel-bank-ops-collapsed b) 3))
+      (set! (persistent-megakernel-bank-dispatches-saved b) (fx+ (persistent-megakernel-bank-dispatches-saved b) 2))
       3)))
 
 ;; Shared barrier-free wide-wave (`B in [3..64]`) `BN = 64` Dual-N MMA QKV emitter:
@@ -671,20 +668,26 @@
                (when (fx= k0 +pvm-op-rmsnorm+)
                  (set! b.fallback-skips (fx+ b.fallback-skips 1)))
                (if prev-fn (prev-fn i op B emit-tg! rem) 0))
-              ;; `B = 1` `'direct-proj` profile: `4,096 B` SRAM direct-grid `Cat2` & `QKV`
+              ;; `B = 1` `'direct-proj` profile: `4,096 B` SRAM direct-grid `RMSNorm+QKV`, `Cat2` & `QKV`
               ((eq? b.profile 'direct-proj)
-               (if (and (fx= k0 +pvm-op-linear+) (hash-table? b.q4gpu-wmap))
-                 (cond
-                   ((let* ((mc (pvm-match-direct-cat2-at read-op i op-end))
-                           (gb (and mc (%direct-cat2-q4gpu-bids bank mc))))
-                      (and gb (cons mc gb)))
-                    => (lambda (p) (%emit-direct-cat2-m1! bank (car p) (cdr p) emit-tg!)))
-                   ((let* ((mq (pvm-match-direct-qkv-at read-op i op-end))
-                           (gb (and mq (%direct-qkv-q4gpu-bids bank mq))))
-                      (and gb (cons mq gb)))
-                    => (lambda (p) (%emit-direct-qkv-m1! bank (car p) (cdr p) emit-tg!)))
-                   (else (if prev-fn (prev-fn i op B emit-tg! rem) 0)))
-                 (if prev-fn (prev-fn i op B emit-tg! rem) 0)))
+               (cond
+                 ((and (fx= k0 +pvm-op-rmsnorm+) (hash-table? b.q4gpu-wmap) (fx>= b.p-direct-rms-qkv-m1 0))
+                  (let* ((mq (pvm-match-qkv-at read-op i op-end))
+                         (gb (and mq (fx= (pvm-qkv-match-has-wn mq) 1) (fx<= (pvm-qkv-match-H mq) 4096)
+                                  (not (fx= (pvm-qkv-match-out-q mq) (pvm-qkv-match-x-in mq)))
+                                  (not (fx= (pvm-qkv-match-out-k mq) (pvm-qkv-match-x-in mq)))
+                                  (not (fx= (pvm-qkv-match-out-v mq) (pvm-qkv-match-x-in mq)))
+                                  (pvm-scratch-buf-dead-after? read-op (pvm-qkv-match-x-norm mq) (fx+ i 4) op-end)
+                                  (%qkv-q4gpu-bids bank mq))))
+                    (if gb (%emit-direct-rms-qkv-m1! bank mq gb emit-tg!) (if prev-fn (prev-fn i op B emit-tg! rem) 0))))
+                 ((and (fx= k0 +pvm-op-linear+) (hash-table? b.q4gpu-wmap))
+                  (cond
+                    ((let* ((mc (pvm-match-direct-cat2-at read-op i op-end)) (gb (and mc (%direct-cat2-q4gpu-bids bank mc)))) (and gb (cons mc gb)))
+                     => (lambda (p) (%emit-direct-cat2-m1! bank (car p) (cdr p) emit-tg!)))
+                    ((let* ((mq (pvm-match-direct-qkv-at read-op i op-end)) (gb (and mq (%direct-qkv-q4gpu-bids bank mq)))) (and gb (cons mq gb)))
+                     => (lambda (p) (%emit-direct-qkv-m1! bank (car p) (cdr p) emit-tg!)))
+                    (else (if prev-fn (prev-fn i op B emit-tg! rem) 0))))
+                 (else (if prev-fn (prev-fn i op B emit-tg! rem) 0))))
               ;; `B = 1` `'full-pvm` profile: resident work-stealing `FFN-chain2` / `FFN` / `QKV` / `Cat2`
               ((not (fx= k0 +pvm-op-rmsnorm+))
                (if prev-fn (prev-fn i op B emit-tg! rem) 0))
@@ -752,18 +755,10 @@
 
 (def (persistent-megakernel-bank-reset-stats! (bank : persistent-megakernel-bank)) => :void
   (using (b bank :- persistent-megakernel-bank)
-    (set! b.next-ctrl-slot 0)
-    (set! b.ffn-chain2-hits 0)
-    (set! b.ffn-block-hits 0)
-    (set! b.qkv-block-hits 0)
-    (set! b.cat2-block-hits 0)
-    (set! b.direct-proj-hits 0)
-    (set! b.tri-qkv-wide-hits 0)
-    (set! b.rms-qkv-wide-hits 0)
-    (set! b.q4gpu-dispatches 0)
-    (set! b.ops-collapsed 0)
-    (set! b.dispatches-saved 0)
-    (set! b.fallback-skips 0))
+    (set! b.next-ctrl-slot 0) (set! b.ffn-chain2-hits 0) (set! b.ffn-block-hits 0)
+    (set! b.qkv-block-hits 0) (set! b.cat2-block-hits 0) (set! b.direct-proj-hits 0)
+    (set! b.tri-qkv-wide-hits 0) (set! b.rms-qkv-wide-hits 0) (set! b.q4gpu-dispatches 0)
+    (set! b.ops-collapsed 0) (set! b.dispatches-saved 0) (set! b.fallback-skips 0))
   (void))
 
 (def (persistent-megakernel-bank-stats (bank : persistent-megakernel-bank)) => :list

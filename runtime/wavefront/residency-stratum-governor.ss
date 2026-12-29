@@ -30,6 +30,7 @@
                  wavefront-adaptive-over-ram-regime?
                  wavefront-thermodynamic-stratum-inram-working-set-mib
                  wavefront-thermodynamic-stratum-over-ram-regime?
+                 wavefront-inram-clean-mmap-admissible?
                  wavefront-over-ram-prefill-cold-cap
                  wavefront-over-ram-prefill-batch-cold-cap
                  wavefront-over-ram-prefill-compact-safe?
@@ -189,8 +190,12 @@
              (eav-mib  (host-memory-telemetry-effective-avail-mib tel))
              (press    (host-memory-telemetry-kernel-pressure-level tel))
              (swp      (host-memory-telemetry-swapout-pages-per-s tel))
-             (over?    (wavefront-thermodynamic-stratum-over-ram-regime?
-                         fmib ram-mib gcap-mib eav-mib (fx+ (fxmax 0 dkvmib) smib) press swp))
+             (clean-inram?
+                       (wavefront-inram-clean-mmap-admissible?
+                         comp-mib ovl-mib 450 (fxmax 0 dkvmib) smib ram-mib gcap-mib eav-mib press swp))
+             (over?    (and (not clean-inram?)
+                            (wavefront-thermodynamic-stratum-over-ram-regime?
+                              fmib ram-mib gcap-mib eav-mib (fx+ (fxmax 0 dkvmib) smib) press swp)))
              (sc       (pre-wired-transient-staging-stage-cap stg))
              (pf-cap   (wavefront-over-ram-prefill-cold-cap
                          over? sc 0 E
@@ -211,7 +216,7 @@
                           (pre-wired-inram-strided-create!
                             prog store stg gg-ctx nl E lays split?-fn
                             gu-p-fn gu-o-fn gu-s-fn dn-p-fn dn-o-fn dn-s-fn
-                            stg-up up-p-fn up-o-fn up-s-fn))))
+                            stg-up up-p-fn up-o-fn up-s-fn (fxmax 0 dkvmib)))))
           (make-pre-wired-residency-stratum-ctx
             (eq? verdict 'certified) verdict ind-ok? gg-ok? grec-ok? miss
             over? fmib ram-mib pf-cap 0 0 inram))))))

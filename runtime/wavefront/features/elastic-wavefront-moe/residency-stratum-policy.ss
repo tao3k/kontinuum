@@ -33,6 +33,8 @@
   wavefront-adaptive-over-ram-regime?
   wavefront-thermodynamic-stratum-inram-working-set-mib
   wavefront-thermodynamic-stratum-over-ram-regime?
+  wavefront-inram-clean-mmap-admissible?
+  wavefront-inram-staging-cap-clamp
   wavefront-fisher-boundary-cap
   wavefront-fisher-middle-cap
   wavefront-fisher-layer-caps
@@ -186,6 +188,49 @@
          (or (fx> ws-mib hw-ceil)
              (and (or (fx> avail-ram-mib 0) (fx>= pressure-lvl 1) (fx> swapout-pps 0))
                   (fx> ws-mib live-cap))))))
+
+;; Pure Lean-bound Scale-Invariant Clean-File Read-Only `In-RAM Strided` Admission
+;; (`PhysicalRooflineAndInRamCleanMmapSafety.lean` `PB-1`):
+;; Excludes unused Over-RAM staging buffers from `inram-ws-mib`, accounts exact
+;; `already-wired = dense-kv-mib + stage-mib`, requires `inram-ws-mib <= hw-ceil`,
+;; `pressure-lvl == 0`, `swapout-pps == 0`, and live headroom covering active clean
+;; working set (`active-clean-pct%` of `inram-ws-mib`, default `45%`, floor `dense-kv-mib`).
+(def (wavefront-inram-clean-mmap-admissible?
+       (compute-mib : :fixnum)
+       (overlay-mib : :fixnum)
+       (kv-mib : :fixnum)
+       (dense-kv-mib : :fixnum)
+       (stage-mib : :fixnum)
+       (host-ram-mib : :fixnum)
+       (gpu-cap-mib : :fixnum := 0)
+       (avail-ram-mib : :fixnum := 0)
+       (pressure-lvl : :fixnum := 0)
+       (swapout-pps : :fixnum := 0)
+       (active-clean-pct : :fixnum := 45)) => :boolean
+  (let* ((inram-ws (fx+ (fxmax 0 compute-mib) (fx+ (fxmax 0 overlay-mib) (fxmax 0 kv-mib))))
+         (hw-ceil  (wavefront-adaptive-inram-ceiling-mib host-ram-mib gpu-cap-mib 1875 75))
+         (dkv      (fxmax 0 dense-kv-mib))
+         (live-cap (fx+ (fxmax 0 avail-ram-mib) (fx+ dkv (fxmax 0 stage-mib))))
+         (act-pct  (:- (quotient (+ (* inram-ws (fxmax 0 active-clean-pct)) 99) 100) :fixnum))
+         (act-need (fxmax dkv act-pct)))
+    (and (fx> host-ram-mib 0)
+         (fx> inram-ws 0)
+         (fx>= active-clean-pct 30)
+         (fx<= active-clean-pct 60)
+         (fx= pressure-lvl 0)
+         (fx= swapout-pps 0)
+         (fx<= inram-ws hw-ceil)
+         (or (fx<= avail-ram-mib 0)
+             (fx<= act-need live-cap)))))
+
+;; Pure Lean-bound Zero-Staging-Bloat Clamp (`PB-1b`):
+;; When clean-file `inram-strided` is admitted (`0` staging copies needed), clamps
+;; Over-RAM staging slot allocation to `sc-min`, saving multi-hundred-MiB dirty RAM.
+(def (wavefront-inram-staging-cap-clamp
+       (inram-admitted? : :boolean)
+       (sc-req : :fixnum)
+       (sc-min : :fixnum)) => :fixnum
+  (if inram-admitted? sc-min (fxmax sc-min sc-req)))
 
 ;; Pure Lean-bound Lagrangian Fisher Cross-Layer Non-Uniform Hot-Core Waterfilling
 ;; (`four_stratum_fisher_waterfill_caps_sound`):
@@ -448,6 +493,8 @@
   adaptive-over-ram-regime?:       wavefront-adaptive-over-ram-regime?
   thermodynamic-stratum-working-set-mib:    wavefront-thermodynamic-stratum-inram-working-set-mib
   thermodynamic-stratum-over-ram-regime?:   wavefront-thermodynamic-stratum-over-ram-regime?
+  inram-clean-mmap-admissible?:             wavefront-inram-clean-mmap-admissible?
+  inram-staging-cap-clamp:                  wavefront-inram-staging-cap-clamp
   fisher-layer-caps:               wavefront-fisher-layer-caps
   over-ram-prefill-cold-cap:       wavefront-over-ram-prefill-cold-cap
   over-ram-prefill-batch-cold-cap: wavefront-over-ram-prefill-batch-cold-cap

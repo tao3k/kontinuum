@@ -31,6 +31,8 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/residency-stratum-policy
                  wavefront-thermodynamic-stratum-inram-working-set-mib
                  wavefront-thermodynamic-stratum-over-ram-regime?
+                 wavefront-inram-clean-mmap-admissible?
+                 wavefront-inram-staging-cap-clamp
                  wavefront-fisher-layer-caps
                  overram-fused-spine-compact-admissible?
                  overram-fused-shortlist-spine-bounded-kl-admissible?)
@@ -491,25 +493,45 @@
                (sm-min  (:- (pre-wired-pool-ceil-mib (* sc-min stg-sb)) :fixnum))
                (st-drv  (pre-wired-expert-slab-driver-store drv))
                (ovl-m   (if st-drv (:- (quotient (+ (gguf-mmap-store-overlay-bytes st-drv) 1048575) 1048576) :fixnum) 0))
+               (cmp-m0  (if st-drv (:- (quotient (+ (gguf-mmap-store-compute-bytes st-drv) 1048575) 1048576) :fixnum) 0))
+               (clean-ir0? (let ((t0 (host-os-detailed-memory-telemetry)))
+                             (wavefront-inram-clean-mmap-admissible?
+                               cmp-m0 ovl-m 450 dkvmib sm-min
+                               (host-memory-telemetry-total-ram-mib t0)
+                               (host-memory-telemetry-gpu-working-set-cap-mib t0)
+                               (host-memory-telemetry-effective-avail-mib t0)
+                               (host-memory-telemetry-kernel-pressure-level t0)
+                               (host-memory-telemetry-swapout-pages-per-s t0))))
                (sc-req  (let-values (((ec eb) (pre-wired-transient-resolve-live-envelope nl E K sbyte dkvmib sm-min um2a-fl (current-per-expert-sliced-cap-per-layer) overlay-mib: ovl-m)))
-                          (pre-wired-select-overram-l2-stage-cap dkvmib eb nl ec E K sbyte stg-sb min-sc: sc-min)))
+                          (wavefront-inram-staging-cap-clamp
+                            clean-ir0?
+                            (pre-wired-select-overram-l2-stage-cap dkvmib eb nl ec E K sbyte stg-sb min-sc: sc-min)
+                            sc-min)))
                (stg     (pre-wired-transient-staging-create! prog gpath nl E gu-st dn-st sc-req))
                (stg-up  (pre-wired-split-up-staging-create! prog nl sc-req up-st))
                (smib    (fx+ (pre-wired-transient-staging-staging-mib stg) (if stg-up (pre-wired-split-up-staging-staging-mib stg-up) 0))))
           (let-values (((eff-cap eff-bud)
                         (pre-wired-transient-resolve-live-envelope nl E K sbyte dkvmib smib um2a-fl (current-per-expert-sliced-cap-per-layer) overlay-mib: ovl-m)))
-            (let* ((cmp-m  (if st-drv (:- (quotient (+ (gguf-mmap-store-compute-bytes st-drv) 1048575) 1048576) :fixnum) 0))
+            (let* ((cmp-m  cmp-m0)
                    (rt-m   (:- (quotient (+ (* nl E sbyte) 1048575) 1048576) :fixnum))
                    (ws-m   (wavefront-thermodynamic-stratum-inram-working-set-mib cmp-m rt-m dmib ovl-m (fx+ 450 smib)))
                    (ftel   (host-os-detailed-memory-telemetry))
-                   (over0? (wavefront-thermodynamic-stratum-over-ram-regime?
-                             ws-m
-                             (host-memory-telemetry-total-ram-mib ftel)
-                             (host-memory-telemetry-gpu-working-set-cap-mib ftel)
-                             (host-memory-telemetry-effective-avail-mib ftel)
-                             (fx+ dkvmib smib)
-                             (host-memory-telemetry-kernel-pressure-level ftel)
-                             (host-memory-telemetry-swapout-pages-per-s ftel)))
+                   (clean-ir? (wavefront-inram-clean-mmap-admissible?
+                                cmp-m ovl-m 450 dkvmib smib
+                                (host-memory-telemetry-total-ram-mib ftel)
+                                (host-memory-telemetry-gpu-working-set-cap-mib ftel)
+                                (host-memory-telemetry-effective-avail-mib ftel)
+                                (host-memory-telemetry-kernel-pressure-level ftel)
+                                (host-memory-telemetry-swapout-pages-per-s ftel)))
+                   (over0? (and (not clean-ir?)
+                                (wavefront-thermodynamic-stratum-over-ram-regime?
+                                  ws-m
+                                  (host-memory-telemetry-total-ram-mib ftel)
+                                  (host-memory-telemetry-gpu-working-set-cap-mib ftel)
+                                  (host-memory-telemetry-effective-avail-mib ftel)
+                                  (fx+ dkvmib smib)
+                                  (host-memory-telemetry-kernel-pressure-level ftel)
+                                  (host-memory-telemetry-swapout-pages-per-s ftel))))
                    ;; Lagrangian Fisher 5:4 cross-layer waterfilling for Over-RAM regimes (`CBF h(x_t) >= 0`).
                    (flcaps (and over0? (fx< eff-cap E) (fx>= nl 8)
                                 (wavefront-fisher-layer-caps nl E K (fx* nl eff-cap) 4)))

@@ -37,7 +37,8 @@
                  host-memory-telemetry-swapout-pages-per-s)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/residency-stratum-policy
                  wavefront-thermodynamic-stratum-inram-working-set-mib
-                 wavefront-thermodynamic-stratum-over-ram-regime?)
+                 wavefront-thermodynamic-stratum-over-ram-regime?
+                 wavefront-inram-clean-mmap-admissible?)
         (only-in :tao3k/kontinuum/std/lease/fused-prefill-verify-and-hotcore-closure
                  fp-lmhead-row-offset)
         (only-in :tao3k/kontinuum/std/algorithms/expert-slab-single-cb-and-cold-boot-policy
@@ -182,7 +183,8 @@
        (lay-split?-fn : :procedure)
        (lay-gu-path-fn : :procedure) (lay-gu-off-fn : :procedure) (lay-gu-stride-fn : :procedure)
        (lay-dn-path-fn : :procedure) (lay-dn-off-fn : :procedure) (lay-dn-stride-fn : :procedure)
-       (stg-up #f) (lay-up-path-fn #f) (lay-up-off-fn #f) (lay-up-stride-fn #f))
+       (stg-up #f) (lay-up-path-fn #f) (lay-up-off-fn #f) (lay-up-stride-fn #f)
+       (dkvmib : :fixnum := 0))
   (let* ((pol      WavefrontInRamStridedPolicy.)
          (max-pct  (:- (.@ pol inram-max-file-ram-pct) :fixnum))
          (file-b   (if store (gguf-mmap-store-compute-bytes store) 0))
@@ -191,14 +193,16 @@
          (ovl-mib  (if (> ovl-b 0) (:- (quotient (+ ovl-b 1048575) 1048576) :fixnum) 0))
          (smib     (fx+ (if (pre-wired-transient-staging? stg) (pre-wired-transient-staging-staging-mib (:- stg pre-wired-transient-staging)) 0)
                         (if (pre-wired-split-up-staging? stg-up) (pre-wired-split-up-staging-staging-mib (:- stg-up pre-wired-split-up-staging)) 0)))
-         (file-mib (wavefront-thermodynamic-stratum-inram-working-set-mib comp-mib 0 0 ovl-mib (fx+ 450 smib)))
+         ;; Clean-file read-only working set strictly excludes unused Over-RAM staging ring (`PB-1`).
+         (file-mib (wavefront-thermodynamic-stratum-inram-working-set-mib comp-mib 0 0 ovl-mib 450))
          (tel      (host-os-detailed-memory-telemetry))
          (ram-mib  (host-memory-telemetry-total-ram-mib tel))
          (gcap-mib (host-memory-telemetry-gpu-working-set-cap-mib tel))
          (eav-mib  (host-memory-telemetry-effective-avail-mib tel))
          (press    (host-memory-telemetry-kernel-pressure-level tel))
          (swp      (host-memory-telemetry-swapout-pages-per-s tel))
-         (over?    (wavefront-thermodynamic-stratum-over-ram-regime? file-mib ram-mib gcap-mib eav-mib smib press swp))
+         (clean-ok? (wavefront-inram-clean-mmap-admissible?
+                      comp-mib ovl-mib 450 (fxmax 0 dkvmib) smib ram-mib gcap-mib eav-mib press swp))
          (has-rec? (and (gpu-prog-has-recurrent? prog) #t))
          (sp0?     (and (fx> nl 0) (and (lay-split?-fn (vector-ref lays 0)) #t)))
          (ind-f    (and (not sp0?) (pre-wired-transient-staging? stg)
@@ -213,7 +217,7 @@
                           (not (expert-slab-ind-table-closed? (:- ind-f expert-slab-ind-table))))))
          (gg-ok?   (and (pre-wired-grouped-gemm-ctx? gg-ctx)
                         (not (pre-wired-grouped-gemm-ctx-closed? (:- gg-ctx pre-wired-grouped-gemm-ctx)))))
-         (admit?   (and (not over?)
+         (admit?   (and clean-ok?
                         (if sp0?
                           (and (fx> file-mib 0) (fx> ram-mib 0) (fx> nl 0) (fx> E 0) (fx<= E 512)
                                gg-ok? ind-ok? (<= (* file-mib 100) (* ram-mib max-pct)))
