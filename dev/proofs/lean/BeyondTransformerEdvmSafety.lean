@@ -101,6 +101,7 @@ import BeyondTransformerEdvm.DomainEquivalenceOracle
 import BeyondTransformerEdvm.YuanxuFourModuleServerAndFeatureLatticeSoundness
 import BeyondTransformerEdvm.UnifiedSpeculativeSpacetimeAndCoexistentElasticMoeLaw
 import BeyondTransformerEdvm.QuaternaryGpuManifoldAndL0MorphismLaw
+import BeyondTransformerEdvm.CudaWholeModelCeilingAndSpecPrefillLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors

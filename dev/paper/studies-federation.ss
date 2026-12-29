@@ -41,12 +41,17 @@
         (sysml-contract
           "compiler/structural-context/edvm-cuda-tensorcore-oopp-and-whole-model-graph"
           "requirement <'REQ-EDVM-63'> CudaDynamicTensorCoreAndOoppBlockSparseReq"
-          "requirement <'REQ-EDVM-64'> CudaWholeModelOneCbCuGraphAndAsyncDoubleBufReq"))
+          "requirement <'REQ-EDVM-64'> CudaWholeModelOneCbCuGraphAndAsyncDoubleBufReq")
+        (sysml-contract
+          "compiler/structural-context/edvm-cuda-35b-ceiling-and-spec-prefill"
+          "requirement <'REQ-EDVM-65'> CudaWholeModelCeilingSaturationReq"
+          "requirement <'REQ-EDVM-66'> CudaWholeModelSpecBreakthroughAndTcPrefillReq"))
       (list "KontinuumHeterogeneousEpistemicFederationAndCartridgeProtocol"
             "KontinuumEdvmVocabCentroidEpilogueAndTriFabricScheduler"
             "KontinuumEdvmCudaBlindTapeAndDynamicShannonProbe"
             "KontinuumEdvmCudaHardwareCeilingAndShannonBreakthrough"
-            "KontinuumEdvmCudaTensorCoreOoppAndWholeModelGraph")
+            "KontinuumEdvmCudaTensorCoreOoppAndWholeModelGraph"
+            "KontinuumEdvmCudaWholeModelCeilingAndSpecPrefill")
       (list
         (lean-proof "BeyondTransformerEdvm/CrossSiliconShannonChannelLaw"
           "shannon_source_channel_subsumes_degenerate_roofline"
@@ -87,7 +92,13 @@
           "tcp_f1b_dense_flash_attention_or_fp16_accum_refuted"
           "wmg1_zero_pytorch_in_vram_cugraph_and_async_double_buffer_dominance"
           "wmg_f1_pytorch_vram_tax_oom_refuted"
-          "tcp_wmg4_selective_recertification_discharges_one_of_five"))
+          "tcp_wmg4_selective_recertification_discharges_one_of_five")
+        (lean-proof "BeyondTransformerEdvm/CudaWholeModelCeilingAndSpecPrefillLaw"
+          "wcs1_zero_seek_fused_whole_model_dominates_baseline"
+          "wcs2_and_wcs3_spec_wave_shatters_dram_wall_and_tc_oopp_prefill_dominates"
+          "wcs_f1a_single_token_decode_trapped_at_dram_wall"
+          "wcs_f1b_naive_single_token_and_corrupt_rollback_refuted"
+          "wcs4_selective_recertification_discharges_one_of_five"))
       (list
         (quint-model "beyond_transformer_frontier_falsification_spec"
           "positiveBeyondTransformerFrontierFalsificationLifecycleTest")
@@ -98,13 +109,16 @@
         (quint-model "beyond_transformer_cuda_ceiling_breakthrough_spec"
           "positiveBeyondTransformerCudaCeilingBreakthroughLifecycleTest")
         (quint-model "beyond_transformer_cuda_tensorcore_oopp_spec"
-          "positiveBeyondTransformerCudaTensorCoreOoppLifecycleTest"))
+          "positiveBeyondTransformerCudaTensorCoreOoppLifecycleTest")
+        (quint-model "beyond_transformer_cuda_whole_model_spec_spec"
+          "positiveBeyondTransformerCudaWholeModelSpecLifecycleTest"))
       (list
         (cbmc-harness "epistemic-federation-staging-ring-c11" "int main")
         (cbmc-harness "vocab-centroid-epilogue-tri-fabric-c11" "int main")
         (cbmc-harness "cuda-blind-tape-shannon-probe-c11" "int main")
         (cbmc-harness "cuda-ceiling-shannon-breakthrough-c11" "int main")
-        (cbmc-harness "cuda-tensorcore-oopp-whole-model-graph-c11" "int main"))
+        (cbmc-harness "cuda-tensorcore-oopp-whole-model-graph-c11" "int main")
+        (cbmc-harness "cuda-whole-model-ceiling-spec-prefill-c11" "int main"))
       "8" #t
       ["std/contracts/shannon-channel.ss" "runtime/edvm/silicon-channel.ss"
        "runtime/edvm/shannon-channel-ablation.ss" "std/algorithms/epistemic-federation.ss"

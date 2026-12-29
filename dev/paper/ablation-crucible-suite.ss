@@ -46,7 +46,8 @@
         "./superblock-compound-autotuner-crucible.ss"
         "./multilayer-policy-pipeline-crucible.ss"
         "./cuda-blind-tape-and-shannon-probe-crucible.ss"
-        "./cuda-tensorcore-oopp-whole-model-crucible.ss")
+        "./cuda-tensorcore-oopp-whole-model-crucible.ss"
+        "./cuda-whole-model-ceiling-spec-crucible.ss")
 
 (export run-all-live-neural-crucibles)
 
@@ -106,7 +107,8 @@
                  ((sb-r-ok? sb-r-g ca-r-ok? ca-r-g) (run-live-superblock-tape-and-compound-autotuner-crucible))
                  ((ml-r-ok? ml-r-g dp-r-ok? dp-r-g) (run-live-multilayer-superblock-and-policy-pipeline-crucible))
                  ((cbt-r-ok? cbt-r-g dsp-r-ok? dsp-r-g) (run-live-cuda-blind-tape-and-shannon-probe-crucible))
-                 ((tcp-r-ok? tcp-r-g wmg-r-ok? wmg-r-g) (run-live-cuda-tensorcore-oopp-and-whole-model-crucible)))
+                 ((tcp-r-ok? tcp-r-g wmg-r-ok? wmg-r-g) (run-live-cuda-tensorcore-oopp-and-whole-model-crucible))
+                 ((wcs-r-ok? wcs-r-g spe-r-ok? spe-r-g) (run-live-cuda-whole-model-ceiling-and-spec-crucible)))
       (%put-pairs! res
         `((ntsp-ok? . ,n-ok?) (hbcg-ok? . ,h-ok?) (csg-ok? . ,c-sp-ok?) (csg-gain . ,c-sp-g)
           (mesh-ok? . ,a-m-ok?) (mesh-gain . ,a-m-g) (jepa-ok? . ,j-ok?) (jepa-gain . ,j-g)
@@ -142,7 +144,8 @@
           (stb-ok? . ,sb-r-ok?) (stb-gain . ,sb-r-g) (csa-ok? . ,ca-r-ok?) (csa-gain . ,ca-r-g)
           (mls-ok? . ,ml-r-ok?) (mls-gain . ,ml-r-g) (dpp-ok? . ,dp-r-ok?) (dpp-gain . ,dp-r-g)
           (cbt-ok? . ,cbt-r-ok?) (cbt-gain . ,cbt-r-g) (dsp-ok? . ,dsp-r-ok?) (dsp-gain . ,dsp-r-g)
-          (tcp-ok? . ,tcp-r-ok?) (tcp-gain . ,tcp-r-g) (wmg-ok? . ,wmg-r-ok?) (wmg-gain . ,wmg-r-g)))
+          (tcp-ok? . ,tcp-r-ok?) (tcp-gain . ,tcp-r-g) (wmg-ok? . ,wmg-r-ok?) (wmg-gain . ,wmg-r-g)
+          (wcs-ok? . ,wcs-r-ok?) (wcs-gain . ,wcs-r-g) (spe-ok? . ,spe-r-ok?) (spe-gain . ,spe-r-g)))
       (hash-put! res 'all-ok?
         (and (hash-ref res 'cfms-ok? #f) (hash-ref res 'sm-ok? #f)
              n-ok? h-ok? c-sp-ok? a-m-ok? j-ok? j-mh? j-cf? d-ok? sa-ok? fr-ok?
@@ -151,5 +154,5 @@
              pa-r-ok? mft-r-ok? qs-ok? hf-ok? tcc-r-ok? cpr-r-ok? vpa-r-ok? ssm-c-ok?
              ccp-r-ok? toa-r-ok? rmu-r-ok? sbf-r-ok? wm1-r-ok? dkf-r-ok? ptg-r-ok? wmo-r-ok? pc-ok? pf-ok? st-r-ok? cg-r-ok?
              cb-r-ok? cp-r-ok? kb-r-ok? fc-r-ok? cx-r-ok? bf-r-ok? vc-r-ok? tf-r-ok?
-             wl-r-ok? wo-r-ok? sw-r-ok? sf-r-ok? sb-r-ok? ca-r-ok? ml-r-ok? dp-r-ok? cbt-r-ok? dsp-r-ok? tcp-r-ok? wmg-r-ok?))
+             wl-r-ok? wo-r-ok? sw-r-ok? sf-r-ok? sb-r-ok? ca-r-ok? ml-r-ok? dp-r-ok? cbt-r-ok? dsp-r-ok? tcp-r-ok? wmg-r-ok? wcs-r-ok? spe-r-ok?))
       res)))
