@@ -3,14 +3,8 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Resident Metal UMA Dataplane Executor (`runtime/inference-engine/metal-resident-executor.ss`).
-;;;
-;;; Converges `engine-batch-exec!` / `engine-batch-submit-async!` on `"metal"` engines
-;;; onto Apple Silicon Metal 3 UMA via the 13 blind GPU primitives (`CSRC_DIFF = 0`):
-;;;   - `RMU-1..4`: Weight-identity UMA cache, 1-CB fused QKV/FFN, `0-ULP` SIMD32, FP64 firewall
-;;;   - `SBF-1..5`: Shared PSOs (`gemm`, `glu`, `rms`, `resadd`, `softcap`) & 8 scratch slots
-;;;   - `WM-1..4`: Attention PSOs (`attn-prep`, `sdpa`), dynamic `256B` tape, and KV mirror table
-;;;   - `DKF-1..4`: Deferred KV flush hook, `lib_slot = 2` `FP16` (`ushort4`) weight residency
-;;; Strictly `< 395` LOC, zero OS mutexes, zero raw shader strings.
+;;; Converges `"metal"` inference onto Apple Silicon Metal 3 UMA via the 13 blind GPU
+;;; primitives (`CSRC_DIFF = 0`, `lib_slot = 0..3`, zero OS mutexes, zero raw shader strings).
 
 (import :std/sync/atomic :std/sync/concurrent
         (only-in :tao3k/kontinuum/std/ops/completion-gate
@@ -24,6 +18,8 @@
                  render-resident-attention-kernels-source)
         (only-in :tao3k/kontinuum/runtime/inference-engine/metal-resident-fp16-weights-ast
                  render-resident-fp16-weights-source)
+        (only-in :tao3k/kontinuum/runtime/inference-engine/metal-resident-moe-ast
+                 render-resident-moe-and-tiled-source)
         (only-in :tao3k/kontinuum/std/contracts/host-device-port-capability
                  host-wake-pipe-open host-wake-pipe-drain!
                  host-wake-pipe-wait-input! host-wake-pipe-close! host-device-foreign-handle?))
@@ -36,7 +32,7 @@
         metal-resident-ctx-pso-resadd metal-resident-ctx-pso-softcap
         metal-resident-ctx-pso-attn-prep metal-resident-ctx-pso-sdpa
         metal-resident-ctx-pso-gemm-f16 metal-resident-ctx-pso-glu-f16
-        metal-resident-ctx-pso-argmax-top2
+        metal-resident-ctx-pso-argmax-top2 metal-resident-ctx-ext-psos
         metal-resident-roofline-mac-floor metal-resident-set-roofline-mac-floor!
         metal-resident-weight-dtype metal-resident-set-weight-dtype!
         metal-resident-register-kv-flush-hook!
@@ -47,7 +43,7 @@
         metal-resident-record-kv-deferred! metal-resident-record-kv-flush!
         metal-resident-record-bh-elided! metal-resident-record-fp16-dispatches!
         metal-resident-record-tape-hit! metal-resident-record-tape-miss!
-        metal-resident-record-gpu-argmax!
+        metal-resident-record-gpu-argmax! metal-resident-record-g9-telemetry!
         metal-resident-acquire-for-owner! metal-resident-reclaim-owner! metal-resident-release-owner!
         metal-resident-run-locked! metal-resident-run-locked-raw!
         metal-resident-retire-buf! metal-resident-ensure-tape!
@@ -64,7 +60,7 @@
 (def *mr-kv-flush-hook*         (make-atomic-box #f))
 (def *mr-tape-inv-hook*         (make-atomic-box #f))
 
-;; Compact lock-free telemetry counter bank (`31` `AtomicFxBox` slots).
+;; Compact lock-free telemetry counter bank (`35` `AtomicFxBox` slots).
 (def +mr-tkeys+
   '#(gpu_dispatches fused_qkv_cbs fused_ffn_cbs gemm_cbs superblock_cbs chained_layer_cbs
      terminal_lm_cbs ssm_pre_cbs whole_model_1cb_waves gpu_sdpa_dispatches gpu_kv_hits
@@ -72,7 +68,8 @@
      roofline_cpu_skips firewall_cpu_skips reclaim_passes kv_sync_deferred kv_sync_flushes
      bh_readbacks_elided weight_f16_hits weight_f16_misses weight_f16_bytes fp16_gemm_dispatches
      tape_cache_hits tape_cache_misses tape_in_place_patches gpu_argmax_epilogues
-     logit_readback_bytes_saved))
+     logit_readback_bytes_saved moe_1cb_waves moe_routed_dispatches
+     argmax_2stage_dispatches prefill_m8_dispatches))
 
 (def +mr-tboxes+
   (let* ((n (vector-length +mr-tkeys+)) (v (make-vector n #f)))
@@ -96,6 +93,8 @@
 (def (metal-resident-record-tape-hit! (p : :fixnum)) => :void (%mr-inc! 26) (%mr-inc! 28 p) (void))
 (def (metal-resident-record-tape-miss!) => :void (%mr-inc! 27) (void))
 (def (metal-resident-record-gpu-argmax! (r : :fixnum) (bs : :fixnum)) => :void (%mr-inc! 29 r) (%mr-inc! 30 bs) (void))
+(def (metal-resident-record-g9-telemetry! (mw : :fixnum) (md : :fixnum) (a2 : :fixnum) (m8 : :fixnum)) => :void
+  (%mr-inc! 31 mw) (%mr-inc! 32 md) (%mr-inc! 33 a2) (%mr-inc! 34 m8) (void))
 (def (metal-resident-record-superblock-telemetry! kind (elim : :fixnum)) => :void
   (%mr-inc! 0) (%mr-inc! 4) (%mr-inc! 12 elim)
   (cond ((eq? kind 'pre-qkv) (%mr-inc! 1)) ((eq? kind 'ssm-pre) (%mr-inc! 7))
@@ -117,6 +116,12 @@
 (def *mr-compiled-msl-src* (make-atomic-box #f))
 (def *mr-compiled-attn-msl-src* (make-atomic-box #f))
 (def *mr-compiled-f16-msl-src* (make-atomic-box #f))
+(def *mr-compiled-moe-msl-src* (make-atomic-box #f))
+(def +mr-ext-knames+
+  '#("kont_res_moe_topk_route_f32" "kont_res_moe_routed_glu_f32" "kont_res_moe_routed_glu_f16w_f32"
+     "kont_res_moe_routed_down_accum_f32" "kont_res_moe_routed_down_accum_f16w_f32"
+     "kont_res_argmax_top2_part_f32" "kont_res_argmax_top2_merge_f32"
+     "kont_res_gemm_m8_f32" "kont_res_gemm_m8_f16w_f32"))
 (def (%mr-cached-src! box fn)
   (or (atomic-box-ref box (memory-order acquire))
       (let ((s (fn #f))) (atomic-box-set! box s (memory-order release)) s)))
@@ -125,7 +130,7 @@
 (defstruct metal-resident-ctx
   (gate closed-box dev wake-idev wake-dbuf
    pso-gemm pso-glu pso-rms pso-resadd pso-softcap pso-attn-prep pso-sdpa
-   pso-cast-f16 pso-gemm-f16 pso-glu-f16 pso-argmax-top2
+   pso-cast-f16 pso-gemm-f16 pso-glu-f16 pso-argmax-top2 ext-psos
    weight-tbl weight-f16-tbl kv-tbl tape-u8 cast-tape sbufs scaps hvecs)
   final: #t)
 
@@ -150,18 +155,25 @@
           (let* ((l0 (blind-gpu-dev-load-library! dev 0 (%mr-cached-src! *mr-compiled-msl-src* render-resident-uma-kernels-source) 0))
                  (l1 (and (fx>= l0 0) (blind-gpu-dev-load-library! dev 1 (%mr-cached-src! *mr-compiled-attn-msl-src* render-resident-attention-kernels-source) 0)))
                  (l2 (and l1 (fx>= l1 0) (blind-gpu-dev-load-library! dev 2 (%mr-cached-src! *mr-compiled-f16-msl-src* render-resident-fp16-weights-source) 0)))
+                 (l3 (and l2 (fx>= l2 0) (blind-gpu-dev-load-library! dev 3 (%mr-cached-src! *mr-compiled-moe-msl-src* render-resident-moe-and-tiled-source) 0)))
                  (res (lambda (ok s nm) (and (fixnum? ok) (fx>= ok 0) (blind-gpu-dev-resolve-pso! dev s nm 0 0 0 0))))
-                 (pg (res l2 0 "kont_res_gemm_f32")) (pglu (res pg 0 "kont_res_fused_glu_act_f32"))
+                 (pg (res l3 0 "kont_res_gemm_f32")) (pglu (res pg 0 "kont_res_fused_glu_act_f32"))
                  (prms (res pglu 0 "kont_res_rmsnorm_f32")) (pres (res prms 0 "kont_res_resadd_f32"))
                  (pcap (res pres 0 "kont_res_softcap_f32")) (papr (res pcap 1 "kont_res_qk_norm_rope_kv_append_f32"))
                  (psdp (res papr 1 "kont_res_online_sdpa_f32")) (pc16 (res psdp 2 "kont_res_cast_f32_to_f16"))
                  (pg16 (res pc16 2 "kont_res_gemm_f16w_f32")) (pl16 (res pg16 2 "kont_res_fused_glu_act_f16w_f32"))
-                 (parg (res pl16 2 "kont_res_argmax_top2_f32")))
-            (if (and (fixnum? parg) (fx>= parg 0))
+                 (parg (res pl16 2 "kont_res_argmax_top2_f32"))
+                 (epsos (and (fixnum? parg) (fx>= parg 0)
+                             (let ((v (make-s32vector 9 -1)))
+                               (let lp ((i 0))
+                                 (if (fx>= i 9) v
+                                   (let ((p (blind-gpu-dev-resolve-pso! dev 3 (vector-ref +mr-ext-knames+ i) 0 0 0 0)))
+                                     (and (fixnum? p) (fx>= p 0) (begin (s32vector-set! v i p) (lp (fx+ i 1)))))))))))
+            (if epsos
               (let-values (((idev dbuf) (%mr-attach-wake-pipe! dev)))
                 (make-metal-resident-ctx
                   (make-completion-fifo-gate 'metal-resident-ctx) (make-atomic-fxbox 0)
-                  dev idev dbuf pg pglu prms pres pcap papr psdp pc16 pg16 pl16 parg
+                  dev idev dbuf pg pglu prms pres pcap papr psdp pc16 pg16 pl16 parg epsos
                   (make-hash-table-eq) (make-hash-table-eq) (make-hash-table-eq)
                   (make-u8vector 4096 0) (make-u8vector 256 0)
                   (make-s32vector 8 -1) (make-s32vector 8 0) (make-vector 6 #f)))
@@ -169,57 +181,39 @@
 
 (def (metal-resident-acquire-for-owner! owner)
   (let ((hit (concurrent-table-ref +mr-owner-table+ owner #f)))
-    (if (and (metal-resident-ctx? hit)
-             (fx= (atomic-fxbox-ref (metal-resident-ctx-closed-box hit) (memory-order acquire)) 0))
-      hit
-      (let ((fresh (%mr-create-ctx!)))
-        (when fresh (concurrent-table-set! +mr-owner-table+ owner fresh))
-        fresh))))
-
+    (if (and (metal-resident-ctx? hit) (fx= (atomic-fxbox-ref (metal-resident-ctx-closed-box hit) (memory-order acquire)) 0)) hit
+      (let ((fresh (%mr-create-ctx!))) (when fresh (concurrent-table-set! +mr-owner-table+ owner fresh)) fresh))))
 (def (metal-resident-retire-buf! dev bid)
   (when (and dev (fixnum? bid) (fx>= bid 0)) (blind-gpu-dev-alloc-buf! dev 0 bid)))
-
 (def (%mr-invoke-kv-flush-locked! ctx dev)
   (let ((fn (atomic-box-ref *mr-kv-flush-hook* (memory-order acquire)))
         (tf (atomic-box-ref *mr-tape-inv-hook* (memory-order acquire))))
-    (when (procedure? tf) (tf ctx))
-    (when (procedure? fn) (fn ctx dev))))
-
+    (when (procedure? tf) (tf ctx)) (when (procedure? fn) (fn ctx dev))))
 (def (%mr-clear-tbl! dev tbl two?)
   (hash-for-each (lambda (_k e) (when (vector? e) (metal-resident-retire-buf! dev (vector-ref e 0)) (when two? (metal-resident-retire-buf! dev (vector-ref e 1))))) tbl)
   (hash-clear! tbl))
-
 (def (metal-resident-reclaim-owner! owner)
   (let ((ctx (concurrent-table-ref +mr-owner-table+ owner #f)))
     (when (metal-resident-ctx? ctx)
       (with-completion-fifo-gate (metal-resident-ctx-gate ctx)
         (when (fx= (atomic-fxbox-ref (metal-resident-ctx-closed-box ctx) (memory-order acquire)) 0)
           (let ((dev (metal-resident-ctx-dev ctx)))
-            (%mr-invoke-kv-flush-locked! ctx dev)
-            (%mr-clear-tbl! dev (metal-resident-ctx-weight-tbl ctx) #f)
-            (%mr-clear-tbl! dev (metal-resident-ctx-weight-f16-tbl ctx) #f)
-            (%mr-clear-tbl! dev (metal-resident-ctx-kv-tbl ctx) #t))
+            (%mr-invoke-kv-flush-locked! ctx dev) (%mr-clear-tbl! dev (metal-resident-ctx-weight-tbl ctx) #f)
+            (%mr-clear-tbl! dev (metal-resident-ctx-weight-f16-tbl ctx) #f) (%mr-clear-tbl! dev (metal-resident-ctx-kv-tbl ctx) #t))
           (%mr-inc! 18))))) (void))
-
 (def (metal-resident-release-owner! owner)
   (let ((ctx (concurrent-table-ref +mr-owner-table+ owner #f)))
     (when (metal-resident-ctx? ctx)
       (concurrent-table-delete! +mr-owner-table+ owner)
       (with-completion-fifo-gate (metal-resident-ctx-gate ctx)
-        (when (fx= (atomic-fxbox-compare-and-swap!
-                     (metal-resident-ctx-closed-box ctx) 0 1 (memory-order acquire-release)) 0)
+        (when (fx= (atomic-fxbox-compare-and-swap! (metal-resident-ctx-closed-box ctx) 0 1 (memory-order acquire-release)) 0)
           (let ((dev (metal-resident-ctx-dev ctx)) (idev (metal-resident-ctx-wake-idev ctx)))
-            (%mr-invoke-kv-flush-locked! ctx dev)
-            (hash-clear! (metal-resident-ctx-weight-tbl ctx))
-            (hash-clear! (metal-resident-ctx-weight-f16-tbl ctx))
-            (hash-clear! (metal-resident-ctx-kv-tbl ctx))
+            (%mr-invoke-kv-flush-locked! ctx dev) (hash-clear! (metal-resident-ctx-weight-tbl ctx))
+            (hash-clear! (metal-resident-ctx-weight-f16-tbl ctx)) (hash-clear! (metal-resident-ctx-kv-tbl ctx))
             (when idev
               (with-catch (lambda (_e) (void))
-                (lambda ()
-                  (blind-gpu-dev-bind-file-range! dev "" #xFFFFFFFF (bitwise-ior #x0200000000000000 3))
-                  (host-wake-pipe-close! idev))))
-            (blind-gpu-dev-close! dev)
-            (set! (metal-resident-ctx-dev ctx) #f) (set! (metal-resident-ctx-wake-idev ctx) #f)))))) (void))
+                (lambda () (blind-gpu-dev-bind-file-range! dev "" #xFFFFFFFF (bitwise-ior #x0200000000000000 3)) (host-wake-pipe-close! idev))))
+            (blind-gpu-dev-close! dev) (set! (metal-resident-ctx-dev ctx) #f) (set! (metal-resident-ctx-wake-idev ctx) #f)))))) (void))
 
 (def (metal-resident-ensure-tape! ctx (need-recs : :fixnum)) => :u8vector
   (let* ((nb (fxmax 4096 (fx* need-recs 256))) (cur (metal-resident-ctx-tape-u8 ctx)))

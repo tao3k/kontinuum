@@ -23,7 +23,8 @@
         metal-resident-tape-cache-patch-and-submit!
         metal-resident-tape-cache-invalidate-ctx!
         metal-resident-tape-entry-sdpa-n
-        metal-resident-tape-entry-f16-n)
+        metal-resident-tape-entry-f16-n
+        metal-resident-tape-entry-g9-stats)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -39,7 +40,7 @@
 (def +ptc-imm-kloff+ 208)
 
 (defstruct metal-resident-tape-entry
-  (dev tape-u8 n-recs sdpa-n f16-n sbufs-snap wt-len wf16-len
+  (dev tape-u8 n-recs sdpa-n f16-n g9-stats sbufs-snap wt-len wf16-len
    patch-bases patch-layers patch-rows)
   final: #t)
 
@@ -106,6 +107,7 @@
 
 (def (metal-resident-tape-cache-put! ctx model shape-key (tape-u8 : :u8vector)
                                      (n-recs : :fixnum) (sdpa-n : :fixnum) (f16-n : :fixnum)
+                                     g9-stats
                                      (patch-bases : :s32vector) (patch-layers : :s32vector)
                                      (patch-rows : :s32vector)) => :void
   (when (fixnum? shape-key)
@@ -118,7 +120,7 @@
                        (hash-put! mtbl model t)
                        t)))
            (ent  (make-metal-resident-tape-entry
-                   (metal-resident-ctx-dev ctx) tape-u8 n-recs sdpa-n f16-n
+                   (metal-resident-ctx-dev ctx) tape-u8 n-recs sdpa-n f16-n g9-stats
                    (%ptc-snapshot-sbufs (metal-resident-ctx-sbufs ctx))
                    (hash-length (metal-resident-ctx-weight-tbl ctx))
                    (hash-length (metal-resident-ctx-weight-f16-tbl ctx))

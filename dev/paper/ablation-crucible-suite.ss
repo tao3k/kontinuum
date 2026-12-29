@@ -34,6 +34,7 @@
         "./metal-whole-model-1cb-crucible.ss"
         "./metal-deferred-kv-fp16-crucible.ss"
         "./metal-prebaked-tape-and-gpu-argmax-crucible.ss"
+        "./metal-whole-model-moe-and-tiled-prefill-crucible.ss"
         "./progressive-cut-pingpong-failover-crucible.ss"
         "./spacetime-thinking-cartridge-crucible.ss"
         "./causal-bitplane-counter-pareto-crucible.ss"
@@ -90,6 +91,7 @@
                  ((wm1-r-ok? wm1-r-g _wm1-el) (run-live-metal-whole-model-1cb-crucible!))
                  ((dkf-r-ok? dkf-r-g _dkf-fb) (run-live-metal-deferred-kv-fp16-crucible!))
                  ((ptg-r-ok? ptg-r-g _ptg-sb) (run-live-metal-prebaked-tape-and-gpu-argmax-crucible!))
+                 ((wmo-r-ok? wmo-r-g _wmo-md) (run-live-metal-whole-model-moe-and-tiled-prefill-crucible!))
                  ((pc-ok? pc-g pf-ok? pf-g) (run-live-progressive-cut-and-pingpong-failover-crucible))
                  ((st-r-ok? st-r-g cg-r-ok? cg-r-g) (run-live-spacetime-thinking-and-cartridge-crucible))
                  ((cb-r-ok? cb-r-g cp-r-ok? cp-r-g) (run-live-causal-bitplane-and-counter-pareto-crucible))
@@ -122,6 +124,7 @@
           (wm1-ok? . ,wm1-r-ok?) (wm1-gain . ,wm1-r-g)
           (dkf-ok? . ,dkf-r-ok?) (dkf-gain . ,dkf-r-g)
           (ptg-ok? . ,ptg-r-ok?) (ptg-gain . ,ptg-r-g)
+          (wmo-ok? . ,wmo-r-ok?) (wmo-gain . ,wmo-r-g)
           (pcf-ok? . ,pc-ok?) (pcf-gain . ,pc-g) (wpff-ok? . ,pf-ok?) (wpff-gain . ,pf-g)
           (stg-ok? . ,st-r-ok?) (stg-gain . ,st-r-g) (bcl-ok? . ,cg-r-ok?) (bcl-gain . ,cg-r-g)
           (ccb-ok? . ,cb-r-ok?) (ccb-gain . ,cb-r-g) (hcp-ok? . ,cp-r-ok?) (hcp-gain . ,cp-r-g)
@@ -137,7 +140,7 @@
              hj-ok? jm-ok? jsp-ok? jcr-ok? sp-ok? wr-ok? jp-ok? jcr-r-ok? jpd-ok?
              cl-ok? wje-ok? ad-ok? rk-ok? wg-ok? hb-r-ok? ub-r-ok? ws-ok? wf-ok?
              pa-r-ok? mft-r-ok? qs-ok? hf-ok? tcc-r-ok? cpr-r-ok? vpa-r-ok? ssm-c-ok?
-             ccp-r-ok? toa-r-ok? rmu-r-ok? sbf-r-ok? wm1-r-ok? dkf-r-ok? ptg-r-ok? pc-ok? pf-ok? st-r-ok? cg-r-ok?
+             ccp-r-ok? toa-r-ok? rmu-r-ok? sbf-r-ok? wm1-r-ok? dkf-r-ok? ptg-r-ok? wmo-r-ok? pc-ok? pf-ok? st-r-ok? cg-r-ok?
              cb-r-ok? cp-r-ok? kb-r-ok? fc-r-ok? cx-r-ok? bf-r-ok? vc-r-ok? tf-r-ok?
              wl-r-ok? wo-r-ok? sw-r-ok? sf-r-ok? sb-r-ok? ca-r-ok?))
       res)))

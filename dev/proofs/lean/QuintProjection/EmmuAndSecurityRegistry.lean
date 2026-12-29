@@ -47,6 +47,7 @@ import QuintProjection.BeyondTransformerSuperblockCompoundAutotunerSpec
 import QuintProjection.BeyondTransformerWholeModelOneCbAttentionSpec
 import QuintProjection.BeyondTransformerDeferredKvAndFp16WeightSpec
 import QuintProjection.BeyondTransformerPrebakedTapeAndGpuArgmaxSpec
+import QuintProjection.BeyondTransformerWholeModelMoeAndTiledPrefillSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -258,6 +259,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/beyond_transformer_prebaked_tape_and_gpu_argmax_spec.qnt"
       "beyond_transformer_prebaked_tape_and_gpu_argmax_positive"
-      (fun _ => BeyondTransformerPrebakedTapeAndGpuArgmax.artifact) ]
+      (fun _ => BeyondTransformerPrebakedTapeAndGpuArgmax.artifact),
+    mkTarget
+      "dev/proofs/quint/beyond_transformer_whole_model_moe_and_tiled_prefill_spec.qnt"
+      "beyond_transformer_whole_model_moe_and_tiled_prefill_positive"
+      (fun _ => BeyondTransformerWholeModelMoeAndTiledPrefill.artifact) ]
 
 end Kontinuum.QuintProjection.EmmuAndSecurityRegistry
