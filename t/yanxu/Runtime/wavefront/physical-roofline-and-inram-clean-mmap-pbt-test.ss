@@ -227,18 +227,19 @@
 
     (test-case "UCB optimistic B=16 lower-confidence bound, dense residency, & Bellman horizon closure"
       ;; 1. Optimistic UCB LCB active ONLY when active-bd >= 16 AND uncalibrated
-      (check (fl< (flabs (fl- (dflash-ucb-effective-tau16 1.88 2.85 16 #f) (fl* 1.88 1.32))) 1e-6) => #t)
+      (check (fl< (flabs (fl- (dflash-ucb-effective-tau16 1.88 2.85 16 #f) (fl* 1.88 1.22))) 1e-6) => #t)
       (check (fl< (flabs (fl- (dflash-ucb-effective-tau16 1.88 2.85 16 #t) 2.85)) 1e-6) => #t)
       (check (fl< (flabs (fl- (dflash-ucb-effective-tau16 1.88 2.85 8  #f) 2.85)) 1e-6) => #t)
-      ;; Never inflates a genuine silicon tau16 that is already below 1.32 * tau8
-      (check (fl< (flabs (fl- (dflash-ucb-effective-tau16 1.88 2.35 16 #f) 2.35)) 1e-6) => #t)
+      ;; Never inflates a genuine silicon tau16 that is already below 1.22 * tau8
+      (check (fl< (flabs (fl- (dflash-ucb-effective-tau16 1.88 2.20 16 #f) 2.20)) 1e-6) => #t)
       ;; Always monotone >= tau8
       (check (fl>= (dflash-ucb-effective-tau16 2.10 1.50 16 #f) 2.10) => #t)
-      ;; 2. Bellman horizon with sat-streak >= 2 and fast silicon tau16/tau8 = 1.28 at p=0.82
+      ;; 2. Bellman horizon with sat-streak >= 2, calibrated fast silicon tau16, and zero-starvation cold-arm probe
       (check (dflash-bellman-horizon-block-size 16 8 8 3 2 0.77 1.88 2.85 0.25 16 #f) => 16)
       (check (dflash-bellman-horizon-block-size 16 8 6 4 0 0.82 1.88 2.41 0.25 16 #t) => 16)
       (check (dflash-bellman-horizon-block-size 16 8 6 4 0 0.82 1.88 3.40 0.25 16 #t) => 8)
       (check (dflash-bellman-horizon-block-size 16 8 6 4 0 0.82 1.88 2.85 0.25 16 #f) => 16)
+      (check (dflash-bellman-horizon-block-size 16 8 5 4 0 0.77 1.88 2.85 0.25 16 #f) => 16)
       (check (dflash-bellman-horizon-block-size 16 8 6 4 0 0.68 1.88 2.85 0.25 16 #f) => 8)
       ;; 3. Fail-closed %dflash-inram-strided? on non-program #f
       (check (%dflash-inram-strided? #f) => #f)
@@ -278,4 +279,10 @@
           (check (not (not (string-contains msl-top2  "simd_min"))) => #t)
           (check (not (not (string-contains msl-top2  "simd_sum"))) => #t)
           (check (not (not (string-contains msl-t2mg  "mg_dflash_lmhead_top2_merge_b"))) => #t)
-          (check (not (not (string-contains msl-frlm  "frspec_ids"))) => #t))))))
+          (check (not (not (string-contains msl-frlm  "frspec_ids"))) => #t))))
+
+    (test-case "Coalesced 4-lane magic-bias Q4_0 Cold-MoE Gate+Up kernel lowering"
+      (let* ((msl-km (emit-msl-sexpr (cons 'msl-unit (emit-kmajor-prefetch-moe-tiles-ast MetalTileLowering.)))))
+        (check (not (not (string-contains msl-km "mg_q4_0_4l_f32_blk"))) => #t)
+        (check (not (not (string-contains msl-km "mg_moe_gu_ind_coal_16l_q4_0"))) => #t)
+        (check (not (not (string-contains msl-km "1677747200u"))) => #t)))))

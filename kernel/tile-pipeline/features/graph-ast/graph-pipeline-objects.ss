@@ -288,6 +288,7 @@
     "mg_qmm_kmajor_pf_f32_q8_0_m8"
     "mg_qmm_kmajor_pf_f32_q5_0_m8"
     "mg_moe_gu_ind_coal_16l_q4_k"
+    "mg_moe_gu_ind_coal_16l_q4_0"
     "mg_moe_gu_ind_hot_kmajor_pf_w8_f32_q4_k"
     "mg_moe_gu_ind_hot_kmajor_pf_w8_f32_q4_0"
     "mg_moe_down_ind_hot_kmajor_pf_w4_f32_q8_0"

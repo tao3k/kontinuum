@@ -485,7 +485,7 @@
   (let* ((t8  (flmax 1.0 tau8))
          (t16 (flmax t8 tau16)))
     (if (and (fx>= active-bd 16) (not tau16-calibrated?))
-      (flmax t8 (flmin t16 (fl* t8 1.32)))
+      (flmax t8 (flmin t16 (fl* t8 1.22)))
       t16)))
 
 ;; Exact Bellman Geometric Renewal-Reward horizon transition with Jensen convexity
@@ -526,12 +526,12 @@
          (if (fx<= cur 8)
            (if (or (fx>= sat-streak 2)
                    (and (fx>= obs-waves 3)
-                        (fl>= p 0.80)
+                        (fl>= p 0.78)
                         (fl> gain (fl* 0.94 cost)))
                    (and (not tau16-calibrated?)
                         (fx>= obs-waves 3)
-                        (fl>= p 0.80)
-                        (fx>= max-need-k 6)))
+                        (fl>= p 0.76)
+                        (fx>= max-need-k 5)))
              16
              8)
            (if (and (fx<= max-need-k 8)

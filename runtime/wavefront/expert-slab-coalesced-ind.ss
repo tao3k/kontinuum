@@ -128,7 +128,9 @@
                (gt (if (procedure? gu-type-fn) (:- (gu-type-fn ly) :fixnum) -1))
                (dt (if (procedure? dn-type-fn) (:- (dn-type-fn ly) :fixnum) -1))
                (gn (case gt ((2) "mg_moe_gu_ind_coal_q4_0") ((12) "mg_moe_gu_ind_coal_q4_k") (else #f)))
-               (gn16 (if (and (fx= gt 12) (fx= (fxand H 255) 0)) "mg_moe_gu_ind_coal_16l_q4_k" #f))
+               (gn16 (cond ((and (fx= gt 12) (fx= (fxand H 255) 0)) "mg_moe_gu_ind_coal_16l_q4_k")
+                           ((and (fx= gt 2)  (fx= (fxand H 31) 0))  "mg_moe_gu_ind_coal_16l_q4_0")
+                           (else #f)))
                (dn (case dt ((2) "mg_moe_down_ind_coal_q4_0") ((6) "mg_moe_down_ind_coal_q5_0") ((8) "mg_moe_down_ind_coal_q8_0")
                             ((12) "mg_moe_down_ind_coal_q4_k") ((14) "mg_moe_down_ind_coal_q6_k") (else #f)))
                (hgn (if (eq? hmode 'sx)
@@ -337,10 +339,9 @@
       (list (list 7 H) (list 8 ff-e) (list 9 E) (list 10 bkp)
             (list 11 fl-root-q16) (list 12 fl-spec-q16) (list 13 mpk)))
     ;; 2. Hardware Indirect COLD (`cnt == 1`) Zero-Spill Float32 Gate+Up (`coal_meta + 16`, 4 rows/TG):
-    ;;    prefers 16-lane 2-row 64t `mg_moe_gu_ind_coal_16l_q4_k` when `H % 256 == 0`, fallback 128t legacy.
-    (let* ((pg16 (and (fx= (fxand H 255) 0)
-                      (let ((p (s32vector-ref (expert-slab-coal-ind-state-pso-gu-16l-v s) li)))
-                        (and (fx>= p 0) p))))
+    ;;    prefers 64t 2-row/warp `mg_moe_gu_ind_coal_16l_{q4_k,q4_0}` when admissible, fallback 128t legacy.
+    (let* ((pg16 (let ((p (s32vector-ref (expert-slab-coal-ind-state-pso-gu-16l-v s) li)))
+                   (and (fx>= p 0) p)))
            (c-pso (or pg16 (s32vector-ref (expert-slab-coal-ind-state-pso-gu-v s) li)))
            (c-tg  (if pg16 64 128)))
       (pack-gpu-dispatch-256b! tape (fx+ cur 1) +dev-disp-indirect+

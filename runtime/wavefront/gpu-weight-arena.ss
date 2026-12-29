@@ -759,7 +759,8 @@
                                   1))))))
                        ;; `B=1`: `Q4GpuReg m1` (`128t`); `B=2..4`: `Q4GpuReg m4` (`128t`, `-31%..-38%` vs `m8`);
                        ;; `B=5..64`: 2D batch-tiled MMA `Q4GpuTile m8/m16` (100% dyadic-class uniform!).
-                       ((fx= k +mg-op-lm-head-argmax+)
+                       ((and (fx= k +mg-op-lm-head-argmax+)
+                             (fx< (graph-tape-encoder-shortlist-buf-id tenc) 0))
                         (let* ((bid (hash-get wmap (u32vector-ref op 9)))
                                (use-r4? (and reg? (fx>= B 2) (fx<= B 4) (fx>= a.p-rlm-m4 0)))
                                (use-reg? (or (and reg? (fx= B 1)) use-r4?))
