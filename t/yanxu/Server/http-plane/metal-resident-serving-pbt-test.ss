@@ -50,12 +50,15 @@
                 (check (hash-ref h0 "gpu_dispatches" 0) => 1)
                 (check (hash-ref h0 "whole_model_1cb_waves" 0) => 1)
                 (check (> (hash-ref h0 "gpu_sdpa_dispatches" 0) 0) => #t)
+                (check (>= (hash-ref h0 "kv_sync_deferred" 0) 1) => #t)
+                (check (hash-ref h0 "kv_sync_flushes" 0) => 0)
+                (check (>= (hash-ref h0 "bh_readbacks_elided" 0) 1) => #t)
                 (check (> (hash-ref h0 "superblock_cbs" 0) 0) => #t)
                 (check (> (hash-ref h0 "cbs_eliminated" 0) 0) => #t)
                 (check (> miss0 0) => #t)
                 (check (> bytes0 0) => #t)
                 ;; 2. Live CAS-once async M=1 decode ticket MUST hit 100% resident weight & KV cache
-                ;;    and collapse the ENTIRE 2-layer model + LM-Head into strictly 1 CB!
+                ;;    with 0 host KV flushes and collapse the ENTIRE 2-layer model + LM-Head into 1 CB!
                 (let ((g-pre-dec (hash-ref h0 "gpu_dispatches" 0)))
                   (c-kont-batch-reset bc)
                   (c-kont-batch-push-unmasked-ex bc s1 16 t0 1)
@@ -66,9 +69,33 @@
                     (check (fx- (hash-ref h1 "gpu_dispatches" 0) g-pre-dec) => 1)
                     (check (hash-ref h1 "whole_model_1cb_waves" 0) => 2)
                     (check (>= (hash-ref h1 "gpu_kv_hits" 0) 1) => #t)
+                    (check (>= (hash-ref h1 "kv_sync_deferred" 0) 2) => #t)
+                    (check (hash-ref h1 "kv_sync_flushes" 0) => 0)
+                    (check (>= (hash-ref h1 "bh_readbacks_elided" 0) 2) => #t)
                     (check (hash-ref h1 "weight_cache_misses" 0) => miss0)
                     (check (hash-ref h1 "weight_upload_bytes" 0) => bytes0)
                     (check (> (hash-ref h1 "weight_cache_hits" 0) 0) => #t)))
+                ;; 2b. Live COW fork triggers automatic dirty-KV flush visible on `/metrics`
+                (let ((fk (emmu-seq-fork s1)))
+                  (unwind-protect
+                    (let ((hf (metal-resident-dataplane-metrics-hash)))
+                      (check (>= (hash-ref hf "kv_sync_flushes" 0) 1) => #t))
+                    (emmu-seq-release-all! fk)))
+                ;; 2c. Live FP16 (`ushort4`) serving mode exports `weight_f16_*` & `fp16_gemm_dispatches`
+                (let ((prev-dt (c-kont-metal-resident-weight-dtype)))
+                  (unwind-protect
+                    (begin
+                      (c-kont-metal-resident-set-weight-dtype! 'f16)
+                      (c-kont-batch-reset bc) (c-kont-batch-push-unmasked-ex bc s1 17 21 1)
+                      (check (c-kont-engine-batch-exec eng bc 1 1) => 1)
+                      (c-kont-batch-reset bc) (c-kont-batch-push-unmasked-ex bc s1 18 22 1)
+                      (check (c-kont-engine-batch-exec eng bc 1 1) => 1)
+                      (let ((h16 (metal-resident-dataplane-metrics-hash)))
+                        (check (> (hash-ref h16 "weight_f16_bytes" 0) 0) => #t)
+                        (check (> (hash-ref h16 "weight_f16_misses" 0) 0) => #t)
+                        (check (> (hash-ref h16 "weight_f16_hits" 0) 0) => #t)
+                        (check (> (hash-ref h16 "fp16_gemm_dispatches" 0) 0) => #t)))
+                    (c-kont-metal-resident-set-weight-dtype! prev-dt)))
                 ;; 3. Exact-Lossless FP64 firewall request MUST bypass Metal and increment firewall_cpu_skips
                 (let ((mf (create-edvm-seq-manifold 16 2)))
                   (edvm-manifold-set-force-exact-precision! mf #t)

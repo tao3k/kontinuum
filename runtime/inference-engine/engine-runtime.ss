@@ -18,6 +18,8 @@
         :tao3k/kontinuum/runtime/inference-engine/model-formats
         :tao3k/kontinuum/runtime/inference-engine/device-evaluator
         :tao3k/kontinuum/runtime/inference-engine/execution-engine
+        (only-in :tao3k/kontinuum/runtime/inference-engine/metal-resident-executor
+                 metal-resident-weight-dtype metal-resident-set-weight-dtype!)
         :tao3k/kontinuum/runtime/inference-engine/bpe-tokenizer
         (only-in :tao3k/kontinuum/std/contracts/substrate-capability
                  make-substrate-engine-capability
@@ -138,6 +140,10 @@
         c-kont-tiled-attn-telemetry-reset!
         c-kont-metal-resident-telemetry-snapshot
         c-kont-metal-resident-telemetry-reset!
+        c-kont-metal-resident-weight-dtype
+        c-kont-metal-resident-set-weight-dtype!
+        metal-resident-weight-dtype
+        metal-resident-set-weight-dtype!
         c-kont-batch-spec-op-dispatches
         c-kont-batch-looped-prelude-skips
         c-kont-batch-set-layer-slice-plan
@@ -317,6 +323,8 @@
 (def c-kont-tiled-attn-telemetry-reset!            tiled-attn-telemetry-reset!)
 (def c-kont-metal-resident-telemetry-snapshot      metal-resident-telemetry-snapshot)
 (def c-kont-metal-resident-telemetry-reset!        metal-resident-telemetry-reset!)
+(def c-kont-metal-resident-weight-dtype            metal-resident-weight-dtype)
+(def c-kont-metal-resident-set-weight-dtype!       metal-resident-set-weight-dtype!)
 (def c-kont-batch-spec-op-dispatches               batch-spec-op-dispatches)
 (def c-kont-batch-looped-prelude-skips             batch-looped-prelude-skips)
 (def c-kont-batch-set-layer-slice-plan             batch-set-layer-slice-plan!)

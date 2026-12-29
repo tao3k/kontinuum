@@ -177,6 +177,8 @@
       (check (>= (.@ ablation live-metal-superblock-cb-collapse-gain) 2.3) => #t)
       (check (.@ ablation live-metal-whole-model-1cb-ok?) => #t)
       (check (>= (.@ ablation live-metal-whole-model-1cb-gain) 13.0) => #t)
+      (check (.@ ablation live-metal-deferred-kv-fp16-ok?) => #t)
+      (check (>= (.@ ablation live-metal-deferred-kv-fp16-gain) 2.0) => #t)
       (check (> (.@ ablation live-progressive-cegar-cut-gain) 2.0) => #t)
       (check (> (.@ ablation live-http-pingpong-epilogue-gain) 3.0) => #t)
       (check (> (.@ ablation live-spacetime-thinking-governor-gain) 3.5) => #t)

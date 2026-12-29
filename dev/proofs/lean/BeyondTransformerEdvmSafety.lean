@@ -90,6 +90,7 @@ import BeyondTransformerEdvm.MconeSessionCoherentNeuralResyncSoundness
 import BeyondTransformerEdvm.SpecTreeWaveAndRiskGovernorLaw
 import BeyondTransformerEdvm.SuperblockTapeAndCompoundAutotunerLaw
 import BeyondTransformerEdvm.WholeModelOneCbResidentAttentionLaw
+import BeyondTransformerEdvm.DeferredKvAndFp16WeightBandwidthLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors

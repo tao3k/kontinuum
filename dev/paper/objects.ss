@@ -249,6 +249,8 @@
   (display " (G_CbCollapse=" out) (display (.@ ab live-metal-superblock-cb-collapse-gain) out) (display ")" out)
   (display " | Metal Whole-Model 1-CB Attention 0-ULP  " out) (write (.@ ab live-metal-whole-model-1cb-ok?) out)
   (display " (G_WholeModel1CB=" out) (display (.@ ab live-metal-whole-model-1cb-gain) out) (display ")" out)
+  (display " | Metal Deferred KV & FP16 Weights 0-ULP  " out) (write (.@ ab live-metal-deferred-kv-fp16-ok?) out)
+  (display " (G_Fp16Weight=" out) (display (.@ ab live-metal-deferred-kv-fp16-gain) out) (display ")" out)
   (display "\n  Live Progressive CEGAR Split-Merkle Cut  " out) (write (.@ ab live-progressive-cegar-cut-ok?) out)
   (display " (G_ProgCut=" out) (display (.@ ab live-progressive-cegar-cut-gain) out) (display ")" out)
   (display " | HTTP Bucket-3 Failover & Fused Epilogue  " out) (write (.@ ab live-http-pingpong-failover-ok?) out)

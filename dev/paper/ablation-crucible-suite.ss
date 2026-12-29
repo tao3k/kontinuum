@@ -32,6 +32,7 @@
         "./metal-resident-uma-dataplane-crucible.ss"
         "./metal-superblock-coalescing-crucible.ss"
         "./metal-whole-model-1cb-crucible.ss"
+        "./metal-deferred-kv-fp16-crucible.ss"
         "./progressive-cut-pingpong-failover-crucible.ss"
         "./spacetime-thinking-cartridge-crucible.ss"
         "./causal-bitplane-counter-pareto-crucible.ss"
@@ -86,6 +87,7 @@
                  ((rmu-r-ok? rmu-r-g _rmu-ub) (run-live-metal-resident-uma-dataplane-crucible!))
                  ((sbf-r-ok? sbf-r-g _sbf-el) (run-live-metal-superblock-coalescing-crucible!))
                  ((wm1-r-ok? wm1-r-g _wm1-el) (run-live-metal-whole-model-1cb-crucible!))
+                 ((dkf-r-ok? dkf-r-g _dkf-fb) (run-live-metal-deferred-kv-fp16-crucible!))
                  ((pc-ok? pc-g pf-ok? pf-g) (run-live-progressive-cut-and-pingpong-failover-crucible))
                  ((st-r-ok? st-r-g cg-r-ok? cg-r-g) (run-live-spacetime-thinking-and-cartridge-crucible))
                  ((cb-r-ok? cb-r-g cp-r-ok? cp-r-g) (run-live-causal-bitplane-and-counter-pareto-crucible))
@@ -116,6 +118,7 @@
           (ccp-ok? . ,ccp-r-ok?) (ccp-gain . ,ccp-r-g) (toa-ok? . ,toa-r-ok?) (toa-gain . ,toa-r-g)
           (rmu-ok? . ,rmu-r-ok?) (rmu-gain . ,rmu-r-g) (sbf-ok? . ,sbf-r-ok?) (sbf-gain . ,sbf-r-g)
           (wm1-ok? . ,wm1-r-ok?) (wm1-gain . ,wm1-r-g)
+          (dkf-ok? . ,dkf-r-ok?) (dkf-gain . ,dkf-r-g)
           (pcf-ok? . ,pc-ok?) (pcf-gain . ,pc-g) (wpff-ok? . ,pf-ok?) (wpff-gain . ,pf-g)
           (stg-ok? . ,st-r-ok?) (stg-gain . ,st-r-g) (bcl-ok? . ,cg-r-ok?) (bcl-gain . ,cg-r-g)
           (ccb-ok? . ,cb-r-ok?) (ccb-gain . ,cb-r-g) (hcp-ok? . ,cp-r-ok?) (hcp-gain . ,cp-r-g)

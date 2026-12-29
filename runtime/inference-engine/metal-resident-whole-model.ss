@@ -3,13 +3,14 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Whole-Model `1-CB` Resident Metal UMA Executor
-;;; (`runtime/inference-engine/metal-resident-whole-model.ss`, `WM-1..WM-4`).
+;;; (`runtime/inference-engine/metal-resident-whole-model.ss`, `WM-1..WM-4`, `DKF-1..DKF-4`).
 ;;;
 ;;; Collapses an entire `L`-layer Dense GQA forward pass (`sl-s .. sl-e`) plus
 ;;; optional terminal `FinalNorm -> LM-Head -> [Softcap]` into ONE single Metal
-;;; Command Buffer (`1-CB`, `L + 1 -> 1 CB`) with ZERO inter-layer host barriers.
-;;; Composes `metal-resident-kv-mirror.ss` for `emmu-slab-arena` KV coherence.
-;;; Strictly `< 290` LOC, zero OS mutexes, zero raw shader strings, `CSRC_DIFF = 0`.
+;;; Command Buffer (`1-CB`, `L + 1 -> 1 CB`) with ZERO inter-layer host barriers,
+;;; deferred dirty-range KV coherence (`0` steady host KV syncs), terminal `bh`
+;;; readback elision, and optional `2x`-bandwidth `FP16` (`ushort4`) 2D weights.
+;;; Strictly `< 320` LOC, zero OS mutexes, zero raw shader strings, `CSRC_DIFF = 0`.
 
 (import :tao3k/kontinuum/std/lease/emmu-slab-arena
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
@@ -35,15 +36,15 @@
     (list (list 3 (u32s->u8v-le (list m d +wm-eps-bits+)))))
   (fx+ rec 1))
 
-(def (%wm-gemm! ctx tape rec bw bx by rows cols m)
-  (tape-pack-dispatch! GpuTapeOps. tape rec 0 (metal-resident-ctx-pso-gemm ctx)
+(def (%wm-gemm! pso tape rec bw bx by rows cols m)
+  (tape-pack-dispatch! GpuTapeOps. tape rec 0 pso
     (metal-resident-ceil4 rows) (metal-resident-ceil4 m) 1 32 4 1
     (list (list 0 bw 0) (list 1 bx 0) (list 2 by 0))
     (list (list 3 (u32s->u8v-le (list rows cols m 0)))))
   (fx+ rec 1))
 
-(def (%wm-glu! ctx tape rec bwg bwu bx ba fdim hdim m act-k)
-  (tape-pack-dispatch! GpuTapeOps. tape rec 0 (metal-resident-ctx-pso-glu ctx)
+(def (%wm-glu! pso tape rec bwg bwu bx ba fdim hdim m act-k)
+  (tape-pack-dispatch! GpuTapeOps. tape rec 0 pso
     (metal-resident-ceil4 fdim) (metal-resident-ceil4 m) 1 32 4 1
     (list (list 0 bwg 0) (list 1 bwu 0) (list 2 bx 0) (list 3 ba 0))
     (list (list 4 (u32s->u8v-le (list fdim hdim m act-k 0 0)))))
@@ -75,6 +76,10 @@
     (list (list 4 (u32s->u8v-le (list nh nkv hd qd kvd row-off m-sub pos0 kloff sw scale-b acap-b)))))
   (fx+ rec 2))
 
+(def (%wm-w2d! ctx w (f16? : :boolean))
+  (if f16? (metal-resident-ensure-weight-f16-buf! ctx w)
+           (metal-resident-ensure-weight-buf! ctx w)))
+
 (def (%wm-eligible? ctx model rows p-idxs m sl-s sl-e any-edvm? hdim ffnd nh) => :boolean
   (if (let ((lvec (model-prop model 'layers)))
         (and (metal-resident-ctx? ctx)
@@ -103,7 +108,7 @@
                           (llp (fx+ l 1))))))))
     #t #f))
 
-;; Whole-Model `1-CB` Executor (`WM-1..WM-4`):
+;; Whole-Model `1-CB` Executor (`WM-1..WM-4`, `DKF-1..DKF-4`):
 ;; Returns `(values ran-1cb? lm-done? ev-lo)`.
 (def (metal-resident-exec-whole-model-1cb!
        model rows p-idxs m sl-s sl-e nl-phys h-v max-q max-kv
@@ -133,6 +138,8 @@
                             (f32vector? lm-head) (f32vector? rms-fin)
                             (or (fx= n-eval m) (fx= n-eval 1))))
              (skip-lm? (and (fx>= sl-e nl-phys) (fx= n-eval 0)))
+             (elide-bh? (and (fx>= sl-e nl-phys) (or do-lm? skip-lm?)))
+             (f16?     (eq? (metal-resident-weight-dtype) 'f16))
              (ev-lo    (and do-lm?
                          (let ((lo (make-vector n-eval #f)))
                            (let fl ((xs eval-ps) (ep 0))
@@ -196,9 +203,11 @@
                                  (acap-b (f32->u32-bits (model-attn-logit-softcap model)))
                                  (rth-b  (f32->u32-bits (model-prop model 'rope-theta 10000.0)))
                                  (k-eq-m (not (fx= (model-attention-k-eq-v model) 0)))
+                                 (pgem   (if f16? (metal-resident-ctx-pso-gemm-f16 ctx) (metal-resident-ctx-pso-gemm ctx)))
+                                 (pglu   (if f16? (metal-resident-ctx-pso-glu-f16 ctx)  (metal-resident-ctx-pso-glu ctx)))
                                  (papr   (metal-resident-ctx-pso-attn-prep ctx))
                                  (psdp   (metal-resident-ctx-pso-sdpa ctx))
-                                 (sdpa-n 0) (rec 0) (w-ok? #t))
+                                 (sdpa-n 0) (f16-n 0) (rec 0) (w-ok? #t))
                              (blind-gpu-dev-write-buf! dev bh 0 (metal-resident-pack-in! ctx h-v m hdim) (fx* m hdim 4))
                              (let llp ((l sl-s))
                                (when (and w-ok? (fx< l sl-e))
@@ -217,18 +226,18 @@
                                         (has-v (and (f32vector? vn) (fx>= (f32vector-length vn) hd)))
                                         (flags (fx+ (if has-q 1 0) (if has-k 2 0) (if has-v 4 0) (if kev? 8 0)))
                                         (brma (metal-resident-ensure-weight-buf! ctx (layer-weights-rms-att lw)))
-                                        (bwq  (metal-resident-ensure-weight-buf! ctx wq))
-                                        (bwk  (metal-resident-ensure-weight-buf! ctx wk))
-                                        (bwv  (if kev? bk (metal-resident-ensure-weight-buf! ctx wv)))
+                                        (bwq  (%wm-w2d! ctx wq f16?))
+                                        (bwk  (%wm-w2d! ctx wk f16?))
+                                        (bwv  (if kev? bk (%wm-w2d! ctx wv f16?)))
                                         (bqn  (if has-q (metal-resident-ensure-weight-buf! ctx qn) bq))
                                         (bkn  (if has-k (metal-resident-ensure-weight-buf! ctx kn) bq))
                                         (bvn  (if has-v (metal-resident-ensure-weight-buf! ctx vn) bq))
-                                        (bwo  (metal-resident-ensure-weight-buf! ctx wo))
+                                        (bwo  (%wm-w2d! ctx wo f16?))
                                         (bpan (if (f32vector? pan) (metal-resident-ensure-weight-buf! ctx pan) 0))
                                         (brmf (metal-resident-ensure-weight-buf! ctx (layer-weights-rms-ffn lw)))
-                                        (bwg  (metal-resident-ensure-weight-buf! ctx (layer-weights-w-gate lw)))
-                                        (bwu  (metal-resident-ensure-weight-buf! ctx (layer-weights-w-up lw)))
-                                        (bwd  (metal-resident-ensure-weight-buf! ctx (layer-weights-w-down lw)))
+                                        (bwg  (%wm-w2d! ctx (layer-weights-w-gate lw) f16?))
+                                        (bwu  (%wm-w2d! ctx (layer-weights-w-up lw) f16?))
+                                        (bwd  (%wm-w2d! ctx (layer-weights-w-down lw) f16?))
                                         (bpff (if (f32vector? pffn) (metal-resident-ensure-weight-buf! ctx pffn) 0)))
                                    (if (or (fx< brma 0) (fx< bwq 0) (fx< bwk 0) (fx< bwv 0) (fx< bqn 0) (fx< bkn 0)
                                            (fx< bvn 0) (fx< bwo 0) (fx< bpan 0) (fx< brmf 0) (fx< bwg 0)
@@ -237,9 +246,10 @@
                                      (let ((scale-b (f32->u32-bits (fl/ 1.0 (flsqrt (exact->inexact hd)))))
                                            (vb-src  (if kev? bk bv)))
                                        (set! rec (%wm-rms! ctx tape rec bh brma bx m hdim))
-                                       (set! rec (%wm-gemm! ctx tape rec bwq bx bq qd hdim m))
-                                       (set! rec (%wm-gemm! ctx tape rec bwk bx bk kvd hdim m))
-                                       (unless kev? (set! rec (%wm-gemm! ctx tape rec bwv bx bv kvd hdim m)))
+                                       (set! rec (%wm-gemm! pgem tape rec bwq bx bq qd hdim m))
+                                       (set! rec (%wm-gemm! pgem tape rec bwk bx bk kvd hdim m))
+                                       (unless kev? (set! rec (%wm-gemm! pgem tape rec bwv bx bv kvd hdim m)))
+                                       (when f16? (set! f16-n (fx+ f16-n (if kev? 5 6))))
                                        (if single-contig?
                                          (let* ((ent (cdar seq-ents))
                                                 (kloff (fx* l (vector-ref ent 2) max-kv)))
@@ -257,32 +267,36 @@
                                                            nh nkv hd qd kvd p 1 (batch-row-pos r) kloff flags rth-b sw scale-b acap-b))
                                                (set! sdpa-n (fx+ sdpa-n 1)))
                                              (plp (fx+ p 1)))))
-                                       (set! rec (%wm-gemm! ctx tape rec bwo bao bo hdim qd m))
+                                       (set! rec (%wm-gemm! pgem tape rec bwo bao bo hdim qd m))
                                        (when (f32vector? pan) (set! rec (%wm-rms! ctx tape rec bo bpan bo m hdim)))
                                        (set! rec (%wm-resadd! ctx tape rec bh bo (fx* m hdim)))
                                        (set! rec (%wm-rms! ctx tape rec bh brmf bx m hdim))
-                                       (set! rec (%wm-glu! ctx tape rec bwg bwu bx ba ffnd hdim m act-k))
-                                       (set! rec (%wm-gemm! ctx tape rec bwd ba bo hdim ffnd m))
+                                       (set! rec (%wm-glu! pglu tape rec bwg bwu bx ba ffnd hdim m act-k))
+                                       (set! rec (%wm-gemm! pgem tape rec bwd ba bo hdim ffnd m))
                                        (when (f32vector? pffn) (set! rec (%wm-rms! ctx tape rec bo bpff bo m hdim)))
                                        (set! rec (%wm-resadd! ctx tape rec bh bo (fx* m hdim))))))
                                  (llp (fx+ l 1))))
                              (when (and w-ok? do-lm?)
                                (let ((brmf2  (metal-resident-ensure-weight-buf! ctx rms-fin))
-                                     (blmw   (metal-resident-ensure-weight-buf! ctx lm-head))
+                                     (blmw   (%wm-w2d! ctx lm-head f16?))
                                      (bh-off (if (fx= n-eval 1) (fx* (car eval-ps) hdim 4) 0)))
                                  (if (or (fx< brmf2 0) (fx< blmw 0))
                                    (set! w-ok? #f)
                                    (begin
                                      (set! rec (%wm-rms! ctx tape rec bh brmf2 bx n-eval hdim bh-off))
-                                     (set! rec (%wm-gemm! ctx tape rec blmw bx bq vsz hdim n-eval))
+                                     (set! rec (%wm-gemm! pgem tape rec blmw bx bq vsz hdim n-eval))
+                                     (when f16? (set! f16-n (fx+ f16-n 1)))
                                      (when (fl> fcap 0.0)
                                        (set! rec (%wm-softcap! ctx tape rec bq (fx* n-eval vsz) fcap)))))))
                              (and w-ok?
                                   (metal-resident-submit-and-wait! ctx rec)
                                   (begin
                                     (when do-lm? (metal-resident-read-out! ctx bq 1 ev-lo n-eval vsz))
-                                    (metal-resident-read-out! ctx bh 2 h-v m hdim)
-                                    (metal-resident-kv-sync-to-arena! dev model seq-ents rows p-idxs m sl-s sl-e max-kv ser-sc)
+                                    (if elide-bh?
+                                      (metal-resident-record-bh-elided!)
+                                      (metal-resident-read-out! ctx bh 2 h-v m hdim))
+                                    (metal-resident-kv-mark-dirty! ctx model seq-ents rows p-idxs m sl-s sl-e)
+                                    (when (fx> f16-n 0) (metal-resident-record-fp16-dispatches! f16-n))
                                     (metal-resident-record-whole-model-telemetry!
                                       sdpa-n kv-hits kv-hyds (fx+ (fx* 3 nl-sl) (if do-lm? 0 -1)))
                                     #t)))))))))))

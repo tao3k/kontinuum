@@ -264,12 +264,32 @@
 (def (f32->u32-bits x)
   (##flonum->ieee754-32 (exact->inexact x)))
 
+(defrules %bco-fnv64-limb ()
+  ((_ hi lo byte (nh nl) body ...)
+   (let* ((lx (##fxxor lo byte))
+          (tl (##fx* 435 lx))
+          (nl (##fxand tl #xFFFFFFFF))
+          (nh (##fxand (##fx+ (##fx* 435 hi)
+                              (##fx+ (##fxarithmetic-shift-left (##fxand lx #xFFFFFF) 8)
+                                     (##fxarithmetic-shift-right tl 32)))
+                       #xFFFFFFFF)))
+     body ...)))
+
+;; Zero-bignum 2x32-bit split-limb IEEE-754 FNV-1a 64-bit over `fv[0..lim)`
+;; (bit-exact mod 2^64 with `fnv64-mix-u32-le`, zero inner-loop bignum allocs).
 (def (fnv64-f32vector (fv : :f32vector) (n #f))
-  (let ((lim (or n (f32vector-length fv))))
-    (let lp ((i 0) (h +fnv64-offset+))
-      (if (fx>= i lim)
-        h
-        (lp (fx+ i 1) (fnv64-mix-u32-le h (##flonum->ieee754-32 (f32vector-ref fv i))))))))
+  (let ((lim (if n (fxmin (:- n :fixnum) (f32vector-length fv)) (f32vector-length fv))))
+    (if (fx<= lim 0)
+      +fnv64-offset+
+      (let lp ((i 0) (hi #xCBF29CE4) (lo #x84222325))
+        (if (##fx>= i lim)
+          (bitwise-ior (arithmetic-shift hi 32) lo)
+          (let ((w (##flonum->ieee754-32 (##f32vector-ref fv i))))
+            (%bco-fnv64-limb hi lo (##fxand w #xFF) (nh0 nl0)
+              (%bco-fnv64-limb nh0 nl0 (##fxand (##fxarithmetic-shift-right w 8) #xFF) (nh1 nl1)
+                (%bco-fnv64-limb nh1 nl1 (##fxand (##fxarithmetic-shift-right w 16) #xFF) (nh2 nl2)
+                  (%bco-fnv64-limb nh2 nl2 (##fxand (##fxarithmetic-shift-right w 24) #xFF) (nh3 nl3)
+                    (lp (##fx+ i 1) nh3 nl3)))))))))))
 
 ;;; ============================================================================
 ;;; 4. Buffered Binary File Readers (via Tier-1 `HostStorageCap.`)

@@ -39,7 +39,16 @@
         emmu-seq-borrow-read-blocks!
         emmu-seq-ssm-is-sole-owner
         emmu-seq-take-sole-ssm-slot!
-        emmu-seq-restore-ssm-slot!)
+        emmu-seq-restore-ssm-slot!
+        emmu-seq-register-kv-sync-hook!
+        emmu-seq-ensure-host-kv-synced!)
+
+(def *emmu-seq-kv-sync-hook* (make-atomic-box #f))
+(def (emmu-seq-register-kv-sync-hook! fn) => :void
+  (atomic-box-set! *emmu-seq-kv-sync-hook* (if (procedure? fn) fn #f) (memory-order release)) (void))
+(def (emmu-seq-ensure-host-kv-synced! seq) => :void
+  (let ((fn (atomic-box-ref *emmu-seq-kv-sync-hook* (memory-order acquire))))
+    (when (and (procedure? fn) (emmu-seq? seq)) (fn seq))) (void))
 
 ;; 3-state `emmu-seq-released-b` lifecycle: `0 = private-live`, `1 = released`, `2 = shared-under-mu`.
 ;; Any COW/mutator op upgrades `0 -> 2` atomically; `emmu-seq-release-all!` fast-paths `0 -> 1` with 0 `a.mu`!
@@ -122,11 +131,9 @@
 ;; Lock-consistent O(1) logical COW fork via immutable persistent `pt-seg`.
 ;; Strict lock hierarchy: parent `a.mu` -> child `ssm-pool.mu`.
 (def (emmu-seq-fork (parent : :t))
-  (if (or (not (emmu-seq? parent)) (%seq-released? parent))
-    #f
-    (let ((a (emmu-seq-arena parent)))
-      (if (not (%arena-open? a))
-        #f
+  (if (or (not (emmu-seq? parent)) (%seq-released? parent)) #f
+    (let ((_ (emmu-seq-ensure-host-kv-synced! parent)) (a (emmu-seq-arena parent)))
+      (if (not (%arena-open? a)) #f
         (with-arena-write-lock a
           (if (or (not (%arena-open? a)) (not (%seq-upgrade-shared! parent)))
             #f
@@ -167,11 +174,9 @@
 
 ;; Lock-consistent prefix fork with SSM retain check & block rollback.
 (def (emmu-seq-fork-prefix (parent : :t) (keep-blocks : :fixnum))
-  (if (or (not (emmu-seq? parent)) (%seq-released? parent))
-    #f
-    (let ((a (emmu-seq-arena parent)))
-      (if (not (%arena-open? a))
-        #f
+  (if (or (not (emmu-seq? parent)) (%seq-released? parent)) #f
+    (let ((_ (emmu-seq-ensure-host-kv-synced! parent)) (a (emmu-seq-arena parent)))
+      (if (not (%arena-open? a)) #f
         (with-arena-write-lock a
           (if (or (not (%arena-open? a)) (not (%seq-upgrade-shared! parent)))
             #f
@@ -203,11 +208,9 @@
 
 ;; Checked eager clone with full rollback on alloc or copy failure.
 (def (emmu-seq-clone-eager (parent : :t))
-  (if (or (not (emmu-seq? parent)) (%seq-released? parent))
-    #f
-    (let ((a (emmu-seq-arena parent)))
-      (if (not (%arena-open? a))
-        #f
+  (if (or (not (emmu-seq? parent)) (%seq-released? parent)) #f
+    (let ((_ (emmu-seq-ensure-host-kv-synced! parent)) (a (emmu-seq-arena parent)))
+      (if (not (%arena-open? a)) #f
         (with-arena-write-lock a
           (if (or (not (%arena-open? a)) (not (%seq-upgrade-shared! parent)))
             #f
@@ -596,6 +599,7 @@
                  0))
              :fixnum))))
     (else
+     (emmu-seq-ensure-host-kv-synced! seq)
      (let* ((s    (:- seq emmu-seq))
             (a    (emmu-seq-arena s))
             (bids (if (s32vector? out-bids-s32)
@@ -651,6 +655,7 @@
     ((or (not (emmu-seq? seq)) (%seq-released? seq) (fx< start-idx 0) (fx<= count 0)
          (not (s32vector? bids-buf)) (fx< (s32vector-length bids-buf) count)) -1)
     (else
+     (emmu-seq-ensure-host-kv-synced! seq)
      (let* ((s    (:- seq emmu-seq)) (a (emmu-seq-arena s))
             (brfn (%arena-borrow-read-fn a)) (sbuf (emmu-slab-arena-slab-u8 a))
             (ops  (emmu-slab-arena-ops a)))

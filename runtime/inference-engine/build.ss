@@ -27,6 +27,7 @@
         "model-formats"
         "metal-resident-kernels-ast"
         "metal-resident-attention-ast"
+        "metal-resident-fp16-weights-ast"
         "metal-resident-executor"
         "metal-resident-superblocks"
         "batch-smp-pool"
