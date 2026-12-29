@@ -3,7 +3,8 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;; Wave-session core helpers, MTP slot bridge, and open-span runner.
 
-(import :std/sync/concurrent
+(import :std/sync/atomic
+        :std/sync/concurrent
         (only-in :std/string/utf8 utf8->string)
         (only-in :clan/poo/object .@ .call object?)
         (only-in :tao3k/kontinuum/std/contracts/rate-distortion
@@ -111,12 +112,21 @@
 (def (%full-rt-ensure-bpat-solver! prog)
   (and prog (active-idwr-bpat-wave-solver)))
 
+;; Boot-invariant host UMA geometry `(vector total-ram-mib gpu-cap-mib os-floor-mib)` cached once per process
+;; (`0.00 ms` per-turn overhead instead of spawning blocking `vm_stat`/`sysctl`/`memory_pressure` every turn).
+(def +full-rt-host-uma-geom-box+ (make-atomic-box #f))
+
 (def (%full-rt-capture-host-uma-geom)
-  (let* ((tel   (host-os-detailed-memory-telemetry))
-         (tram  (fxmax 1024 (host-memory-telemetry-total-ram-mib tel)))
-         (gcap  (host-memory-telemetry-gpu-working-set-cap-mib tel))
-         (osflr (adaptive-os-floor-mib tram gcap)))
-    (vector tram gcap osflr)))
+  (let ((hit (atomic-box-ref +full-rt-host-uma-geom-box+ (memory-order acquire))))
+    (if (vector? hit)
+      hit
+      (let* ((tel   (host-os-detailed-memory-telemetry))
+             (tram  (fxmax 1024 (host-memory-telemetry-total-ram-mib tel)))
+             (gcap  (host-memory-telemetry-gpu-working-set-cap-mib tel))
+             (osflr (adaptive-os-floor-mib tram gcap))
+             (v     (vector tram gcap osflr)))
+        (atomic-box-set! +full-rt-host-uma-geom-box+ v (memory-order release))
+        v))))
 
 ;; Zero-OS-fork decode-loop BPAT plan refresh (`os-probe-forks == 0`):
 ;; receives pre-captured static host UMA geometry `(tram gcap osflr)` from turn entry

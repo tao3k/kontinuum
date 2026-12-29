@@ -521,7 +521,7 @@
                        diff-cal-b2-q16
                        diff-cal-q16)))
     (if (or (fx<= lim 1) (fx<= bd 1)
-            (and (not force-unthrottled?) (fl> c-obs max-obs-frac)))
+            (and (not force-unthrottled?) (not sunk-cost-post-diff?) (fl> c-obs max-obs-frac)))
       (values 1 0 1.0)
       (let* ((use-sc?   (tree-scratch-admissible? scratch-opt lim bd))
              (cand-toks (if use-sc? (tree-scratch-cand-toks scratch-opt) (make-s32vector lim 0)))
@@ -676,7 +676,7 @@
                                            (tau-b  (flmax 1.0 (:- (tau-fn k) :flonum)))
                                            (gain   (fl/ el-k (fl+ tau-b c-obs)))
                                            (adm?   (if sunk-cost-post-diff?
-                                                     (sunk-cost-width-admissible? el-k tau-b c-obs eps max-obs-frac)
+                                                     (sunk-cost-width-admissible? el-k tau-b c-obs eps (flmax 1.50 max-obs-frac))
                                                      (width-admissible? el-k tau-b c-obs eps max-obs-frac))))
                                       (if (and adm? (fl> gain best-g))
                                         (lp (cdr ks) k gain el-raw br-k)

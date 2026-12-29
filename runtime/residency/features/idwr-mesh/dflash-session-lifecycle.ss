@@ -203,6 +203,7 @@
                         (ir?   (and (pre-wired-expert-slab-driver? pdrv)
                                     (pre-wired-expert-slab-driver-inram-strided? pdrv)
                                     #t))
+                        (bg-warm? (procedure? should-yield?-fn))
                         (slbid (:- ((.@ jl dflash-frspec-ids-bid) df) :fixnum))
                         (kfr   (:- ((.@ jl dflash-k-fr) df) :fixnum))
                         (vsz   (:- (model-session-vocab-size rt-opt) :fixnum)))
@@ -220,7 +221,6 @@
                                                    (c4-rewriter-stack-active-certified-super32 c4-opt)))
                                 (cs32         (and (certified-super32-bank? cs32-raw) cs32-raw))
                                 (with-mode!   (.@ (.@ FullRtWorkerFeatures. idwr-tape-prewarm) with-prewarm-mode!))
-                                (bg-warm?     (procedure? should-yield?-fn))
                                 (sl-widths    (if bg-warm?
                                                 ((.@ (.@ FullRtWorkerFeatures. silence-warm) shortlist-prewarm-widths))
                                                 '(1 2 4 8)))
@@ -261,7 +261,7 @@
                                (set! (gpu-program-last-plan-linear? prog) saved-lin?)
                                (set! (graph-tape-encoder-cache-hits tenc) saved-hits)
                                (set! (graph-tape-encoder-cache-misses tenc) saved-misses)))))))
-                   (when (and ir? (not (yielded?)))
+                   (when (and ir? bg-warm? (not (yielded?)))
                      (with-catch
                        (lambda (_e) (void))
                        (lambda ()

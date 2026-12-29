@@ -10,7 +10,10 @@
         :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/residency-stratum-policy
         :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy
         :tao3k/kontinuum/runtime/epistemic-collapse/dflash-governance-policy
+        :tao3k/kontinuum/std/decoding/features/dflash/tree-builder
         :tao3k/kontinuum/runtime/wavefront/gpu-weight-arena
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/kmajor-prefetch-moe-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/persistent-megakernel-vm-ast)
 
 (export physical-roofline-and-inram-clean-mmap-pbt-test)
@@ -91,4 +94,38 @@
       (check (wavefront-inram-anti-regression-ok? #t #t 128 128 30  30 1 0 0) => #f)
       (check (wavefront-inram-anti-regression-ok? #t #t 128 128 30  30 0 1 0) => #f)
       (check (wavefront-inram-anti-regression-ok? #t #t 128 128 30  30 0 0 1) => #f)
-      (check (wavefront-inram-anti-regression-ok? #f #f 57  128 192 30 5 5 5) => #t))))
+      (check (wavefront-inram-anti-regression-ok? #f #f 57  128 192 30 5 5 5) => #t))
+
+    (test-case "Bellman sunk-cost eblk closure, demand-driven B=8 horizon, & Q4_0 K-major MoE AST"
+      ;; Bellman sunk-cost post-diffusion accepts net-positive draft even when c_obs = 0.72 > 0.60
+      (let* ((ht (make-u32vector 16 0))
+             (hm (make-f32vector 32 0.0))
+             (ot (make-s32vector 16 0))
+             (op (make-s32vector 16 -1)))
+        (do ((r 1 (fx+ r 1))) ((fx>= r 8))
+          (u32vector-set! ht (fx* r 2) (fx+ 100 r))
+          (u32vector-set! ht (fx+ (fx* r 2) 1) (fx+ 200 r))
+          (f32vector-set! hm (fx* r 4) 0.90)
+          (f32vector-set! hm (fx+ (fx* r 4) 1) 0.05))
+        (let-values (((vn _br _el)
+                      (build-entropy-tree! 42 ht hm 8 ot op 8 18.0 25.0
+                        (lambda (B) (cond ((fx<= B 2) 1.2) ((fx<= B 4) 1.5) (else 1.65)))
+                        #f #f 0.02 0.60 1.0 65536 #f #t #f 0.85 65536 #t)))
+          (check (fx> vn 1) => #t))
+        ;; Pre-diffusion (sunk-cost-post-diff? = #f) still respects max-obs-frac = 0.60
+        (let-values (((vn2 _br2 _el2)
+                      (build-entropy-tree! 42 ht hm 8 ot op 8 18.0 25.0
+                        (lambda (B) (cond ((fx<= B 2) 1.2) ((fx<= B 4) 1.5) (else 1.65)))
+                        #f #f 0.02 0.60 1.0 65536 #f #f #f 0.85 65536 #t)))
+          (check vn2 => 1)))
+      ;; Demand-driven horizon stays at M=8 quantum until sat-streak >= 3
+      (check (dflash-super-wave-block-size 16 8 5 4 0 16) => 8)
+      (check (dflash-super-wave-block-size 16 8 8 4 2 16) => 8)
+      (check (dflash-super-wave-block-size 16 8 8 4 3 16) => 16)
+      (check (dflash-super-wave-block-size 16 16 5 4 0 16) => 8)
+      ;; Q4_0 K-major software-prefetched hot-MoE AST tiles registered & emitted cleanly
+      (let* ((ast (emit-kmajor-prefetch-moe-tiles-ast))
+             (txt (object->string ast)))
+        (check (fx>= (length ast) 7) => #t)
+        (check (not (not (string-contains txt "mg_moe_gu_ind_hot_kmajor_pf_w8_f32_q4_0"))) => #t)
+        (check (not (not (string-contains txt "mg_moe_down_ind_hot_kmajor_pf_w4_f32_q4_0"))) => #t)))))

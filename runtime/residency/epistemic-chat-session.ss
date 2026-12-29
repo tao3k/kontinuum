@@ -33,6 +33,11 @@
         :tao3k/kontinuum/runtime/wavefront/moe-certified-sparse-driver
         :tao3k/kontinuum/runtime/wavefront/expert-residency-handoff
         :tao3k/kontinuum/runtime/wavefront/gpu-weight-arena
+        :tao3k/kontinuum/runtime/wavefront/q4k-gpu-weight-arena
+        (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
+                 pre-wired-expert-slab-driver-for-prog pre-wired-expert-slab-driver-inram-strided?
+                 pre-wired-expert-slab-driver-coal-ready? pre-wired-expert-slab-driver-set-certificate!)
+        (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate BoundedKlCert.)
         :tao3k/kontinuum/runtime/wavefront/persistent-megakernel-rewriter
         :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
         :tao3k/kontinuum/runtime/wavefront/prewarm-egraph-autolock
@@ -190,17 +195,15 @@
                                  trace-jit-opt:   (trace-jit-opt #f))
   => epistemic-chat-driver
   (let* ((g      (model-session-graph sess))
-         ;; Eagerly trigger topology scan so `gpu-program-has-moe?` is exact before
-         ;; `Q4_0_GPU` mode selection, PVM bank creation, Super32, and warmup (`[RED-NEG 59]`).
          (_topo  (when g (gpu-prog-has-recurrent? g)))
          (tenc   (make-metal-tape-encoder g))
          (use-q4 (c4-q4gpu-session-admissible? g tenc enable-q4gpu?))
          (c4stk  (create-c4-rewriter-stack))
          (_ssf   (c4-rewriter-stack-attach-superstage! c4stk tenc))
          (q4ar   (and use-q4 (q4gpu-arena-create g)))
-         (_q4rw  (when q4ar
-                   (c4-rewriter-stack-set-q4gpu!
-                     c4stk tenc q4ar mode: 'pareto-f32 min-b: 1 max-b: 64)))
+         (_q4rw  (when q4ar (c4-rewriter-stack-set-q4gpu! c4stk tenc q4ar mode: 'pareto-f32 min-b: 1 max-b: 64)))
+         (q4kar  (and (not q4ar) (c4-q4kgpu-session-admissible? g tenc enable-q4gpu?) (q4kgpu-arena-create g)))
+         (_q4krw (when q4kar (c4-rewriter-stack-set-q4kgpu! c4stk tenc q4kar min-b: 1 max-b: 64)))
          (pvm-b  (and enable-pvm?
                       (persistent-megakernel-bank-create!
                         g k-res: pvm-k-res
@@ -298,7 +301,10 @@
          (_dfgov (when dflash
                    (set! (dflash-block-engine-governor dflash)
                          (epistemic-wave-session-entropy-gov ws))
-                   (pb-session-attach-dflash! ws dflash)))
+                   (pb-session-attach-dflash! ws dflash)
+                   (let ((pd (and g (pre-wired-expert-slab-driver-for-prog g))))
+                     (when (and pd (pre-wired-expert-slab-driver-inram-strided? pd) (pre-wired-expert-slab-driver-coal-ready? pd))
+                       (pre-wired-expert-slab-driver-set-certificate! pd BoundedKlCert.)))))
          (eagle  (and keg3-path
                       (let ((e (eagle-engine-create g governor: (epistemic-wave-session-entropy-gov ws)
                                                     max-frspec-k: max-frspec-k)))

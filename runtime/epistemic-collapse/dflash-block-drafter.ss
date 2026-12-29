@@ -202,12 +202,7 @@
                 (set! e.oov-pending-rev '())
                 (set! e.oov-waves-since-repack 8)
                 (when (fx> e.max-block-size 0)
-                  (let* ((ir?   (%dflash-inram-strided? e.prog))
-                         (vcap  (:- (.@ (current-epistemic-collapse-think-oopp-spec) dflash-verify-cap) :fixnum)))
-                    (set! e.block-size
-                      (if (dflash-decoupled-wide-draft-admissible? ir? e.max-block-size vcap)
-                        (dflash-decoupled-draft-block-size ir? e.max-block-size e.block-size vcap)
-                        (dflash-initial-active-block-size e.max-block-size)))))
+                  (set! e.block-size (dflash-initial-active-block-size e.max-block-size)))
                 (when (dflash-kv-regime-contraction-detected? abs-e pos)
                   (let* ((ir? (%dflash-inram-strided? e.prog))
                          (cr? (%dflash-coal-ready? e.prog)))
@@ -322,7 +317,12 @@
 (def (%dflash-tau-for-width (e : dflash-block-engine) (B : :fixnum)) => :flonum
   (let ((rk (%dflash-active-cert-rank e.prog)))
     (if (fx< rk 0)
-      (entropy-governor-tau-for-width e.governor B)
+      (dflash-stepped-tau-for-width
+        B
+        (entropy-governor-tau-for-width e.governor 2)
+        (entropy-governor-tau-for-width e.governor 4)
+        (entropy-governor-tau-for-width e.governor 8)
+        (entropy-governor-tau-for-width e.governor 16))
       (let* ((ir? (%dflash-inram-strided? e.prog))
              (cr? (%dflash-coal-ready? e.prog))
              (_   (%dflash-sync-tau-regime! e ir? cr?))
@@ -578,13 +578,7 @@
                (need-k   (dflash-horizon-realized-demand n-acc prop-n))
                (nobs     (fx+ e.horizon-obs-waves 1))
                (nsat     (dflash-next-horizon-sat-streak need-k e.block-size e.horizon-sat-streak))
-               (ir-dw?   (%dflash-inram-strided? e.prog))
-               (eff-vc   (if (fx> max-verify-cap 0)
-                           max-verify-cap
-                           (:- (.@ (current-epistemic-collapse-think-oopp-spec) dflash-verify-cap) :fixnum)))
-               (nblk     (if (dflash-decoupled-wide-draft-admissible? ir-dw? e.max-block-size eff-vc)
-                           (dflash-decoupled-draft-block-size ir-dw? e.max-block-size e.block-size eff-vc)
-                           (dflash-super-wave-block-size e.max-block-size e.block-size need-k nobs nsat max-verify-cap))))
+               (nblk     (dflash-super-wave-block-size e.max-block-size e.block-size need-k nobs nsat max-verify-cap)))
           (set! e.emp-p-ewma (dflash-next-emp-p-ewma e.emp-p-ewma #t obs))
           (set! e.diff-cal-b2-q16 (dflash-update-decoupled-b2-cal-q16 e.diff-cal-b2-q16 core-acc (fl+ 1.0 e.last-p1-prob) core-sw))
           (set! e.diff-cal-q16 (dflash-update-decoupled-frechet-cal-q16 e.diff-cal-q16 core-acc core-el core-sw))

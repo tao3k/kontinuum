@@ -282,18 +282,20 @@
     (when sf (sf out-accepted n-acc pos0))))
 
 (def (model-session-ranked-shortlist-core sess (cap 8192) (cjk-ratio 0.58) (ascii-ratio 0.28))
-  (let ((b (and (fx= cap 8192) (= cjk-ratio 0.58) (= ascii-ratio 0.28)
-                (> (vector-length sess) 15) (vector-ref sess 15)))
-        (build-core
-          (lambda ()
-            (let ((vocab (model-session-vocab-size sess)))
-              (emmu-shortlist-build-ranked-core
-                vocab (min vocab cap)
-                (%make-raw-piece-decoder (vector-ref sess 3) (vector-ref sess 6))
-                cjk-ratio ascii-ratio (model-session-eos-ids sess))))))
-    (if b
-      (atomic-box-get-or-init! b build-core)
-      (build-core))))
+  (let* ((b   (and (> (vector-length sess) 15) (vector-ref sess 15)))
+         (key (list cap cjk-ratio ascii-ratio))
+         (build-core
+           (lambda ()
+             (let ((vocab (model-session-vocab-size sess)))
+               (emmu-shortlist-build-ranked-core
+                 vocab (min vocab cap)
+                 (%make-raw-piece-decoder (vector-ref sess 3) (vector-ref sess 6))
+                 cjk-ratio ascii-ratio (model-session-eos-ids sess))))))
+    (if (not b)
+      (build-core)
+      (let* ((tbl (atomic-box-get-or-init! b (lambda () (make-concurrent-table 4 equal? equal?-hash))))
+             (hit (and (concurrent-table? tbl) (concurrent-table-ref tbl key #f))))
+        (if hit hit (let ((v (build-core))) (when (concurrent-table? tbl) (concurrent-table-set! tbl key v)) v))))))
 (def (model-session-next-input-tok sess)  (vector-ref sess 7))
 (def (model-session-last-prompt-ids sess) (vector-ref sess 12))
 

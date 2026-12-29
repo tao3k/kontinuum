@@ -84,6 +84,7 @@
   c4-rewriter-stack-attach-superstage!
   c4-rewriter-stack-attach-live-four-dim!
   c4-q4gpu-session-admissible?
+  c4-q4kgpu-session-admissible?
   rewriter-stack-upgrade-deferred-arena!
   c4-rewriter-stack-free-owned!
   c4-rewriter-stack-set-q4gpu!
@@ -323,30 +324,41 @@
         bank)
       #f)))
 
-;; Session-boot `Q4GpuWeightArena.` admission (`SC-6`):
-;; Admits non-hook dense models as before AND In-RAM Strided MoE shared-dense `Q4_0`
-;; backbones strictly when live UMA headroom, pressure == 0, swap, and pack cap hold.
+;; Session-boot scale-invariant `Q4GpuWeightArena.` / `Q4kGpuWeightArena.` admission:
+;; routes both dense and In-RAM Strided MoE models through `wavefront-scale-invariant-arena-admissible?`.
+(def (%c4-session-arena-admissible? prog (tenc : graph-tape-encoder) enable-flag (est-b : :fixnum) (max-dense-b : :fixnum)) => :boolean
+  (cond
+    ((or (not prog) (eq? enable-flag #f) (<= est-b 0) (> est-b max-dense-b)) #f)
+    (else
+     (let* ((has-moe? (and (graph-tape-has-range-submit-hook? tenc) #t))
+            (pdrv     (and has-moe? (pre-wired-expert-slab-driver-for-prog prog)))
+            (inram?   (and pdrv (pre-wired-expert-slab-driver-inram-strided? pdrv) #t))
+            (est-mb   (quotient (+ est-b 1048575) 1048576))
+            (tel      (host-os-detailed-memory-telemetry))
+            (tram     (host-memory-telemetry-total-ram-mib tel))
+            (avail    (host-memory-telemetry-effective-avail-mib tel))
+            (swp-pps  (host-memory-telemetry-swapout-pages-per-s tel))
+            (prs      (host-memory-telemetry-kernel-pressure-level tel))
+            (da-flr   (:- (.@ WaveExecutionGovernorSpec. dense-arena-headroom-floor-mib) :fixnum)))
+       (wavefront-scale-invariant-arena-admissible?
+         has-moe? inram? #f #t 0 tram avail est-mb da-flr prs swp-pps
+         +q4gpu-moe-inram-max-pack-mib+)))))
+
 (def (c4-q4gpu-session-admissible? prog (tenc : graph-tape-encoder) enable-q4gpu?) => :boolean
   (cond
     ((not prog) #f)
-    ((not (graph-tape-has-range-submit-hook? tenc))
-     (if (eq? enable-q4gpu? 'auto) (q4gpu-arena-admissible-dense? prog) (not (not enable-q4gpu?))))
-    ((eq? enable-q4gpu? #f) #f)
+    ((and (not (graph-tape-has-range-submit-hook? tenc)) (not (eq? enable-q4gpu? 'auto)))
+     (not (not enable-q4gpu?)))
     (else
-     (let* ((pdrv   (pre-wired-expert-slab-driver-for-prog prog))
-            (inram? (and pdrv (pre-wired-expert-slab-driver-inram-strided? pdrv))))
-       (if (not inram?)
-         #f
-         (let* ((est-b  (q4gpu-arena-estimate-bytes prog))
-                (est-mb (quotient (+ est-b 1048575) 1048576))
-                (tel    (host-os-detailed-memory-telemetry))
-                (avail  (host-memory-telemetry-effective-avail-mib tel))
-                (swu    (host-memory-telemetry-swap-used-mib tel))
-                (prs    (host-memory-telemetry-kernel-pressure-level tel))
-                (da-flr (:- (.@ WaveExecutionGovernorSpec. dense-arena-headroom-floor-mib) :fixnum))
-                (da-swp (:- (.@ WaveExecutionGovernorSpec. dense-arena-max-idle-swap-mib) :fixnum)))
-           (q4gpu-arena-moe-inram-headroom-admissible?
-             #t #t #f #t 0 avail est-mb da-flr swu prs da-swp +q4gpu-moe-inram-max-pack-mib+)))))))
+     (%c4-session-arena-admissible?
+       prog tenc enable-q4gpu? (q4gpu-arena-estimate-bytes prog) +q4gpu-auto-max-dense-bytes+))))
+
+(def (c4-q4kgpu-session-admissible? prog (tenc : graph-tape-encoder) enable-q4kgpu?) => :boolean
+  (cond
+    ((not prog) #f)
+    (else
+     (%c4-session-arena-admissible?
+       prog tenc enable-q4kgpu? (q4kgpu-arena-estimate-bytes prog) +q4gpu-auto-max-dense-bytes+))))
 
 ;; SSOT `0-ULP` Live 4D Serving Stack Attachment (`FourDimLiveServingAndTokenBudgetSafety.lean`,
 ;; Theorems `FDLS-1..FDLS-3` & `[RED-NEG-FDLS-1]`):
