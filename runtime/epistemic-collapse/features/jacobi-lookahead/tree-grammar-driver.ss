@@ -422,9 +422,10 @@
                                                                                dec-cfg raw-df-cap base-el-m tail-gain tau8-m tau16-m)
                                                             :fixnum)
                                                         (dec.tile-cliff-verify-cap raw-df-cap base-el-m tail-gain tau8-m tau16-m)))
-                                          (df-ir?     (let ((pd (and prog (pre-wired-expert-slab-driver-for-prog prog))))
-                                                        (and (pre-wired-expert-slab-driver? pd)
-                                                             (pre-wired-expert-slab-driver-inram-strided? pd))))
+                                          (df-ir?     (or (not has-m?)
+                                                          (let ((pd (and prog (pre-wired-expert-slab-driver-for-prog prog))))
+                                                            (and (pre-wired-expert-slab-driver? pd)
+                                                                 (pre-wired-expert-slab-driver-inram-strided? pd)))))
                                           (df-cap     (dflash-decoupled-verify-cap
                                                         df-ir?
                                                         (dflash-block-engine-block-size s.dflash-opt)
@@ -940,36 +941,37 @@
                               ;; Strictly enforce `roi-observe < dflash-commit < host-record-emitted`!
                               ;; Launches the GPU fused ground+prefetch CB BEFORE CPU `%pb-record-emitted!`
                               ;; so Metal GPU executes concurrently with host corpus updates, `stab`, `emit`, and `poll`.
-                              (when s.dflash-opt
-                                (dflash-engine-observe-cert-tau!
-                                  s.dflash-opt eff-vn w-ms
-                                  (entropy-tree-governor-t1-ms-ewma s.entropy-gov)
-                                  cold-tape?
-                                  crk)
-                                (when (eq? draft-src 'dflash)
-                                  (dflash-engine-roi-observe!
-                                    s.dflash-opt #t n-acc s.last-eagle-obs w-ms flush-ms cold-tape? eff-vn)))
-                              (let ((t-gr0 (%now-us)))
+                              (let ((obs-gpu-b (fx+ eff-vn jn)))
                                 (when s.dflash-opt
-                                  (let* ((acc (emmu-kv-tree-state-acc-nodes (jacobi-device-driver-kv-tree d)))
-                                         (nxt-anc (if (fx> n-acc 0) (s32vector-ref out-accepted (fx- n-acc 1)) -1))
-                                         (df-vlim (dec.horizon-commit-verify-cap df-vcap df-hw)))
-                                    (dflash-engine-commit-wave! s.dflash-opt n-acc acc nxt-anc (eq? draft-src 'other) df-vlim)
-                                    (dflash-engine-observe-emitted-oov! s.dflash-opt out-accepted n-acc)))
-                                (let ((gr-ms (if s.dflash-opt (fl/ (flmax 0.0 (fl- (%now-us) t-gr0)) 1000.0) 0.0)))
-                                  (%pb-record-emitted! s cur-tok out-accepted n-acc 0 tj-hit?)
-                                  (when tj-hit? (set! s.trace-jit-waves (fx+ s.trace-jit-waves 1)))
-                                  (when s.eagle-opt
-                                    (let ((acc (emmu-kv-tree-state-acc-nodes (jacobi-device-driver-kv-tree d))))
-                                      (eagle-engine-commit-wave! s.eagle-opt acc out-accepted n-acc)))
-                                  (when s.epistemic-ctx-opt (epistemic-context-bridge-observe-committed! s.epistemic-ctx-opt eff-vn out-accepted n-acc))
-                                  (entropy-governor-observe-wave!
-                                    s.entropy-gov eff-vn n-acc w-ms
-                                    (fl+ s.last-eagle-obs (fl+ flush-ms gr-ms))
-                                    (cond (cold-tape? 0.0)
-                                          (has-m? -1.0)
-                                          (else (entropy-tree-governor-b1-bytes s.entropy-gov)))
-                                    0.0 s.last-eagle-el))))
+                                  (dflash-engine-observe-cert-tau!
+                                    s.dflash-opt obs-gpu-b w-ms
+                                    (entropy-tree-governor-t1-ms-ewma s.entropy-gov)
+                                    cold-tape?
+                                    (if (pre-wired-expert-slab-driver? pdrv-r) crk -1))
+                                  (when (eq? draft-src 'dflash)
+                                    (dflash-engine-roi-observe!
+                                      s.dflash-opt #t n-acc s.last-eagle-obs w-ms flush-ms cold-tape? eff-vn)))
+                                (let ((t-gr0 (%now-us)))
+                                  (when s.dflash-opt
+                                    (let* ((acc (emmu-kv-tree-state-acc-nodes (jacobi-device-driver-kv-tree d)))
+                                           (nxt-anc (if (fx> n-acc 0) (s32vector-ref out-accepted (fx- n-acc 1)) -1))
+                                           (df-vlim (dec.horizon-commit-verify-cap df-vcap df-hw)))
+                                      (dflash-engine-commit-wave! s.dflash-opt n-acc acc nxt-anc (eq? draft-src 'other) df-vlim)
+                                      (dflash-engine-observe-emitted-oov! s.dflash-opt out-accepted n-acc)))
+                                  (let ((gr-ms (if s.dflash-opt (fl/ (flmax 0.0 (fl- (%now-us) t-gr0)) 1000.0) 0.0)))
+                                    (%pb-record-emitted! s cur-tok out-accepted n-acc 0 tj-hit?)
+                                    (when tj-hit? (set! s.trace-jit-waves (fx+ s.trace-jit-waves 1)))
+                                    (when s.eagle-opt
+                                      (let ((acc (emmu-kv-tree-state-acc-nodes (jacobi-device-driver-kv-tree d))))
+                                        (eagle-engine-commit-wave! s.eagle-opt acc out-accepted n-acc)))
+                                    (when s.epistemic-ctx-opt (epistemic-context-bridge-observe-committed! s.epistemic-ctx-opt eff-vn out-accepted n-acc))
+                                    (entropy-governor-observe-wave!
+                                      s.entropy-gov obs-gpu-b n-acc w-ms
+                                      (fl+ s.last-eagle-obs (fl+ flush-ms gr-ms))
+                                      (cond (cold-tape? 0.0)
+                                            (has-m? -1.0)
+                                            (else (entropy-tree-governor-b1-bytes s.entropy-gov)))
+                                      0.0 s.last-eagle-el)))))
                             (set! s.last-eagle-obs 0.0) (set! s.last-eagle-el 0.0)
                             (when (fx> jn 0)
                               (let* ((st (jacobi-device-driver-kv-tree d))

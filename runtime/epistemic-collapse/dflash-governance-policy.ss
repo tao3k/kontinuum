@@ -11,6 +11,8 @@
 ;;; state probes (`%dflash-inram-strided?`, `%dflash-coal-ready?`).
 
 (import (prefix-in :tao3k/kontinuum/std/decoding/features/dflash/governance dfg.)
+        (only-in :tao3k/kontinuum/runtime/wavefront/device-program
+                 gpu-program? gpu-program-has-moe?)
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver? pre-wired-expert-slab-driver-for-prog
                  pre-wired-expert-slab-driver-inram-strided?
@@ -57,6 +59,7 @@
   dflash-adaptive-diffusion-block-size
   dflash-super-wave-block-size
   dflash-bellman-horizon-block-size
+  dflash-ucb-effective-tau16
   dflash-robust-tau-obs-ratio
   lmhead-shortlist-cert-admissible?
   dflash-shortlist-prewarm-admissible?
@@ -117,12 +120,17 @@
   dflash-ground-layer-kv-offset
   dflash-ground-layer-sk-slice-offset)
 
-;; Runtime live residency probes (require `pre-wired-expert-slab-driver`).
+;; Runtime live residency probes (require `pre-wired-expert-slab-driver` or dense `gpu-program`).
+;; Dense models (`gpu-program?` with `has-moe? = #f`) are fully resident in RAM with zero
+;; Over-RAM SSD expert-slab paging and therefore share the In-RAM DFlash residency path.
 (def (%dflash-inram-strided? prog) => :boolean
   (let ((pdrv (and prog (pre-wired-expert-slab-driver-for-prog prog))))
-    (and (pre-wired-expert-slab-driver? pdrv)
-         (pre-wired-expert-slab-driver-inram-strided? pdrv)
-         #t)))
+    (cond
+      ((pre-wired-expert-slab-driver? pdrv)
+       (and (pre-wired-expert-slab-driver-inram-strided? pdrv) #t))
+      ((and (gpu-program? prog) (not (gpu-program-has-moe? prog)))
+       #t)
+      (else #f))))
 
 (def (%dflash-coal-ready? prog) => :boolean
   (let ((pdrv (and prog (pre-wired-expert-slab-driver-for-prog prog))))
@@ -169,6 +177,7 @@
 (def dflash-adaptive-diffusion-block-size         dfg.adaptive-diffusion-block-size)
 (def dflash-super-wave-block-size                 dfg.super-wave-block-size)
 (def dflash-bellman-horizon-block-size            dfg.bellman-horizon-block-size)
+(def dflash-ucb-effective-tau16                   dfg.ucb-effective-tau16)
 (def dflash-robust-tau-obs-ratio                  dfg.robust-tau-obs-ratio)
 (def lmhead-shortlist-cert-admissible?            dfg.lmhead-shortlist-cert-admissible?)
 (def dflash-shortlist-prewarm-admissible?         dfg.shortlist-prewarm-admissible?)

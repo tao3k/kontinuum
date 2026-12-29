@@ -74,7 +74,7 @@
         dflash-tap-hamming-in-flight-action
         dflash-init-tau-for-cert dflash-init-tau-for-regime
         dflash-frspec-head-size dflash-adaptive-frspec-k dflash-draft-frspec-k dflash-logits-buf-bytes dflash-effective-block-size dflash-initial-active-block-size
-        dflash-horizon-realized-demand dflash-adaptive-diffusion-block-size dflash-super-wave-block-size dflash-bellman-horizon-block-size dflash-robust-tau-obs-ratio lmhead-shortlist-cert-admissible?
+        dflash-horizon-realized-demand dflash-adaptive-diffusion-block-size dflash-super-wave-block-size dflash-bellman-horizon-block-size dflash-ucb-effective-tau16 dflash-robust-tau-obs-ratio lmhead-shortlist-cert-admissible?
         dflash-chunk-stale-rollback-required? dflash-prefill-sync-rollback-required? dflash-turn-horizon-preserved-block-size
         dflash-engine-sync-turn-prefill!
         dflash-shortlist-prewarm-admissible?
@@ -315,15 +315,25 @@
       (f64vector-set! e.tau-b16-by-cert lane (dflash-init-tau-for-regime #t #t lane 16 #f))))
   (void))
 
+(def (%dflash-tau16-calibrated? (e : dflash-block-engine) (rk : :fixnum)
+                                (ir? : :boolean) (cr? : :boolean)) => :boolean
+  (let ((bit (if (fx< rk 0)
+               8
+               (let* ((eff (dflash-unified-asymmetric-tau-lane ir? cr? rk))
+                      (idx (cond ((fx<= eff 0) 0) ((fx= eff 1) 1) (else 2))))
+                 (fxarithmetic-shift-left 1 idx)))))
+    (not (fx= (fxand e.tau16-obs-mask bit) 0))))
+
 (def (%dflash-tau-for-width (e : dflash-block-engine) (B : :fixnum)) => :flonum
   (let ((rk (%dflash-active-cert-rank e.prog)))
     (if (fx< rk 0)
-      (dflash-stepped-tau-for-width
-        B
-        (entropy-governor-tau-for-width e.governor 2)
-        (entropy-governor-tau-for-width e.governor 4)
-        (entropy-governor-tau-for-width e.governor 8)
-        (entropy-governor-tau-for-width e.governor 16))
+      (let* ((t2  (entropy-governor-tau-for-width e.governor 2))
+             (t4  (entropy-governor-tau-for-width e.governor 4))
+             (t8  (entropy-governor-tau-for-width e.governor 8))
+             (t16 (dflash-ucb-effective-tau16
+                    t8 (entropy-governor-tau-for-width e.governor 16)
+                    e.block-size (%dflash-tau16-calibrated? e rk #t #f))))
+        (dflash-stepped-tau-for-width B t2 t4 t8 t16))
       (let* ((ir? (%dflash-inram-strided? e.prog))
              (cr? (%dflash-coal-ready? e.prog))
              (_   (%dflash-sync-tau-regime! e ir? cr?))
@@ -334,13 +344,17 @@
                           ir? cr? e.lane2-obs wb
                           (dflash-cert-stratified-tau-select v 0)
                           (dflash-cert-stratified-tau-select v 2))
-                        (dflash-cert-stratified-tau-select v eff)))))
+                        (dflash-cert-stratified-tau-select v eff))))
+               (t8  (sel e.tau-b8-by-cert 8))
+               (t16 (dflash-ucb-effective-tau16
+                      t8 (sel e.tau-b16-by-cert 16)
+                      e.block-size (%dflash-tau16-calibrated? e rk ir? cr?))))
           (dflash-stepped-tau-for-width
             B
             (sel e.tau-b2-by-cert 2)
             (sel e.tau-b4-by-cert 4)
-            (sel e.tau-b8-by-cert 8)
-            (sel e.tau-b16-by-cert 16)))))))
+            t8
+            t16))))))
 
 (def (dflash-engine-tau-for-width (eng : dflash-block-engine) (B : :fixnum)) => :flonum
   (using (e eng :- dflash-block-engine)
@@ -357,6 +371,10 @@
                   (%dflash-active-cert-rank e.prog))))
         (if (fx< rk 0)
           (when (fx>= B 9)
+            (when (fx= (fxand e.tau16-obs-mask 8) 0)
+              (let* ((r0 (fl/ wave-ms (flmax 1.0 t1-ms)))
+                     (r  (flmax (entropy-tree-governor-tau-b8 e.governor) (flmax 1.0 (flmin 6.0 r0)))))
+                (set! (entropy-tree-governor-tau-b16 e.governor) r)))
             (set! e.tau16-obs-mask (fxior e.tau16-obs-mask 8)))
           (let* ((ir? (%dflash-inram-strided? e.prog))
                  (cr? (%dflash-coal-ready? e.prog))
@@ -754,14 +772,14 @@
       (total-tree-forks . ,e.total-tree-forks) (entropy-blocked . ,e.entropy-blocked) (roi-skips . ,(speculative-roi-gate-roi-skips e.roi-gate))
       (last-draft-ms . ,e.last-draft-ms) (last-flush-ms . ,e.last-flush-ms) (last-el . ,e.last-el)
       (emp-p-ewma . ,e.emp-p-ewma) (diff-cal-q16 . ,e.diff-cal-q16) (diff-cal-b2-q16 . ,e.diff-cal-b2-q16)
-      (tau-b2 . ,(f64vector-ref e.tau-b2-by-cert 0))
-      (tau-b4 . ,(f64vector-ref e.tau-b4-by-cert 0))
-      (tau-b8 . ,(f64vector-ref e.tau-b8-by-cert 0))
-      (tau-b16 . ,(f64vector-ref e.tau-b16-by-cert 0))
-      (tau-exact-b2 . ,(f64vector-ref e.tau-b2-by-cert 2))
-      (tau-exact-b4 . ,(f64vector-ref e.tau-b4-by-cert 2))
-      (tau-exact-b8 . ,(f64vector-ref e.tau-b8-by-cert 2))
-      (tau-exact-b16 . ,(f64vector-ref e.tau-b16-by-cert 2))
+      (tau-b2 . ,(if (fx< (%dflash-active-cert-rank e.prog) 0) (entropy-governor-tau-for-width e.governor 2) (f64vector-ref e.tau-b2-by-cert 0)))
+      (tau-b4 . ,(if (fx< (%dflash-active-cert-rank e.prog) 0) (entropy-governor-tau-for-width e.governor 4) (f64vector-ref e.tau-b4-by-cert 0)))
+      (tau-b8 . ,(if (fx< (%dflash-active-cert-rank e.prog) 0) (entropy-governor-tau-for-width e.governor 8) (f64vector-ref e.tau-b8-by-cert 0)))
+      (tau-b16 . ,(if (fx< (%dflash-active-cert-rank e.prog) 0) (entropy-governor-tau-for-width e.governor 16) (f64vector-ref e.tau-b16-by-cert 0)))
+      (tau-exact-b2 . ,(if (fx< (%dflash-active-cert-rank e.prog) 0) (entropy-governor-tau-for-width e.governor 2) (f64vector-ref e.tau-b2-by-cert 2)))
+      (tau-exact-b4 . ,(if (fx< (%dflash-active-cert-rank e.prog) 0) (entropy-governor-tau-for-width e.governor 4) (f64vector-ref e.tau-b4-by-cert 2)))
+      (tau-exact-b8 . ,(if (fx< (%dflash-active-cert-rank e.prog) 0) (entropy-governor-tau-for-width e.governor 8) (f64vector-ref e.tau-b8-by-cert 2)))
+      (tau-exact-b16 . ,(if (fx< (%dflash-active-cert-rank e.prog) 0) (entropy-governor-tau-for-width e.governor 16) (f64vector-ref e.tau-b16-by-cert 2)))
       (frspec-tail-repacks . ,e.frspec-tail-repacks))))
 
 (def (dflash-engine->sub-ms-draft-slot (eng : dflash-block-engine))

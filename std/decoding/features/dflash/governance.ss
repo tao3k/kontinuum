@@ -52,6 +52,7 @@
   adaptive-diffusion-block-size
   super-wave-block-size
   bellman-horizon-block-size
+  ucb-effective-tau16
   robust-tau-obs-ratio
   lmhead-shortlist-cert-admissible?
   shortlist-prewarm-admissible?
@@ -471,12 +472,28 @@
       ((fx<= max-need-k 8) 8)
       (else 16))))
 
+;; Optimistic UCB lower-confidence bound for an uncalibrated `B=16` arm:
+;; active ONLY on the single cold-arm probe when `active-bd >= 16` and `tau16`
+;; has not yet been silicon-measured (`tau16-calibrated? = #f`), preventing a
+;; stale pessimistic `tau16` prior from vetoing the probe inside `build-entropy-tree!`.
+;; Immediately reverts to exact silicon `tau16` (`0` bias) once `tau16-calibrated? = #t`.
+(def (ucb-effective-tau16
+       (tau8 : :flonum)
+       (tau16 : :flonum)
+       (active-bd : :fixnum)
+       (tau16-calibrated? : :boolean)) => :flonum
+  (let* ((t8  (flmax 1.0 tau8))
+         (t16 (flmax t8 tau16)))
+    (if (and (fx>= active-bd 16) (not tau16-calibrated?))
+      (flmax t8 (flmin t16 (fl* t8 1.32)))
+      t16)))
+
 ;; Exact Bellman Geometric Renewal-Reward horizon transition with Jensen convexity
 ;; bonus (`E[N(16)] / E[N(8)] = 1 + p^8` vs `(tau16 + c_d) / (tau8 + c_d)`) and
 ;; zero-prior-starvation single-wave cold-arm calibration when `tau16` has not yet
-;; been silicon-measured (`tau16-calibrated? = #f` and `emp-p >= 0.86`, `max-need-k >= 6`):
-;; promotes `8 -> 16` once empirical acceptance `emp-p >= 0.85` makes `B=16`
-;; renewal-reward profitable (or on sustained saturation `sat-streak >= 3`),
+;; been silicon-measured (`tau16-calibrated? = #f` and `emp-p >= 0.80`, `max-need-k >= 6`):
+;; promotes `8 -> 16` once empirical acceptance `emp-p >= 0.80` makes `B=16`
+;; renewal-reward profitable (or on sustained saturation `sat-streak >= 2`),
 ;; stays strictly at `B=8` on moderate/low acceptance (e.g. `p ~ 0.65`), and
 ;; demotes `16 -> 8` with hysteresis when both realized demand and `emp-p` drop.
 (def (bellman-horizon-block-size
@@ -507,18 +524,18 @@
               (t16  (flmax t8 tau16))
               (cost (fl/ (fl+ t16 cd) (fl+ t8 cd))))
          (if (fx<= cur 8)
-           (if (or (fx>= sat-streak 3)
+           (if (or (fx>= sat-streak 2)
                    (and (fx>= obs-waves 3)
-                        (fl>= p 0.85)
+                        (fl>= p 0.80)
                         (fl> gain (fl* 0.94 cost)))
                    (and (not tau16-calibrated?)
                         (fx>= obs-waves 3)
-                        (fl>= p 0.86)
+                        (fl>= p 0.80)
                         (fx>= max-need-k 6)))
              16
              8)
            (if (and (fx<= max-need-k 8)
-                    (or (fl< p 0.82)
+                    (or (fl< p 0.78)
                         (fl< gain (fl* 0.90 cost))))
              8
              16)))))))
