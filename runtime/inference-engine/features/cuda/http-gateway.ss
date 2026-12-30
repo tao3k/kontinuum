@@ -24,6 +24,7 @@
                  host-http-request-method
                  host-http-request-read-body-utf8
                  host-http-response-write!)
+        (prefix-in :tao3k/kontinuum/kernel/s-tile-lang/interface stl.)
         (prefix-in :tao3k/kontinuum/profiles/platforms/cuda-formal-policy cfp.)
         (prefix-in "./silicon-probe.ss" probe.)
         (prefix-in "./nvrtc-certify.ss" nvrtc.)
@@ -85,7 +86,14 @@
          (fdig   (if (cfp.cuda-profile-formal-cert? cert) (cfp.cuda-profile-formal-cert-policy-digest cert) "none"))
          (dred   (if kvp (pg.cuda-paged-kv-pool-active-epoch kvp) 1))
          (live   (if kvp (pg.cuda-paged-pool-live-pages kvp) 0))
-         (free   (if kvp (pg.cuda-paged-pool-free-pages kvp) 0)))
+         (free   (if kvp (pg.cuda-paged-pool-free-pages kvp) 0))
+         (kvdt   (if kvp (symbol->string (pg.cuda-paged-kv-pool-kv-dtype kvp)) "fp32"))
+         (max-s  (if mctx (ms.cuda-multisess-ctx-max-sessions mctx) 0))
+         (gdn-st (cond ((and mctx (ms.cuda-multisess-ctx-q8-gdn? mctx)) "q8-emmu-store")
+                       ((and mctx (ms.cuda-multisess-ctx-fp16-gdn? mctx)) "fp16-emmu-store")
+                       (else "fp32-store")))
+         (nce-ok (.@ stl.STileLangNoCEscapeContract. forbid-raw-vendor-tokens?))
+         (ast-c  (.@ stl.STileLangNoCEscapeContract. legacy-cuda-ast-ceiling)))
     (string-append
       "{\"status\":\"ok\",\"backend\":\"cuda\",\"model\":\""
       (oai.cuda-openai-json-escape (cuda-http-gateway-cfg-model-name cfg))
@@ -96,11 +104,17 @@
       ",\"vram_mib\":" (number->string vram)
       "},\"stile_firewall\":{\"profile_id\":\"" (oai.cuda-openai-json-escape pid)
       "\",\"high_occ_sram_cap_bytes\":" (number->string hcap)
+      ",\"no_c_escape_enforced\":" (if nce-ok "true" "false")
+      ",\"legacy_cuda_ast_ceiling\":" (number->string ast-c)
       "},\"formal_policy\":{\"admitted\":" (if fadmit "true" "false")
       ",\"digest\":\"" (oai.cuda-openai-json-escape fdig)
       "\"},\"emmu_kv\":{\"dred_epoch\":" (number->string dred)
       ",\"live_pages\":" (number->string live)
-      ",\"free_pages\":" (number->string free) "}}")))
+      ",\"free_pages\":" (number->string free)
+      ",\"kv_dtype\":\"" kvdt "\""
+      ",\"oopp_certified\":" (if (string=? kvdt "fp16") "true" "false")
+      ",\"gdn_storage\":\"" gdn-st "\""
+      ",\"max_sessions\":" (number->string max-s) "}}")))
 
 (def (%build-models-json (cfg : cuda-http-gateway-cfg)) => :string
   (string-append

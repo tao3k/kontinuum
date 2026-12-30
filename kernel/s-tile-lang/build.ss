@@ -57,6 +57,8 @@
         "portable-lmhead-gdn-tiles"
         "portable-tc-fast-tiles"
         "portable-emmu-hetero-tiles"
+        "portable-corouter-tiles"
+        "portable-oopp-paged-tiles"
         "pipe-loop"
         "pipe-dag"
         "pipe-gantt"

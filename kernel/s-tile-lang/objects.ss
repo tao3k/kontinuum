@@ -31,6 +31,8 @@
         "portable-lmhead-gdn-tiles.ss"
         "portable-tc-fast-tiles.ss"
         "portable-emmu-hetero-tiles.ss"
+        "portable-corouter-tiles.ss"
+        "portable-oopp-paged-tiles.ss"
         "pipe-loop.ss"
         "target-physics.ss"
         "pipe-gantt.ss"
@@ -80,6 +82,8 @@
   (import: "portable-lmhead-gdn-tiles.ss")
   (import: "portable-tc-fast-tiles.ss")
   (import: "portable-emmu-hetero-tiles.ss")
+  (import: "portable-corouter-tiles.ss")
+  (import: "portable-oopp-paged-tiles.ss")
   (import: "pipe-loop.ss")
   (import: "target-physics.ss")
   (import: "pipe-gantt.ss")

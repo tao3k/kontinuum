@@ -165,10 +165,11 @@
          (gy4 (fxquotient (fx+ M 3) 4)) (gy8 (fxquotient (fx+ M 7) 8))
          (gy16 (fxquotient (fx+ M 15) 16)) (gy24 (fxquotient (fx+ M 23) 24)) (gy32 (fxquotient (fx+ M 31) 32))
          (nslots (* M topk))
-         (rtr24? (and (fx>= M 17) (fx<= M 32) (fx>= (vector-length pgps) 32) (fx>= (vector-ref pgps 31) 0)))
-         (sh-m8? (and (fx>= M 5) (fx<= M 32) (fx>= (vector-length pgps) 33) (fx>= (vector-ref pgps 32) 0)))
-         (tc-sh? (and (fx>= M 5) (fx>= (vector-length pgps) 20)
+         (rtr24? (and (fx>= M 5) (fx<= M 32) (fx>= (vector-length pgps) 32) (fx>= (vector-ref pgps 31) 0)))
+         (sh-m8? (and (fx>= M 4) (fx<= M 32) (fx>= (vector-length pgps) 33) (fx>= (vector-ref pgps 32) 0)))
+         (tc-sh? (and (fx>= M 4) (fx>= (vector-length pgps) 20)
                       (fx>= (vector-ref pgps 18) 0) (fx>= (vector-ref pgps 19) 0)))
+         (holo-fast? (and hbufs (fx>= M 4) (fx<= nexp 256) (fx>= (vector-length pgps) 42) (fx>= (vector-ref pgps 41) 0)))
          (holo?  (and hbufs (fx>= M 4) (fx>= (vector-length pgps) 23) (fx>= (vector-ref pgps 22) 0))))
     (emit! 3 M 1 256 1 (list (list 0 b-x) (cons 1 (wref "post_attention_norm.weight")) (list 2 b-h) (list 3 b-q8))
            (list (list 4 (u32s->u8v-le (list H 1 M eps-u)))))
@@ -180,9 +181,9 @@
                  (list (list 0 b-h) (cons 1 (wref "ffn_gate_inp.weight")) (cons 2 (wref "ffn_gate_inp_shexp.weight")) (list 3 b-rlog) (list 4 b-shg))
                  (list (list 5 (u32s->u8v-le (list H nexp topk M))))))
     (emit! 15 M 1 32 1 (list (list 0 b-rlog) (list 1 b-tids) (list 2 b-tw)) (list (list 3 (u32s->u8v-le (list H nexp topk M)))))
-    (when holo?
-      ;; Existing 5-backend `kont_holo_moe_coroute_b`: 0-recompile in-band L2-hot co-router!
-      (emit-raw! (vector-ref pgps 22) 1 1 32 1
+    (when (or holo-fast? holo?)
+      ;; Prefer 4-warp parallel `kont_stile_holo_moe_coroute_fast_b` (`bx=128`, 4x+ faster); fallback to 1-warp!
+      (emit-raw! (if holo-fast? (vector-ref pgps 41) (vector-ref pgps 22)) 1 1 (if holo-fast? 128 32) 1
                  (list (list 0 b-tids) (list 1 b-tw) (list 2 (vector-ref hbufs 0))
                        (list 3 (vector-ref hbufs 1)) (list 4 (vector-ref hbufs 2)) (list 5 (vector-ref hbufs 3)))
                  (list (list 6 (u32s->u8v-le (list M topk nexp lidx))))))
@@ -209,11 +210,11 @@
         (tc-moe?
          (emit-raw! (vector-ref pgps 26) 1 1 256 1
                     (list (list 0 b-tids) (list 1 b-ucnt) (list 2 b-ueid) (list 3 b-uscnt) (list 4 b-usl) (list 5 b-tw))
-                    (list (list 6 (u32s->u8v-le (list nslots nexp 24 0)))))
+                    (list (list 6 (u32s->u8v-le (list nslots nexp 32 0)))))
          (emit-raw! (vector-ref pgps 27) (fxquotient mffn 4) nslots 128 1
                     (list (cons 0 (wref "ffn_gate_exps.weight")) (cons 1 (wref "ffn_up_exps.weight")) (list 2 b-q8)
                           (list 3 b-ucnt) (list 4 b-ueid) (list 5 b-uscnt) (list 6 b-usl) (list 7 b-mact))
-                    (list (list 8 (u32s->u8v-le (list mffn H topk 24 mgu-str))))))
+                    (list (list 8 (u32s->u8v-le (list mffn H topk 32 mgu-str))))))
         ((fx>= M 5)
          (emit-raw! (vector-ref pgps 4) 1 1 256 1
                     (list (list 0 b-tids) (list 1 b-ucnt) (list 2 b-ueid) (list 3 b-uscnt) (list 4 b-usl) (list 5 b-tw))
@@ -232,7 +233,7 @@
          (emit-raw! (vector-ref pgps 28) (fxquotient (+ H 15) 16) nslots 128 1
                     (list (cons 0 (wref "ffn_down_exps.weight")) (list 1 b-q8) (list 2 b-ucnt) (list 3 b-ueid)
                           (list 4 b-uscnt) (list 5 b-usl) (list 6 b-mout))
-                    (list (list 7 (u32s->u8v-le (list H mffn topk 24 mdn-str)))))
+                    (list (list 7 (u32s->u8v-le (list H mffn topk 32 mdn-str)))))
          (emit-raw! (vector-ref pgps 7) (fxquotient (+ H 255) 256) M 256 1
                     (list (list 0 b-mout) (list 1 b-tw) (list 2 b-x))
                     (list (list 3 (u32s->u8v-le (list H topk M 0))))))
@@ -271,6 +272,7 @@
 (def (cuda-multisess-emit-lmhead! emit! emit-raw! eng sctx B (b-dum : :fixnum)
                                   (V : :fixnum) (H : :fixnum) (M : :fixnum) (eps-u : :integer)
                                   lm-tc-pso: (lm-tc-p : :fixnum := -1)
+                                  lm-m8-pso: (lm-m8-p : :fixnum := -1)
                                   ent-pso: (ent-pso : :fixnum := -1)
                                   holo-bufs: (hbufs : :t := #f)) => :void
   (let* ((b-x (vector-ref B 0)) (b-h (vector-ref B 1)) (b-q8 (vector-ref B 2))
@@ -282,6 +284,10 @@
     (emit! 3 M 1 256 1 (list (list 0 b-x) (list 1 (cuda-whole-model-engine-out-norm-buf eng)) (list 2 b-h) (list 3 b-q8))
            (list (list 4 (u32s->u8v-le (list H 0 M eps-u)))))
     (cond
+      ((and (fx>= M 2) (fx<= M 8) (fx>= lm-m8-p 0))
+       (emit-raw! lm-m8-p 256 1 128 1
+                  (list (list 0 (cuda-whole-model-engine-out-w-buf eng)) (list 1 b-q8) (list 2 b-bv) (list 3 b-bi))
+                  (list (list 4 (u32s->u8v-le (list V H 256 M))))))
       ((and (fx>= M 5) (fx<= M 32) (fx>= lm-tc-p 0))
        (emit-raw! lm-tc-p 256 gy32 128 1
                   (list (list 0 (cuda-whole-model-engine-out-w-buf eng)) (list 1 b-q8) (list 2 b-bv) (list 3 b-bi))

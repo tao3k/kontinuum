@@ -67,6 +67,7 @@ import QuintProjection.BeyondTransformerCudaSTileM16HttpSpec
 import QuintProjection.BeyondTransformerCudaSTileNoCEscapeTcOoppSpec
 import QuintProjection.BeyondTransformerCudaSTileTcMoeQ6kSpec
 import QuintProjection.BeyondTransformerCudaSTileShackleExcision
+import QuintProjection.BeyondTransformerCudaSTileMpe32OoppGateway
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -358,6 +359,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/beyond_transformer_cuda_stile_shackle_excision.qnt"
       "beyond_transformer_cuda_stile_shackle_excision_positive"
-      (fun _ => BeyondTransformerCudaSTileShackleExcision.artifact) ]
+      (fun _ => BeyondTransformerCudaSTileShackleExcision.artifact),
+    mkTarget
+      "dev/proofs/quint/beyond_transformer_cuda_stile_mpe32_oopp_gateway.qnt"
+      "beyond_transformer_cuda_stile_mpe32_oopp_gateway_positive"
+      (fun _ => BeyondTransformerCudaSTileMpe32OoppGateway.artifact) ]
 
 end Kontinuum.QuintProjection.EmmuAndSecurityRegistry

@@ -93,6 +93,8 @@
          (cst-gdn  (sexpr->c-tree (stl.emit-portable-emmu-fp16-gdn-unit L) #t))
          (cst-gsp  (sexpr->c-tree (stl.emit-portable-emmu-fp16-gdn-spec-unit L) #t))
          (cst-het  (sexpr->c-tree (stl.emit-portable-emmu-q8-and-hetero-gdn-unit L) #t))
+         (cst-cr   (sexpr->c-tree (stl.emit-portable-corouter-fast-unit L) #t))
+         (cst-op   (sexpr->c-tree (stl.emit-portable-oopp-paged-f16-unit L) #t))
          (cst-holo (sexpr->c-tree
                      (cons 'cuda-unit
                            (append (stl-cuda.emit-cuda-portable-compat-prelude)
@@ -123,6 +125,8 @@
                      (list (list 'stile-emmu-gdn      'high-occ-cta 4  cst-gdn)
                            (list 'stile-emmu-gdn-spec 'high-occ-cta 4  cst-gsp)
                            (list 'stile-emmu-q8-het   'high-occ-cta 8  cst-het)
+                           (list 'stile-corouter-fast 'high-occ-cta 12 cst-cr)
+                           (list 'stile-oopp-paged-16 'high-occ-cta 12 cst-op)
                            (list 'stile-holo-moe      'high-occ-cta 10 cst-holo)
                            (list 'stile-logit-ent     'high-occ-cta 8  cst-ent)
                            (list 'stile-oopp-s32      'high-occ-cta 20 cst-s32)))))

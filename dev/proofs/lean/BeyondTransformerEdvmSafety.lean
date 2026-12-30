@@ -122,6 +122,7 @@ import BeyondTransformerEdvm.OntologyIntentElasticHotloadLaw
 import BeyondTransformerEdvm.SplitSurgeAndSessionOntologyLaw
 import BeyondTransformerEdvm.CudaSTileShackleExcisionEmmuQ8HeteroSpecLaw
 import BeyondTransformerEdvm.SurgeRefreshAndMtpWaveLaw
+import BeyondTransformerEdvm.CudaSTileMpe32Q8Gdn16OoppF16GatewayLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors

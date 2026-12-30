@@ -82,7 +82,11 @@
          (lbufs (cuda-whole-model-engine-layer-bufs eng)) (lbases (cuda-whole-model-engine-layer-base-offs eng))
          (psos (cuda-whole-model-spec-ctx-psos sctx)) (pgps (ms.cuda-multisess-ctx-pg-psos mctx))
          (B (cuda-whole-model-spec-ctx-bufs sctx)) (kvp (ms.cuda-multisess-ctx-kv-pool mctx))
+         (kv16? (eq? (pg.cuda-paged-kv-pool-kv-dtype kvp) 'fp16))
          (kpls (pg.cuda-paged-kv-pool-k-pools kvp)) (vpls (pg.cuda-paged-kv-pool-v-pools kvp))
+         (kmpls (pg.cuda-paged-kv-pool-kmu-pools kvp)) (kvpls (pg.cuda-paged-kv-pool-kvar-pools kvp))
+         (kcpls (pg.cuda-paged-kv-pool-kcrest-pools kvp)) (ostb (pg.cuda-paged-kv-pool-oopp-stats-buf kvp))
+         (oflags (bitwise-ior 1 (arithmetic-shift 4 8) (arithmetic-shift 8 16)))
          (cpls (ms.cuda-multisess-ctx-gdn-conv-pools mctx)) (spls (ms.cuda-multisess-ctx-gdn-state-pools mctx))
          (scpls (ms.cuda-multisess-ctx-gdn-scale-pools mctx)) (q8? (ms.cuda-multisess-ctx-q8-gdn? mctx))
          (cfg (ffn.cuda-multisess-model-cfg idx)) (nl (vector-ref cfg 0)) (H (vector-ref cfg 1)) (nh (vector-ref cfg 2)) (nkv (vector-ref cfg 3))
@@ -125,7 +129,7 @@
                            (list (list 0 b-qkv) (list 1 (vector-ref cpls l)) (cons 2 (wref "ssm_conv1d.weight")) (list 3 b-gsl) (list 4 b-ss) (list 5 b-sl))
                            (list (list 6 (u32s->u8v-le (list conv-ch B-sz 0 0)))))
                 (if q8?
-                  (emit-raw! gdn-h (* B-sz nv) (fxquotient (+ dk 3) 4) 128 1
+                  (emit-raw! gdn-h (* B-sz nv) (fxquotient (+ dk 15) 16) 128 1
                              (list (list 0 b-qkv) (list 1 b-al) (list 2 b-bt) (cons 3 (wref "ssm_a")) (cons 4 (wref "ssm_dt.bias"))
                                    (list 5 (vector-ref spls l)) (list 6 (vector-ref scpls l)) (list 7 b-gsl) (list 8 b-ss) (list 9 b-sl) (list 10 b-yraw))
                              (list (list 11 (u32s->u8v-le (list nk nv dk dk B-sz eps-u)))))
@@ -140,17 +144,25 @@
                        (list (cons 0 (wref "attn_q.weight")) (cons 1 (wref "attn_k.weight")) (cons 2 (wref "attn_v.weight")) (list 3 b-dum)
                              (list 4 b-q8) (list 5 b-qkv) (list 6 b-k) (list 7 b-v) (list 8 b-dum))
                        (list (list 9 (u32s->u8v-le (list (* 2 qdim) kvdim kvdim 0 H M)))))
-                (emit-raw! (vector-ref pgps 2) (+ nh nkv) M 32 1
+                (emit-raw! (if kv16? (vector-ref pgps 43) (vector-ref pgps 2)) (+ nh nkv) M 32 1
                            (list (list 0 b-qkv) (list 1 b-k) (list 2 b-v) (cons 3 (wref "attn_q_norm.weight")) (cons 4 (wref "attn_k_norm.weight"))
                                  (list 5 b-spos) (list 6 b-btbl) (list 7 b-q) (list 8 b-gate) (list 9 (vector-ref kpls l)) (list 10 (vector-ref vpls l)))
                            (list (list 11 (u32s->u8v-le (list nh nkv hd rdim M mblks rb-u eps-u)))))
-                (emit-raw! (vector-ref pgps 3) nh M 32 8
-                           (list (list 0 b-q) (list 1 b-gate) (list 2 (vector-ref kpls l)) (list 3 (vector-ref vpls l)) (list 4 b-spos) (list 5 b-btbl) (list 6 b-bm) (list 7 b-q8))
-                           (list (list 8 (u32s->u8v-le (list nh nkv hd M mblks 1 asc-u)))))
+                (if kv16?
+                  (emit-raw! (vector-ref pgps 45) nh M 256 1
+                             (list (list 0 b-q) (list 1 b-gate) (list 2 (vector-ref kpls l)) (list 3 (vector-ref vpls l))
+                                   (list 4 (vector-ref kmpls l)) (list 5 (vector-ref kvpls l)) (list 6 (vector-ref kcpls l))
+                                   (list 7 b-spos) (list 8 b-btbl) (list 9 b-bm) (list 10 b-q8) (list 11 ostb))
+                             (list (list 12 (u32s->u8v-le (list nh nkv hd M mblks oflags asc-u 0 0 0)))))
+                  (emit-raw! (vector-ref pgps 3) nh M 32 8
+                             (list (list 0 b-q) (list 1 b-gate) (list 2 (vector-ref kpls l)) (list 3 (vector-ref vpls l)) (list 4 b-spos) (list 5 b-btbl) (list 6 b-bm) (list 7 b-q8))
+                             (list (list 8 (u32s->u8v-le (list nh nkv hd M mblks 1 asc-u))))))
                 (emit-raw! q8-p (fxquotient (+ H (fx- rpc 1)) rpc) gy-q bx-q by-q (list (cons 0 (wref "attn_output.weight")) (list 1 b-q8) (list 2 b-x)) (list (list 3 (u32s->u8v-le (list H qdim M 1)))))))
             (ffn.cuda-multisess-emit-layer-ffn! emit! emit-raw! wref pgps B gb rt-p gy-rt rpc M H nexp topk mffn sffn eps-u mgu-str mdn-str grp-q5k?))
           (lp (fx+ l 1))))
-      (ffn.cuda-multisess-emit-lmhead! emit! emit-raw! eng sctx B b-dum V H M eps-u lm-tc-pso: (vector-ref pgps 29) ent-pso: (vector-ref pgps 23) holo-bufs: (ms.cuda-multisess-ctx-holo-bufs mctx)))
+      (ffn.cuda-multisess-emit-lmhead! emit! emit-raw! eng sctx B b-dum V H M eps-u
+        lm-tc-pso: (vector-ref pgps 29) lm-m8-pso: (if (fx> (vector-length pgps) 40) (vector-ref pgps 40) -1)
+        ent-pso: (vector-ref pgps 23) holo-bufs: (ms.cuda-multisess-ctx-holo-bufs mctx)))
     (cons tape rc)))
 
 (def (cuda-emmu-hetero-verify-wave! (uctx : cuda-emmu-unified-ctx) (seqs : :list) (rings : :vector) (draft-lists : :list)
