@@ -235,6 +235,7 @@
                                 (string-append core-dir "/swa-envelope-policy.ss")
                                 (string-append core-dir "/epistemic-causal-lineage-frontier.ss")
                                 (string-append core-dir "/org-fold-atomic-store.ss")
+                                (string-append core-dir "/conjunctive-transition-recall.ss")
                                 (string-append core-dir "/org-fold-lineage-router.ss")
                                 (string-append core-dir "/org-fold-kv-unfold-projector.ss")
                                 (path-expand "../graphar-sediment/kontgar-streaming-sediment.ss" bench-dir)

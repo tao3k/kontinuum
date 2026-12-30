@@ -253,7 +253,7 @@
           (cons
             (cons "trajectory_meta"
                   (string-append "domain=" dom " | environment=" env " | outcome=" outcome
-                                 " | goal=" (%truncate-clean goal 300)
+                                 " | goal=" (%truncate-clean goal 1024)
                                  (if (fx> (string-length surl) 0) (string-append " | start_url=" surl) "")))
             (let lp-st ((ss states) (prev-ax "") (acc '()))
               (if (null? ss)

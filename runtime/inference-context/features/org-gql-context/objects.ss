@@ -32,6 +32,7 @@
         "./org-babel-three-plane-folder.ss"
         "./symbolic-dred-proof-projector.ss"
         "./counterfactual-gotcha-consolidator.ss"
+        "./conjunctive-transition-recall.ss"
         "./structural-ast-scope-projector.ss"
         "./ascent-closed-ast-auditor.ss"
         "./unified-org-fold-memory.ss"
@@ -87,6 +88,7 @@
   OrgBabelThreePlaneFolder.
   SymbolicDredProofProjector.
   CounterfactualGotchaConsolidator.
+  ConjunctiveTransitionRecall.
   StructuralAstScopeProjector.
   AscentClosedAstAuditor.
   UnifiedOrgFoldMemory.
@@ -171,6 +173,7 @@
   persist-calibrated-enrichments: ics-persist-calibrated-enrichments-to-org
   org-workflow-base: OrgStandardWorkflowPolicy.
   unified-org-fold-memory: UnifiedOrgFoldMemory.
+  conjunctive-transition-recall: ConjunctiveTransitionRecall.
   structural-ast-scope-projector: StructuralAstScopeProjector.
   ascent-closed-ast-auditor: AscentClosedAstAuditor.
   dsl-convergence-interface: EpistemicDslConvergenceInterface.

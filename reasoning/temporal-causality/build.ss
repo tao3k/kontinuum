@@ -21,6 +21,7 @@
         "epistemic-memory-belief-revision"
         "epistemic-multilingual-structural-atoms"
         "epistemic-state-action-causal-monoid"
+        "epistemic-minimal-transition-path"
         "epistemic-closed-world-premise-verifier"
         "epistemic-micro-graphar"
         "epistemic-micro-graphar-codec"

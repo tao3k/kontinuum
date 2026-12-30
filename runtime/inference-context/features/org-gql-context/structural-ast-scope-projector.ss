@@ -82,6 +82,21 @@
             ((let ((cp (char->integer (string-ref s i)))) (and (fx>= cp #xe000) (fx<= cp #xf8ff))) (lp (fx+ i 1)))
             (else (write-char (string-ref s i) os) (lp (fx+ i 1)))))))
 
+(def (%standalone-pua-icon? (raw-lbl : :string)) => :boolean
+  (and (fx> (string-length raw-lbl) 0)
+       (fx= (string-length (%sanitize-unicode-pua raw-lbl)) 0)))
+
+(def (%multiword-or-cjk-status? (s : :string)) => :boolean
+  (let ((n (string-length s)))
+    (and (fx>= n 6) (fx<= n 96)
+         (let lp ((i 0) (sp 0) (non-ascii 0))
+           (if (fx>= i n)
+             (or (fx>= sp 2) (fx>= non-ascii 6))
+             (let ((cp (char->integer (string-ref s i))))
+               (lp (fx+ i 1)
+                   (if (fx= cp 32) (fx+ sp 1) sp)
+                   (if (fx> cp 127) (fx+ non-ascii 1) non-ascii))))))))
+
 (def (%node-state-tags (ln : :string)) => :string
   (let ((parts (string-split ln #\,)) (acc '()))
     (for-each (lambda (seg)
@@ -159,7 +174,8 @@
                                    (not (let lp ((xs cur)) (and (pair? xs) (or (string=? (car xs) entry) (lp (cdr xs)))))))
                           (unless (or (memq bkt base-order) (memq bkt custom-keys)) (set! custom-keys (cons bkt custom-keys)))
                           (hash-put! bht bkt (cons entry cur))))))
-           (lm-stack '()) (pend-lbl #f) (skip-nested-field-d -1) (popup-rem 0) (active-cb-d -1) (cb-saw-opt? #f) (in-list? #f) (list-items '()) (list-has-act? #f)
+           (lm-stack '()) (anc-stack '()) (pend-lbl #f) (skip-nested-field-d -1) (popup-rem 0) (active-cb-d -1) (cb-saw-opt? #f) (in-list? #f) (list-items '()) (list-has-act? #f)
+           (main-pua-status '()) (root-pua-status '())
            (flush-list! (lambda ()
                           (when (and list-has-act? (fx>= (length list-items) 2) (null? (hash-ref bht 'lists '()))) (hash-put! bht 'lists list-items))
                           (set! in-list? #f) (set! list-items '()) (set! list-has-act? #f))))
@@ -171,6 +187,19 @@
                (exp-menu? (and (string=? kind "button") (org-fold-ci-contains? ln "expanded=true")))
                (bkt (%classify-node-group kind k-ht)))
           (let pop-lm () (when (and (pair? lm-stack) (fx<= dep (caar lm-stack))) (set! lm-stack (cdr lm-stack)) (pop-lm)))
+          (let pop-anc () (when (and (pair? anc-stack) (fx<= dep (caar anc-stack))) (set! anc-stack (cdr anc-stack)) (pop-anc)))
+          (let ((parent-kind (if (pair? anc-stack) (cdar anc-stack) "")))
+            (set! anc-stack (cons (cons dep kind) anc-stack))
+            ;; Stage 10B: Pure Unicode `Co` (PUA) standalone icon -> immediately following same-depth StaticText status capture.
+            ;; Strictly scoped to primary `main` content landmark (excludes site-chrome `root`/`navigation`/`banner` headers and
+            ;; icon+label children nested inside `link`/`button` controls).
+            (when (and (string=? kind "statictext") (%standalone-pua-icon? (%quoted-node-label ln))
+                       (fx= next-d dep) (%multiword-or-cjk-status? next-st)
+                       (not (member parent-kind '("link" "button" "menuitem" "tab" "option")))
+                       (let lp-m ((xs lm-stack)) (and (pair? xs) (or (string=? (cadar xs) "main") (lp-m (cdr xs)))))
+                       (not (member (cadar lm-stack) '("navigation" "banner"))))
+              (let ((ent (org-fold-clip-str next-st 124)))
+                (unless (member ent main-pua-status) (set! main-pua-status (cons ent main-pua-status))))))
           (when (and (fx>= skip-nested-field-d 0) (fx<= dep skip-nested-field-d)) (set! skip-nested-field-d -1))
           (when (and (pair? pend-lbl) (fx< dep (car pend-lbl))) (set! pend-lbl #f))
           (when (%landmark-container-kind? kind) (set! lm-stack (cons (list dep kind (%sanitize-unicode-pua (%quoted-node-label ln))) lm-stack)))
@@ -244,6 +273,7 @@
                     (hash-put! seen-link-sc dk #t) (set! raw-links (cons (cons sc entry) raw-links))))
                 (push-b! bkt entry))))))
       (flush-list!)
+      (for-each (lambda (e) (push-b! 'status e)) (reverse main-pua-status))
       (when (pair? raw-links) (hash-put! bht 'links (reverse (%build-scoped-link-list (reverse raw-links)))))
       (let lp ((ks (append base-order (reverse custom-keys))) (acc '()))
         (if (null? ks) (reverse acc) (let ((vs (reverse (hash-ref bht (car ks) '())))) (lp (cdr ks) (if (pair? vs) (cons (cons (car ks) vs) acc) acc))))))))
@@ -277,7 +307,11 @@
 
 (def (ics-render-structural-ast-inventory
        (inv : :list) max-bpe: (cap : :fixnum := 240) idf-ht: (idf-opt : :t := #f)
-       phrases: (phs : :list := '()) projection-rules: (rules-opt : :t := #f) scope-label: (sc-lbl : :string := "")) => :string
+       phrases: (phs : :list := '()) projection-rules: (rules-opt : :t := #f)
+       scope-label: (sc-lbl : :string := "") compact-high-signal?: (compact-hi? : :boolean := #f)) => :string
+  (let ((inv (if compact-hi?
+               (filter (lambda (pr) (memq (car pr) '(status options choices))) inv)
+               inv)))
   (if (null? inv) ""
     (let-values (((c-ht _k-ht) (%build-contract-role-tables (if (pair? rules-opt) rules-opt (%default-ast-projection-rules)))))
       (let* ((has-sig? (lambda (its)
@@ -293,8 +327,9 @@
                                        (idf-s  (if (not (hash-table? idf-opt)) 0
                                                  (let ((sc 0) (seen (make-hash-table)))
                                                    (for-each (lambda (it) (for-each (lambda (w) (when (and (hash-key? idf-opt w) (not (hash-key? seen w))) (hash-put! seen w #t) (set! sc (fx+ sc (hash-ref idf-opt w 0))))) (epistemic-extract-multilingual-atoms it))) its)
-                                                   (fxquotient sc (max 3 (length its))))))
-                                       (pri (cond ((memq rk '(lists status options choices fields columns tabs)) 120) ((eq? rk 'headings) 40) ((eq? rk 'text) -80) ((eq? rk 'menus) -40) ((eq? rk 'links) -20) (else 60))))
+                                                   (let ((base (fxquotient sc (min 4 (max 2 (length its))))))
+                                                     (if (eq? rk 'headings) (fxquotient base 3) base)))))
+                                       (pri (cond ((eq? rk 'status) 150) ((memq rk '(options choices)) 140) ((memq rk '(lists fields columns tabs)) 120) ((eq? rk 'headings) 20) ((eq? rk 'text) -80) ((eq? rk 'menus) -40) ((eq? rk 'links) -20) (else 60))))
                                   (cons (fx+ ph-hit idf-s pri) pr))) flt-inv)
                          (lambda (a b) (fx> (car a) (car b))))))
              (win-idf (let ((h (make-hash-table)))
@@ -329,7 +364,7 @@
                                  (else (reverse acc))))))))
         (if (null? rlines) ""
           (string-append "STRUCTURAL_AST_SUMMARY:\n"
-                         (string-join (if (pair? packed) packed (list (car rlines))) "\n")))))))
+                         (string-join (if (pair? packed) packed (list (car rlines))) "\n"))))))))
 
 (def ics-extract-aria-ast-role-inventory ics-extract-structural-ast-inventory)
 (def ics-render-aria-ast-role-inventory ics-render-structural-ast-inventory)

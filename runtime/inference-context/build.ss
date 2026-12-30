@@ -70,6 +70,7 @@
         "features/org-gql-context/reasoning-lineage-evidence-memory"
         "features/org-gql-context/epistemic-dred-unfold"
         "features/org-gql-context/org-fold-atomic-store"
+        "features/org-gql-context/conjunctive-transition-recall"
         "features/org-gql-context/org-fold-lineage-router"
         "features/org-gql-context/counterfactual-gotcha-consolidator"
         "features/org-gql-context/structural-ast-scope-projector"
