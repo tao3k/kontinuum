@@ -282,7 +282,14 @@
           (check (not (not (string-contains msl-frlm  "frspec_ids"))) => #t))))
 
     (test-case "Coalesced 4-lane magic-bias Q4_0 Cold-MoE Gate+Up kernel lowering"
-      (let* ((msl-km (emit-msl-sexpr (cons 'msl-unit (emit-kmajor-prefetch-moe-tiles-ast MetalTileLowering.)))))
+      (let* ((msl-km  (emit-msl-sexpr (cons 'msl-unit (emit-kmajor-prefetch-moe-tiles-ast MetalTileLowering.))))
+             (msl-v16 (emit-msl-sexpr (cons 'msl-unit (emit-kmajor-prefetch-moe-v16-tiles-ast MetalTileLowering.)))))
         (check (not (not (string-contains msl-km "mg_q4_0_4l_f32_blk"))) => #t)
         (check (not (not (string-contains msl-km "mg_moe_gu_ind_coal_16l_q4_0"))) => #t)
-        (check (not (not (string-contains msl-km "1677747200u"))) => #t)))))
+        (check (not (not (string-contains msl-km "1677747200u"))) => #t)
+        ;; Fast 0x000F000F (`983055u`) nibble-pair extraction in K-major Q4_0 Hot-MoE unpack
+        (check (not (not (string-contains msl-km "983055u"))) => #t)
+        ;; Zero-extra-SRAM 1-barrier double-buffered sA on v16 cnt<=8 Q4_0 Hot-MoE kernels
+        (check (not (not (string-contains msl-v16 "sA_cur"))) => #t)
+        (check (not (not (string-contains msl-v16 "sA_nxt"))) => #t)
+        (check (not (not (string-contains msl-v16 "simdgroup_barrier(mem_flags::mem_threadgroup)"))) => #t)))))

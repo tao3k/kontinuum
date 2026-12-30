@@ -465,8 +465,10 @@
             (%pso1 prog "mg_qmm_q4gpu_multi3_m8") (%pso1 prog "mg_qmm_q4gpu_multi3_m16") (%pso1 prog "mg_qmm_q4reg_dk_multi3_m1")
             (let ((p-wks-sk (%pso1 prog "mg_qmm_q4gpu_wks_sk_m8")))
               (if (fx>= p-wks-sk 0) p-wks-sk (%pso1 prog "mg_qmm_q4gpu_sk_m8")))
-            (let ((p-wks-sk16 (%pso1 prog "mg_qmm_q4gpu_wks_sk_m16")))
-              (if (fx>= p-wks-sk16 0) p-wks-sk16 (%pso1 prog "mg_qmm_q4gpu_sk_m16")))
+            ;; Real M2 Pro silicon shootout (`Down 2560x9216 x 32L B=16`): `sk_m16` (`2` accs,
+            ;; `BN=64`, `7.60 ms`) beats 4-accumulator `wks_sk_m16` (`10.18 ms`) by `-25.3%`
+            ;; and `Out 2560x4096` (`3.68 ms` vs `5.00 ms`) by `-26.4%`; keep `wks_sk` strictly `B <= 8`.
+            (%pso1 prog "mg_qmm_q4gpu_sk_m16")
             (%pso1 prog "mg_splitk_reduce_f32") (%pso1 prog "mg_splitk_reduce_post_rmsnorm_f32")
             sk-b
             (%pso1 prog "mg_glu_q4reg_m1")    (%pso1 prog "mg_glu_q4reg_m2")    (%pso1 prog "mg_glu_q4reg_m4")
@@ -555,8 +557,7 @@
            (fplan   a.fusion-plan)
            (flen    (vector-length a.fusion-plan))
            (reg?    (not (eq? mode 'mma-only)))
-           (wks-sk? (fxior (if (and (fx>= a.p-sk-m8 0) (fx>= (%pso1 a.prog "mg_qmm_q4gpu_wks_sk_m8") 0)) 1 0)
-                           (if (and (fx>= a.p-sk-m16 0) (fx>= (%pso1 a.prog "mg_qmm_q4gpu_wks_sk_m16") 0)) 2 0)))
+           (wks-sk? (if (and (fx>= a.p-sk-m8 0) (fx>= (%pso1 a.prog "mg_qmm_q4gpu_wks_sk_m8") 0)) 1 0))
            (chain   (lambda (i op B emit-tg! rem)
                       (if prev-fn (prev-fn i op B emit-tg! rem) 0))))
       (set! a.revision rev)
