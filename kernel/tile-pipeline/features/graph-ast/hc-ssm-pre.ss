@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;; Pure c-ast S-exprs: Batched HC (BN=16), PLE, GDN conv & L2norm.
 
-(import :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/quant-dequant)
+(import :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/batch-amx-kmajor-dequant)
 
 (export
   emit-hc-ssm-pre-ast
@@ -182,8 +182,8 @@
       (if (or (>= n0 H) (>= b0 B)) ((return)))
       (decl uint CH (* ns H))
       (decl uint bm (call min (u 32) (- B b0)))
-      (tg-array float4 rawA 160)
-      (tg-array float4 rawB 320)
+      (tg-array float4 rawA 144)
+      (tg-array float4 rawB 272)
       (tg-array float sTot 2048)
       (decl (threadgroup half *) sA (cast (threadgroup half *) rawA))
       (decl (threadgroup half *) sB (cast (threadgroup half *) rawB))
@@ -204,20 +204,11 @@
         (decl simdgroup_float8x8 c30 (call-t make_filled_simdgroup_matrix (float 8 8) (f 0.0)))
         (decl simdgroup_float8x8 c31 (call-t make_filled_simdgroup_matrix (float 8 8) (f 0.0)))
         (for (decl uint k0 (int 0)) (< k0 LR) (+= k0 (u 32))
-          (call-stmt mg_amx_a32_40 act (+ b0 lr) B LR k0 wt (+ sA (* lr (u 40))))
-          (call-stmt mg_amx_w32_40 W_up (+ (+ (* c H) n0) lr) CH LR k0 tt wt (+ sB (* lr (u 40))))
-          (call-stmt
-            mg_amx_w32_40
-            W_up
-            (+ (+ (+ (* c H) n0) lr) (u 32))
-            CH
-            LR
-            k0
-            tt
-            wt
-            (+ sB (* (+ lr (u 32)) (u 40))))
+          (call-stmt mg_amx_a32_40 act (+ b0 lr) B LR k0 wt (+ sA (* lr (u 36))))
+          (call-stmt mg_amx_w32_km68 W_up (+ (+ (* c H) n0) lr) CH LR k0 tt wt sB lr)
+          (call-stmt mg_amx_w32_km68 W_up (+ (+ (+ (* c H) n0) lr) (u 32)) CH LR k0 tt wt sB (+ lr (u 32)))
           (tg-barrier)
-          ,(mg-amx-n64-step-ast 'sA 'sB 'sg 'bm 'c00 'c01 'c10 'c11 'c20 'c21 'c30 'c31)
+          ,(mg-amx-km68-step-ast 'sA 'sB 'sg 'bm 'c00 'c01 'c10 'c11 'c20 'c21 'c30 'c31)
           (tg-barrier))
         (decl (threadgroup float *) sC (cast (threadgroup float *) rawB))
         (call-stmt simdgroup_store c00 sC (int 64) (call ulong2 (+ (* sg (u 16)) (u 0)) (int 0)) false)

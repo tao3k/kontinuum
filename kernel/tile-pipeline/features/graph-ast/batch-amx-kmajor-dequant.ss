@@ -8,9 +8,52 @@
 ;;; GGUF weight dtypes (`Q4_0`, `Q5_0`, `Q8_0`, branchless `uint4`+magic-bias
 ;;; `Q4_K`/`Q5_K`, `Q6_K`, `IQ4_XS`, `F16`, `BF16`, `F32`) with `0-ULP` parity.
 
-(export emit-amx-w32-km68-fn)
+(export
+  emit-amx-w32-km68-fn
+  mg-amx-km68-step16-ast
+  mg-amx-km68-step-ast)
 
 (declare (block) (standard-bindings) (extended-bindings))
+
+(def (mg-amx-km68-step16-ast sA sB sg B c00 c01 c10 c11)
+  `(for (decl uint kk (u 0)) (< kk (u 32)) (+= kk (u 8))
+     (decl simdgroup_half8x8 b0)
+     (decl simdgroup_half8x8 b1)
+     (decl simdgroup_half8x8 a0)
+     (decl simdgroup_half8x8 a1)
+     (call-stmt simdgroup_load b0 ,sB (int 68) (call ulong2 (+ (* ,sg (u 16)) (u 0)) kk) false)
+     (call-stmt simdgroup_load b1 ,sB (int 68) (call ulong2 (+ (* ,sg (u 16)) (u 8)) kk) false)
+     (call-stmt simdgroup_load a0 ,sA (int 36) (call ulong2 kk (int 0)) false)
+     (call-stmt simdgroup_multiply_accumulate ,c00 a0 b0 ,c00)
+     (call-stmt simdgroup_multiply_accumulate ,c01 a0 b1 ,c01)
+     (if (> ,B (u 8))
+       ((call-stmt simdgroup_load a1 ,sA (int 36) (call ulong2 kk (int 8)) false)
+        (call-stmt simdgroup_multiply_accumulate ,c10 a1 b0 ,c10)
+        (call-stmt simdgroup_multiply_accumulate ,c11 a1 b1 ,c11)))))
+
+(def (mg-amx-km68-step-ast sA sB sg B c00 c01 c10 c11 c20 c21 c30 c31)
+  `(for (decl uint kk (u 0)) (< kk (u 32)) (+= kk (u 8))
+     (decl simdgroup_half8x8 b0)
+     (decl simdgroup_half8x8 b1)
+     (decl simdgroup_half8x8 a0)
+     (decl simdgroup_half8x8 a1)
+     (call-stmt simdgroup_load b0 ,sB (int 68) (call ulong2 (+ (* ,sg (u 16)) (u 0)) kk) false)
+     (call-stmt simdgroup_load b1 ,sB (int 68) (call ulong2 (+ (* ,sg (u 16)) (u 8)) kk) false)
+     (call-stmt simdgroup_load a0 ,sA (int 36) (call ulong2 kk (int 0)) false)
+     (call-stmt simdgroup_multiply_accumulate ,c00 a0 b0 ,c00)
+     (call-stmt simdgroup_multiply_accumulate ,c01 a0 b1 ,c01)
+     (if (> ,B (u 8))
+       ((call-stmt simdgroup_load a1 ,sA (int 36) (call ulong2 kk (int 8)) false)
+        (call-stmt simdgroup_multiply_accumulate ,c10 a1 b0 ,c10)
+        (call-stmt simdgroup_multiply_accumulate ,c11 a1 b1 ,c11)))
+     (if (> ,B (u 16))
+       ((call-stmt simdgroup_load a0 ,sA (int 36) (call ulong2 kk (int 16)) false)
+        (call-stmt simdgroup_multiply_accumulate ,c20 a0 b0 ,c20)
+        (call-stmt simdgroup_multiply_accumulate ,c21 a0 b1 ,c21)))
+     (if (> ,B (u 24))
+       ((call-stmt simdgroup_load a1 ,sA (int 36) (call ulong2 kk (int 24)) false)
+        (call-stmt simdgroup_multiply_accumulate ,c30 a1 b0 ,c30)
+        (call-stmt simdgroup_multiply_accumulate ,c31 a1 b1 ,c31)))))
 
 (def (%store-half4-km sB base-expr nloc v-sym)
   `((set! (ref ,sB (+ (* (+ ,base-expr (u 0)) (u 68)) ,nloc)) (field ,v-sym x))

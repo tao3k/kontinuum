@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;; Pure c-ast S-exprs: MoE coalescer, Vec4 c_small, Dual-sB AMX MoE .
 
-(import :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/quant-dequant)
+(import :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/batch-amx-kmajor-dequant)
 
 (export
   emit-moe-buckets-and-small-ast
@@ -353,9 +353,9 @@
       (decl ulong es (* (call ulong (* (u 2) ff_e)) rb))
       (decl (device const uchar *) Wg (+ W_gu (* (call ulong e) es)))
       (decl (device const uchar *) Wu (+ Wg (* (call ulong ff_e) rb)))
-      (tg-array float4 rawA 80)
-      (tg-array float4 rawBg 320)
-      (tg-array float4 rawBu 320)
+      (tg-array float4 rawA 72)
+      (tg-array float4 rawBg 272)
+      (tg-array float4 rawBu 272)
       (decl (threadgroup half *) sA (cast (threadgroup half *) rawA))
       (decl (threadgroup half *) sBg (cast (threadgroup half *) rawBg))
       (decl (threadgroup half *) sBu (cast (threadgroup half *) rawBu))
@@ -380,23 +380,23 @@
           (if (< lr (u 16))
             ((if (< lr cnt)
     ((set!
-    (deref-cast (threadgroup half4 *) (+ (+ sA (* lr (u 40))) off8))
+    (deref-cast (threadgroup half4 *) (+ (+ sA (* lr (u 36))) off8))
     (call half4 (deref-cast (device const float4 *) (+ (+ (+ X (* tok_lr H)) k0) off8))))
       (set!
-        (deref-cast (threadgroup half4 *) (+ (+ (+ sA (* lr (u 40))) off8) (u 4)))
+        (deref-cast (threadgroup half4 *) (+ (+ (+ sA (* lr (u 36))) off8) (u 4)))
         (call half4 (deref-cast (device const float4 *) (+ (+ (+ (+ X (* tok_lr H)) k0) off8) (u 4))))))
-    ((set! (deref-cast (threadgroup half4 *) (+ (+ sA (* lr (u 40))) off8)) (call half4 (half 0.0)))
+    ((set! (deref-cast (threadgroup half4 *) (+ (+ sA (* lr (u 36))) off8)) (call half4 (half 0.0)))
       (set!
-        (deref-cast (threadgroup half4 *) (+ (+ (+ sA (* lr (u 40))) off8) (u 4)))
+        (deref-cast (threadgroup half4 *) (+ (+ (+ sA (* lr (u 36))) off8) (u 4)))
         (call half4 (half 0.0)))))
               ))
-          (call-stmt mg_amx_w32_40 Wg (+ n0 lr) ff_e H k0 (u 2) wt (+ sBg (* lr (u 40))))
-          (call-stmt mg_amx_w32_40 Wg (+ (+ n0 lr) (u 32)) ff_e H k0 (u 2) wt (+ sBg (* (+ lr (u 32)) (u 40))))
-          (call-stmt mg_amx_w32_40 Wu (+ n0 lr) ff_e H k0 (u 2) wt (+ sBu (* lr (u 40))))
-          (call-stmt mg_amx_w32_40 Wu (+ (+ n0 lr) (u 32)) ff_e H k0 (u 2) wt (+ sBu (* (+ lr (u 32)) (u 40))))
+          (call-stmt mg_amx_w32_km68 Wg (+ n0 lr) ff_e H k0 (u 2) wt sBg lr)
+          (call-stmt mg_amx_w32_km68 Wg (+ (+ n0 lr) (u 32)) ff_e H k0 (u 2) wt sBg (+ lr (u 32)))
+          (call-stmt mg_amx_w32_km68 Wu (+ n0 lr) ff_e H k0 (u 2) wt sBu lr)
+          (call-stmt mg_amx_w32_km68 Wu (+ (+ n0 lr) (u 32)) ff_e H k0 (u 2) wt sBu (+ lr (u 32)))
           (tg-barrier)
-          ,(mg-amx-n64-step16-ast 'sA 'sBg 'sg 'cnt 'g00 'g01 'g10 'g11)
-          ,(mg-amx-n64-step16-ast 'sA 'sBu 'sg 'cnt 'u00 'u01 'u10 'u11)
+          ,(mg-amx-km68-step16-ast 'sA 'sBg 'sg 'cnt 'g00 'g01 'g10 'g11)
+          ,(mg-amx-km68-step16-ast 'sA 'sBu 'sg 'cnt 'u00 'u01 'u10 'u11)
           (tg-barrier))
         (decl (threadgroup float *) sCg (cast (threadgroup float *) rawBg))
         (decl (threadgroup float *) sCu (cast (threadgroup float *) rawBu))

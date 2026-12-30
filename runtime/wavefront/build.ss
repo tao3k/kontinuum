@@ -133,6 +133,7 @@
         "expert-slab-split-ind-core"
         "expert-slab-split-ind-assemble"
         "expert-slab-split-ind"
+        "pre-wired-split-moe-core"
         "pre-wired-split-moe-ops"
         "pre-wired-grouped-gemm-dispatch"
         "pre-wired-inram-strided-core"

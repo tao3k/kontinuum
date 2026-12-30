@@ -81,7 +81,10 @@
           wgg-dn-q4k-256t-bk64-2tg-occupancy-cliff
           pk-verify-small-bm-bk32-barrier-regression
           q4-0-gemv-packed-u16x4-unaligned-replay
-          iq4xs-gemv-16lane-sb2-lut-reg-spill))
+          iq4xs-gemv-16lane-sb2-lut-reg-spill
+          q8-0-gemv-2lane-reg-spill
+          glu-b1-fused-nr4-dual-stream-spill
+          amx-bn16-kmajor-scalar-store-penalty))
       ;; Dynamic solver promotes Q4_K Shared-MLP B=16, Q4_K K>=4096 O-proj/SSMOut, and Q4_0 Dense B=16
       (let ((glu16  (spec-glu-plan 'q4_k 16 #t 2112 2816))
             (op-swa (spec-qmm-plan 'q4_k 16 #t 2816 4096))

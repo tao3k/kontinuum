@@ -3,12 +3,15 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;; Pure c-ast S-exprs: Metal 3 B=1 transformer/MoE/LM-head ops .
 
+(import (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/split-ind-gu-nr2-dot
+                 emit-b1-glu-fused2-body))
+
 (export
   emit-base-reduce-and-mtp-ops-ast
 )
 
 (def (emit-base-reduce-and-mtp-ops-ast)
-  '(
+  `(
     (kernel mg_argmax_reduce (((device const float *) blk_val (buffer 0))
   ((device const uint *) blk_idx (buffer 1))
   ((device uint *) out_tok (buffer 2))
@@ -59,13 +62,7 @@
       (decl uint r0 (+ (* tgid (u 16)) (* sg (u 4))))
       (if (>= r0 N) ((return)))
       (decl ulong rb (* (call ulong (shr K (int 8))) (ul 176)))
-      (decl float4 g (call mg_dot4_q5_k Wg rb r0 N x K lane))
-      (decl float4 u (call mg_dot4_q5_k Wu rb r0 N x K lane))
-      (if (== lane (u 0))
-        ((if (< (+ r0 (u 0)) N) ((set! (ref y (+ r0 (u 0))) (* (call mg_act (field g x) act_kind) (field u x)))))
-          (if (< (+ r0 (u 1)) N) ((set! (ref y (+ r0 (u 1))) (* (call mg_act (field g y) act_kind) (field u y)))))
-          (if (< (+ r0 (u 2)) N) ((set! (ref y (+ r0 (u 2))) (* (call mg_act (field g z) act_kind) (field u z)))))
-          (if (< (+ r0 (u 3)) N) ((set! (ref y (+ r0 (u 3))) (* (call mg_act (field g w) act_kind) (field u w))))))))
+      ,@(emit-b1-glu-fused2-body 'q5_k 'Wg 'Wu 'x 'y '(ul 0) 'N 'K 'r0))
     (kernel mg_moe_gu_split_q4_k (((device const uchar *) Wg (buffer 0))
   ((device const uchar *) Wu (buffer 1))
   ((device const float *) x (buffer 2))
@@ -83,14 +80,7 @@
       (decl uint e (ref top_ids k))
       (decl ulong rb (* (call ulong (shr H (int 8))) (ul 144)))
       (decl ulong es (* (call ulong ff_e) rb))
-      (decl float4 g (call mg_dot4_q4_k (+ Wg (* (call ulong e) es)) rb r0 ff_e x H lane))
-      (decl float4 u (call mg_dot4_q4_k (+ Wu (* (call ulong e) es)) rb r0 ff_e x H lane))
-      (if (== lane (u 0))
-        ((decl uint ob (+ (* k ff_e) r0))
-          (if (< (+ r0 (u 0)) ff_e) ((set! (ref moe_act (+ ob (u 0))) (* (call mg_act (field g x) act_kind) (field u x)))))
-          (if (< (+ r0 (u 1)) ff_e) ((set! (ref moe_act (+ ob (u 1))) (* (call mg_act (field g y) act_kind) (field u y)))))
-          (if (< (+ r0 (u 2)) ff_e) ((set! (ref moe_act (+ ob (u 2))) (* (call mg_act (field g z) act_kind) (field u z)))))
-          (if (< (+ r0 (u 3)) ff_e) ((set! (ref moe_act (+ ob (u 3))) (* (call mg_act (field g w) act_kind) (field u w))))))))
+      ,@(emit-b1-glu-fused2-body 'q4_k '(+ Wg (* (call ulong e) es)) '(+ Wu (* (call ulong e) es)) 'x 'moe_act '(* (call ulong k) (call ulong ff_e)) 'ff_e 'H 'r0))
     (kernel mg_moe_down_q6_k (((device const uchar *) Wd (buffer 0))
   ((device const float *) moe_act (buffer 1))
   ((device const uint *) top_ids (buffer 2))
@@ -132,14 +122,7 @@
       (decl uint e (ref top_ids k))
       (decl ulong rb (* (call ulong (shr H (int 8))) (ul 176)))
       (decl ulong es (* (call ulong ff_e) rb))
-      (decl float4 g (call mg_dot4_q5_k (+ Wg (* (call ulong e) es)) rb r0 ff_e x H lane))
-      (decl float4 u (call mg_dot4_q5_k (+ Wu (* (call ulong e) es)) rb r0 ff_e x H lane))
-      (if (== lane (u 0))
-        ((decl uint ob (+ (* k ff_e) r0))
-          (if (< (+ r0 (u 0)) ff_e) ((set! (ref moe_act (+ ob (u 0))) (* (call mg_act (field g x) act_kind) (field u x)))))
-          (if (< (+ r0 (u 1)) ff_e) ((set! (ref moe_act (+ ob (u 1))) (* (call mg_act (field g y) act_kind) (field u y)))))
-          (if (< (+ r0 (u 2)) ff_e) ((set! (ref moe_act (+ ob (u 2))) (* (call mg_act (field g z) act_kind) (field u z)))))
-          (if (< (+ r0 (u 3)) ff_e) ((set! (ref moe_act (+ ob (u 3))) (* (call mg_act (field g w) act_kind) (field u w))))))))
+      ,@(emit-b1-glu-fused2-body 'q5_k '(+ Wg (* (call ulong e) es)) '(+ Wu (* (call ulong e) es)) 'x 'moe_act '(* (call ulong k) (call ulong ff_e)) 'ff_e 'H 'r0))
     (kernel mg_moe_down_q5_k (((device const uchar *) Wd (buffer 0))
   ((device const float *) moe_act (buffer 1))
   ((device const uint *) top_ids (buffer 2))

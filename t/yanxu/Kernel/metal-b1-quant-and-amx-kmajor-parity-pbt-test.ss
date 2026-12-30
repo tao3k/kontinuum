@@ -73,6 +73,10 @@
                    (p-gemv-q5k   (res-base "mg_gemv_q5_k"))
                    (p-gemv-q6k   (res-base "mg_gemv_q6_k"))
                    (p-gemv-q40   (res-base "mg_gemv_q4_0"))
+                   (p-glu-b1-q4k (res-base "mg_glu_q4_k"))
+                   (p-glu-b1-q5k (res-base "mg_glu_q5_k"))
+                   (p-glu-b1-q80 (res-base "mg_glu_q8_0"))
+                   (p-glu-b1-q40 (res-base "mg_glu_q4_0"))
                    (p-km-q4k-m8  (res-bat "mg_qmm_kmajor_pf_f32_q4_k_m16"))
                    (p-pk-gq4k    (res-bat "mg_glu_pk_v8_f32_q4_k"))
                    (p-b1-gu-q40  (res-bat "mg_moe_gu_b1_q4_0"))
@@ -83,20 +87,34 @@
                    (p-sp-iq4     (res-bat "mg_moe_gu_split_ind_compact_iq4xs"))
                    (p-sp-q40     (res-bat "mg_moe_gu_split_ind_compact_q4_0"))
                    (p-sp-q80     (res-bat "mg_moe_gu_split_ind_compact_q8_0"))
+                   (p-dn-q50     (res-bat "mg_moe_down_ind_compact_q5_0"))
+                   (p-cold-q4k   (res-bat "mg_moe_gu_ind_coal_q4_k"))
+                   (p-shexp-q80  (res-bat "mg_shexp_down_add_b_q8_0"))
+                   (p-shexp-tt   (res-bat "mg_shexp_down_add_b_tt"))
+                   (p-hc-up      (res-bat "mg_hc_up_mix_b"))
+                   (p-amx-guiq   (res-bat "mg_moe_gu_amx_iq4xs"))
+                   (p-amx-guq40  (res-bat "mg_moe_gu_amx_q4_0"))
+                   (p-lmh-q6k    (gpu-prog-resolve-pso! prog 1 "mg_lmhead_amx" -1 1 14 0 0))
                    (p-qmm-q4k    (res-qmm 12))
                    (p-qmm-q5k    (res-qmm 13))
                    (p-qmm-q6k    (res-qmm 14))
                    (p-qmm-q40    (res-qmm 2))
+                   (p-qmm-q50    (res-qmm 6))
+                   (p-qmm-q80    (res-qmm 8))
                    (p-glu-q4k    (res-glu 12))
                    (p-glu-q5k    (res-glu 13))
                    (p-glu-iq4    (res-glu 23))
                    (p-glu-q40    (res-glu 2))
                    (p-glu-q80    (res-glu 8)))
               (for-each (lambda (p) (check (>= p 0) => #t))
-                        (list p-gemv-q5k p-gemv-q6k p-gemv-q40 p-km-q4k-m8 p-pk-gq4k
+                        (list p-gemv-q5k p-gemv-q6k p-gemv-q40
+                              p-glu-b1-q4k p-glu-b1-q5k p-glu-b1-q80 p-glu-b1-q40
+                              p-km-q4k-m8 p-pk-gq4k
                               p-b1-gu-q40 p-slc-q40 p-pbat-q40
                               p-sp-q4k p-sp-q5k p-sp-iq4 p-sp-q40 p-sp-q80
-                              p-qmm-q4k p-qmm-q5k p-qmm-q6k p-qmm-q40
+                              p-dn-q50 p-cold-q4k p-shexp-q80 p-shexp-tt p-hc-up
+                              p-amx-guiq p-amx-guq40 p-lmh-q6k
+                              p-qmm-q4k p-qmm-q5k p-qmm-q6k p-qmm-q40 p-qmm-q50 p-qmm-q80
                               p-glu-q4k p-glu-q5k p-glu-iq4 p-glu-q40 p-glu-q80))
               (let* ((N 64) (K 512)
                      (wg-b   (gpu-prog-alloc-raw-buf! prog (* 2 N 16 34) 0))
@@ -106,7 +124,7 @@
                      (y1-b   (gpu-prog-alloc-raw-buf! prog (* 8 N 4) 0))
                      (e2g-b  (gpu-prog-alloc-raw-buf! prog 16 0))
                      (e2u-b  (gpu-prog-alloc-raw-buf! prog 16 0))
-                     (u32-b  (gpu-prog-alloc-raw-buf! prog 64 0))
+                     (u32-b  (gpu-prog-alloc-raw-buf! prog 256 0))
                      (miss-b (gpu-prog-alloc-raw-buf! prog 16 0))
                      (t0     (make-u8vector +dev-disp-bytes+ 0))
                      (t1     (make-u8vector +dev-disp-bytes+ 0))
@@ -119,7 +137,7 @@
                     (gpu-prog-write-f32! prog x-b 0 xv (* 8 K)))
                   (gpu-prog-write-handle-gpu-addr! prog e2g-b 0 wg-b)
                   (gpu-prog-write-handle-gpu-addr! prog e2u-b 0 wu-b)
-                  (gpu-prog-write-u32! prog u32-b 0 (make-u32vector 16 0) 16)
+                  (gpu-prog-write-u32! prog u32-b 0 (make-u32vector 64 0) 64)
                   (gpu-prog-write-u32! prog miss-b 0 (make-u32vector 4 0) 4)
                   (let ((run1! (lambda (tape)
                                  (let ((tk (gpu-prog-submit-tape! prog tape 1)))
@@ -151,7 +169,7 @@
                     (gpu-prog-read-f32! prog y0-b 0 r0 (* 8 N)) (gpu-prog-read-f32! prog y1-b 0 r1 (* 8 N))
                     (check (< (%max-diff r0 r1 (* 8 N)) 1e-5) => #t)
 
-                    ;; Split-Ind Compact GU Q4_K (B=1, zero-barrier NR=2) vs `mg_glu_amx` row 0
+                    ;; Split-Ind Compact GU Q4_K (B=1, zero-barrier NR=2) + Dense `mg_glu_q4_k` (2xNR=2) vs `mg_glu_amx` row 0
                     (%pack2d! t1 0 p-sp-q4k (%cdiv N 4) 1 64
                               `((0 ,(%h-dev e2g-b)) (1 ,(%h-dev e2u-b)) (2 ,(%h-dev u32-b))
                                 (3 ,(%h-dev x-b)) (4 ,(%h-dev y1-b)) (5 ,(%h-dev u32-b)) (6 ,(%h-dev miss-b)))
@@ -159,6 +177,22 @@
                                 (10 ,(u32s->u8v-le '(1))) (11 ,(u32s->u8v-le '(0)))))
                     (run1! t1) (gpu-prog-read-f32! prog y1-b 0 r1 N)
                     (check (< (%max-rel-diff r0 r1 N) 1e-3) => #t)
+                    (%pack2d! t1 0 p-glu-b1-q4k (%cdiv N 16) 1 128
+                              `((0 ,(%h-dev wg-b)) (1 ,(%h-dev wu-b)) (2 ,(%h-dev x-b)) (3 ,(%h-dev y1-b)))
+                              `((4 ,(u32s->u8v-le [N])) (5 ,(u32s->u8v-le [K])) (6 ,(u32s->u8v-le '(0)))))
+                    (run1! t1) (gpu-prog-read-f32! prog y1-b 0 r1 N)
+                    (check (< (%max-rel-diff r0 r1 N) 1e-3) => #t)
+                    ;; Cold MoE Q4_K (`mg_moe_gu_ind_coal_q4_k`, 16-lane `mg_q4_k_sb2`) exact 0-ULP parity vs `mg_glu_q4_k`!
+                    (let* ((half-k (* N 2 144))
+                           (wgu-k  (make-u8vector (* 2 half-k) 0)))
+                      (subu8vector-move! (%make-quant-bytes half-k 144 0 2 17 #x24) 0 half-k wgu-k 0)
+                      (subu8vector-move! (%make-quant-bytes half-k 144 0 2 29 #x24) 0 half-k wgu-k half-k)
+                      (gpu-prog-write-u8! prog wg-b 0 wgu-k (* 2 half-k)))
+                    (%pack2d! t0 0 p-cold-q4k (%cdiv N 4) 1 128
+                              `((0 ,(%h-dev e2g-b)) (1 ,(%h-dev u32-b)) (2 ,(%h-dev x-b)) (3 ,(%h-dev y0-b)))
+                              `((4 ,(u32s->u8v-le [K])) (5 ,(u32s->u8v-le [N])) (6 ,(u32s->u8v-le '(1))) (7 ,(u32s->u8v-le '(0)))))
+                    (run1! t0) (gpu-prog-read-f32! prog y0-b 0 r0 N)
+                    (check (< (%max-diff r0 r1 N) 1e-6) => #t)
 
                     ;; 2. Q5_K: `mg_gemv_q5_k` (`mg_q5_k_sb2`) vs K-major `mg_qmm_amx` + `mg_moe_gu_split_ind_compact_q5_k` vs `mg_glu_amx`
                     (let ((wg (%make-quant-bytes (* N 2 176) 176 0 2 31 #x24))
@@ -185,6 +219,11 @@
                                 (10 ,(u32s->u8v-le '(1))) (11 ,(u32s->u8v-le '(1)))))
                     (run1! t0) (run1! t1)
                     (gpu-prog-read-f32! prog y0-b 0 r0 N) (gpu-prog-read-f32! prog y1-b 0 r1 N)
+                    (check (< (%max-rel-diff r0 r1 N) 1e-3) => #t)
+                    (%pack2d! t1 0 p-glu-b1-q5k (%cdiv N 16) 1 128
+                              `((0 ,(%h-dev wg-b)) (1 ,(%h-dev wu-b)) (2 ,(%h-dev x-b)) (3 ,(%h-dev y1-b)))
+                              `((4 ,(u32s->u8v-le [N])) (5 ,(u32s->u8v-le [K])) (6 ,(u32s->u8v-le '(1)))))
+                    (run1! t1) (gpu-prog-read-f32! prog y1-b 0 r1 N)
                     (check (< (%max-rel-diff r0 r1 N) 1e-3) => #t)
 
                     ;; 3. Q6_K: `mg_gemv_q6_k` (`mg_q6_k_sb2`) vs K-major `mg_qmm_amx`
@@ -263,7 +302,68 @@
                               `((3 ,(u32s->u8v-le [N])) (4 ,(u32s->u8v-le [K])) (5 ,(u32s->u8v-le '(1))) (6 ,(u32s->u8v-le '(0)))))
                     (run1! t0) (run1! t1)
                     (gpu-prog-read-f32! prog y0-b 0 r0 N) (gpu-prog-read-f32! prog y1-b 0 r1 N)
-                    (check (< (%max-diff r0 r1 N) 1e-3) => #t))
+                    (check (< (%max-diff r0 r1 N) 1e-3) => #t)
+
+                    ;; 6. Dense `mg_glu_q4_0` (2xNR=2) vs `mg_glu_amx(Q4_0)` & `mg_glu_q8_0` (2xNR=2) + K-major `mg_shexp_down_add_b_q8_0` vs `mg_qmm_amx(Q8_0)`
+                    (%pack2d! t0 0 p-glu-q40 (%cdiv N 64) 1 128
+                              `((0 ,(%h-dev wg-b)) (1 ,(%h-dev wu-b)) (2 ,(%h-dev x-b)) (3 ,(%h-dev y0-b)))
+                              `((4 ,(u32s->u8v-le [N])) (5 ,(u32s->u8v-le [K])) (6 ,(u32s->u8v-le '(1))) (7 ,(u32s->u8v-le '(0)))))
+                    (%pack2d! t1 0 p-glu-b1-q40 (%cdiv N 16) 1 128
+                              `((0 ,(%h-dev wg-b)) (1 ,(%h-dev wu-b)) (2 ,(%h-dev x-b)) (3 ,(%h-dev y1-b)))
+                              `((4 ,(u32s->u8v-le [N])) (5 ,(u32s->u8v-le [K])) (6 ,(u32s->u8v-le '(0)))))
+                    (run1! t0) (run1! t1)
+                    (gpu-prog-read-f32! prog y0-b 0 r0 N) (gpu-prog-read-f32! prog y1-b 0 r1 N)
+                    (check (< (%max-rel-diff r0 r1 N) 1e-3) => #t)
+
+                    (let ((wq8 (%make-quant-bytes (* N 16 34) 34 0 -1 59 #x24))
+                          (wu8 (%make-quant-bytes (* N 16 34) 34 0 -1 61 #x24))
+                          (ones (make-f32vector 8 1.0))
+                          (zeros (make-f32vector (* 8 N) 0.0)))
+                      (gpu-prog-write-u8! prog wg-b 0 wq8 (u8vector-length wq8))
+                      (gpu-prog-write-u8! prog wu-b 0 wu8 (u8vector-length wu8))
+                      (gpu-prog-write-f32! prog u32-b 0 ones 8)
+                      (gpu-prog-write-f32! prog y1-b 0 zeros (* 8 N))
+                      (%pack2d! t0 0 p-glu-q80 (%cdiv N 64) 1 128
+                                `((0 ,(%h-dev wg-b)) (1 ,(%h-dev wu-b)) (2 ,(%h-dev x-b)) (3 ,(%h-dev y0-b)))
+                                `((4 ,(u32s->u8v-le [N])) (5 ,(u32s->u8v-le [K])) (6 ,(u32s->u8v-le '(1))) (7 ,(u32s->u8v-le '(1)))))
+                      (%pack2d! t1 0 p-glu-b1-q80 (%cdiv N 16) 1 128
+                                `((0 ,(%h-dev wg-b)) (1 ,(%h-dev wu-b)) (2 ,(%h-dev x-b)) (3 ,(%h-dev y1-b)))
+                                `((4 ,(u32s->u8v-le [N])) (5 ,(u32s->u8v-le [K])) (6 ,(u32s->u8v-le '(1)))))
+                      (run1! t0) (run1! t1)
+                      (gpu-prog-read-f32! prog y0-b 0 r0 N) (gpu-prog-read-f32! prog y1-b 0 r1 N)
+                      (check (< (%max-rel-diff r0 r1 N) 1e-3) => #t)
+                      ;; K-major `mg_shexp_down_add_b_q8_0` (`sh_gate=1`, `ym=0`, `B=8`) vs K-major `mg_qmm_amx(Q8_0)` (0-ULP!)
+                      (gpu-prog-write-f32! prog y1-b 0 zeros (* 8 N))
+                      (%pack2d! t0 0 p-qmm-q80 (%cdiv N 64) 1 128
+                                `((0 ,(%h-dev wg-b)) (1 ,(%h-dev x-b)) (2 ,(%h-dev y0-b)))
+                                `((3 ,(u32s->u8v-le [N])) (4 ,(u32s->u8v-le [K])) (5 ,(u32s->u8v-le '(8))) (6 ,(u32s->u8v-le '(0)))))
+                      (%pack2d! t1 0 p-shexp-q80 (%cdiv N 64) 1 128
+                                `((0 ,(%h-dev wg-b)) (1 ,(%h-dev x-b)) (2 ,(%h-dev u32-b)) (3 ,(%h-dev y1-b)))
+                                `((4 ,(u32s->u8v-le [N])) (5 ,(u32s->u8v-le [K])) (6 ,(u32s->u8v-le '(8)))))
+                      (run1! t0) (run1! t1)
+                      (gpu-prog-read-f32! prog y0-b 0 r0 (* 8 N)) (gpu-prog-read-f32! prog y1-b 0 r1 (* 8 N))
+                      (check (< (%max-diff r0 r1 (* 8 N)) 1e-6) => #t))
+
+                    ;; 7. Q5_0: 2-lane pure-ushort `mg_dot4_q5_0` (`mg_moe_down_ind_compact_q5_0`) vs K-major `mg_qmm_amx(Q5_0)`
+                    (let ((wq5  (%make-quant-bytes (* N 16 22) 22 0 -1 67 #x24))
+                          (ones (make-f32vector 4 1.0))
+                          (rk   (make-u32vector 64 0)))
+                      (u32vector-set! rk 5 1) ; row_kept[0]=0, row_kept[1]=1 at byte offset 16
+                      (gpu-prog-write-u8! prog wg-b 0 wq5 (u8vector-length wq5))
+                      (gpu-prog-write-f32! prog wu-b 0 ones 4)
+                      (gpu-prog-write-u32! prog u32-b 0 rk 64)
+                      (%pack2d! t0 0 p-qmm-q50 (%cdiv N 64) 1 128
+                                `((0 ,(%h-dev wg-b)) (1 ,(%h-dev x-b)) (2 ,(%h-dev y0-b)))
+                                `((3 ,(u32s->u8v-le [N])) (4 ,(u32s->u8v-le [K])) (5 ,(u32s->u8v-le '(1))) (6 ,(u32s->u8v-le '(0)))))
+                      (%pack2d! t1 0 p-dn-q50 (%cdiv N 4) 1 128
+                                `((0 ,(%h-dev e2g-b)) (1 ,(%h-dev u32-b)) (2 ,(%h-dev x-b))
+                                  (3 ,(%h-dev wu-b)) (4 ,(%h-dev y1-b)) (5 ,(%h-dev miss-b))
+                                  (6 ,(%h-dev u32-b)) (7 ,(%h-dev u32-b) 16))
+                                `((8 ,(u32s->u8v-le [N])) (9 ,(u32s->u8v-le [K])) (10 ,(u32s->u8v-le '(1)))
+                                  (11 ,(u32s->u8v-le '(1)))))
+                      (run1! t0) (run1! t1)
+                      (gpu-prog-read-f32! prog y0-b 0 r0 N) (gpu-prog-read-f32! prog y1-b 0 r1 N)
+                      (check (< (%max-rel-diff r0 r1 N) 1e-3) => #t)))
                 (finally
                   (for-each (lambda (b) (gpu-prog-free-buf! prog b))
                             (list wg-b wu-b x-b y0-b y1-b e2g-b e2u-b u32-b miss-b)))))))

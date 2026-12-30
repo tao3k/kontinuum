@@ -95,7 +95,19 @@
     (iq4xs-gemv-16lane-sb2-lut-reg-spill
      . ((scope . iq4xs-gemv-decode)
         (severity . block)
-        (reason . "Widening IQ4_XS B=1 GEMV from 32-lane/SB uint loads to 16-lane/SB uint2 sb2 regresses +16.3% on Apple Silicon due to 2x constant-LUT kMgIq4Nl serialization and 32 live float registers dropping occupancy; keep 32-lane mg_iq4_xs_sb")))))
+        (reason . "Widening IQ4_XS B=1 GEMV from 32-lane/SB uint loads to 16-lane/SB uint2 sb2 regresses +16.3% on Apple Silicon due to 2x constant-LUT kMgIq4Nl serialization and 32 live float registers dropping occupancy; keep 32-lane mg_iq4_xs_sb")))
+    (q8-0-gemv-2lane-reg-spill
+     . ((scope . q8-0-gemv-decode)
+        (severity . block)
+        (reason . "Widening Q8_0 B=1 GEMV from 4-lane/block (2x packed_char4, mg_q8_0_blk4) to 2-lane/block (4x packed_char4) regresses +18.7% on Apple Silicon via doubled live activation/weight vectors dropping occupancy; keep 4-lane mg_q8_0_blk4")))
+    (glu-b1-fused-nr4-dual-stream-spill
+     . ((scope . dense-glu-decode)
+        (severity . block)
+        (reason . "Fusing Gate+Up B=1 GLU in a single NR=4 loop (8 live accumulators + dual Wg/Wu pointers) regresses +20.0% on Apple Silicon via register spill cliff; use 2xNR=2 single-X-load dual-stream (-10.5% Q4_K, -6.5% Q8_0, 0-ULP)")))
+    (amx-bn16-kmajor-scalar-store-penalty
+     . ((scope . hc-ssm-amx-bn16)
+        (severity . block)
+        (reason . "Converting small-BN=16 AMX tiles (sB[16][40] = 1,280 B already at max occupancy) to K-major scalar SRAM stores regresses +7.2% vs vectorized half4 N-major stores; reserve K-major sB[32][68] for BN >= 64 tiles")))))
 
 (def (resolve-metal-knowledge-ledger (physics MetalAppleSiliconPhysics.))
   +metal-knowledge-ledger+)

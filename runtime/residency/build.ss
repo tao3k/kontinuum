@@ -403,6 +403,7 @@
         "features/idwr-nodecode-collapse/strategy-codec"
         "features/idwr-nodecode-collapse/dfa-schema-compiler"
         "features/idwr-nodecode-collapse/dfa-collapse-helpers"
+        "features/idwr-nodecode-collapse/dfa-collapse-spec-wave"
         "features/idwr-nodecode-collapse/dfa-collapse"
         "features/idwr-nodecode-collapse/nodecode-collapse"
         "features/idwr-nodecode-collapse/objects"
