@@ -15,7 +15,8 @@
         "./adaptive-elastic-residency-policy.ss"
         "./session-ontology-surge-policy.ss"
         "./surge-refresh-mtp-policy.ss"
-        "./elastic-surge-dflash-policy.ss")
+        "./elastic-surge-dflash-policy.ss"
+        "./surge-wave-union-dag-policy.ss")
 
 (export DecodeElasticWavefrontMoeExports
         EnableDecodeElasticWavefrontMoe)
@@ -40,7 +41,8 @@
       (AdaptiveElasticResidencyPolicy. := AdaptiveElasticResidencyPolicy.)
       (SessionOntologySurgePolicy. := SessionOntologySurgePolicy.)
       (SurgeRefreshAndMtpWavePolicy. := SurgeRefreshAndMtpWavePolicy.)
-      (ElasticSurgeDflashAndMtpWidthPolicy. := ElasticSurgeDflashAndMtpWidthPolicy.)))
+      (ElasticSurgeDflashAndMtpWidthPolicy. := ElasticSurgeDflashAndMtpWidthPolicy.)
+      (SurgeWaveUnionDagPolicy. := SurgeWaveUnionDagPolicy.)))
 
 (def (EnableDecodeElasticWavefrontMoe (inherited :~ object?))
   (.o (:: self inherited)

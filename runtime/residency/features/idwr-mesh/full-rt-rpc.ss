@@ -467,7 +467,7 @@
                                       (ontology-session-surge-begin-turn!
                                         obk oeh-focals
                                         same-topic?: (not t-shift?)
-                                        demand-bps: (if think-val 8500 7000)))))))))
+                                        demand-bps: (if think-val 9500 9000)))))))))
                         (let* ((tf0     (full-rt-slot-now-us))
                                (rt-pre0 (full-rt-worker-ctx-rt st))
                                (em-st   (or (full-rt-worker-ctx-emmu-org-gql st)
@@ -811,7 +811,7 @@
                                                   (when obk2
                                                     (ontology-session-surge-end-turn!
                                                       obk2 oeh-focals
-                                                      demand-bps: (if think-val 8500 7000))))))
+                                                      demand-bps: (if think-val 9500 9000))))))
                                             (set! quiescent-job
                                               (vector rt prog slot slot-pid gguf turns-str pos-before
                                                       (atomic-fxbox-ref think-tok-cnt (memory-order relaxed))

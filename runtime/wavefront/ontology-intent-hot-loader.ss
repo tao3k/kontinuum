@@ -47,6 +47,7 @@
   ontology-intent-set-focals!
   ontology-intent-decay-concept-affinity!
   ontology-intent-refresh-surge!
+  ontology-intent-midturn-blit-layer!
   ontology-intent-activate!
   ontology-intent-retract-or-close!
   ontology-intent-contract-on-pressure!
@@ -80,7 +81,10 @@
    (observations     : :fixnum)
    (hot-loaded-exps  : :fixnum)
    (causal-unloaded  : :fixnum)
-   (pressure-drops   : :fixnum))
+   (pressure-drops   : :fixnum)
+   (midturn-blits    : :fixnum)
+   (midturn-wave-ep  : :fixnum)
+   (midturn-wave-cnt : :fixnum))
   transparent: #t
   final: #t
   id: tao3k/kontinuum#ontology-intent-residency-bank)
@@ -137,10 +141,14 @@
             (let* ((E  (pre-wired-slab-layer-n-experts (:- (vector-ref lays 0) pre-wired-slab-layer)))
                    (bk (make-ontology-intent-residency-bank
                          d nl E (make-default-context-ontology-contract)
-                         (make-hash-table) '() '() #f 0 0 0 0 0 0)))
+                         (make-hash-table) '() '() #f 0 0 0 0 0 0 0 -1 0)))
               (pre-wired-expert-slab-driver-set-observe-hook!
                 (lambda (d0 li B K E0 ids ws)
                   (when (eq? d0 d) (%observe-router-for-ontology! bk li B K E0 ids ws))))
+              (pre-wired-expert-slab-driver-set-midturn-blit-hook!
+                (lambda (d0 li B)
+                  (let ((b0 (concurrent-table-ref +ontology-loaders-by-drv+ d0 #f)))
+                    (if b0 (ontology-intent-midturn-blit-layer! b0 li B) 0))))
               (concurrent-table-set! +ontology-loaders-by-drv+ d bk)
               bk))))))
 
@@ -365,12 +373,11 @@
                 (let ((cs (%top-concept-experts-for-layer bk pool l focal-concepts scap)))
                   (vector-set! cands-v l cs)
                   (when (fx> (length cs) max-c) (set! max-c (length cs))))))
-            ;; K-scaled Shannon working-set Surge sizing (`Law ESD-5`): NEVER allocates
-            ;; empty Surge when `max-c == 0` or `scap == 0`, and otherwise targets the
-            ;; `25%` / `3*K` working set (bounded strictly by `scap`) while backfilling
-            ;; remaining open slots via `0-NVMe` GPU-to-GPU Tier-2 ring blits (`SRM-4`).
-            (let ((need-cap (ewm.esd-surge-working-set-slot-target
-                              scap (pre-wired-pool-state-cap-per-layer pool) E K max-c)))
+            ;; Calm-host working-set Surge sizing (`Law SWU-4`): strictly `<= scap` (`OEH-1`),
+            ;; NEVER allocates empty Surge when `max-c == 0` or `scap == 0`, and targets
+            ;; `50%` working set for active speculative decode with `0-NVMe` T2 backfill.
+            (let ((need-cap (ewm.swu-working-set-surge-target
+                              scap (pre-wired-pool-state-cap-per-layer pool) E K max-c #t)))
               (cond
                 ((fx<= scap 0)
                  (lumi-nocache-slab-unload-surge! ls ufn)
@@ -603,6 +610,108 @@
           (fx+ (ontology-intent-residency-bank-hot-loaded-exps bk) loaded))
         loaded))))
 
+;; Mid-turn Zero-NVMe Tier-2 -> Surge Online Blit Promotion (`Law SWU-3`):
+;; invoked strictly between GPU CBs on a quiesced miss layer (`li`) to blit
+;; newly staged Tier-2 ring experts straight into open or cold Surge slots (`~5 us`,
+;; `0` NVMe reads, `0 B` extra RAM) so subsequent waves in the same turn stay `1-CB`!
+(def (ontology-intent-midturn-blit-layer!
+       (bk : ontology-intent-residency-bank) (li : :fixnum) (B : :fixnum)) => :fixnum
+  (let* ((drv   (ontology-intent-residency-bank-drv bk))
+         (stg   (:- (pre-wired-expert-slab-driver-staging drv) pre-wired-transient-staging))
+         (pool  (:- (pre-wired-expert-slab-driver-pool drv) pre-wired-pool-state))
+         (lslab (pre-wired-transient-staging-lumi-slab stg))
+         (nl    (ontology-intent-residency-bank-n-layers bk))
+         (E     (ontology-intent-residency-bank-n-experts bk)))
+    (if (or (fx< li 0) (fx>= li nl) (fx< B 1) (fx> B 8)
+            (not (lumi-nocache-slab? lslab)))
+      0
+      (let* ((ls   (:- lslab lumi-nocache-slab))
+             (scap (lumi-nocache-slab-surge-cap ls)))
+        (if (or (lumi-nocache-slab-closed? ls) (fx<= scap 0))
+          0
+          (let* ((tel     (host-os-detailed-memory-telemetry))
+                 (prs     (host-memory-telemetry-kernel-pressure-level tel))
+                 (swp     (host-memory-telemetry-swapout-pages-per-s tel))
+                 (cur-ep  (pre-wired-expert-slab-driver-wave-epoch drv))
+                 (comp-ep (pre-wired-pool-state-completed-epoch pool))
+                 (sc      (pre-wired-transient-staging-stage-cap stg))
+                 (rle2s   (pre-wired-transient-staging-ring-le2s stg))
+                 (rle2-l  (and (fx< li (vector-length rle2s)) (:- (vector-ref rle2s li) :s32vector)))
+                 (rlayer  (pre-wired-transient-staging-ring-slot-layer stg))
+                 (reid    (pre-wired-transient-staging-ring-slot-eid stg))
+                 (rep     (pre-wired-transient-staging-ring-slot-gpu-ep stg))
+                 (rinf    (pre-wired-transient-staging-ring-slot-inflight stg)))
+            (when (not (fx= cur-ep (ontology-intent-residency-bank-midturn-wave-ep bk)))
+              (set! (ontology-intent-residency-bank-midturn-wave-ep bk) cur-ep)
+              (set! (ontology-intent-residency-bank-midturn-wave-cnt bk) 0))
+            (if (or (fx> prs 0) (fx> swp 0) (not rle2-l))
+              0
+              (let* ((sup     (pre-wired-expert-slab-driver-split-up drv))
+                     (lays    (pre-wired-expert-slab-driver-layers drv))
+                     (lay     (:- (vector-ref lays li) pre-wired-slab-layer))
+                     (sp?     (pre-wired-slab-layer-split-gu? lay))
+                     (t2-gu   (pre-wired-transient-staging-stage-gu-buf stg))
+                     (t2-dn   (pre-wired-transient-staging-stage-dn-buf stg))
+                     (t2-up   (if (and sp? (pre-wired-split-up-staging? sup))
+                                (pre-wired-split-up-staging-stage-up-buf (:- sup pre-wired-split-up-staging))
+                                -1))
+                     (t2-gs   (pre-wired-transient-staging-gu-stride stg))
+                     (t2-ds   (pre-wired-transient-staging-dn-stride stg))
+                     (t2-us   (if (and sp? (pre-wired-split-up-staging? sup))
+                                (pre-wired-split-up-staging-up-stride (:- sup pre-wired-split-up-staging))
+                                0))
+                     (focals  (ontology-intent-residency-bank-active-focals bk))
+                     (owner   (if (pair? focals) (car focals) "intent"))
+                     (acc     (%layer-concept-affinity-vec bk li focals))
+                     (seid    (:- (vector-ref (:- (lumi-nocache-slab-surge-slot-eids ls) :vector) li) :s32vector))
+                     (lim-e   (fxmin E (s32vector-length rle2-l)))
+                     (max-wb  4)
+                     (hyst    25)
+                     (blitted 0))
+                (let-values (((bfn ufn) (%driver-surge-bind/unbind drv)))
+                  (do ((e 0 (fx+ e 1))) ((or (fx>= e lim-e) (fx>= (ontology-intent-residency-bank-midturn-wave-cnt bk) max-wb)))
+                    (let ((t2s (s32vector-ref rle2-l e)))
+                      (when (and (fx>= t2s 0) (fx< t2s sc)
+                                 (fx= (s32vector-ref rlayer t2s) li)
+                                 (fx= (s32vector-ref reid t2s) e)
+                                 (or (not sp?) (fx>= t2-up 0)))
+                        (let* ((in-t1?  (fx>= (pre-wired-pool-lookup-slot pool li e) 0))
+                               (in-sg?  (fx>= (lumi-nocache-slab-lookup-surge-slot ls li e) 0))
+                               (sg-live (lumi-nocache-slab-surge-live-at ls li))
+                               (ca      (fxmax 1 (s32vector-ref acc e))))
+                          (let-values (((vic-s vic-aff)
+                                        (if (fx< sg-live scap)
+                                          (values (let flp ((s 0))
+                                                    (cond ((fx>= s scap) -1)
+                                                          ((fx< (s32vector-ref seid s) 0) s)
+                                                          (else (flp (fx+ s 1)))))
+                                                  0)
+                                          (let vlp ((s 0) (bs -1) (ba 2000000000))
+                                            (if (fx>= s scap)
+                                              (values bs ba)
+                                              (let ((oe (s32vector-ref seid s)))
+                                                (if (fx>= oe 0)
+                                                  (let ((va (s32vector-ref acc oe)))
+                                                    (if (fx< va ba) (vlp (fx+ s 1) s va) (vlp (fx+ s 1) bs ba)))
+                                                  (vlp (fx+ s 1) bs ba))))))))
+                            (let ((act (ewm.swu-midturn-t2-blit-action
+                                         (lumi-nocache-slab-closed? ls) #f in-t1? in-sg?
+                                         (not (fx= (u8vector-ref rinf t2s) 0))
+                                         B prs swp scap sg-live t2s sc
+                                         (s32vector-ref rep t2s) comp-ep
+                                         (ontology-intent-residency-bank-midturn-wave-cnt bk) max-wb
+                                         ca vic-aff hyst)))
+                              (when (and (fx> act 0) (fx>= vic-s 0) (fx< vic-s scap)
+                                         (lumi-nocache-slab-blit-t2-to-surge!
+                                           ls li e vic-s owner
+                                           t2-gu t2-up t2-dn t2s t2-gs t2-us t2-ds ufn bfn))
+                                (set! blitted (fx+ blitted 1))
+                                (set! (ontology-intent-residency-bank-midturn-wave-cnt bk)
+                                  (fx+ (ontology-intent-residency-bank-midturn-wave-cnt bk) 1))
+                                (set! (ontology-intent-residency-bank-midturn-blits bk)
+                                  (fx+ (ontology-intent-residency-bank-midturn-blits bk) 1))))))))))
+                blitted))))))))
+
 (def (ontology-intent-contract-on-pressure! (bk : ontology-intent-residency-bank)) => :boolean
   (let* ((tel (host-os-detailed-memory-telemetry))
          (prs (host-memory-telemetry-kernel-pressure-level tel))
@@ -624,6 +733,7 @@
         (oeh-hot-loaded-exps . ,(ontology-intent-residency-bank-hot-loaded-exps b))
         (oeh-causal-unloaded . ,(ontology-intent-residency-bank-causal-unloaded b))
         (oeh-pressure-drops . ,(ontology-intent-residency-bank-pressure-drops b))
+        (oeh-midturn-blits . ,(ontology-intent-residency-bank-midturn-blits b))
         (oeh-active-concepts . ,(length (ontology-intent-residency-bank-active-focals b)))
         (oeh-learned-concepts . ,(hash-length (ontology-intent-residency-bank-concept-aff-ht b)))
         (oeh-ontology-custom-labels . ,(context-ontology-contract-custom-label-count (ontology-intent-residency-bank-ontology b)))

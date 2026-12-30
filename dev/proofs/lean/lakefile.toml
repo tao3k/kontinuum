@@ -31,5 +31,6 @@ roots = [
   "BeyondTransformerEdvm.SplitSurgeAndSessionOntologyLaw",
   "BeyondTransformerEdvm.SurgeRefreshAndMtpWaveLaw",
   "BeyondTransformerEdvm.ElasticSurgeDflashAndMtpWidthLaw",
+  "BeyondTransformerEdvm.SurgeWaveUnionDagAndMidturnBlitLaw",
   "BeyondTransformerEdvm.DomainEquivalenceOracle"
 ]

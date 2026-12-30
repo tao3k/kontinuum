@@ -16,6 +16,7 @@ import BeyondTransformerEdvm.OntologyIntentElasticHotloadLaw
 import BeyondTransformerEdvm.SplitSurgeAndSessionOntologyLaw
 import BeyondTransformerEdvm.SurgeRefreshAndMtpWaveLaw
 import BeyondTransformerEdvm.ElasticSurgeDflashAndMtpWidthLaw
+import BeyondTransformerEdvm.SurgeWaveUnionDagAndMidturnBlitLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -51,6 +52,7 @@ open BeyondTransformerEdvm.OntologyIntentElasticHotloadLaw
 open BeyondTransformerEdvm.SplitSurgeAndSessionOntologyLaw
 open BeyondTransformerEdvm.SurgeRefreshAndMtpWaveLaw
 open BeyondTransformerEdvm.ElasticSurgeDflashAndMtpWidthLaw
+open BeyondTransformerEdvm.SurgeWaveUnionDagAndMidturnBlitLaw
 
 /-- Canonical 2-bit C-ABI encoding of `ResyncAction`:
     `0 = noop`, `1 = syncPrefill`, `2 = rollbackPrefix`, `3 = purgeReset`. -/
@@ -572,6 +574,63 @@ def kontEqEsdSurgeWorkingSetSlotTarget
   UInt64.ofNat
     (esdSurgeWorkingSetSlotTarget
       scap.toNat baseCap.toNat nExperts.toNat topK.toNat observedMaxC.toNat)
+
+@[export kont_eq_swu_coalesced_spec_floor]
+def kontEqSwuCoalescedSpecFloor
+    (surge1cb : UInt8) (certRank resFloorQ16 batch : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (swuCoalescedSpecFloorQ16 certRank.toNat resFloorQ16.toNat batch.toNat (surge1cb != 0))
+
+@[export kont_eq_swu_spec_union_cap]
+def kontEqSwuSpecUnionCap
+    (surge1cb : UInt8)
+    (flSpecQ16 batch topK effCap nExperts capPct : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (swuSurgeSpecUnionCap
+      (surge1cb != 0) flSpecQ16.toNat batch.toNat topK.toNat effCap.toNat nExperts.toNat capPct.toNat)
+
+@[export kont_eq_swu_lmhead_tail_fuse]
+def kontEqSwuLmheadTailFuse
+    (surge1cb fullMode : UInt8) (batch cap nExperts consecClean : UInt64) : UInt8 :=
+  if swuSurgeLmheadTailFuseAdmissible
+       batch.toNat cap.toNat nExperts.toNat (surge1cb != 0) (fullMode != 0) consecClean.toNat
+  then 1 else 0
+
+@[export kont_eq_swu_concurrent_dag]
+def kontEqSwuConcurrentDag
+    (dagEnabled okTpl surge1cb : UInt8) (batch cap nExperts : UInt64) : UInt8 :=
+  if swuSurgeConcurrentDagAdmissible
+       (dagEnabled != 0) (okTpl != 0) batch.toNat cap.toNat nExperts.toNat (surge1cb != 0)
+  then 1 else 0
+
+@[export kont_eq_swu_midturn_t2_blit_action]
+def kontEqSwuMidturnT2BlitAction
+    (slabClosed isPrefill inTier1 inSurge t2Inflight : UInt8)
+    (batch pressureLevel swapoutPps surgeCap surgeLive
+     t2Slot stageCap t2GpuEp compEp
+     waveBlits maxWaveBlits candAff vicAff hystPct : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (swuMidturnT2BlitAction
+      (slabClosed != 0) (isPrefill != 0) (inTier1 != 0) (inSurge != 0) (t2Inflight != 0)
+      batch.toNat pressureLevel.toNat swapoutPps.toNat surgeCap.toNat surgeLive.toNat
+      t2Slot.toNat stageCap.toNat t2GpuEp.toNat compEp.toNat
+      waveBlits.toNat maxWaveBlits.toNat candAff.toNat vicAff.toNat hystPct.toNat)
+
+@[export kont_eq_swu_working_set_surge_target]
+def kontEqSwuWorkingSetSurgeTarget
+    (hasSpecDrafter : UInt8) (scap baseCap nExperts topK observedMaxC : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (swuWorkingSetSurgeTarget
+      scap.toNat baseCap.toNat nExperts.toNat topK.toNat observedMaxC.toNat (hasSpecDrafter != 0))
+
+@[export kont_eq_swu_partial_surge_cert_next]
+def kontEqSwuPartialSurgeCertNext
+    (asymRootExact partialSurge inProtectedSpan fresh : UInt8)
+    (curGovRank callerFloorRank calmDwell hMbits marginMilli : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (swuPartialSurgeCertNextPacked
+      (asymRootExact != 0) (partialSurge != 0) (inProtectedSpan != 0) (fresh != 0)
+      curGovRank.toNat callerFloorRank.toNat calmDwell.toNat hMbits.toNat marginMilli.toNat)
 
 /-- `encodeResyncAction` is injective across all 4 `ResyncAction` constructors. -/
 theorem encode_resync_action_injective (a b : ResyncAction)

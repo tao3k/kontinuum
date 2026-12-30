@@ -43,7 +43,9 @@
         (only-in "expert-slab-hot-reload.ss"
                  expert-slab-ind-table expert-slab-ind-table?
                  expert-slab-ind-table-coal-st expert-slab-ind-table-t2-ready?
-                 expert-slab-ind-table-top-k)
+                 expert-slab-ind-table-top-k
+                 current-fused-ind-live-h-mbits
+                 current-fused-ind-miss-promote-hook)
         (only-in "expert-slab-split-ind.ss"
                  expert-slab-split-ind-table expert-slab-split-ind-table?
                  expert-slab-split-ind-table-t2-slot-layer expert-slab-split-ind-table-t2-slot-eid
@@ -60,7 +62,7 @@
   pre-wired-expert-slab-driver-set-bt-mcde-active!
   pre-wired-expert-slab-driver-mass-floor-q16 pre-wired-expert-slab-driver-materialize-tier1-binds!
   pre-wired-expert-slab-driver-set-observe-hook! pre-wired-expert-slab-driver-set-stats-hook!
-  pre-wired-expert-slab-driver-set-handoff-hook! pre-wired-expert-slab-driver-set-quiescent-promote-hook! pre-wired-expert-slab-driver-set-midturn-promote-hook!
+  pre-wired-expert-slab-driver-set-handoff-hook! pre-wired-expert-slab-driver-set-quiescent-promote-hook! pre-wired-expert-slab-driver-set-midturn-promote-hook! pre-wired-expert-slab-driver-set-midturn-blit-hook!
   pre-wired-expert-slab-driver-quiescent-promote! pre-wired-expert-slab-driver-maybe-midturn-promote! pre-wired-expert-slab-driver-inram-strided? pre-wired-expert-slab-driver-coal-ready? pre-wired-expert-slab-driver-surge-coal-ready? pre-wired-expert-slab-driver-surge-dflash-fastpath? pre-wired-expert-slab-driver-split-ind-batch-ready? pre-wired-expert-slab-driver-split-ind-batch-1cb-hits pre-wired-expert-slab-driver-split-ind-batch-sb-compiles pre-wired-expert-slab-driver-split-ind-sb-misses pre-wired-expert-slab-driver-handoff-ops pre-wired-expert-slab-driver-gg-batch-cap pre-wired-expert-slab-driver-prewarm-inram-ind-cache! pre-wired-expert-slab-driver-close! pre-wired-expert-slab-driver-stats)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -248,6 +250,11 @@
                         (pre-wired-slab-layer-up-path lay) (pre-wired-slab-layer-up-base-off lay)
                         (pre-wired-slab-layer-dn-path lay) (pre-wired-slab-layer-dn-base-off lay)
                         li t2-pin (pre-wired-pool-state-completed-epoch pool) pool la-spec)
+                      ;; Mid-turn `0-NVMe` Tier-2 -> Surge GPU blit (`SWU-3`): promote newly staged
+                      ;; hot experts into open/cold Surge slots strictly before marking GPU use!
+                      (when (and (fx<= B 8) (lumi-nocache-slab? lslab))
+                        (let ((bhk (concurrent-table-ref +pool-slab-hooks+ 'midturn-blit #f)))
+                          (when bhk (bhk drv li B))))
                       (pre-wired-transient-mark-stage-submitted! stg ep)))
                   (pre-wired-pool-mark-wave-submitted! pool li res-e ep)
                   ;; Train immediate `(li-1) -> li` transitions (`top1` + `top2`) for `root-b` across
@@ -298,8 +305,12 @@
                  (wave-lm? (not (fx= run-lmhead 0)))
                  (sub! (lambda (lo hi rlm (skip-pre-router? #f)) (let ((sub (%pool-in-lays drv lo hi))) (if (null? sub) (graph-tape-submit-range-raw! enc lo hi B pos0 rlm akb) (%pool-submit-exact-range! drv enc (list->vector sub) lo hi B pos0 rlm akb wave-lm? skip-pre-router?)))))
                  (ind-tk (or (and (or (fx= B 1) (fx= fpl 0) (pre-wired-transient-short-fpv-admissible? stg pool B fpl run-lmhead (pre-wired-expert-slab-driver-res-mass-floor-q16 drv)))
-                                  (pre-wired-transient-try-ind! stg prog enc pool lays lvec B op-start op-end pos0 (not (fx= run-lmhead 0)) akb (pre-wired-expert-slab-driver-cert-alpha-q16 drv) (pre-wired-expert-slab-driver-res-mass-floor-q16 drv) sub!
-                                    pre-wired-slab-layer-layer-idx pre-wired-slab-layer-moe-gu-op pre-wired-slab-layer-merge-lo pre-wired-slab-layer-b-hm pre-wired-slab-layer-b-top-ids pre-wired-slab-layer-b-top-w pre-wired-slab-layer-b-moe-act pre-wired-slab-layer-b-ym pre-wired-slab-layer-H pre-wired-slab-layer-ff-e pre-wired-slab-layer-n-experts pre-wired-slab-layer-top-k pre-wired-slab-layer-act-kind pre-wired-slab-layer-gu-path pre-wired-slab-layer-gu-base-off pre-wired-slab-layer-gu-stride pre-wired-slab-layer-dn-path pre-wired-slab-layer-dn-base-off pre-wired-slab-layer-dn-stride))
+                                  (parameterize ((current-fused-ind-live-h-mbits (pre-wired-expert-slab-driver-live-entropy-mbits drv))
+                                                 (current-fused-ind-miss-promote-hook
+                                                   (let ((bhk (concurrent-table-ref +pool-slab-hooks+ 'midturn-blit #f)))
+                                                     (and bhk (lambda (li b) (bhk drv li b))))))
+                                    (pre-wired-transient-try-ind! stg prog enc pool lays lvec B op-start op-end pos0 (not (fx= run-lmhead 0)) akb (pre-wired-expert-slab-driver-cert-alpha-q16 drv) (pre-wired-expert-slab-driver-res-mass-floor-q16 drv) sub!
+                                      pre-wired-slab-layer-layer-idx pre-wired-slab-layer-moe-gu-op pre-wired-slab-layer-merge-lo pre-wired-slab-layer-b-hm pre-wired-slab-layer-b-top-ids pre-wired-slab-layer-b-top-w pre-wired-slab-layer-b-moe-act pre-wired-slab-layer-b-ym pre-wired-slab-layer-H pre-wired-slab-layer-ff-e pre-wired-slab-layer-n-experts pre-wired-slab-layer-top-k pre-wired-slab-layer-act-kind pre-wired-slab-layer-gu-path pre-wired-slab-layer-gu-base-off pre-wired-slab-layer-gu-stride pre-wired-slab-layer-dn-path pre-wired-slab-layer-dn-base-off pre-wired-slab-layer-dn-stride)))
                              (and (fx>= B 1) (fx<= B 64)
                                   (parameterize ((current-layer-prefetch-actor (pre-wired-expert-slab-driver-prefetch-actor drv))
                                                  (current-bt-mcde-active? (pre-wired-expert-slab-driver-bt-mcde-active? drv))

@@ -55,6 +55,7 @@
 (def (pre-wired-expert-slab-driver-set-handoff-hook! fn) => :void (concurrent-table-set! +pool-slab-hooks+ 'prefill-handoff fn) (void))
 (def (pre-wired-expert-slab-driver-set-quiescent-promote-hook! fn) => :void (concurrent-table-set! +pool-slab-hooks+ 'quiescent-promote fn) (void))
 (def (pre-wired-expert-slab-driver-set-midturn-promote-hook! fn) => :void (concurrent-table-set! +pool-slab-hooks+ 'midturn-promote fn) (void))
+(def (pre-wired-expert-slab-driver-set-midturn-blit-hook! fn) => :void (concurrent-table-set! +pool-slab-hooks+ 'midturn-blit fn) (void))
 
 (def (%str-suffix? (s : :string) (suf : :string)) => :boolean
   (let ((n (string-length s)) (m (string-length suf))) (and (fx>= n m) (string=? (substring s (fx- n m) n) suf))))

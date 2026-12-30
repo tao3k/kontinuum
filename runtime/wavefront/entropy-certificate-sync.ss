@@ -19,6 +19,7 @@
         :tao3k/kontinuum/std/algorithms/certificate-morph-and-swap-guard-policy
         :tao3k/kontinuum/std/lease/topic-sediment-and-certificate-budget
         :tao3k/kontinuum/std/lease/stream-cert-and-memory-rectification
+        (prefix-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/interface ewm.)
         :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
         :tao3k/kontinuum/runtime/epistemic-attention/entropy-certificate-governor
         "pre-wired-transient-staging.ss"
@@ -269,12 +270,19 @@
        (margin-milli : :fixnum))
   (using (b bridge :- entropy-certificate-bridge)
     (%drain-pending-span-local! b)
-    (let ((old-eff b.eff-rank))
+    (let* ((old-eff b.eff-rank)
+           (partial-sg? (and (pre-wired-expert-slab-driver? b.slab-drv-opt)
+                             (not (pre-wired-expert-slab-driver-inram-strided? b.slab-drv-opt))
+                             (pre-wired-expert-slab-driver-surge-dflash-fastpath? b.slab-drv-opt))))
       (let-values (((nxt-gov nxt-eff nxt-dw)
-                    (asymmetric-root-exact-span-next-cert-state
-                      b.asym-root-exact?
-                      b.gov-rank b.floor-rank b.span-guard-rank b.calm-dwell
-                      b.in-protected-span? fresh? h-mbits margin-milli)))
+                    (if (ewm.swu-partial-surge-cert-override-admissible?
+                          b.asym-root-exact? partial-sg? b.in-protected-span? b.floor-rank)
+                      (ewm.swu-partial-surge-cert-next-state
+                        b.gov-rank b.floor-rank b.calm-dwell fresh? h-mbits margin-milli)
+                      (asymmetric-root-exact-span-next-cert-state
+                        b.asym-root-exact?
+                        b.gov-rank b.floor-rank b.span-guard-rank b.calm-dwell
+                        b.in-protected-span? fresh? h-mbits margin-milli))))
         (when (and (or (not b.in-protected-span?) b.asym-root-exact?)
                    fresh?
                    (fx>= h-mbits 0) (fx<= h-mbits +cert-morph-h-hi-mbits+)

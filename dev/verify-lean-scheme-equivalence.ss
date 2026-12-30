@@ -89,7 +89,14 @@
         %lean-esd-dflash-fastpath
         %lean-esd-mtp-rollout-cap
         %lean-esd-mtp-preserve-ewma
-        %lean-esd-surge-ws-target)
+        %lean-esd-surge-ws-target
+        %lean-swu-spec-floor
+        %lean-swu-union-cap
+        %lean-swu-lmhead-fuse
+        %lean-swu-concurrent-dag
+        %lean-swu-midturn-blit
+        %lean-swu-ws-target
+        %lean-swu-cert-next)
 
 (begin-foreign
   (namespace ("tao3k/kontinuum/dev/verify-lean-scheme-equivalence#"
@@ -152,7 +159,14 @@
               %lean-esd-dflash-fastpath
               %lean-esd-mtp-rollout-cap
               %lean-esd-mtp-preserve-ewma
-              %lean-esd-surge-ws-target))
+              %lean-esd-surge-ws-target
+              %lean-swu-spec-floor
+              %lean-swu-union-cap
+              %lean-swu-lmhead-fuse
+              %lean-swu-concurrent-dag
+              %lean-swu-midturn-blit
+              %lean-swu-ws-target
+              %lean-swu-cert-next))
   (c-declare #<<END-C
 #include <dlfcn.h>
 #include <stdint.h>
@@ -220,6 +234,13 @@ static uint8_t  (*g_fn_esd_df_fast)(uint8_t, uint8_t, uint8_t, uint64_t, uint64_
 static uint64_t (*g_fn_esd_mtp_cap)(uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
 static uint8_t  (*g_fn_esd_mtp_ewma)(uint8_t, uint8_t, uint64_t, uint64_t) = NULL;
 static uint64_t (*g_fn_esd_ws_target)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_swu_spec_fl)(uint8_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_swu_ucap)(uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint8_t  (*g_fn_swu_lm_fuse)(uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint8_t  (*g_fn_swu_dag)(uint8_t, uint8_t, uint8_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_swu_blit)(uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_swu_ws_tgt)(uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_swu_cert)(uint8_t, uint8_t, uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
 
 static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     if (g_fn_resync != NULL) return 1;
@@ -306,6 +327,13 @@ static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     g_fn_esd_mtp_cap  = dlsym(h, "kont_eq_esd_surge_mtp_rollout_cap");
     g_fn_esd_mtp_ewma = dlsym(h, "kont_eq_esd_mtp_preserve_ewma");
     g_fn_esd_ws_target = dlsym(h, "kont_eq_esd_surge_working_set_slot_target");
+    g_fn_swu_spec_fl  = dlsym(h, "kont_eq_swu_coalesced_spec_floor");
+    g_fn_swu_ucap     = dlsym(h, "kont_eq_swu_spec_union_cap");
+    g_fn_swu_lm_fuse  = dlsym(h, "kont_eq_swu_lmhead_tail_fuse");
+    g_fn_swu_dag      = dlsym(h, "kont_eq_swu_concurrent_dag");
+    g_fn_swu_blit     = dlsym(h, "kont_eq_swu_midturn_t2_blit_action");
+    g_fn_swu_ws_tgt   = dlsym(h, "kont_eq_swu_working_set_surge_target");
+    g_fn_swu_cert     = dlsym(h, "kont_eq_swu_partial_surge_cert_next");
     return (g_fn_resync && g_fn_root_w && g_fn_horizon &&
             g_fn_scratch && g_fn_ewma && g_fn_regime &&
             g_fn_sc3_ucap && g_fn_quot_acc && g_fn_coexist && g_fn_latent &&
@@ -321,7 +349,9 @@ static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
             g_fn_sso_split && g_fn_sso_defer && g_fn_sso_lease && g_fn_sso_wu &&
             g_fn_srm_mtp_turn && g_fn_srm_dyn_slot && g_fn_srm_repl && g_fn_srm_t2_blit &&
             g_fn_esd_df_load && g_fn_esd_fused_1cb && g_fn_esd_df_fast &&
-            g_fn_esd_mtp_cap && g_fn_esd_mtp_ewma && g_fn_esd_ws_target) ? 1 : 0;
+            g_fn_esd_mtp_cap && g_fn_esd_mtp_ewma && g_fn_esd_ws_target &&
+            g_fn_swu_spec_fl && g_fn_swu_ucap && g_fn_swu_lm_fuse && g_fn_swu_dag &&
+            g_fn_swu_blit && g_fn_swu_ws_tgt && g_fn_swu_cert) ? 1 : 0;
 }
 
 static int64_t kont_call_resync(int so, int es, int cg, int64_t db, int64_t da, int64_t tp) {
@@ -544,6 +574,35 @@ static int64_t kont_call_esd_mtp_ewma(int ri, int rp, int64_t pr, int64_t sw) {
 static int64_t kont_call_esd_ws_target(int64_t sc, int64_t bc, int64_t ne, int64_t tk, int64_t ob) {
     return (int64_t)g_fn_esd_ws_target((uint64_t)sc, (uint64_t)bc, (uint64_t)ne, (uint64_t)tk, (uint64_t)ob);
 }
+static int64_t kont_call_swu_spec_fl(int sg, int64_t rk, int64_t rf, int64_t b) {
+    return (int64_t)g_fn_swu_spec_fl((uint8_t)sg, (uint64_t)rk, (uint64_t)rf, (uint64_t)b);
+}
+static int64_t kont_call_swu_ucap(int sg, int64_t fl, int64_t b, int64_t tk, int64_t ec, int64_t ne, int64_t cp) {
+    return (int64_t)g_fn_swu_ucap((uint8_t)sg, (uint64_t)fl, (uint64_t)b, (uint64_t)tk, (uint64_t)ec, (uint64_t)ne, (uint64_t)cp);
+}
+static int64_t kont_call_swu_lm_fuse(int sg, int fm, int64_t b, int64_t cap, int64_t ne, int64_t cc) {
+    return (int64_t)g_fn_swu_lm_fuse((uint8_t)sg, (uint8_t)fm, (uint64_t)b, (uint64_t)cap, (uint64_t)ne, (uint64_t)cc);
+}
+static int64_t kont_call_swu_dag(int de, int ot, int sg, int64_t b, int64_t cap, int64_t ne) {
+    return (int64_t)g_fn_swu_dag((uint8_t)de, (uint8_t)ot, (uint8_t)sg, (uint64_t)b, (uint64_t)cap, (uint64_t)ne);
+}
+static int64_t kont_call_swu_blit(int cl, int pf, int t1, int ins, int inf,
+                                  int64_t b, int64_t pr, int64_t sw, int64_t sc, int64_t sl,
+                                  int64_t t2s, int64_t stc, int64_t gep, int64_t cep,
+                                  int64_t wb, int64_t mwb, int64_t ca, int64_t va, int64_t hy) {
+    return (int64_t)g_fn_swu_blit((uint8_t)cl, (uint8_t)pf, (uint8_t)t1, (uint8_t)ins, (uint8_t)inf,
+                                  (uint64_t)b, (uint64_t)pr, (uint64_t)sw, (uint64_t)sc, (uint64_t)sl,
+                                  (uint64_t)t2s, (uint64_t)stc, (uint64_t)gep, (uint64_t)cep,
+                                  (uint64_t)wb, (uint64_t)mwb, (uint64_t)ca, (uint64_t)va, (uint64_t)hy);
+}
+static int64_t kont_call_swu_ws_tgt(int hsd, int64_t sc, int64_t bc, int64_t ne, int64_t tk, int64_t ob) {
+    return (int64_t)g_fn_swu_ws_tgt((uint8_t)hsd, (uint64_t)sc, (uint64_t)bc, (uint64_t)ne, (uint64_t)tk, (uint64_t)ob);
+}
+static int64_t kont_call_swu_cert(int ar, int ps, int isp, int fr,
+                                  int64_t cg, int64_t cf, int64_t dw, int64_t hm, int64_t mg) {
+    return (int64_t)g_fn_swu_cert((uint8_t)ar, (uint8_t)ps, (uint8_t)isp, (uint8_t)fr,
+                                  (uint64_t)cg, (uint64_t)cf, (uint64_t)dw, (uint64_t)hm, (uint64_t)mg);
+}
 END-C
 )
   (define %oracle-load! (c-lambda (UTF-8-string UTF-8-string) int "kont_oracle_load"))
@@ -605,7 +664,14 @@ END-C
   (define %lean-esd-dflash-fastpath (c-lambda (int int int int64 int64 int64 int64 int64 int64) int64 "kont_call_esd_df_fast"))
   (define %lean-esd-mtp-rollout-cap (c-lambda (int int int64 int64 int64 int64 int64) int64 "kont_call_esd_mtp_cap"))
   (define %lean-esd-mtp-preserve-ewma (c-lambda (int int int64 int64) int64 "kont_call_esd_mtp_ewma"))
-  (define %lean-esd-surge-ws-target (c-lambda (int64 int64 int64 int64 int64) int64 "kont_call_esd_ws_target")))
+  (define %lean-esd-surge-ws-target (c-lambda (int64 int64 int64 int64 int64) int64 "kont_call_esd_ws_target"))
+  (define %lean-swu-spec-floor (c-lambda (int int64 int64 int64) int64 "kont_call_swu_spec_fl"))
+  (define %lean-swu-union-cap (c-lambda (int int64 int64 int64 int64 int64 int64) int64 "kont_call_swu_ucap"))
+  (define %lean-swu-lmhead-fuse (c-lambda (int int int64 int64 int64 int64) int64 "kont_call_swu_lm_fuse"))
+  (define %lean-swu-concurrent-dag (c-lambda (int int int int64 int64 int64) int64 "kont_call_swu_dag"))
+  (define %lean-swu-midturn-blit (c-lambda (int int int int int int64 int64 int64 int64 int64 int64 int64 int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_swu_blit"))
+  (define %lean-swu-ws-target (c-lambda (int int64 int64 int64 int64 int64) int64 "kont_call_swu_ws_tgt"))
+  (define %lean-swu-cert-next (c-lambda (int int int int int64 int64 int64 int64 int64) int64 "kont_call_swu_cert")))
 
 (def (%lcg-next (s : :fixnum)) => :fixnum
   (fxand (fx+ (fx* (fxand s #x7fffff) 1103515245) 12345) #x3fffffff))
@@ -1298,8 +1364,104 @@ END-C
                   (ewm.esd-surge-working-set-slot-target sc bc ne tk ob)
                   (%lean-esd-surge-ws-target sc bc ne tk ob)
                   (list sc bc ne tk ob)))
+          ;; 60. `swuCoalescedSpecFloorQ16` (`SWU-1a`)
+          (let* ((rk (next-r! 4))
+                 (rf (next-r! 70000))
+                 (b  (next-r! 24))
+                 (sg? (fx= (next-r! 2) 1)))
+            (chk! "swu-coalesced-spec-floor"
+                  (ewm.swu-coalesced-spec-floor-q16 rk rf b sg?)
+                  (%lean-swu-spec-floor (if sg? 1 0) rk rf b)
+                  (list rk rf b sg?)))
+          ;; 61. `swuSurgeSpecUnionCap` (`SWU-1b`)
+          (let* ((sg? (fx> (next-r! 5) 0))
+                 (fl  (if (fx= (next-r! 6) 0) 65536 (fx+ 39322 (next-r! 26214))))
+                 (b   (next-r! 24))
+                 (tk  (next-r! 16))
+                 (ec  (next-r! 256))
+                 (ne  (next-r! 256))
+                 (cp  (next-r! 350)))
+            (chk! "swu-surge-spec-union-cap"
+                  (ewm.swu-surge-spec-union-cap sg? fl b tk ec ne cp)
+                  (%lean-swu-union-cap (if sg? 1 0) fl b tk ec ne cp)
+                  (list sg? fl b tk ec ne cp)))
+          ;; 62. `swuSurgeLmheadTailFuseAdmissible` (`SWU-1c`)
+          (let* ((b   (next-r! 24))
+                 (cap (next-r! 256))
+                 (ne  (next-r! 256))
+                 (sg? (fx= (next-r! 2) 1))
+                 (fm? (fx= (next-r! 2) 1))
+                 (cc  (next-r! 6)))
+            (chk! "swu-surge-lmhead-tail-fuse"
+                  (if (ewm.swu-surge-lmhead-tail-fuse-admissible? b cap ne sg? fm? cc) 1 0)
+                  (%lean-swu-lmhead-fuse (if sg? 1 0) (if fm? 1 0) b cap ne cc)
+                  (list b cap ne sg? fm? cc)))
+          ;; 63. `swuSurgeConcurrentDagAdmissible` (`SWU-2`)
+          (let* ((de? (fx= (next-r! 2) 1))
+                 (ot? (fx= (next-r! 2) 1))
+                 (sg? (fx= (next-r! 2) 1))
+                 (b   (next-r! 24))
+                 (cap (next-r! 256))
+                 (ne  (next-r! 256)))
+            (chk! "swu-surge-concurrent-dag"
+                  (if (ewm.swu-surge-concurrent-dag-admissible? de? ot? b cap ne sg?) 1 0)
+                  (%lean-swu-concurrent-dag (if de? 1 0) (if ot? 1 0) (if sg? 1 0) b cap ne)
+                  (list de? ot? sg? b cap ne)))
+          ;; 64. `swuMidturnT2BlitAction` (`SWU-3`)
+          (let* ((cl?  (fx= (next-r! 8) 0))
+                 (pf?  (fx= (next-r! 8) 0))
+                 (t1?  (fx= (next-r! 8) 0))
+                 (ins? (fx= (next-r! 8) 0))
+                 (inf? (fx= (next-r! 8) 0))
+                 (b    (next-r! 12))
+                 (pr   (if (fx= (next-r! 8) 0) 1 0))
+                 (sw   (if (fx= (next-r! 8) 0) 1 0))
+                 (sc   (if (fx= (next-r! 10) 0) 0 (fx+ 1 (next-r! 96))))
+                 (sl   (next-r! 96))
+                 (stc  (fx+ 1 (next-r! 64)))
+                 (t2s  (next-r! (fx+ stc 4)))
+                 (gep  (next-r! 100))
+                 (cep  (next-r! 120))
+                 (wb   (next-r! 6))
+                 (mwb  (next-r! 6))
+                 (ca   (next-r! 20000))
+                 (va   (next-r! 20000))
+                 (hy   (next-r! 60)))
+            (chk! "swu-midturn-t2-blit-action"
+                  (ewm.swu-midturn-t2-blit-action
+                    cl? pf? t1? ins? inf? b pr sw sc sl t2s stc gep cep wb mwb ca va hy)
+                  (%lean-swu-midturn-blit
+                    (if cl? 1 0) (if pf? 1 0) (if t1? 1 0) (if ins? 1 0) (if inf? 1 0)
+                    b pr sw sc sl t2s stc gep cep wb mwb ca va hy)
+                  (list cl? pf? t1? ins? inf? b pr sw sc sl t2s stc gep cep wb mwb ca va hy)))
+          ;; 65. `swuWorkingSetSurgeTarget` (`SWU-4`)
+          (let* ((hsd? (fx= (next-r! 2) 1))
+                 (sc   (if (fx= (next-r! 10) 0) 0 (next-r! 160)))
+                 (bc   (next-r! 64))
+                 (ne   (if (fx= (next-r! 12) 0) 0 (fx+ 1 (next-r! 256))))
+                 (tk   (next-r! 16))
+                 (ob   (if (fx= (next-r! 8) 0) 0 (next-r! 96))))
+            (chk! "swu-working-set-surge-target"
+                  (ewm.swu-working-set-surge-target sc bc ne tk ob hsd?)
+                  (%lean-swu-ws-target (if hsd? 1 0) sc bc ne tk ob)
+                  (list hsd? sc bc ne tk ob)))
+          ;; 66. `swuPartialSurgeCertNextPacked` (`SWU-5`)
+          (let* ((ar?  (fx> (next-r! 5) 0))
+                 (ps?  (fx> (next-r! 5) 0))
+                 (isp? (fx= (next-r! 6) 0))
+                 (fr?  (fx> (next-r! 6) 0))
+                 (cg   (next-r! 4))
+                 (cf   (next-r! 4))
+                 (dw   (next-r! 6))
+                 (hm   (next-r! 6000))
+                 (mg   (next-r! 1500)))
+            (chk! "swu-partial-surge-cert-next"
+                  (ewm.swu-partial-surge-cert-next-packed ar? ps? isp? fr? cg cf dw hm mg)
+                  (%lean-swu-cert-next
+                    (if ar? 1 0) (if ps? 1 0) (if isp? 1 0) (if fr? 1 0) cg cf dw hm mg)
+                  (list ar? ps? isp? fr? cg cf dw hm mg)))
           (lp (fx+ i 1))))
-      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=59 samples_per_law=" samples
+      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=66 samples_per_law=" samples
                  " total_checks=" total " mismatches=" mismatches)
       total)))
 
