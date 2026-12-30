@@ -22,6 +22,8 @@
                  cuda-caps-supports-tensorcore-mma? render-cuda-tensorcore-oopp-source)
         (only-in :tao3k/kontinuum/runtime/inference-engine/cuda-whole-model-spec-prefill-ast
                  render-cuda-whole-model-spec-prefill-source)
+        (only-in :tao3k/kontinuum/runtime/inference-engine/cuda-hybrid-spec-tree-ast
+                 render-cuda-hybrid-spec-tree-source)
         (only-in :tao3k/kontinuum/runtime/inference-engine/cuda-whole-model-spec-moe-ast
                  render-cuda-whole-model-spec-moe-source)
         (only-in :tao3k/kontinuum/runtime/inference-engine/cuda-vce2-batch-spec-ast
@@ -84,7 +86,9 @@
          (tc?  (and caps (cuda-caps-supports-tensorcore-mma? caps)))
          (vb?  (and use-vb? (cuda-whole-model-engine-use-vce? eng) (fx>= (length (cuda-whole-model-engine-vce-bufs eng)) 3)))
          (alloc (lambda (n) (let ((b (blind-gpu-dev-alloc-buf! dev n 0))) (unless (fx>= b 0) (error "cuda-spec-attach: alloc" n b)) b))))
-    (unless (and (fx= (blind-gpu-dev-load-library! dev 5 (render-cuda-whole-model-spec-prefill-source) 0) 0)
+    (unless (and (fx= (blind-gpu-dev-load-library! dev 5
+                        (string-append (render-cuda-whole-model-spec-prefill-source) "\n"
+                                       (render-cuda-hybrid-spec-tree-source)) 0) 0)
                  (fx= (blind-gpu-dev-load-library! dev 6
                         (if vb?
                           (string-append (render-cuda-whole-model-spec-moe-source) "\n"

@@ -202,6 +202,8 @@
          live-cuda-multiturn-prefix-prefill-gain: [Real]
          live-cuda-zero-replay-gdn-gain:        [Real]
          live-cuda-overvram-72b-shannon-gain:   [Real]
+         live-cuda-hybrid-spec-tree-gain:       [Real]
+         live-cuda-overvram-m16-autospec-gain:  [Real]
          peak-shannon-coding-gain:              [Real]
          conformal-risk-mnats:                  [Integer]
          tau-cert-mnats:                        [Integer]

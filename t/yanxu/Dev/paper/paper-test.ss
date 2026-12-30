@@ -296,4 +296,6 @@
       (check (and (string-contains ablation-out "CUDA_MULTITURN_PREFIX_ADAPTIVE_PREFILL_OK") #t) => #t)
       (check (and (string-contains ablation-out "CUDA_ZERO_REPLAY_GDN_BATCH_VCE2_OK") #t) => #t)
       (check (and (string-contains ablation-out "CUDA_OVERVRAM_72B_ASYNC_SHANNON_OK") #t) => #t)
+      (check (and (string-contains ablation-out "CUDA_HYBRID_GDN_OOPP_SPEC_TREE_OK") #t) => #t)
+      (check (and (string-contains ablation-out "CUDA_OVERVRAM_M16_AUTOSPEC_VCE2_OK") #t) => #t)
       (check (and (string-contains ablation-out "DEGENERATE_ROOFLINE_REFUTED") #t) => #t))))

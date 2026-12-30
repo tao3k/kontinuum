@@ -2,12 +2,14 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Pure-Scheme Over-VRAM Async Double-Buffer (`bit 29` `copy_stream` +
-;;; `bit 55` `cuStreamWaitEvent`) Shannon Streaming Engine for Models Exceeding
-;;; Physical GPU VRAM (e.g. Full 80-Layer Dense `Q4_0/Q4_1` Models > 38 GiB on
-;;; Single 24 GiB GPU): zero SKU/dim hardcoding, pure `< 3.5 GiB` 2-slab mode,
-;;; dynamic hot-layer pinning, `M=4/M=8` weight-shared speculative waves with
-;;; `0.000 ms` pure-KV rollback and `100%` literal `0-ULP` parity vs `M=1`
+;;; Pure-Scheme Cached-Tape Over-VRAM Async Double-Buffer (`bit 29`
+;;; `copy_stream` + `bit 55` `cuStreamWaitEvent`) Shannon Streaming Engine for
+;;; Models Exceeding Physical GPU VRAM (e.g. Full 80-Layer Dense `Q4_0/Q4_1`
+;;; Models > 38 GiB on Single 24 GiB GPU): zero SKU/dim hardcoding, pure
+;;; 2-slab mode, dynamic hot-layer pinning, per-`(M, vce?)` cached `1-CB` layer
+;;; tapes (`0` per-wave tape allocation), `M <= 16` weight-shared speculative
+;;; waves, optional batched conformal `VCE-2` LM-Head pruning (`Q6_K`),
+;;; `0.000 ms` pure-KV rollback, and `100%` literal `0-ULP` parity vs `M=1`
 ;;; (`runtime/inference-engine/cuda-overvram-streaming-shannon-engine.ss`).
 
 (import (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
@@ -28,6 +30,10 @@
                  render-cuda-whole-model-spec-prefill-source)
         (only-in :tao3k/kontinuum/runtime/inference-engine/cuda-qwen2-dense-ops-ast
                  render-cuda-qwen2-dense-ops-source)
+        (only-in :tao3k/kontinuum/runtime/inference-engine/cuda-vce-exact-lmhead-ast
+                 render-cuda-vce-exact-lmhead-source)
+        (only-in :tao3k/kontinuum/runtime/inference-engine/cuda-vce2-batch-spec-ast
+                 render-cuda-vce2-batch-spec-source cuda-vce2-batch-attach! cuda-vce2-batch-emit-lmhead!)
         (only-in :tao3k/kontinuum/runtime/inference-engine/cuda-resident-whole-model-graph
                  +cuda-copy-mmap-sync-mask+ cuda-async-stream-copy-layer! cuda-stream-wait-copy-event!)
         (only-in :tao3k/kontinuum/std/contracts/blind-gpu-device-capability
@@ -38,7 +44,8 @@
 
 (export (struct-out cuda-overvram-plan) (struct-out cuda-overvram-engine)
         cuda-overvram-plan-residency cuda-overvram-load! cuda-overvram-reset-kv!
-        cuda-overvram-forward-wave! cuda-overvram-spec-verify-and-commit! cuda-overvram-close!)
+        cuda-overvram-forward-wave! cuda-overvram-spec-verify-and-commit!
+        cuda-overvram-vce2-last-survivors cuda-overvram-close!)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -49,7 +56,9 @@
 
 (defstruct cuda-overvram-engine
   (dev idx mmap-idx cfg plan psos bufs kv-bufs pin-bufs slab-bufs
-   layer-los layer-lens emb-buf out-w-buf out-norm-buf max-batch max-seq)
+   layer-los layer-lens emb-buf out-w-buf out-norm-buf max-batch max-seq
+   use-vce? vce-bufs vce-batch-psos vce-batch-bufs vce-tau-mnats vce-max-surv
+   tape-cache tape-cache-hits tape-cache-misses)
   transparent: #t final: #t)
 
 (def (%f32->u32 x) (let ((b (make-u8vector 4 0))) (u8-put-f32-le! b 0 x) (u8-ref-u32-le b 0)))
@@ -64,9 +73,7 @@
          (n-pin   (cond ((eq? pin-req 'auto) max-pin)
                         ((fixnum? pin-req)   (max 0 (min n-layers (min max-pin pin-req))))
                         (else 0)))
-         (n-str   (fx- n-layers n-pin))
-         (pin-b   (* n-pin layer-bytes))
-         (peak-b  (+ fixed-bytes pin-b)))
+         (n-str   (fx- n-layers n-pin)) (pin-b (* n-pin layer-bytes)) (peak-b (+ fixed-bytes pin-b)))
     (make-cuda-overvram-plan n-layers n-pin n-str fixed-bytes pin-b peak-b (* n-str layer-bytes) (<= peak-b usable))))
 
 (def (%dense-cfg idx max-layers-opt)
@@ -84,9 +91,12 @@
     (vector nl H F nh nkv hd rb eps V)))
 
 (def (cuda-overvram-load! dev (path : :string)
-                          max-batch: (max-b : :fixnum := 8) max-seq: (max-seq : :fixnum := 256)
+                          max-batch: (max-b : :fixnum := 16) max-seq: (max-seq : :fixnum := 256)
                           pin-layers: (pin-req : :t := 0) max-layers: (max-layers-opt : :t := #f)
-                          load-vocab?: (load-vocab? : :boolean := #t))
+                          load-vocab?: (load-vocab? : :boolean := #t)
+                          use-vce?: (use-vce-in? : :boolean := #f)
+                          vce-tau-mnats: (vce-tau : :fixnum := 100)
+                          vce-max-surv: (vce-cap : :fixnum := 4096))
   => cuda-overvram-engine
   (let* ((idx   (cuda-gguf-open-index path load-vocab?))
          (tmap  (cuda-gguf-index-tensors idx)) (ds (cuda-gguf-index-data-start idx))
@@ -96,6 +106,7 @@
          (V (vector-ref cfg 8)) (kvdim (* nkv hd)) (qdim (* nh hd))
          (emb-t (hash-ref tmap "token_embd.weight")) (out-t (hash-ref tmap "output.weight"))
          (on-t  (hash-ref tmap "output_norm.weight"))
+         (vce?  (and use-vce-in? (fx= (cuda-gguf-tensor-ttype out-t) 14) (fx= (fxmodulo H 256) 0)))
          (llos  (make-vector nl 0)) (llens (make-vector nl 0)) (max-lb 0) (sum-lb 0)
          (mi    (blind-gpu-dev-bind-file-range! dev path 0 #x1000000000000000)))
     (unless (fx>= mi 0) (error "cuda-overvram-load!: mmap bind failed" path mi))
@@ -104,8 +115,7 @@
         (let ((pfx (string-append "blk." (number->string l) ".")) (lo #f) (hi 0))
           (hash-for-each
             (lambda (nm t)
-              (when (and (fx>= (string-length nm) (string-length pfx))
-                         (string=? (substring nm 0 (string-length pfx)) pfx))
+              (when (and (fx>= (string-length nm) (string-length pfx)) (string=? (substring nm 0 (string-length pfx)) pfx))
                 (let ((o (cuda-gguf-tensor-offset t)) (e (+ (cuda-gguf-tensor-offset t) (cuda-gguf-tensor-nbytes t))))
                   (when (or (not lo) (< o lo)) (set! lo o)) (when (> e hi) (set! hi e)))))
             tmap)
@@ -117,8 +127,9 @@
            (vram-b (if caps (* (cuda-silicon-caps-vram-mib caps) 1048576) (* 24 1024 1048576)))
            (kv-b   (* nl 2 max-seq kvdim 4))
            (scr-b  (+ (* max-b (+ (* 3 H) (* 2 F) (* 2 kvdim) V) 4) (* max-b (fxquotient (max H F qdim) 32) 40)))
+           (vce-b  (if vce? (+ (* V (fxquotient H 64) 20) (* V 4) (* max-b (+ (* 2 (fxquotient (+ V 3) 4)) (min V vce-cap)) 4)) 0))
            (fixed  (+ (cuda-gguf-tensor-nbytes emb-t) (cuda-gguf-tensor-nbytes out-t)
-                      (cuda-gguf-tensor-nbytes on-t) (* 2 max-lb) kv-b scr-b))
+                      (cuda-gguf-tensor-nbytes on-t) (* 2 max-lb) kv-b scr-b vce-b))
            (plan   (cuda-overvram-plan-residency vram-b fixed nl (quotient sum-lb (max 1 nl)) pin-req: pin-req))
            (n-pin  (cuda-overvram-plan-pinned-layers plan))
            (alloc  (lambda (n) (let ((b (blind-gpu-dev-alloc-buf! dev n 0))) (unless (fx>= b 0) (error "cuda-overvram: alloc" n b)) b)))
@@ -129,7 +140,10 @@
       (unless (and (fx= (blind-gpu-dev-load-library! dev 0 (render-cuda-dp4a-quant-kernels-source) 0) 0)
                    (fx= (blind-gpu-dev-load-library! dev 1 (render-cuda-whole-model-fused-ops-source) 0) 0)
                    (fx= (blind-gpu-dev-load-library! dev 2 (render-cuda-whole-model-spec-prefill-source) 0) 0)
-                   (fx= (blind-gpu-dev-load-library! dev 3 (render-cuda-qwen2-dense-ops-source) 0) 0))
+                   (fx= (blind-gpu-dev-load-library! dev 3 (render-cuda-qwen2-dense-ops-source) 0) 0)
+                   (or (not vce?)
+                       (and (fx= (blind-gpu-dev-load-library! dev 4 (render-cuda-vce-exact-lmhead-source) 0) 0)
+                            (fx= (blind-gpu-dev-load-library! dev 5 (render-cuda-vce2-batch-spec-source) 0) 0))))
         (error "cuda-overvram-load!: NVRTC load failed"))
       (let* ((rp (lambda (s n) (blind-gpu-dev-resolve-pso! dev s n 0 0 0 0)))
              (psos (vector (rp 0 "kont_cuda_dp4a_gemm_q4_0_f32") (rp 0 "kont_cuda_dp4a_gemm_q4_1_f32")
@@ -152,8 +166,22 @@
                               (alloc (* max-b 4)) (alloc (* max-b 4)) (alloc (* max-b 4)) (alloc 16) (alloc 64))))
         (let lp ((l 0)) (when (fx< l n-pin) (vector-set! pbufs l (copy-rg (vector-ref llos l) (vector-ref llens l))) (lp (fx+ l 1))))
         (let lp ((l 0)) (when (fx< l nl) (vector-set! kvbufs l (cons (alloc (* max-seq kvdim 4)) (alloc (* max-seq kvdim 4)))) (lp (fx+ l 1))))
-        (make-cuda-overvram-engine dev idx mi cfg plan psos bufs kvbufs pbufs slabs
-                                   llos llens b-emb b-outw b-onorm max-b max-seq)))))
+        (let-values (((vbufs vbp vbb)
+                      (if (not vce?) (values #f #f #f)
+                        (let* ((wc (alloc (* V (fxquotient H 64) 16))) (ws (alloc (* V (fxquotient H 64) 4)))
+                               (rm (alloc (* V 4))) (bp (rp 4 "kont_cuda_vce_build_q2msb_f32"))
+                               (bt (make-u8vector 256 0)))
+                          (pack-gpu-dispatch-256b! bt 0 0 bp (fxquotient (+ V 3) 4) 1 1 32 4 1
+                            (list (list 0 b-outw) (list 1 wc) (list 2 ws) (list 3 rm))
+                            (list (list 4 (u32s->u8v-le (list V H 256 vce-cap (%f32->u32 1.0005) (%f32->u32 0.0))))))
+                          (let ((tk (blind-gpu-dev-submit-tape! dev bt 1)))
+                            (unless (and (fx>= tk 0) (fx= (blind-gpu-dev-wait-ticket! dev tk) 0)) (error "cuda-overvram: VCE build failed" tk))
+                            (blind-gpu-dev-release-tickets! dev))
+                          (let-values (((p b) (cuda-vce2-batch-attach! dev 5 V max-b vce-cap)))
+                            (values (list wc ws rm) p b))))))
+          (make-cuda-overvram-engine dev idx mi cfg plan psos bufs kvbufs pbufs slabs
+                                     llos llens b-emb b-outw b-onorm max-b max-seq
+                                     vce? vbufs vbp vbb vce-tau vce-cap (make-hash-table) 0 0))))))
 
 (def (cuda-overvram-reset-kv! (eng : cuda-overvram-engine))
   (let* ((dev (cuda-overvram-engine-dev eng)) (cfg (cuda-overvram-engine-cfg eng))
@@ -163,8 +191,7 @@
     (let lp ((l 0))
       (when (fx< l nl)
         (let ((p (vector-ref kvs l)))
-          (pack-gpu-blit-zero-256b! tape rc (car p) sz 0)
-          (pack-gpu-blit-zero-256b! tape (fx+ rc 1) (cdr p) sz 0)
+          (pack-gpu-blit-zero-256b! tape rc (car p) sz 0) (pack-gpu-blit-zero-256b! tape (fx+ rc 1) (cdr p) sz 0)
           (set! rc (fx+ rc 2)))
         (lp (fx+ l 1))))
     (let ((tk (blind-gpu-dev-submit-tape! dev tape rc)))
@@ -183,8 +210,7 @@
          (H (vector-ref cfg 1)) (F (vector-ref cfg 2)) (nh (vector-ref cfg 3)) (nkv (vector-ref cfg 4))
          (hd (vector-ref cfg 5)) (rb (vector-ref cfg 6)) (eps (vector-ref cfg 7))
          (qdim (* nh hd)) (kvdim (* nkv hd)) (gy4 (fxquotient (fx+ M 3) 4))
-         (pfx (string-append "blk." (number->string l) "."))
-         (tref (lambda (s) (hash-get tmap (string-append pfx s))))
+         (pfx (string-append "blk." (number->string l) ".")) (tref (lambda (s) (hash-get tmap (string-append pfx s))))
          (wref (lambda (t) (list slab-buf (- (cuda-gguf-tensor-offset t) base))))
          (b-x (vector-ref B 0)) (b-h (vector-ref B 1)) (b-tmp (vector-ref B 2)) (b-q8 (vector-ref B 3))
          (b-q (vector-ref B 4)) (b-k (vector-ref B 5)) (b-v (vector-ref B 6))
@@ -216,90 +242,114 @@
     (emit! (vector-ref psos 10) (fxquotient F 32) M 32 1 (list (list 0 b-fg) (list 1 b-fu) (list 2 b-q8)) (list (list 3 (u32s->u8v-le (list F M)))))
     (emit-gemm! (tref "ffn_down.weight") H F b-tmp)
     (emit! (vector-ref psos 11) (fxquotient (+ (* M H) 255) 256) 1 256 1 (list (list 0 b-tmp) (list 1 b-x)) (list (list 2 (u32s->u8v-le (list (* M H) 0)))))
-    (values tape rc)))
+    (cons tape rc)))
+
+;; Per-`(M, use-vce?)` cached tape bundle: `0` Scheme tape allocations on repeated waves!
+(def (%get-cached-wave-tapes (eng : cuda-overvram-engine) (M : :fixnum) (vce-now? : :boolean))
+  (let* ((key (cons M vce-now?)) (tc (cuda-overvram-engine-tape-cache eng)) (hit (hash-get tc key)))
+    (if hit
+      (begin (cuda-overvram-engine-tape-cache-hits-set! eng (fx+ (cuda-overvram-engine-tape-cache-hits eng) 1)) hit)
+      (let* ((cfg (cuda-overvram-engine-cfg eng)) (nl (vector-ref cfg 0)) (H (vector-ref cfg 1))
+             (eps (vector-ref cfg 7)) (V (vector-ref cfg 8)) (gy4 (fxquotient (fx+ M 3) 4)) (eps-u (%f32->u32 eps))
+             (n-pin (cuda-overvram-plan-pinned-layers (cuda-overvram-engine-plan eng)))
+             (psos (cuda-overvram-engine-psos eng)) (B (cuda-overvram-engine-bufs eng))
+             (pbufs (cuda-overvram-engine-pin-bufs eng)) (slabs (cuda-overvram-engine-slab-bufs eng))
+             (b-x (vector-ref B 0)) (b-h (vector-ref B 1)) (b-q8 (vector-ref B 3)) (b-log (vector-ref B 9))
+             (b-bv (vector-ref B 10)) (b-bi (vector-ref B 11)) (b-otok (vector-ref B 12)) (b-oval (vector-ref B 13))
+             (b-tin (vector-ref B 14)) (b-dum (vector-ref B 16))
+             (et (make-u8vector 256 0)) (ltv (make-vector nl #f))
+             (ft (make-u8vector (* 8 256) 0)) (frc 0)
+             (emit-f! (lambda (pso gx gy bx by bufs imms) (pack-gpu-dispatch-256b! ft frc 0 pso gx gy 1 bx by 1 bufs imms) (set! frc (fx+ frc 1)))))
+        (cuda-overvram-engine-tape-cache-misses-set! eng (fx+ (cuda-overvram-engine-tape-cache-misses eng) 1))
+        (pack-gpu-dispatch-256b! et 0 0 (vector-ref psos 7) (fxquotient H 32) M 1 32 1 1
+          (list (list 0 (cuda-overvram-engine-emb-buf eng)) (list 1 b-tin) (list 2 b-x)) (list (list 3 (u32s->u8v-le (list H M)))))
+        (let lp ((l 0))
+          (when (fx< l nl)
+            (let ((sb (if (fx< l n-pin) (vector-ref pbufs l) (vector-ref slabs (fxmodulo (fx- l n-pin) 2)))))
+              (vector-set! ltv l (%build-layer-tape eng l sb M)))
+            (lp (fx+ l 1))))
+        (emit-f! (vector-ref psos 4) M 1 256 1 (list (list 0 b-x) (list 1 (cuda-overvram-engine-out-norm-buf eng)) (list 2 b-h) (list 3 b-q8)) (list (list 4 (u32s->u8v-le (list H 0 M eps-u)))))
+        (if (and vce-now? (cuda-overvram-engine-use-vce? eng))
+          (cuda-vce2-batch-emit-lmhead! emit-f! (cuda-overvram-engine-vce-batch-psos eng) (cuda-overvram-engine-vce-batch-bufs eng)
+                                        (cuda-overvram-engine-vce-bufs eng) (cuda-overvram-engine-out-w-buf eng)
+                                        b-q8 b-log b-bv b-bi b-otok V H M gy4 (cuda-overvram-engine-vce-max-surv eng) (cuda-overvram-engine-vce-tau-mnats eng))
+          (begin
+            (emit-f! (vector-ref psos 3) (fxquotient (+ V 3) 4) gy4 32 4 (list (list 0 (cuda-overvram-engine-out-w-buf eng)) (list 1 b-q8) (list 2 b-log) (list 3 b-dum)) (list (list 4 (u32s->u8v-le (list V H M 0)))))
+            (emit-f! (vector-ref psos 5) 256 M 256 1 (list (list 0 b-log) (list 1 b-bv) (list 2 b-bi)) (list (list 3 (u32s->u8v-le (list V 256 M 0)))))))
+        (emit-f! (vector-ref psos 6) 1 M 256 1 (list (list 0 b-bv) (list 1 b-bi) (list 2 b-otok) (list 3 b-oval)) (list (list 4 (u32s->u8v-le (list V 256 M 0)))))
+        (let ((entry (vector et ltv (cons ft frc)))) (hash-put! tc key entry) entry)))))
+
+(def (cuda-overvram-vce2-last-survivors (eng : cuda-overvram-engine) (M : :fixnum))
+  (let ((vbb (cuda-overvram-engine-vce-batch-bufs eng)))
+    (if (not vbb) '()
+      (let ((sb (make-u8vector (* M 4) 0)))
+        (blind-gpu-dev-read-buf! (cuda-overvram-engine-dev eng) (vector-ref vbb 4) 0 sb (* M 4))
+        (let lp ((i 0) (o '())) (if (fx>= i M) (reverse o) (lp (fx+ i 1) (cons (u8-ref-u32-le sb (* i 4)) o))))))))
 
 (def (cuda-overvram-forward-wave! (eng : cuda-overvram-engine) (tok-ids : :list) (pos0 : :fixnum)
-                                  async-stream?: (async? : :boolean := #t))
+                                  async-stream?: (async? : :boolean := #t)
+                                  use-vce?: (vce-opt : :t := 'default))
   (let* ((M (length tok-ids)) (dev (cuda-overvram-engine-dev eng))
-         (ds (cuda-gguf-index-data-start (cuda-overvram-engine-idx eng)))
-         (mi (cuda-overvram-engine-mmap-idx eng)) (cfg (cuda-overvram-engine-cfg eng))
-         (nl (vector-ref cfg 0)) (H (vector-ref cfg 1)) (eps (vector-ref cfg 7)) (V (vector-ref cfg 8))
+         (ds (cuda-gguf-index-data-start (cuda-overvram-engine-idx eng))) (mi (cuda-overvram-engine-mmap-idx eng))
+         (nl (vector-ref (cuda-overvram-engine-cfg eng) 0))
          (n-pin (cuda-overvram-plan-pinned-layers (cuda-overvram-engine-plan eng)))
-         (psos (cuda-overvram-engine-psos eng)) (B (cuda-overvram-engine-bufs eng))
-         (pbufs (cuda-overvram-engine-pin-bufs eng)) (slabs (cuda-overvram-engine-slab-bufs eng))
+         (B (cuda-overvram-engine-bufs eng)) (slabs (cuda-overvram-engine-slab-bufs eng))
          (llos (cuda-overvram-engine-layer-los eng)) (llens (cuda-overvram-engine-layer-lens eng))
-         (gy4 (fxquotient (fx+ M 3) 4)) (eps-u (%f32->u32 eps))
-         (b-x (vector-ref B 0)) (b-h (vector-ref B 1)) (b-q8 (vector-ref B 3))
-         (b-log (vector-ref B 9)) (b-bv (vector-ref B 10)) (b-bi (vector-ref B 11))
-         (b-otok (vector-ref B 12)) (b-oval (vector-ref B 13))
-         (b-tin (vector-ref B 14)) (b-pos (vector-ref B 15)) (b-dum (vector-ref B 16)))
+         (vce-now? (if (eq? vce-opt 'default) (cuda-overvram-engine-use-vce? eng) (and vce-opt (cuda-overvram-engine-use-vce? eng))))
+         (tapes (%get-cached-wave-tapes eng M vce-now?))
+         (et (vector-ref tapes 0)) (ltv (vector-ref tapes 1)) (fp (vector-ref tapes 2)))
     (when (fx> M (cuda-overvram-engine-max-batch eng)) (error "cuda-overvram: M > max-batch" M))
-    (blind-gpu-dev-write-buf! dev b-tin 0 (u32s->u8v-le tok-ids) (* M 4))
-    (blind-gpu-dev-write-buf! dev b-pos 0 (u32s->u8v-le (list pos0)) 4)
+    (blind-gpu-dev-write-buf! dev (vector-ref B 14) 0 (u32s->u8v-le tok-ids) (* M 4))
+    (blind-gpu-dev-write-buf! dev (vector-ref B 15) 0 (u32s->u8v-le (list pos0)) 4)
     (when (and async? (fx< n-pin nl))
       (cuda-async-stream-copy-layer! dev mi (+ ds (vector-ref llos n-pin)) (vector-ref slabs 0) (vector-ref llens n-pin)))
-    (let ((et (make-u8vector 256 0)))
-      (pack-gpu-dispatch-256b! et 0 0 (vector-ref psos 7) (fxquotient H 32) M 1 32 1 1
-        (list (list 0 (cuda-overvram-engine-emb-buf eng)) (list 1 b-tin) (list 2 b-x)) (list (list 3 (u32s->u8v-le (list H M)))))
-      (let ((tk (blind-gpu-dev-submit-tape! dev et 1)))
-        (unless (and (fx>= tk 0) (fx= (blind-gpu-dev-wait-ticket! dev tk) 0)) (error "cuda-overvram: embed" tk))
-        (blind-gpu-dev-release-tickets! dev)))
+    (let ((tk (blind-gpu-dev-submit-tape! dev et 1)))
+      (unless (and (fx>= tk 0) (fx= (blind-gpu-dev-wait-ticket! dev tk) 0)) (error "cuda-overvram: embed" tk))
+      (blind-gpu-dev-release-tickets! dev))
     (let lp ((l 0))
       (when (fx< l n-pin)
-        (let-values (((lt lrc) (%build-layer-tape eng l (vector-ref pbufs l) M)))
-          (let ((tk (blind-gpu-dev-submit-tape! dev lt lrc)))
-            (unless (and (fx>= tk 0) (fx= (blind-gpu-dev-wait-ticket! dev tk) 0)) (error "cuda-overvram: pin" l tk))
-            (blind-gpu-dev-release-tickets! dev)))
+        (let* ((lp-pair (vector-ref ltv l)) (tk (blind-gpu-dev-submit-tape! dev (car lp-pair) (cdr lp-pair))))
+          (unless (and (fx>= tk 0) (fx= (blind-gpu-dev-wait-ticket! dev tk) 0)) (error "cuda-overvram: pin" l tk))
+          (blind-gpu-dev-release-tickets! dev))
         (lp (fx+ l 1))))
-    ;; Race-free double-buffer `bit 29` copy_stream + `bit 55` cuStreamWaitEvent overlap!
+    ;; Race-free cached-tape double-buffer `bit 29` copy_stream + `bit 55` cuStreamWaitEvent overlap!
     (let lp ((l n-pin) (prev-tk -1))
       (if (fx>= l nl)
         (when (fx>= prev-tk 0)
           (unless (fx= (blind-gpu-dev-wait-ticket! dev prev-tk) 0) (error "cuda-overvram: final wait" prev-tk))
           (blind-gpu-dev-release-tickets! dev))
-        (let* ((s-cur (fxmodulo (fx- l n-pin) 2)) (s-nxt (fx- 1 s-cur))
-               (slab-c (vector-ref slabs s-cur)) (slab-n (vector-ref slabs s-nxt)))
+        (let* ((s-cur (fxmodulo (fx- l n-pin) 2)) (slab-c (vector-ref slabs s-cur))
+               (slab-n (vector-ref slabs (fx- 1 s-cur))) (lp-pair (vector-ref ltv l)))
           (if async?
             (begin
               (cuda-stream-wait-copy-event! dev #f)
-              (let-values (((lt lrc) (%build-layer-tape eng l slab-c M)))
-                (let ((tk (blind-gpu-dev-submit-tape! dev lt lrc)))
-                  (unless (fx>= tk 0) (error "cuda-overvram: layer submit" l tk))
-                  (when (fx>= prev-tk 0)
-                    (unless (fx= (blind-gpu-dev-wait-ticket! dev prev-tk) 0) (error "cuda-overvram: prev wait" l prev-tk)))
-                  (when (fx< (fx+ l 1) nl)
-                    (cuda-async-stream-copy-layer! dev mi (+ ds (vector-ref llos (fx+ l 1))) slab-n (vector-ref llens (fx+ l 1))))
-                  (lp (fx+ l 1) tk))))
+              (let ((tk (blind-gpu-dev-submit-tape! dev (car lp-pair) (cdr lp-pair))))
+                (unless (fx>= tk 0) (error "cuda-overvram: layer submit" l tk))
+                (when (fx>= prev-tk 0)
+                  (unless (fx= (blind-gpu-dev-wait-ticket! dev prev-tk) 0) (error "cuda-overvram: prev wait" l prev-tk)))
+                (when (fx< (fx+ l 1) nl)
+                  (cuda-async-stream-copy-layer! dev mi (+ ds (vector-ref llos (fx+ l 1))) slab-n (vector-ref llens (fx+ l 1))))
+                (lp (fx+ l 1) tk)))
             (begin
               (unless (fx= (blind-gpu-dev-copy-buf! dev (bitwise-ior +cuda-copy-mmap-sync-mask+ mi) (+ ds (vector-ref llos l)) dev slab-c 0 (vector-ref llens l)) 0)
                 (error "cuda-overvram: sync copy" l))
-              (let-values (((lt lrc) (%build-layer-tape eng l slab-c M)))
-                (let ((tk (blind-gpu-dev-submit-tape! dev lt lrc)))
-                  (unless (and (fx>= tk 0) (fx= (blind-gpu-dev-wait-ticket! dev tk) 0)) (error "cuda-overvram: sync layer" l tk))
-                  (blind-gpu-dev-release-tickets! dev)))
+              (let ((tk (blind-gpu-dev-submit-tape! dev (car lp-pair) (cdr lp-pair))))
+                (unless (and (fx>= tk 0) (fx= (blind-gpu-dev-wait-ticket! dev tk) 0)) (error "cuda-overvram: sync layer" l tk))
+                (blind-gpu-dev-release-tickets! dev))
               (lp (fx+ l 1) -1))))))
-    (let ((ft (make-u8vector (* 4 256) 0)))
-      (pack-gpu-dispatch-256b! ft 0 0 (vector-ref psos 4) M 1 1 256 1 1
-        (list (list 0 b-x) (list 1 (cuda-overvram-engine-out-norm-buf eng)) (list 2 b-h) (list 3 b-q8)) (list (list 4 (u32s->u8v-le (list H 0 M eps-u)))))
-      (pack-gpu-dispatch-256b! ft 1 0 (vector-ref psos 3) (fxquotient (+ V 3) 4) gy4 1 32 4 1
-        (list (list 0 (cuda-overvram-engine-out-w-buf eng)) (list 1 b-q8) (list 2 b-log) (list 3 b-dum)) (list (list 4 (u32s->u8v-le (list V H M 0)))))
-      (pack-gpu-dispatch-256b! ft 2 0 (vector-ref psos 5) 256 M 1 256 1 1
-        (list (list 0 b-log) (list 1 b-bv) (list 2 b-bi)) (list (list 3 (u32s->u8v-le (list V 256 M 0)))))
-      (pack-gpu-dispatch-256b! ft 3 0 (vector-ref psos 6) 1 M 1 256 1 1
-        (list (list 0 b-bv) (list 1 b-bi) (list 2 b-otok) (list 3 b-oval)) (list (list 4 (u32s->u8v-le (list V 256 M 0)))))
-      (let ((tk (blind-gpu-dev-submit-tape! dev ft 4)))
-        (unless (and (fx>= tk 0) (fx= (blind-gpu-dev-wait-ticket! dev tk) 0)) (error "cuda-overvram: lmhead" tk))
-        (blind-gpu-dev-release-tickets! dev)))
+    (let ((tk (blind-gpu-dev-submit-tape! dev (car fp) (cdr fp))))
+      (unless (and (fx>= tk 0) (fx= (blind-gpu-dev-wait-ticket! dev tk) 0)) (error "cuda-overvram: lmhead" tk))
+      (blind-gpu-dev-release-tickets! dev))
     (let ((tb (make-u8vector (* M 4) 0)) (vb (make-u8vector (* M 4) 0)) (ids (make-vector M 0)) (vals (make-vector M 0.0)))
-      (blind-gpu-dev-read-buf! dev b-otok 0 tb (* M 4)) (blind-gpu-dev-read-buf! dev b-oval 0 vb (* M 4))
+      (blind-gpu-dev-read-buf! dev (vector-ref B 12) 0 tb (* M 4)) (blind-gpu-dev-read-buf! dev (vector-ref B 13) 0 vb (* M 4))
       (let lp ((i 0)) (when (fx< i M) (vector-set! ids i (u8-ref-u32-le tb (* i 4))) (vector-set! vals i (u8-ref-f32-le vb (* i 4))) (lp (fx+ i 1))))
       (values ids vals))))
 
-;; Zero-Cost Speculative Verification across Over-VRAM Streamed Layers (`0.000 ms` pure-KV rollback!)
 (def (cuda-overvram-spec-verify-and-commit! (eng : cuda-overvram-engine) (draft-ids : :list) (pos0 : :fixnum)
-                                            async-stream?: (async? : :boolean := #t))
+                                            async-stream?: (async? : :boolean := #t)
+                                            use-vce?: (vce-opt : :t := 'default))
   (let* ((M (length draft-ids)) (dvec (list->vector draft-ids)))
-    (let-values (((preds _pvals) (cuda-overvram-forward-wave! eng draft-ids pos0 async-stream?: async?)))
+    (let-values (((preds _pvals) (cuda-overvram-forward-wave! eng draft-ids pos0 async-stream?: async? use-vce?: vce-opt)))
       (let lp ((k 0) (acc '()))
         (let ((tk (vector-ref preds k)))
           (cond ((fx= (fx+ k 1) M) (values (reverse (cons tk acc)) (fx+ pos0 M) M #f))
@@ -309,12 +359,12 @@
 (def (cuda-overvram-close! (eng : cuda-overvram-engine))
   (let ((dev (cuda-overvram-engine-dev eng)))
     (for-each (lambda (b) (when (fx>= b 0) (blind-gpu-dev-alloc-buf! dev 0 b)))
-              (list (cuda-overvram-engine-emb-buf eng) (cuda-overvram-engine-out-w-buf eng) (cuda-overvram-engine-out-norm-buf eng)))
+              (append (list (cuda-overvram-engine-emb-buf eng) (cuda-overvram-engine-out-w-buf eng) (cuda-overvram-engine-out-norm-buf eng))
+                      (or (cuda-overvram-engine-vce-bufs eng) '())))
     (for-each (lambda (vec)
-                (let lp ((i 0)) (when (fx< i (vector-length vec)) (let ((b (vector-ref vec i))) (when (fx>= b 0) (blind-gpu-dev-alloc-buf! dev 0 b))) (lp (fx+ i 1)))))
-              (list (cuda-overvram-engine-bufs eng) (cuda-overvram-engine-pin-bufs eng) (cuda-overvram-engine-slab-bufs eng)))
+                (when (vector? vec)
+                  (let lp ((i 0)) (when (fx< i (vector-length vec)) (let ((b (vector-ref vec i))) (when (fx>= b 0) (blind-gpu-dev-alloc-buf! dev 0 b))) (lp (fx+ i 1))))))
+              (list (cuda-overvram-engine-bufs eng) (cuda-overvram-engine-pin-bufs eng)
+                    (cuda-overvram-engine-slab-bufs eng) (cuda-overvram-engine-vce-batch-bufs eng)))
     (let ((kvs (cuda-overvram-engine-kv-bufs eng)))
-      (let lp ((i 0))
-        (when (fx< i (vector-length kvs))
-          (let ((p (vector-ref kvs i))) (when (pair? p) (blind-gpu-dev-alloc-buf! dev 0 (car p)) (blind-gpu-dev-alloc-buf! dev 0 (cdr p))))
-          (lp (fx+ i 1)))))))
+      (let lp ((i 0)) (when (fx< i (vector-length kvs)) (let ((p (vector-ref kvs i))) (when (pair? p) (blind-gpu-dev-alloc-buf! dev 0 (car p)) (blind-gpu-dev-alloc-buf! dev 0 (cdr p)))) (lp (fx+ i 1)))))))
