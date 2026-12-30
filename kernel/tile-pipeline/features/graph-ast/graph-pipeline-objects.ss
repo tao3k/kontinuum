@@ -282,6 +282,7 @@
     "mg_qmm_kmajor_pf_f32_q4_k_m8"
     "mg_qmm_kmajor_pf_f32_q4_k_m16"
     "mg_glu_kmajor_pf_f32_q4_k_m8"
+    "mg_glu_kmajor_pf_f32_q4_k_m16"
     "mg_qmm_kmajor_pf_f32_q6_k_m8"
     "mg_qmm_kmajor_pf_f32_q6_k_m16"
     "mg_lmhead_kmajor_pf_f32_q6_k_m8"

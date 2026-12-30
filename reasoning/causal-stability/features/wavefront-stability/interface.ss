@@ -5,10 +5,10 @@
 ;;; Yuanxu Feature declaration for `(dynamical-stability +wavefront-stability)`.
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" WavefrontBridgeFeatureContract)
-        (only-in "./objects.ss" EnableWavefrontBridge))
+        "./types.ss"
+        "./objects.ss")
 
-(export Feature)
+(export Feature (import: "./types.ss") (import: "./objects.ss"))
 
 (.def Feature
   requires: '(causal-stability/budget-envelope causal-stability/phase-governor causal-stability/speculative-loop-veto)

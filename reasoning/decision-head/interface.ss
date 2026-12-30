@@ -5,8 +5,9 @@
 ;;; Reasoning Interface for `Reasoning.DecisionHead`.
 (import (only-in :clan/poo/object .def .o)
         "types.ss"
+        "objects.ss"
         (prefix-in "decision-head.ss" dh.))
-(export DecisionHead)
+(export DecisionHead (import: "types.ss") (import: "objects.ss"))
 
 (.def DecisionHead
   identity: 'decision-head

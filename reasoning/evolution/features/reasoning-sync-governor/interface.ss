@@ -5,10 +5,10 @@
 ;;; Yuanxu Feature Interface for `+reasoning-sync-governor`.
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" ReasoningSyncGovernorFeatureScopeType)
-        (only-in "./objects.ss" EnableReasoningSyncGovernor))
+        "./types.ss"
+        "./objects.ss")
 
-(export Feature)
+(export Feature (import: "./types.ss") (import: "./objects.ss"))
 
 (.def Feature
   requires: '()

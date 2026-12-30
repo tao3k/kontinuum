@@ -5,10 +5,10 @@
 ;;; Yuanxu Feature declaration for `(dynamical-stability +phase-governor)`.
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" PhaseGovernorFeatureContract)
-        (only-in "./objects.ss" EnablePhaseGovernor))
+        "./types.ss"
+        "./objects.ss")
 
-(export Feature)
+(export Feature (import: "./types.ss") (import: "./objects.ss"))
 
 (.def Feature
   requires: '(causal-stability/budget-envelope)

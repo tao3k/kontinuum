@@ -15,7 +15,7 @@
         (prefix-in "./features/wavefront-stability/objects.ss" wb.)
         (prefix-in "./features/cjk-stability/objects.ss" cjk.))
 
-(export CausalStability)
+(export CausalStability (import: "types.ss") (import: "objects.ss"))
 
 (.def CausalStability
   identity: 'causal-stability

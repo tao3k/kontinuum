@@ -5,10 +5,10 @@
 ;;; Yuanxu Feature Declaration for Top-Level `(evolution +causal-anti-collapse)`.
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" CausalAntiCollapseFeatureContract)
-        (only-in "./objects.ss" EnableCausalAntiCollapse))
+        "./types.ss"
+        "./objects.ss")
 
-(export Feature)
+(export Feature (import: "./types.ss") (import: "./objects.ss"))
 
 (.def Feature
   requires: '()

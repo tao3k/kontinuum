@@ -51,7 +51,19 @@
     (attn-hd128-sram-over-16k
      . ((scope . dflash-attn-hd128)
         (severity . block)
-        (reason . "hd=128 attention allocating > 16 KiB SRAM drops to 1 TG/core (2x-3x slower than <= 16 KiB register-O BN=32)")))))
+        (reason . "hd=128 attention allocating > 16 KiB SRAM drops to 1 TG/core (2x-3x slower than <= 16 KiB register-O BN=32)")))
+    (kmajor-sb-stride-32-bank-conflict
+     . ((scope . moe-hot-v16)
+        (severity . block)
+        (reason . "Removing +4 bank-conflict pad in K-major sB (stride 36 -> 32) regresses Apple Silicon throughput +9.6% despite 10 KiB SRAM")))
+    (hot-moe-zero-sram-reg-over-b2
+     . ((scope . moe-hot-dispatch)
+        (severity . block)
+        (reason . "Zero-SRAM register-hoisted Hot-MoE at B > 2 loses 1.5x-4x vs K-major AMX due to 8x redundant activation loads")))
+    (kmajor-linear-doublebuf-sa-sram-bloat
+     . ((scope . kmajor-q4k-linear)
+        (severity . block)
+        (reason . "Double-buffering sA on 128t KMajorPrefetchQ4kLinearOp regresses +9.7% (m8) and +31.7% (m16) due to SRAM occupancy drop")))))
 
 (def (resolve-metal-knowledge-ledger (physics MetalAppleSiliconPhysics.))
   +metal-knowledge-ledger+)
