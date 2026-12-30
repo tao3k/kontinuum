@@ -45,7 +45,11 @@
         %lean-targeted-margin-mode
         %lean-cross-vocab-seq-step
         %lean-cross-vocab-seq-verdict
-        %lean-federated-l0-promotion)
+        %lean-federated-l0-promotion
+        %lean-template-prefix-align
+        %lean-b3-cutset-cadence
+        %lean-b3-lease-retry
+        %lean-live-fed-boot)
 
 (begin-foreign
   (namespace ("tao3k/kontinuum/dev/verify-lean-scheme-equivalence#"
@@ -71,7 +75,11 @@
               %lean-targeted-margin-mode
               %lean-cross-vocab-seq-step
               %lean-cross-vocab-seq-verdict
-              %lean-federated-l0-promotion))
+              %lean-federated-l0-promotion
+              %lean-template-prefix-align
+              %lean-b3-cutset-cadence
+              %lean-b3-lease-retry
+              %lean-live-fed-boot))
   (c-declare #<<END-C
 #include <dlfcn.h>
 #include <stdint.h>
@@ -102,6 +110,10 @@ static uint64_t (*g_fn_tmode)(uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
 static uint64_t (*g_fn_xv_step)(uint8_t, uint64_t, uint64_t, uint64_t) = NULL;
 static uint64_t (*g_fn_xv_verd)(uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
 static uint64_t (*g_fn_fed_l0)(uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_tpl_align)(uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_b3_cad)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_b3_retry)(uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_fed_boot)(uint8_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
 
 static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     if (g_fn_resync != NULL) return 1;
@@ -151,12 +163,17 @@ static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     g_fn_xv_step    = dlsym(h, "kont_eq_cross_vocab_seq_step");
     g_fn_xv_verd    = dlsym(h, "kont_eq_cross_vocab_seq_verdict");
     g_fn_fed_l0     = dlsym(h, "kont_eq_federated_l0_promotion_admitted");
+    g_fn_tpl_align  = dlsym(h, "kont_eq_template_prefix_align_action");
+    g_fn_b3_cad     = dlsym(h, "kont_eq_bucket3_cutset_cadence_action");
+    g_fn_b3_retry   = dlsym(h, "kont_eq_bucket3_lease_retry_action");
+    g_fn_fed_boot   = dlsym(h, "kont_eq_live_federation_boot_admitted");
     return (g_fn_resync && g_fn_root_w && g_fn_horizon &&
             g_fn_scratch && g_fn_ewma && g_fn_regime &&
             g_fn_sc3_ucap && g_fn_quot_acc && g_fn_coexist && g_fn_latent &&
             g_fn_sgpt_mode && g_fn_cot_plan && g_fn_plast_gate && g_fn_l0_admit &&
             g_fn_b3_slab && g_fn_b3_sel && g_fn_b3_rep && g_fn_b1_verd &&
-            g_fn_tmode && g_fn_xv_step && g_fn_xv_verd && g_fn_fed_l0) ? 1 : 0;
+            g_fn_tmode && g_fn_xv_step && g_fn_xv_verd && g_fn_fed_l0 &&
+            g_fn_tpl_align && g_fn_b3_cad && g_fn_b3_retry && g_fn_fed_boot) ? 1 : 0;
 }
 
 static int64_t kont_call_resync(int so, int es, int cg, int64_t db, int64_t da, int64_t tp) {
@@ -234,6 +251,18 @@ static int64_t kont_call_xv_verd(int64_t tc, int64_t mc, int64_t bm, int64_t eh)
 static int64_t kont_call_fed_l0(int pn, int ln, int64_t vc, int64_t rk, int64_t tc, int64_t cd, int64_t ld, int64_t cp, int64_t lp) {
     return (int64_t)g_fn_fed_l0((uint8_t)pn, (uint8_t)ln, (uint64_t)vc, (uint64_t)rk, (uint64_t)tc, (uint64_t)cd, (uint64_t)ld, (uint64_t)cp, (uint64_t)lp);
 }
+static int64_t kont_call_tpl_align(int mm, int ws, int64_t pc, int64_t mc, int64_t cm, int64_t eh) {
+    return (int64_t)g_fn_tpl_align((uint8_t)mm, (uint8_t)ws, (uint64_t)pc, (uint64_t)mc, (uint64_t)cm, (uint64_t)eh);
+}
+static int64_t kont_call_b3_cad(int64_t ts, int64_t ci, int64_t tl, int64_t db, int64_t ms) {
+    return (int64_t)g_fn_b3_cad((uint64_t)ts, (uint64_t)ci, (uint64_t)tl, (uint64_t)db, (uint64_t)ms);
+}
+static int64_t kont_call_b3_retry(int tc, int si, int64_t att, int64_t ma, int64_t bb, int64_t cb) {
+    return (int64_t)g_fn_b3_retry((uint8_t)tc, (uint8_t)si, (uint64_t)att, (uint64_t)ma, (uint64_t)bb, (uint64_t)cb);
+}
+static int64_t kont_call_fed_boot(int hs, int64_t ci, int64_t tl, int64_t eh, int64_t lr) {
+    return (int64_t)g_fn_fed_boot((uint8_t)hs, (uint64_t)ci, (uint64_t)tl, (uint64_t)eh, (uint64_t)lr);
+}
 END-C
 )
   (define %oracle-load! (c-lambda (UTF-8-string UTF-8-string) int "kont_oracle_load"))
@@ -258,7 +287,11 @@ END-C
   (define %lean-targeted-margin-mode (c-lambda (int64 int64 int64 int64) int64 "kont_call_tmode"))
   (define %lean-cross-vocab-seq-step (c-lambda (int int64 int64 int64) int64 "kont_call_xv_step"))
   (define %lean-cross-vocab-seq-verdict (c-lambda (int64 int64 int64 int64) int64 "kont_call_xv_verd"))
-  (define %lean-federated-l0-promotion (c-lambda (int int int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_fed_l0")))
+  (define %lean-federated-l0-promotion (c-lambda (int int int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_fed_l0"))
+  (define %lean-template-prefix-align (c-lambda (int int int64 int64 int64 int64) int64 "kont_call_tpl_align"))
+  (define %lean-b3-cutset-cadence (c-lambda (int64 int64 int64 int64 int64) int64 "kont_call_b3_cad"))
+  (define %lean-b3-lease-retry (c-lambda (int int int64 int64 int64 int64) int64 "kont_call_b3_retry"))
+  (define %lean-live-fed-boot (c-lambda (int int64 int64 int64 int64) int64 "kont_call_fed_boot")))
 
 (def (%lcg-next (s : :fixnum)) => :fixnum
   (fxand (fx+ (fx* (fxand s #x7fffff) 1103515245) 12345) #x3fffffff))
@@ -483,8 +516,41 @@ END-C
                   (if (qsm.federated-l0-promotion-admissible? vc pn? ln? rk tc cd ld cp lp) 1 0)
                   (%lean-federated-l0-promotion (if pn? 1 0) (if ln? 1 0) vc rk tc cd ld cp lp)
                   (list vc pn? ln? rk tc cd ld cp lp)))
+          ;; 23. `templatePrefixAlignAction`
+          (let* ((pc (next-r! 5)) (mc (next-r! 5))
+                 (mm? (fx= (next-r! 2) 1)) (ws? (fx= (next-r! 2) 1))
+                 (cm (fx+ 999800 (next-r! 500))) (eh (fx+ 1 (next-r! 40))))
+            (chk! "template-prefix-align-action"
+                  (qsm.template-prefix-align-action pc mc mm? ws? cm eh)
+                  (%lean-template-prefix-align (if mm? 1 0) (if ws? 1 0) pc mc cm eh)
+                  (list pc mc mm? ws? cm eh)))
+          ;; 24. `bucket3CutsetCadenceAction`
+          (let* ((ts (next-r! 24)) (ci (next-r! 20))
+                 (tl (if (fx= (next-r! 6) 0) 300 (next-r! 24)))
+                 (db (if (fx= (next-r! 4) 0) (fx+ 8388500 (next-r! 120)) (next-r! 8000000)))
+                 (ms (if (fx= (next-r! 12) 0) 0 8388544)))
+            (chk! "bucket3-cutset-cadence-action"
+                  (qsm.bucket3-cutset-cadence-action ts ci tl db ms)
+                  (%lean-b3-cutset-cadence ts ci tl db ms)
+                  (list ts ci tl db ms)))
+          ;; 25. `bucket3TakeoverLeaseRetryAction`
+          (let* ((att (next-r! 12)) (ma (next-r! 12))
+                 (tc? (fx= (next-r! 2) 1)) (si? (fx= (next-r! 3) 0))
+                 (bb (if (fx= (next-r! 10) 0) 0 (fx+ 50 (next-r! 600))))
+                 (cb (if (fx= (next-r! 8) 0) 65000 (fx+ 200 (next-r! 4000)))))
+            (chk! "bucket3-lease-retry-action"
+                  (qsm.bucket3-takeover-lease-retry-action att ma tc? si? bb cb)
+                  (%lean-b3-lease-retry (if tc? 1 0) (if si? 1 0) att ma bb cb)
+                  (list att ma tc? si? bb cb)))
+          ;; 26. `liveFederationBootAdmitted`
+          (let* ((hs? (fx= (next-r! 2) 1)) (ci (next-r! 20)) (tl (next-r! 22))
+                 (eh (next-r! 600)) (lr (next-r! 22)))
+            (chk! "live-federation-boot-admitted"
+                  (qsm.live-federation-boot-admitted hs? ci tl eh lr)
+                  (%lean-live-fed-boot (if hs? 1 0) ci tl eh lr)
+                  (list hs? ci tl eh lr)))
           (lp (fx+ i 1))))
-      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=22 samples_per_law=" samples
+      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=26 samples_per_law=" samples
                  " total_checks=" total " mismatches=" mismatches)
       total)))
 

@@ -7,6 +7,7 @@ import BeyondTransformerEdvm.UnifiedSpeculativeSpacetimeAndCoexistentElasticMoeL
 import BeyondTransformerEdvm.QuaternaryGpuManifoldAndL0MorphismLaw
 import BeyondTransformerEdvm.Bucket3GpuFailoverAndHeterogeneousFederationLaw
 import BeyondTransformerEdvm.CrossVocabTargetedMarginAndFederatedL0Law
+import BeyondTransformerEdvm.BidirectionalFederationAndFailoverCadenceLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -33,6 +34,7 @@ open BeyondTransformerEdvm.UnifiedSpeculativeSpacetimeAndCoexistentElasticMoeLaw
 open BeyondTransformerEdvm.QuaternaryGpuManifoldAndL0MorphismLaw
 open BeyondTransformerEdvm.Bucket3GpuFailoverAndHeterogeneousFederationLaw
 open BeyondTransformerEdvm.CrossVocabTargetedMarginAndFederatedL0Law
+open BeyondTransformerEdvm.BidirectionalFederationAndFailoverCadenceLaw
 
 /-- Canonical 2-bit C-ABI encoding of `ResyncAction`:
     `0 = noop`, `1 = syncPrefill`, `2 = rollbackPrefix`, `3 = purgeReset`. -/
@@ -222,6 +224,43 @@ def kontEqFederatedL0PromotionAdmitted
        claimedRisk.toNat tauCert.toNat
        cartDred.toNat liveDred.toNat cartPlast.toNat livePlast.toNat
   then 1 else 0
+
+@[export kont_eq_template_prefix_align_action]
+def kontEqTemplatePrefixAlignAction
+    (top1MatchesLemma0 top1IsPureWhitespace : UInt8)
+    (prefixConsumed maxPrefixCap curBiasedMargin epsHwMilli : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (templatePrefixAlignAction
+      prefixConsumed.toNat maxPrefixCap.toNat
+      (top1MatchesLemma0 != 0) (top1IsPureWhitespace != 0)
+      curBiasedMargin.toNat epsHwMilli.toNat)
+
+@[export kont_eq_bucket3_cutset_cadence_action]
+def kontEqBucket3CutsetCadenceAction
+    (tokensSinceCut cutInterval tailLimit dirtyBytes maxSlabPayload : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (bucket3CutsetCadenceAction
+      tokensSinceCut.toNat cutInterval.toNat tailLimit.toNat
+      dirtyBytes.toNat maxSlabPayload.toNat)
+
+@[export kont_eq_bucket3_lease_retry_action]
+def kontEqBucket3LeaseRetryAction
+    (transientContention staticImpossible : UInt8)
+    (attempt maxAttempts baseBackoffMs capBackoffMs : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (bucket3TakeoverLeaseRetryAction
+      attempt.toNat maxAttempts.toNat
+      (transientContention != 0) (staticImpossible != 0)
+      baseBackoffMs.toNat capBackoffMs.toNat)
+
+@[export kont_eq_live_federation_boot_admitted]
+def kontEqLiveFederationBootAdmitted
+    (hasShmPath : UInt8)
+    (cutInterval tailLimit epsHwMilli leaseMaxRetries : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (liveFederationBootAdmitted
+      (hasShmPath != 0) cutInterval.toNat tailLimit.toNat
+      epsHwMilli.toNat leaseMaxRetries.toNat)
 
 /-- `encodeResyncAction` is injective across all 4 `ResyncAction` constructors. -/
 theorem encode_resync_action_injective (a b : ResyncAction)

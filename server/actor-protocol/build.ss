@@ -53,6 +53,7 @@
         "features/epistemic-federation/types"
         "features/epistemic-federation/func"
         "features/epistemic-federation/objects"
+        "features/epistemic-federation/failover-governor"
         "features/epistemic-federation/interface"
         "serve-ensemble"
         "cluster-placement"

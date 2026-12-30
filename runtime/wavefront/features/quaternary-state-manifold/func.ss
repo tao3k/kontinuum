@@ -25,6 +25,10 @@
   +kgs4-tail-replay-limit+
   +kgs4-targeted-block-width+
   +kgs4-cross-vocab-max-tokens+
+  +kgs4-template-ws-max-prefix+
+  +kgs4-default-cut-interval+
+  +kgs4-default-lease-max-retries+
+  +kgs4-lease-backoff-cap-limit-ms+
   quaternary-sgpt-fault-dispatch-mode
   quaternary-cot-turn-compaction-plan
   quaternary-plasticity-commit-gate
@@ -38,6 +42,11 @@
   cross-vocab-sequence-margin-step
   cross-vocab-sequence-margin-verdict
   federated-l0-promotion-admissible?
+  token-text-pure-whitespace?
+  template-prefix-align-action
+  bucket3-cutset-cadence-action
+  bucket3-takeover-lease-retry-action
+  live-federation-boot-admitted
   quaternary-manifold-contract-admissible?)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -52,6 +61,10 @@
 (def +kgs4-tail-replay-ceil+           256)
 (def +kgs4-targeted-block-width+       16)
 (def +kgs4-cross-vocab-max-tokens+     64)
+(def +kgs4-template-ws-max-prefix+     2)
+(def +kgs4-default-cut-interval+       8)
+(def +kgs4-default-lease-max-retries+  8)
+(def +kgs4-lease-backoff-cap-limit-ms+ 60000)
 
 ;; Law 11 (`QGM-1`): Bit-exact mirror of Lean 4 `sgptFaultDispatchMode`.
 ;; Returns `0` on certified Cauchy-Schwarz Gramian SRAM hit (`0` KV fault workgroups),
@@ -215,6 +228,90 @@
            (fx>= cart-dred-epoch live-dred-epoch)
            (fx>= cart-plast-epoch live-plast-epoch))
     #t #f))
+
+;; Pure non-empty ASCII whitespace/newline token classifier for `BFL-1` template alignment.
+;; Strictly rejects empty strings and ANY printable/semantic character (e.g. `"not "`, `"3"`).
+(def (token-text-pure-whitespace? (txt : :string)) => :boolean
+  (let ((n (string-length txt)))
+    (if (fx<= n 0)
+      #f
+      (let lp ((i 0))
+        (if (fx>= i n)
+          #t
+          (let ((c (string-ref txt i)))
+            (if (or (char=? c #\space) (char=? c #\newline)
+                    (char=? c #\return) (char=? c #\tab))
+              (lp (fx+ i 1))
+              #f)))))))
+
+;; Law 23 (`BFL-1`): Bit-exact mirror of Lean 4 `templatePrefixAlignAction`.
+;; Returns `1` iff receiver may advance ONE bounded pure-whitespace chat-template token, else `0`.
+(def (template-prefix-align-action
+       (prefix-consumed : :fixnum) (max-prefix-cap : :fixnum)
+       (top1-matches-lemma0? : :boolean) (top1-is-pure-ws? : :boolean)
+       (cur-biased-margin : :fixnum) (eps-hw-milli : :fixnum)) => :fixnum
+  (let ((eff-cap (fxmin max-prefix-cap +kgs4-template-ws-max-prefix+)))
+    (if (and (fx>= prefix-consumed 0)
+             (fx< prefix-consumed eff-cap)
+             (not top1-matches-lemma0?)
+             top1-is-pure-ws?
+             (fx> cur-biased-margin (fx+ +kgs4-margin-bias+ (fx* 2 eps-hw-milli))))
+      1
+      0)))
+
+;; Law 24 (`BFL-2`): Bit-exact mirror of Lean 4 `bucket3CutsetCadenceAction`.
+;; Returns `0=continue-decode`, `1=emit-cutset`, `2=reject-invalid-cadence`.
+(def (bucket3-cutset-cadence-action
+       (tokens-since-cut : :fixnum) (cut-interval : :fixnum)
+       (tail-limit : :fixnum) (dirty-bytes : :fixnum) (max-slab-payload : :fixnum)) => :fixnum
+  (if (and (fx> cut-interval 0)
+           (fx< cut-interval tail-limit)
+           (fx<= tail-limit +kgs4-tail-replay-ceil+)
+           (fx> max-slab-payload 0))
+    (if (or (fx>= tokens-since-cut cut-interval)
+            (fx>= dirty-bytes max-slab-payload))
+      1
+      0)
+    2))
+
+;; Law 25 (`BFL-3`): Bit-exact mirror of Lean 4 `bucket3TakeoverLeaseRetryAction`.
+;; Returns `0=fail-closed`, `1=admitted-now`, `2 + 2*wait-ms` = bounded exponential backoff retry.
+(def (bucket3-takeover-lease-retry-action
+       (attempt : :fixnum) (max-attempts : :fixnum)
+       (transient-contention? : :boolean) (static-impossible? : :boolean)
+       (base-backoff-ms : :fixnum) (cap-backoff-ms : :fixnum)) => :fixnum
+  (if (or static-impossible?
+          (fx<= max-attempts 0)
+          (fx<= base-backoff-ms 0)
+          (fx< cap-backoff-ms base-backoff-ms)
+          (fx> cap-backoff-ms +kgs4-lease-backoff-cap-limit-ms+)
+          (fx< attempt 0)
+          (fx>= attempt max-attempts))
+    0
+    (if (not transient-contention?)
+      1
+      (let* ((sh      (fxmin attempt 16))
+             (raw-ms  (* base-backoff-ms (arithmetic-shift 1 sh)))
+             (wait-ms (min cap-backoff-ms raw-ms)))
+        (fx+ 2 (fx* 2 (:- wait-ms :fixnum)))))))
+
+;; Law 26 (`BFL-4`): Bit-exact mirror of Lean 4 `liveFederationBootAdmitted`.
+;; Returns `0=reject-fail-closed`, `1=admitted-disabled`, `2=admitted-enabled`.
+(def (live-federation-boot-admitted
+       (has-shm-path? : :boolean)
+       (cut-interval : :fixnum) (tail-limit : :fixnum)
+       (eps-hw-milli : :fixnum) (lease-max-retries : :fixnum)) => :fixnum
+  (if (not has-shm-path?)
+    1
+    (if (and (fx> cut-interval 0)
+             (fx< cut-interval tail-limit)
+             (fx<= tail-limit +kgs4-tail-replay-limit+)
+             (fx> eps-hw-milli 0)
+             (fx<= eps-hw-milli 500)
+             (fx> lease-max-retries 0)
+             (fx<= lease-max-retries 16))
+      2
+      0)))
 
 (def (quaternary-manifold-contract-admissible?
        (proto :~ object? := QuaternaryGpuManifoldProto.)) => :boolean

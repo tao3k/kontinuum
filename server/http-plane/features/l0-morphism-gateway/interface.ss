@@ -7,12 +7,14 @@
 (import (only-in :clan/poo/object .def)
         "./types.ss"
         "./func.ss"
-        "./objects.ss")
+        "./objects.ss"
+        "./federated-boot.ss")
 
 (export Feature
         (import: "./types.ss")
         (import: "./func.ss")
-        (import: "./objects.ss"))
+        (import: "./objects.ss")
+        (import: "./federated-boot.ss"))
 
 (.def Feature
   name:      'l0-morphism-gateway

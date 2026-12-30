@@ -62,6 +62,7 @@
         :tao3k/kontinuum/server/http-plane/jepa-cluster-session-registry
         :tao3k/kontinuum/server/http-plane/features/decision-head/handler
         :tao3k/kontinuum/server/http-plane/features/residency-bootstrap/bootstrap
+        (prefix-in :tao3k/kontinuum/server/http-plane/features/l0-morphism-gateway/interface l0gw.)
         (prefix-in "./serve-request-dispatch.ss" disp.))
 
 (export
@@ -261,6 +262,7 @@
              (_ (init-online-cut-solver! st))
              (ens-hdl (start-serve-ensemble-listener! st))
              (_ (start-server-cadence-evolution! st ens-hdl))
+             (_fed-peer (l0gw.boot-and-attach-live-federation-peer! vocab-digest: (c-kont-model-vocab-size model)))
              (_ (reset-server-shutdown!))
              (_ (host-signal-install-handler! 'sigint (lambda () (request-server-shutdown! st))))
              (_ (host-signal-install-handler! 'sigterm (lambda () (request-server-shutdown! st))))
@@ -302,6 +304,7 @@
                   (list (lambda () (%serve-shutdown-step! (lambda () (host-http-server-stop! httpd))))
                         (lambda () (%serve-shutdown-step! (lambda () (destroy-http-jepa-cluster-session-arenas! default-http-jepa-cluster-session-registry))))
                         (lambda () (stop-serve-ensemble-listener! ens-hdl))
+                        (lambda () (%serve-shutdown-step! (lambda () (l0gw.detach-and-close-live-federation-peer!))))
                         shutdown-server-cadence-evolution!
                         (lambda () (shutdown-default-moe-strata! model))
                         shutdown-default-dual-slot-pipeline! shutdown-ascent-think-coprocessor!

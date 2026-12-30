@@ -88,6 +88,7 @@
                  JepaTelemetryCollector.)
         (only-in :tao3k/kontinuum/server/http-plane/tile-crucible-serving
                  server-quiescent-crucible-telemetry-hash)
+        (prefix-in :tao3k/kontinuum/server/http-plane/features/l0-morphism-gateway/interface l0gw.)
         (only-in :tao3k/kontinuum/runtime/residency/features/batch-prep-lanes/batch-prep
                  fanout-tokenize-waves-count
                  fanout-c4-compile-waves-count))
@@ -143,7 +144,9 @@
           (telemetry-prometheus-lines MconeStratumTelemetryCollector.)
           (telemetry-prometheus-lines EpistemicBackboneTelemetryCollector.)
           (telemetry-prometheus-lines QuiescentCatalogSwapTelemetryCollector.)
-          (telemetry-prometheus-lines JepaTelemetryCollector.)))
+          (telemetry-prometheus-lines JepaTelemetryCollector.)
+          (begin (l0gw.l0-morphism-gateway-sync-telemetry-sink!)
+                 (telemetry-prometheus-lines l0gw.L0MorphismGatewayTelemetryCollector.))))
 
 (def (tiled-online-dataplane-metrics-hash)
   (let ((h (make-hash-table)))
@@ -278,6 +281,7 @@
             ("scheme_dag" (scheme-dag-health-payload s.engine))
             ("staged_kernels" (staged-kernels-health-payload))
             ("quiescent_tile_crucible" (server-quiescent-crucible-telemetry-hash))
+            ("l0_morphism_gateway" (l0gw.l0-morphism-gateway-metrics-hash))
             ("virtual_prefix_cot_alignment" (cot-vpa-plane-metrics-hash))
             ("async_pipeline" (= (c-kont-engine-supports-async-pipeline s.engine) 1))
             ("c4_graph_kv" #t)
@@ -442,6 +446,7 @@
             ("byzantine_gossip_mesh" (byzantine-gossip-serving-telemetry-hash))
             ("mcone_stratum" (mcone-stratum-metrics-hash))
             ("quiescent_tile_crucible" (server-quiescent-crucible-telemetry-hash))
+            ("l0_morphism_gateway" (l0gw.l0-morphism-gateway-metrics-hash))
             ("virtual_prefix_cot_alignment" (cot-vpa-plane-metrics-hash))
             ("tiled_online_dataplane" (tiled-online-dataplane-metrics-hash))
             ("metal_resident_dataplane" (metal-resident-dataplane-metrics-hash))

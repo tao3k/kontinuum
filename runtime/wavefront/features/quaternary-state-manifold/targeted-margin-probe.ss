@@ -22,7 +22,8 @@
   gpu-prog-find-lmhead-op-info
   gpu-prog-pack-sibling-shortlist!
   gpu-prog-targeted-token-margin!
-  gpu-prog-verify-cross-vocab-sequence!)
+  gpu-prog-verify-cross-vocab-sequence!
+  gpu-prog-verify-cross-vocab-sequence-aligned!)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -262,3 +263,48 @@
                     'slash-byzantine (fx- next-bm +kgs4-margin-bias+)
                     n-tot done-n (fx- n-tot done-n) #t ntgs)
                   (lp (cdr xs) done-n #t next-bm ntgs))))))))))
+
+;; Bidirectional cross-family template-whitespace aligned verifier (`BFL-1` + `XVF-2`).
+;; Before verifying canonical UTF-8 `token-ids` (`lemma[0..n-1]`), aligns at most
+;; `min(max-prefix-cap, 2)` receiver-native pure-whitespace formatting tokens (e.g.
+;; Qwen3.5 ChatML leading `"\n"` before `"391"`) whenever the receiver predicts that
+;; whitespace token with strict margin `> +2 * eps_hw`. NEVER skips any non-whitespace
+;; token (`BFL-1a`).
+;;   - `align-peek-fn`: `(lambda (pfx-idx) -> (values ok? top1-tok top1-text top1-margin-milli))`
+;;   - `advance-prefix-fn`: `(lambda (pfx-idx top1-tok) -> ok?)`
+;;   - `step-probe-fn`: `(lambda (idx tok) -> (values ok? margin-milli tgs-dispatched))`
+;; Returns `(values cross-vocab-seq-verify-result prefix-aligned-count)`.
+(def (gpu-prog-verify-cross-vocab-sequence-aligned!
+       (token-ids : :list)
+       (align-peek-fn : :procedure)
+       (advance-prefix-fn : :procedure)
+       (step-probe-fn : :procedure)
+       eps-hw-milli:   (eps-hw : :fixnum := 15)
+       max-tokens-cap: (max-cap : :fixnum := +kgs4-cross-vocab-max-tokens+)
+       max-prefix-cap: (pfx-cap : :fixnum := +kgs4-template-ws-max-prefix+))
+  (let ((n-tot (length token-ids)))
+    (if (or (fx<= n-tot 0) (fx> n-tot max-cap))
+      (values (make-cross-vocab-seq-verify-result 'reject-drop 0 n-tot 0 0 #f 0) 0)
+      (let ((first-tok (:- (car token-ids) :fixnum))
+            (eff-cap   (fxmin (fxmax 0 pfx-cap) +kgs4-template-ws-max-prefix+)))
+        (let align-lp ((consumed 0))
+          (if (fx>= consumed eff-cap)
+            (values (gpu-prog-verify-cross-vocab-sequence!
+                      token-ids step-probe-fn eps-hw-milli: eps-hw max-tokens-cap: max-cap)
+                    consumed)
+            (let-values (((ok? top1-tok top1-text top1-margin-milli) (align-peek-fn consumed)))
+              (if (not ok?)
+                (values (make-cross-vocab-seq-verify-result 'reject-drop 0 n-tot 0 0 #f 0) consumed)
+                (let* ((matches0? (fx= (:- top1-tok :fixnum) first-tok))
+                       (ws-only?  (and (string? top1-text)
+                                       (token-text-pure-whitespace? (:- top1-text :string))))
+                       (biased-m  (fxmax 0 (fx+ +kgs4-margin-bias+ (:- top1-margin-milli :fixnum))))
+                       (act       (template-prefix-align-action
+                                    consumed eff-cap matches0? ws-only? biased-m eps-hw)))
+                  (if (fx= act 1)
+                    (if (advance-prefix-fn consumed (:- top1-tok :fixnum))
+                      (align-lp (fx+ consumed 1))
+                      (values (make-cross-vocab-seq-verify-result 'reject-drop 0 n-tot 0 0 #f 0) consumed))
+                    (values (gpu-prog-verify-cross-vocab-sequence!
+                              token-ids step-probe-fn eps-hw-milli: eps-hw max-tokens-cap: max-cap)
+                            consumed)))))))))))

@@ -49,6 +49,12 @@
         "epistemic-cascade-router"
         "tile-crucible-openapi"
         "tile-crucible-serving"
+        ;; +l0-morphism-gateway feature (ordered before metrics-routes for Std.Telemetry export)
+        "features/l0-morphism-gateway/types"
+        "features/l0-morphism-gateway/func"
+        "features/l0-morphism-gateway/objects"
+        "features/l0-morphism-gateway/federated-boot"
+        "features/l0-morphism-gateway/interface"
         "metrics-routes"
         "emmu-resumable-silicon-serving"
         "emmu-streaming-silicon-serving"
@@ -254,11 +260,6 @@
         "features/mcone-serving/types"
         "features/mcone-serving/objects"
         "features/mcone-serving/interface"
-        ;; +l0-morphism-gateway feature
-        "features/l0-morphism-gateway/types"
-        "features/l0-morphism-gateway/func"
-        "features/l0-morphism-gateway/objects"
-        "features/l0-morphism-gateway/interface"
         ;; Top-level http-plane server, POO scope & sole unified executable
         "serve-request-dispatch"
         "serve-runtime-boot"
