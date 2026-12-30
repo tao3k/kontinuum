@@ -220,7 +220,7 @@ def triParity (s : TriCertState) : Bool :=
   s.cs32Rank == s.bridgeEff && s.holoRank == s.bridgeEff && s.slabRank == s.bridgeEff
 
 /-- Atomic single-authority certificate transition (replaces direct out-of-band `pdrv` writes
-    in `think-oopp` `live-stream-adapter` / `finalize!`). -/
+    in `think-oopp` `stream-guard` / `finalize!`). -/
 def singleAuthoritySync (s : TriCertState) (reqRank : Nat) : TriCertState :=
   let eff := max (clampRank s.callerFloor) (clampRank reqRank)
   { callerFloor := clampRank s.callerFloor

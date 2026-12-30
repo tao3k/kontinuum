@@ -2,9 +2,9 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/runtime/epistemic-collapse/features/think-oopp/live-stream-adapter
+;;; Namespace: :tao3k/kontinuum/runtime/epistemic-collapse/features/think-oopp/stream-guard
 ;;;
-;;; Model-Blind Live-Streaming Adapter for `EpistemicThinkCollapseController.`
+;;; Model-Blind Stream Guard for `EpistemicThinkCollapseController.`
 ;;; and `EpistemicThinkOoppPolicy.`:
 ;;;   1. Extracts & caches the model's exact `</think>` close delimiter token IDs
 ;;;      from `(think-suffix . no-think-suffix)` ONCE per program (zero hardcodes).
@@ -35,7 +35,7 @@
         "controller.ss")
 
 (export
-  (struct-out ect-live-stream-guard)
+  (struct-out ect-stream-guard)
   ect-stream-allow-think-bkl?
   ect-stream-create-guard
   ect-stream-prepare-phase-cert!
@@ -67,6 +67,15 @@
                   (char=? c #\return) (char=? c #\tab))
             (sc (fx+ i 1) n)
             #f))))))
+
+(def (%piece-ends-newline? (s : :string)) => :boolean
+  (let ((n (string-length s)))
+    (let lp ((i (fx- n 1)))
+      (if (fx< i 0) #f
+        (let ((c (string-ref s i)))
+          (cond ((or (char=? c #\space) (char=? c #\tab) (char=? c #\return)) (lp (fx- i 1)))
+                ((char=? c #\newline) #t)
+                (else #f)))))))
 
 (def (%piece-ends-clause? (s : :string)) => :boolean
   (let ((n (string-length s)))
@@ -189,8 +198,10 @@
                       ((and (fixnum? eff-max-opt) (fx= (:- eff-max-opt :fixnum) 0))
                        (values 32 0 0 4))
                       ((and (fixnum? eff-max-opt) (fx> (:- eff-max-opt :fixnum) 0))
-                       (let ((b (:- eff-max-opt :fixnum)))
-                         (values (fxmin 32 b) b b 3)))
+                       (let* ((b     (:- eff-max-opt :fixnum))
+                              (grace (if (fx>= b 96) (fxmin 128 (fxquotient b 4)) 0))
+                              (sbud  (fxmax (fxmin 32 b) (fx- b grace))))
+                         (values (fxmin 32 sbud) sbud b 3)))
                       ((fx= sym-effort 1) (values 32 192  320  3))
                       ((fx= sym-effort 3) (values 48 1024 1536 5))
                       (else               (values 32 (fxmax 512 spec-max) (fxmax 768 (fx* spec-max 8)) 4)))))
@@ -201,7 +212,7 @@
             (values mf sf hf mk))
           (values mflr0 sbud0 hbud0 mk))))))
 
-(defstruct ect-live-stream-guard
+(defstruct ect-stream-guard
   (prog
    (think-enabled?    : :boolean)
    (allow-think-bkl?  : :boolean)
@@ -239,7 +250,7 @@
        decode-fn
        max-think-budget-opt: (max-budget-opt #f)
        reasoning-effort:     (effort : :fixnum := 0)
-       max-tokens-opt:       (max-tokens-opt #f)) => ect-live-stream-guard
+       max-tokens-opt:       (max-tokens-opt #f)) => ect-stream-guard
   (let* ((spec   (current-epistemic-collapse-think-oopp-spec))
          (abkl?  (and (.@ spec allow-think-bkl) #t))
          (delims (if think-enabled? (%resolve-think-delims prog probe-chat-ids-fn decode-fn) (vector -1 '() #t)))
@@ -251,40 +262,40 @@
     (let-values (((mflr sbud hbud mk) (%resolve-effort-budgets effort max-budget-opt smax max-tokens-opt (length ctoks))))
       (let ((tsess (make-initial-think-trap-session
                      (make-certified-shortcircuit-think-policy (fxmax 32 (fxmin 4096 mflr)) (fxmax 3 mk)))))
-        (make-ect-live-stream-guard
+        (make-ect-stream-guard
           prog think-enabled? abkl? caller-rank caller-rank
           otok ctoks cndl mflr sbud hbud 0 p-open? (not think-enabled?) #f #f -1 '() tsess #f 0)))))
 
 ;; Apply initial phase-stratified certificate to `PreWiredExpertSlabDriver.`.
-(def (ect-stream-prepare-phase-cert! (g : ect-live-stream-guard)) => :fixnum
-  (using (s g :- ect-live-stream-guard)
+(def (ect-stream-prepare-phase-cert! (g : ect-stream-guard)) => :fixnum
+  (using (s g :- ect-stream-guard)
     (let ((rk (ect-sync-phase-pdrv-cert!
                 s.prog s.caller-rank (not s.closed?) s.allow-think-bkl?)))
       (set! s.active-rank rk)
       rk)))
 
-(def (ect-stream-in-think-phase? (g : ect-live-stream-guard)) => :boolean
-  (using (s g :- ect-live-stream-guard)
+(def (ect-stream-in-think-phase? (g : ect-stream-guard)) => :boolean
+  (using (s g :- ect-stream-guard)
     (and s.think-enabled? (not s.closed?))))
 
-(def (ect-stream-think-tokens (g : ect-live-stream-guard)) => :fixnum
-  (ect-live-stream-guard-think-tokens g))
+(def (ect-stream-think-tokens (g : ect-stream-guard)) => :fixnum
+  (ect-stream-guard-think-tokens g))
 
-(def (ect-stream-last-tok (g : ect-live-stream-guard)) => :fixnum
-  (ect-live-stream-guard-last-tok g))
+(def (ect-stream-last-tok (g : ect-stream-guard)) => :fixnum
+  (ect-stream-guard-last-tok g))
 
-(def (ect-stream-open-think-tok (g : ect-live-stream-guard)) => :fixnum
-  (ect-live-stream-guard-open-think-tok g))
+(def (ect-stream-open-think-tok (g : ect-stream-guard)) => :fixnum
+  (ect-stream-guard-open-think-tok g))
 
 ;; `SB-55c` (`RED-NEG-SB-66`): Model-blind core `</think>` token ID (skips leading whitespace like `271`).
-(def (ect-stream-core-close-tok (g : ect-live-stream-guard)) => :fixnum
-  (using (s g :- ect-live-stream-guard)
+(def (ect-stream-core-close-tok (g : ect-stream-guard)) => :fixnum
+  (using (s g :- ect-stream-guard)
     (if (and (pair? s.rev-core-needle) (fixnum? (car s.rev-core-needle)))
       (:- (car s.rev-core-needle) :fixnum)
       -1)))
 
 ;; `SB-56c` (`RED-NEG-SB-70`): Persistent post-close ban tokens (`open-think-tok`, `core-close-tok`).
-(def (ect-stream-post-close-ban-toks (g : ect-live-stream-guard)) => :list
+(def (ect-stream-post-close-ban-toks (g : ect-stream-guard)) => :list
   (let* ((ot (ect-stream-open-think-tok g))
          (ct (ect-stream-core-close-tok g)))
     (cond
@@ -293,17 +304,17 @@
       ((fx>= ct 0) (list ct))
       (else '()))))
 
-(def (ect-stream-force-close-ready? (g : ect-live-stream-guard)) => :boolean
-  (using (s g :- ect-live-stream-guard)
+(def (ect-stream-force-close-ready? (g : ect-stream-guard)) => :boolean
+  (using (s g :- ect-stream-guard)
     (and s.think-enabled? (not s.closed?) s.force-close-req?)))
 
 ;; Observe each emitted token during live streaming (`SB-56c`):
 ;;   - Natural `</think>` / `<channel|>` snaps `pdrv` atomically to `caller-rank` and returns `#t`.
 ;;   - Drives `ThinkTrap` Triple-Barrier convergence and clause-aligned closure (`cotShouldClose`)
 ;;     so CoT never chops mid-sentence at soft-budget while guaranteeing bounded hard-budget exit.
-(def (ect-stream-observe-token! (g : ect-live-stream-guard) (tok-id : :fixnum)
+(def (ect-stream-observe-token! (g : ect-stream-guard) (tok-id : :fixnum)
                                 (piece : :string := "") (low-entropy? : :boolean := #f)) => :boolean
-  (using (s g :- ect-live-stream-guard)
+  (using (s g :- ect-stream-guard)
     (set! s.last-tok tok-id)
     (if (or (not s.think-enabled?) s.closed?)
       #f
@@ -328,8 +339,14 @@
                            (values s.in-code-fence? s.backtick-run))))
              (set! s.in-code-fence? nf?)
              (set! s.backtick-run nbt)
-             (let* ((at-bnd? (and (not nf?)
-                                  (or (fx= (string-length piece) 0) (%piece-ends-clause? piece))))
+             (let* ((grace    (if (and (fx> s.max-think-budget 0) (fx> s.soft-think-budget 0))
+                                (fx- s.max-think-budget s.soft-think-budget) 0))
+                    (pref-nl? (and (fx> grace 32) (fx< nt (fx- s.max-think-budget 32))))
+                    (at-bnd?  (and (not nf?)
+                                   (or (fx= (string-length piece) 0)
+                                       (if pref-nl?
+                                         (%piece-ends-newline? piece)
+                                         (%piece-ends-clause? piece)))))
                     (tdec    (and s.trap-session
                                   (think-trap-session-record-step!
                                     s.trap-session
@@ -350,9 +367,9 @@
 ;; `SB-56c/e` Token-ID Reasoning Phase Classifier (adapted from vLLM `Qwen4Parser`/`Gemma4Parser`
 ;; + `Ascent` `M19` `ascent-think-post-close-echo-token?`, `0`-char HTTP buffer delay!).
 ;; Returns `(values phase closed-now? eff-piece)` where `phase` is `'reasoning | 'content | 'drop`.
-(def (ect-stream-classify-token! (g : ect-live-stream-guard) (tok-id : :fixnum)
+(def (ect-stream-classify-token! (g : ect-stream-guard) (tok-id : :fixnum)
                                  (piece : :string) (low-entropy? : :boolean := #f))
-  (using (s g :- ect-live-stream-guard)
+  (using (s g :- ect-stream-guard)
     (let ((ctok (ect-stream-core-close-tok g))
           (otok s.open-think-tok))
       (if (or (not s.think-enabled?) s.closed?)
@@ -394,11 +411,11 @@
 ;; authority when `EntropyCertificateBridge.` owns `pdrv`), and return
 ;; `(values closed-last-tok n-emitted)`.
 (def (ect-stream-force-close!
-       (g : ect-live-stream-guard)
+       (g : ect-stream-guard)
        tenc
        (on-token-fn : :procedure)
        skip-pdrv-sync?: (skip-pdrv-sync? : :boolean := #f))
-  (using (s g :- ect-live-stream-guard)
+  (using (s g :- ect-stream-guard)
     (let ((clen (length s.close-toks)))
       (if (or (not s.think-enabled?) s.closed? (fx<= clen 0) (fx< s.last-tok 0))
         (values -1 0)
@@ -421,8 +438,8 @@
 
 ;; Turn-exit cleanup: restores caller certificate rank if exiting mid-thinking
 ;; (`not s.closed?`), without clobbering `EntropyCertificateBridge.` after `</think>` (`SB-23`).
-(def (ect-stream-finalize! (g : ect-live-stream-guard)) => :void
-  (using (s g :- ect-live-stream-guard)
+(def (ect-stream-finalize! (g : ect-stream-guard)) => :void
+  (using (s g :- ect-stream-guard)
     (unless s.closed?
       (set! s.active-rank (ect-sync-phase-pdrv-cert! s.prog s.caller-rank #f s.allow-think-bkl?))))
   (void))

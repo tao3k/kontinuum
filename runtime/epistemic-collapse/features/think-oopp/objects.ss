@@ -7,7 +7,7 @@
 (import (only-in :clan/poo/object .o object?)
         "policy.ss"
         "controller.ss"
-        "live-stream-adapter.ss")
+        "stream-guard.ss")
 
 (export EpistemicCollapseThinkOoppExports
         EnableEpistemicCollapseThinkOopp)
@@ -38,7 +38,7 @@
       (post-close-ban-toks := ect-stream-post-close-ban-toks)
       (force-close-ready? := ect-stream-force-close-ready?)
       (force-close! := ect-stream-force-close!)
-      (close-toks := ect-live-stream-guard-close-toks)
+      (close-toks := ect-stream-guard-close-toks)
       (finalize! := ect-stream-finalize!)))
 
 (def (EnableEpistemicCollapseThinkOopp (inherited :~ object?))

@@ -96,6 +96,7 @@
                  logit-entropy-sensor-last-wave-spine-h
                  logit-entropy-sensor-last-wave-min-margin)
         (only-in :tao3k/kontinuum/runtime/edvm/objects
+                 default-beyond-transformer-policy
                  create-beyond-transformer-session
                  beyond-transformer-observe-piece!
                  beyond-transformer-session-exit-think!
@@ -168,7 +169,8 @@
    finish-kv-observe!
    publish-causal-stats! publish-bpat-stats!
    poll-ms-box
-   on-think-close!)
+   on-think-close!
+   bt-policy)
   transparent: #t
   final: #t
   id: tao3k/kontinuum/runtime/residency#actor-wave-pipeline-env)
@@ -300,6 +302,7 @@
            (b1-cnt 0) (b1-ms 0.0) (eb-cnt 0) (eb-ms 0.0) (sp-cnt 0) (sp-ms 0.0) (sp-regs '())
            (s1-push-ms 0.0)
            (in-think?      e.init-in-think?)
+           (force-close-armed? #f)
            (eos-barrier-cleared? #f)
            (produced-toks  0)
            (committed-toks 0)
@@ -325,15 +328,17 @@
         (let ((k (governance-directive-kind dir)))
           (cond
             ((eq? k 'escape)
-             (pb-set-esc! e.ws
-                          (governance-directive-ban-toks dir)
-                          (governance-directive-ttl dir)
-                          (governance-directive-force-tok dir)
-                          (governance-directive-delta dir)))
+             (unless force-close-armed?
+               (pb-set-esc! e.ws
+                            (governance-directive-ban-toks dir)
+                            (governance-directive-ttl dir)
+                            (governance-directive-force-tok dir)
+                            (governance-directive-delta dir))))
             ((eq? k 'soft-ban)
-             (pb-set-sb! e.ws
-                         (governance-directive-ban-toks dir)
-                         (governance-directive-delta dir)))
+             (unless force-close-armed?
+               (pb-set-sb! e.ws
+                           (governance-directive-ban-toks dir)
+                           (governance-directive-delta dir))))
             ((eq? k 'veto-rollback)
              ;; Forward-causal async governance (`ForwardCausalPipelineAndPrewarmPrefillLaw.lean`):
              ;; never rewind `gpu-prog-pos` asynchronously behind Stage 1's committed wave;
@@ -342,16 +347,13 @@
                (when (and e.df-ok? (governance-directive-veto-dflash? dir))
                  (df-veto! e.df cur-p #f))))
             ((eq? k 'force-close-think)
-             (when in-think?
-               (set! in-think? #f)
-               (when (procedure? e.on-think-close!)
-                 (e.on-think-close!))
-               (when (entropy-certificate-bridge? e.cb)
-                 (entropy-certificate-bridge-drain-deferred! e.cb))
-               (pb-set-er! e.ws -1)
-               (let ((eff-pc (if (pair? e.eos-ids) (append e.pc-bans e.eos-ids) e.pc-bans)))
-                 (when (pair? eff-pc)
-                   (pb-set-pc! e.ws eff-pc))))))))
+             ;; GPU-grounded think-phase exit: force `e.close-think-tok` on the very next GPU wave
+             ;; via `pb-set-esc!` rather than mutating `in-think?` and arming `pc-bans` before the
+             ;; GPU ever processes the close-think token into KV/DFlash state. Stage 1's `scan-ctrl`
+             ;; performs the atomic phase exit on the exact wave that commits `e.close-think-tok`.
+             (when (and in-think? (not force-close-armed?) (fx>= e.close-think-tok 0))
+               (set! force-close-armed? #t)
+               (pb-set-esc! e.ws '() 1 e.close-think-tok 14.0))))))
 
       ;; Drain Stage 3 -> Stage 2 decoded UTF-8 pieces strictly on Stage 2 (sole owner of `cgov`
       ;; and `bt-sess`, zero duplicate BPE decoding, zero per-token `with-catch` allocation!).
@@ -366,9 +368,12 @@
 
       ;; Stage 2 Actor: Stability, CjkLoopObserver, ReasoningCausalAntiCollapse, & BeyondTransformer.
       (def (run-stage2!)
-        (let ((bt-sess (create-beyond-transformer-session e.init-in-think? (not e.init-in-think?)))
+        (let ((bt-sess (create-beyond-transformer-session
+                         e.init-in-think? (not e.init-in-think?)
+                         policy: (or e.bt-policy default-beyond-transformer-policy)))
               (esc-used 0)
               (fc? #f)
+              (fc-dispatched? #f)
               (stab-stopped? #f)
               (s2-ms 0.0))
           (dynamic-wind
@@ -400,6 +405,7 @@
                                  (hrec? (wave-stage-packet-has-recurrent? pkt)))
                             (drain-piece-obs! bt-sess)
                             (when pex?
+                              (set! fc-dispatched? #f)
                               (beyond-transformer-session-exit-think! bt-sess)
                               (when (and e.cobs e.stab-disp)
                                 ((turn-stability-dispatch-cjk-reset! e.stab-disp) e.cobs))
@@ -439,11 +445,14 @@
                                     ((fx>= i cap-n))
                                   (e.cac-obs-tok! e.cgov (##s32vector-ref toks i))))
                               (let* ((force-close?
-                                       (and stop? ithk?
+                                       (and stop? ithk? (not fc-dispatched?)
                                             (fx>= e.close-think-tok 0)
                                             (fx< (fx+ em-b cap-n 2) e.max-tokens)))
-                                     (hard-stop? (and stop? (not force-close?))))
+                                     (hard-stop?
+                                       (and stop? (not force-close?)
+                                            (not (and ithk? fc-dispatched?)))))
                                 (when force-close?
+                                  (set! fc-dispatched? #t)
                                   (beyond-transformer-session-exit-think! bt-sess)
                                   (when (and e.cobs e.stab-disp)
                                     ((turn-stability-dispatch-cjk-reset! e.stab-disp) e.cobs))
@@ -458,12 +467,12 @@
                                   (atomic-fxbox-set! s2-stopped-box 1 (memory-order release))
                                   (governance-mailbox-arm-stop! gov-mb))
                                 (when (and e.stab e.ds-adv-egress!)
-                                  (e.ds-adv-egress! e.stab (fx+ em-b cap-n (if force-close? 1 0))))
+                                  (e.ds-adv-egress! e.stab (fx+ em-b cap-n)))
                                 (spsc-ring-push-spin!
                                   ring-23
                                   (make-egress-stage-packet
                                     w-idx toks cap-n ithk? hard-stop?
-                                    force-close? e.close-think-tok)
+                                    #f -1)
                                   yield! #f #f)
                                 (set! s2-ms (fl+ s2-ms (flmax 0.0 (fl- (%now-ms) ts0))))
                                 (lp)))))))))))
@@ -659,6 +668,7 @@
                                   (cond
                                     ((and in-think? (fx>= e.close-think-tok 0) (fx= tk e.close-think-tok))
                                      (set! in-think? #f)
+                                     (set! force-close-armed? #f)
                                      (when (procedure? e.on-think-close!)
                                        (e.on-think-close!))
                                      (when (entropy-certificate-bridge? e.cb)

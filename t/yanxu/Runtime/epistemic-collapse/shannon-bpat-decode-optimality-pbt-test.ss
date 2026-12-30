@@ -78,7 +78,7 @@
                  trace-jit-bridge-observe-committed!)
         (only-in :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-babel-gql-compress-core
                  ics-turn-needs-folding? ics-format-omitted-range-stub)
-        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/think-oopp/live-stream-adapter
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/think-oopp/stream-guard
                  ect-stream-create-guard ect-stream-classify-token!
                  ect-stream-open-think-tok ect-stream-core-close-tok
                  ect-stream-post-close-ban-toks ect-stream-force-close-ready?)

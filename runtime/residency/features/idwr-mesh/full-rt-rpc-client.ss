@@ -192,7 +192,8 @@
          (slen   (u8vector-length sbytes))
          (tm     (inexact->exact (round (* (max 0.0 temperature) 1000.0))))
          (th-w   (cond ((eq? enable-thinking? #t) 1) ((eq? enable-thinking? #f) 2) (else 0)))
-         (ef-w   (if (fixnum? reasoning-effort) (fxmax 0 (fxmin 3 reasoning-effort)) 0))
+         ;; Preserve TG-4 disjoint effort wire (`0..3` symbolic, `16..16384` explicit `thinking_budget`).
+         (ef-w   (if (fixnum? reasoning-effort) (fxmax 0 (fxmin 16384 reasoning-effort)) 0))
          (hdr    (%enc-frame +op-idwr-full-stream+ seq 0
                    (list slot tlen (max 1 max-tokens) tm (max 1 seed) slen th-w ef-w)))
          (conn   (host-transport-open-tcp-client (list server-address: (.@ client host-addr)

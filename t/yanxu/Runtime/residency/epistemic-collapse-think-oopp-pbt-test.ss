@@ -22,7 +22,7 @@
                  expert-slab-b1-safe-floor-q16)
         :tao3k/kontinuum/runtime/epistemic-collapse/features/think-oopp/policy
         :tao3k/kontinuum/runtime/epistemic-collapse/features/think-oopp/controller
-        :tao3k/kontinuum/runtime/epistemic-collapse/features/think-oopp/live-stream-adapter
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/think-oopp/stream-guard
         :tao3k/kontinuum/runtime/residency/epistemic-hierarchical-kv-folder
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-mvcc-sexpr-interlock
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-graph-search-index

@@ -19,15 +19,15 @@
                  ect-answer-headroom-reserve
                  ect-clamp-think-budgets-for-max-tokens
                  ect-think-grammar-two-phase-admissible?)
-        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/think-oopp/live-stream-adapter
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/think-oopp/stream-guard
                  ect-stream-create-guard
                  ect-stream-in-think-phase?
                  ect-stream-classify-token!
                  ect-stream-force-close-ready?
                  ect-stream-think-tokens
-                 ect-live-stream-guard-max-think-budget
-                 ect-live-stream-guard-soft-think-budget
-                 ect-live-stream-guard-min-think-floor)
+                 ect-stream-guard-max-think-budget
+                 ect-stream-guard-soft-think-budget
+                 ect-stream-guard-min-think-floor)
         (only-in :tao3k/kontinuum/server/http-plane/features/delimited-gateway/chat-session-orchestrator
                  chat-session-parse-reasoning-effort
                  chat-session-resolve-effort-wire)
@@ -78,9 +78,9 @@
       (let* ((g (ect-stream-create-guard
                   'mock-prog #t 1 %mock-probe-chat-ids %mock-decode-toks
                   reasoning-effort: 0 max-tokens-opt: 160))
-             (hb (ect-live-stream-guard-max-think-budget g))
-             (sb (ect-live-stream-guard-soft-think-budget g))
-             (mf (ect-live-stream-guard-min-think-floor g)))
+             (hb (ect-stream-guard-max-think-budget g))
+             (sb (ect-stream-guard-soft-think-budget g))
+             (mf (ect-stream-guard-min-think-floor g)))
         (check (and (fx> hb 0) (fx<= hb 105)) => #t)
         (check (fx<= mf sb) => #t)
         (check (fx<= sb hb) => #t))
@@ -88,7 +88,7 @@
       (let* ((g (ect-stream-create-guard
                   'mock-prog #t 1 %mock-probe-chat-ids %mock-decode-toks
                   reasoning-effort: 48 max-tokens-opt: 160)))
-        (check (ect-live-stream-guard-max-think-budget g) => 48)))
+        (check (ect-stream-guard-max-think-budget g) => 48)))
 
     (test-case "TG-2: Two-phase dispatch gate & phase-strict REASONING -> </think> -> CONTENT isolation"
       (check (ect-think-grammar-two-phase-admissible? #t #t #t #t) => #t)

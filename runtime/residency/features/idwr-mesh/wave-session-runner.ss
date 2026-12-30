@@ -97,6 +97,8 @@
         (only-in :tao3k/kontinuum/std/lease/execution-residency-governor
                  exec-residency-current-decode-wave-admit?)
         (only-in :tao3k/kontinuum/runtime/edvm/objects
+                 default-beyond-transformer-policy
+                 create-beyond-transformer-policy
                  create-beyond-transformer-session
                  beyond-transformer-observe-piece!
                  beyond-transformer-session-exit-think!
@@ -220,7 +222,14 @@
                   -1))
          (in-think? (and (fx>= close-think-tok 0)
                          (if tg-opt ((.@ (.@ FullRtWorkerFeatures. think-oopp) in-think-phase?) tg-opt) #t)))
-         (bt-sess (create-beyond-transformer-session in-think? (not in-think?)))
+         ;; Single-authority thinking-budget governance: when `tg-opt` (`ect-stream-guard`)
+         ;; owns bounded thinking closure with 0-wave lag (`ect-stream-force-close!`), bypass
+         ;; `BeyondTransformer`'s async-lagged 512/256 heuristic fold via `'exact-lossless` so
+         ;; Stage 2 never injects a 2-wave-stale mid-word close-think delimiter into Stage 1.
+         (bt-pol  (if (and tg-opt in-think?)
+                    (create-beyond-transformer-policy mode: 'exact-lossless)
+                    default-beyond-transformer-policy))
+         (bt-sess (create-beyond-transformer-session in-think? (not in-think?) policy: bt-pol))
          (_rst-mcde (let ((pdrv (and prog (pre-wired-expert-slab-driver-for-prog prog))))
                       (when (pre-wired-expert-slab-driver? pdrv)
                         (pre-wired-expert-slab-driver-set-bt-mcde-active! pdrv #f))))
@@ -391,7 +400,8 @@
               finish-kv-observe!
               worker-set-live-causal-stats! worker-set-live-bpat-stats!
               poll-ms-box
-              on-think-close!-opt))
+              on-think-close!-opt
+              bt-pol))
     (let lp ((cur first-in-tok :- :fixnum)
              (emitted 0 :- :fixnum)
              (waves 0 :- :fixnum)
