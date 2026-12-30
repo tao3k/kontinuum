@@ -5,10 +5,11 @@
 ;;; Yuanxu Feature declaration for `(bitplane-dma +vocab-centroid-epilogue)`.
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" VocabCentroidEpilogueFeatureContract)
-        (only-in "./objects.ss" EnableVocabCentroidEpilogueFeature))
+        "./types.ss"
+        "./objects.ss")
 
-(export Feature)
+(export Feature
+        (import: "./types.ss" "./objects.ss"))
 
 (.def Feature
   requires: '(bitplane-dma/super32-scatter-gather)

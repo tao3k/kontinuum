@@ -10,17 +10,7 @@
         "./objects.ss")
 
 (export Feature
-        EngineStateIndexBase.
-        LockFreeEngineStateIndexPolicy.
-        EngineStateIndexFeatureContract
-        (struct-out engine-state-index)
-        create-engine-state-index
-        engine-state-index-register!
-        engine-state-index-unregister!
-        engine-state-index-lookup
-        engine-state-index-stats
-        EngineStateIndexExports
-        EnableEngineStateIndex)
+        (import: "./types.ss" "./objects.ss"))
 
 (.def Feature
   identity: 'engine-state-index

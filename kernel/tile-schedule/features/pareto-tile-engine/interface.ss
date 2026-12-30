@@ -5,10 +5,11 @@
 ;;; Yuanxu Feature declaration for `(tile-schedule +pareto-tile-engine)`.
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" TileScheduleParetoEngineFeatureContract)
-        (only-in "./objects.ss" EnableTileScheduleParetoEngine))
+        "./types.ss"
+        "./objects.ss")
 
-(export Feature)
+(export Feature
+        (import: "./types.ss" "./objects.ss"))
 
 (.def Feature
   requires: '()

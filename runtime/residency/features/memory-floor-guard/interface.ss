@@ -5,14 +5,11 @@
 ;;; Yuanxu Feature Interface for `(residency +memory-floor-guard)` (`REQ-DELC-65`).
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" MemoryFloorGuardFeatureContract)
-        (only-in "./objects.ss"
-                 MemoryFloorGuardExports
-                 EnableMemoryFloorGuard))
+        "./types.ss"
+        "./objects.ss")
 
 (export Feature
-        MemoryFloorGuardExports
-        EnableMemoryFloorGuard)
+        (import: "./types.ss" "./objects.ss"))
 
 (.def Feature
   identity: 'memory-floor-guard

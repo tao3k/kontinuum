@@ -7,9 +7,12 @@
 
 (import (only-in :clan/poo/object .def .o)
         "types.ss"
+        "objects.ss"
         (prefix-in "objects.ss" impl.))
 
-(export STileLang)
+(export STileLang
+        (import: "types.ss")
+        (import: "objects.ss"))
 
 (.def STileLang
   identity: 's-tile-lang
@@ -38,6 +41,8 @@
                           ascend-tile-lowering:      impl.AscendTileLowering.
                           ascend-pipe-tile-lowering: impl.AscendPipeTileLowering.
                           vulkan-tile-lowering:      impl.VulkanTileLowering.
+                          metal-apple-physics:       impl.MetalAppleSiliconPhysics.
+                          cuda-hopper-physics:       impl.CudaHopperPhysics.
                           ascend-910b-physics:       impl.Ascend910BPhysics.)))
   features: '(metal
               cuda

@@ -8,7 +8,8 @@
         "./types.ss"
         "./objects.ss")
 
-(export Feature)
+(export Feature
+        (import: "./types.ss" "./objects.ss"))
 
 (.def Feature
   requires: '()

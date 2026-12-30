@@ -7,8 +7,11 @@
 (import (only-in :clan/poo/object .def .o .@ force-object)
         :tao3k/kontinuum/compiler/abi/interface-macro
         "types.ss"
+        "objects.ss"
         (prefix-in "objects.ss" impl.))
-(export Substrate)
+(export Substrate
+        (import: "types.ss")
+        (import: "objects.ss"))
 
 (.def (Substrate self)
   identity: 'substrate

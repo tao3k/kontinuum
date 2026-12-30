@@ -5,10 +5,11 @@
 ;;; Yuanxu Feature declaration for `(bitplane-dma +super32-scatter-gather)`.
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" Super32ScatterGatherFeatureContract)
-        (only-in "./objects.ss" EnableSuper32ScatterGatherFeature))
+        "./types.ss"
+        "./objects.ss")
 
-(export Feature)
+(export Feature
+        (import: "./types.ss" "./objects.ss"))
 
 (.def Feature
   requires: '()

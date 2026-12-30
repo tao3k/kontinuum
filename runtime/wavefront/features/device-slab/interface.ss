@@ -9,8 +9,7 @@
         "./objects.ss")
 
 (export Feature
-        DeviceSlabExports
-        EnableDeviceSlab)
+        (import: "./types.ss" "./objects.ss"))
 
 (.def Feature
   identity: 'device-slab

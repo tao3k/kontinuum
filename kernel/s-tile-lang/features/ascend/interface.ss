@@ -3,10 +3,24 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" STileLangAscendFeatureScopeType)
-        (only-in "./objects.ss" EnableSTileLangAscend))
+        "./types.ss"
+        "./objects.ss"
+        "./lowering-simt.ss"
+        "./lowering-pipe.ss"
+        "./memory.ss"
+        "./physics.ss"
+        "./pareto.ss"
+        "./shadow-firewall.ss")
 
-(export Feature)
+(export Feature
+        (import: "./types.ss"
+                 "./objects.ss"
+                 "./lowering-simt.ss"
+                 "./lowering-pipe.ss"
+                 "./memory.ss"
+                 "./physics.ss"
+                 "./pareto.ss"
+                 "./shadow-firewall.ss"))
 
 (.def Feature
   requires: '()

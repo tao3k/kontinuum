@@ -12,7 +12,7 @@
                  pack-gpu-blit-copy-256b! pack-gpu-blit-zero-256b!)
         (only-in "./gguf-reader.ss"
                  cuda-gguf-index-meta cuda-gguf-index-tensors)
-        (only-in :tao3k/kontinuum/kernel/s-tile-lang/features/cuda/firewall
+        (only-in :tao3k/kontinuum/kernel/s-tile-lang/features/cuda/interface
                  cuda-adaptive-prefill-crossover
                  cuda-select-adaptive-prefill-path-by-hw)
         (only-in "./silicon-probe.ss"

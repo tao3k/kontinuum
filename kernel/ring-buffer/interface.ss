@@ -5,8 +5,11 @@
 (import (only-in :clan/poo/object .def .o)
         :tao3k/kontinuum/compiler/abi/interface-macro
         "types.ss"
+        "objects.ss"
         (prefix-in "objects.ss" impl.))
-(export RingBuffer)
+(export RingBuffer
+        (import: "types.ss")
+        (import: "objects.ss"))
 
 (.def RingBuffer
   identity: 'ring-buffer

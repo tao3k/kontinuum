@@ -295,6 +295,12 @@
 (define-type STileLangScopeType
   (.cc (Record
          facade: [STileLangFacadeContract]
+         targets:
+         [(.cc (Record metal:  [Object]
+                       cuda:   [Object]
+                       rocm:   [Object]
+                       vulkan: [Object]
+                       ascend: [Object]))]
          prototypes:
          [(.cc (Record tile-lowering-base:        [TileLoweringType]
                        metal-tile-lowering:       [SimtTileLoweringType]
@@ -303,6 +309,8 @@
                        ascend-tile-lowering:      [SimtTileLoweringType]
                        ascend-pipe-tile-lowering: [BulkPipeTileLoweringType]
                        vulkan-tile-lowering:      [SimtTileLoweringType]
+                       metal-apple-physics:       [TargetPhysicsContract]
+                       cuda-hopper-physics:       [TargetPhysicsContract]
                        ascend-910b-physics:       [NpuPhysicsContract]))])
        identity: 's-tile-lang/scope
        sealed: #t))

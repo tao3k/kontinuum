@@ -5,10 +5,11 @@
 ;;; Yuanxu Feature declaration for `(bitplane-dma +wavefront-epilogue-lowering)`.
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" WavefrontEpilogueLoweringFeatureContract)
-        (only-in "./objects.ss" EnableWavefrontEpilogueLoweringFeature))
+        "./types.ss"
+        "./objects.ss")
 
-(export Feature)
+(export Feature
+        (import: "./types.ss" "./objects.ss"))
 
 (.def Feature
   requires: '(bitplane-dma/super32-scatter-gather bitplane-dma/vocab-centroid-epilogue)

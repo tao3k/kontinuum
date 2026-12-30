@@ -19,7 +19,7 @@
         :tao3k/kontinuum/compiler/abi/c/audit
         :tao3k/kontinuum/compiler/abi/gpu-dsl
         :tao3k/kontinuum/compiler/abi/c-ast
-        (only-in :tao3k/kontinuum/kernel/s-tile-lang/features/cuda/firewall
+        (only-in :tao3k/kontinuum/kernel/s-tile-lang/features/cuda/interface
                  cuda-tensorcore-mma-admissible?)
         (only-in "../silicon-probe.ss"
                  cuda-silicon-caps cuda-silicon-caps-cc-major cuda-silicon-caps-warp-size))

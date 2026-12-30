@@ -3,10 +3,16 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" STileLangVulkanFeatureScopeType)
-        (only-in "./objects.ss" EnableSTileLangVulkan))
+        "./types.ss"
+        "./objects.ss"
+        "./lowering.ss"
+        "./physics.ss")
 
-(export Feature)
+(export Feature
+        (import: "./types.ss"
+                 "./objects.ss"
+                 "./lowering.ss"
+                 "./physics.ss"))
 
 (.def Feature
   requires: '()

@@ -9,8 +9,7 @@
         "./objects.ss")
 
 (export Feature
-        EpistemicAnnihilationPlaneExports
-        EnableEpistemicAnnihilationPlane)
+        (import: "./types.ss" "./objects.ss"))
 
 (.def Feature
   identity: 'epistemic-annihilation-plane

@@ -5,11 +5,14 @@
 (import (only-in :clan/poo/object .def .o)
         :tao3k/kontinuum/compiler/abi/interface-macro
         "types.ss"
+        "objects.ss"
         (prefix-in "objects.ss" impl.)
         (prefix-in "model-objects.ss" mdl.)
         (prefix-in "execution-engine.ss" eng.)
         (prefix-in "bpe-tokenizer.ss" tok.))
-(export InferenceEngine)
+(export InferenceEngine
+        (import: "types.ss")
+        (import: "objects.ss"))
 
 (.def InferenceEngine
   identity: 'inference-engine

@@ -5,10 +5,11 @@
 ;;; Yuanxu Feature declaration for `(bitplane-dma +multi-layer-superblock-stitcher)`.
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" MultiLayerSuperblockStitcherFeatureContract)
-        (only-in "./objects.ss" EnableMultiLayerSuperblockStitcherFeature))
+        "./types.ss"
+        "./objects.ss")
 
-(export Feature)
+(export Feature
+        (import: "./types.ss" "./objects.ss"))
 
 (.def Feature
   requires: '(bitplane-dma/superblock-tape-binding)

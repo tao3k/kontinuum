@@ -5,8 +5,11 @@
 (import (only-in :clan/poo/object .def .o)
         :tao3k/kontinuum/compiler/abi/interface-macro
         "types.ss"
+        "objects.ss"
         (prefix-in "objects.ss" impl.))
-(export TilePipeline)
+(export TilePipeline
+        (import: "types.ss")
+        (import: "objects.ss"))
 
 (.def TilePipeline
   identity: 'tile-pipeline

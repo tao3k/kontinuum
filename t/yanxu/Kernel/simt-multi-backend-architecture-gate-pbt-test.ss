@@ -6,7 +6,7 @@
 ;;; (`t/yanxu/Kernel/simt-multi-backend-architecture-gate-pbt-test.ss`).
 ;;;
 ;;; Prevents silent agent regressions across BOTH Apple Silicon Metal and NVIDIA
-;;; CUDA by certifying five architectural invariants at `gxtest` time:
+;;; CUDA by certifying six architectural invariants at `gxtest` time:
 ;;;   1. 5-backend `TargetBackendBase.` symmetry & `STileLang.` unified firewall dispatch
 ;;;   2. Batch CST hardware-physics certification of ALL 12 production CUDA AST
 ;;;      modules (`runtime/inference-engine/features/cuda/ast/*.ss`) against tight
@@ -19,21 +19,26 @@
 ;;;      lowered identically to BOTH Metal and CUDA and certified by BOTH firewalls)
 ;;;   5. Source-level unidirectional layer-boundary & SSOT anti-drift audit across
 ;;;      `kernel/s-tile-lang/`, `kernel/tile-pipeline/`, `std/`, and `runtime/`
+;;;   6. Yuanxu `60ad102e` native Gerbil sibling re-export & Feature contract hygiene
+;;;      across ALL `kernel/**/interface.ss`, `runtime/inference-engine/**/interface.ss`,
+;;;      and repo-wide `**/features/*/interface.ss`
 
 (import :std/test
-        (only-in :clan/poo/object .@ .call object?)
+        (only-in :clan/poo/object .@ .call .o object?)
+        (only-in :clan/poo/type element?)
         :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/gpu-dsl
-        :tao3k/kontinuum/kernel/s-tile-lang/objects
+        :tao3k/kontinuum/kernel/s-tile-lang/interface
         :tao3k/kontinuum/kernel/s-tile-lang/syntax
         :tao3k/kontinuum/kernel/s-tile-lang/amx-attn-primitives
-        (only-in :tao3k/kontinuum/kernel/s-tile-lang/features/cuda/objects
-                 s-tile-lang-cuda-feature)
-        (only-in :tao3k/kontinuum/kernel/s-tile-lang/features/metal/objects
-                 s-tile-lang-metal-feature)
+        (prefix-in :tao3k/kontinuum/kernel/s-tile-lang/features/metal/interface stl-metal.)
+        (prefix-in :tao3k/kontinuum/kernel/s-tile-lang/features/cuda/interface stl-cuda.)
+        (prefix-in :tao3k/kontinuum/kernel/s-tile-lang/features/ascend/interface stl-ascend.)
+        (prefix-in :tao3k/kontinuum/kernel/s-tile-lang/features/rocm/interface stl-rocm.)
+        (prefix-in :tao3k/kontinuum/kernel/s-tile-lang/features/vulkan/interface stl-vulkan.)
         (prefix-in :tao3k/kontinuum/runtime/inference-engine/features/cuda/silicon-probe probe.)
         (prefix-in :tao3k/kontinuum/runtime/inference-engine/features/cuda/prefix-adaptive-prefill prefill.)
-        (prefix-in :tao3k/kontinuum/runtime/inference-engine/features/cuda/objects cuda-rt.)
+        (prefix-in :tao3k/kontinuum/runtime/inference-engine/features/cuda/interface cuda-rt.)
         :tao3k/kontinuum/runtime/inference-engine/features/cuda/ast/dp4a-quant-kernels
         :tao3k/kontinuum/runtime/inference-engine/features/cuda/ast/shannon-ceiling-breaker
         :tao3k/kontinuum/runtime/inference-engine/features/cuda/ast/tensorcore-oopp
@@ -160,11 +165,10 @@
       (check (procedure? (.@ CudaBackend. certify-ast)) => #t)
       (check (procedure? (.@ CudaBackend. knowledge-ledger)) => #t)
       (check (procedure? (.@ AscendBackend. knowledge-ledger)) => #t)
-      ;; Feature-level symmetry across `s-tile-lang-metal-feature`, `s-tile-lang-cuda-feature`,
-      ;; and runtime `CudaFeatureExports`
-      (check (procedure? (.@ s-tile-lang-metal-feature certify-kernel-cst)) => #t)
-      (check (procedure? (.@ s-tile-lang-cuda-feature certify-kernel-cst)) => #t)
-      (check (procedure? (.@ s-tile-lang-cuda-feature derive-physics-from-hw-caps)) => #t)
+      ;; Feature-level symmetry across `stl-metal`, `stl-cuda`, and runtime `cuda-rt` interfaces
+      (check (procedure? (.@ stl-metal.s-tile-lang-metal-feature certify-kernel-cst)) => #t)
+      (check (procedure? (.@ stl-cuda.s-tile-lang-cuda-feature certify-kernel-cst)) => #t)
+      (check (procedure? (.@ stl-cuda.s-tile-lang-cuda-feature derive-physics-from-hw-caps)) => #t)
       (check (procedure? (.@ cuda-rt.CudaFeatureExports certify-kernel-cst)) => #t)
       (check (procedure? (.@ cuda-rt.CudaFeatureExports resolve-knowledge-ledger)) => #t)
       ;; Unified `STileLang.` knowledge ledger checks
@@ -331,12 +335,161 @@
                  ":tao3k/kontinuum/models/"
                  ":tao3k/kontinuum/server/"))
              => '())
-      ;; Runtime Metal & CUDA dispatchers MUST reference their `s-tile-lang` firewall SSOT.
+      ;; Runtime Metal & CUDA dispatchers MUST reference their `s-tile-lang` firewall SSOT
+      ;; via the canonical `interface` entrypoint (no private `firewall` bypass).
       (check (and (%file-contains-any-substring? "runtime/wavefront/gpu-weight-arena.ss"
                     '("metal-splitk-wks-admissible?")) #t) => #t)
       (check (and (%file-contains-any-substring? "runtime/epistemic-collapse/dflash-engine-state.ss"
                     '("metal-splitk-wks-admissible?")) #t) => #t)
       (check (and (%file-contains-any-substring? "runtime/inference-engine/features/cuda/ast/tensorcore-oopp.ss"
-                    '("cuda-tensorcore-mma-admissible?")) #t) => #t)
+                    '("kernel/s-tile-lang/features/cuda/interface")) #t) => #t)
       (check (and (%file-contains-any-substring? "runtime/inference-engine/features/cuda/prefix-adaptive-prefill.ss"
-                    '("cuda-adaptive-prefill-crossover")) #t) => #t))))
+                    '("kernel/s-tile-lang/features/cuda/interface")) #t) => #t))
+
+    (test-case "Gate 6: Yuanxu 60ad102e sibling re-exports & Feature interface contract hygiene"
+      ;; 1. Live POO contract validation strictly through `interface.ss` exports
+      (let ((base-exports (.@ (.@ STileLang core) exports)))
+        (check (element? STileLangScopeType base-exports) => #t)
+        (for-each
+          (lambda (feat)
+            (let* ((refiner  (.@ feat refine))
+                   (contract (.@ feat contract))
+                   (refined  (refiner base-exports)))
+              (check (element? contract refined) => #t)))
+          (list stl-metal.Feature
+                stl-cuda.Feature
+                stl-ascend.Feature
+                stl-rocm.Feature
+                stl-vulkan.Feature)))
+      ;; 2. 5-backend feature-interface sibling re-export parity (zero private-file bypass)
+      (check (eq? (.@ stl-metal.MetalBackend. backend-sym) 'metal) => #t)
+      (check (eq? (.@ stl-metal.MetalTileLowering. backend-sym) 'metal) => #t)
+      (check (object? stl-metal.MetalAppleSiliconPhysics.) => #t)
+      (check (procedure? stl-metal.certify-metal-kernel-ast) => #t)
+      (check (eq? (.@ stl-cuda.CudaBackend. backend-sym) 'cuda) => #t)
+      (check (eq? (.@ stl-cuda.CudaTileLowering. backend-sym) 'cuda) => #t)
+      (check (object? stl-cuda.CudaHopperPhysics.) => #t)
+      (check (procedure? stl-cuda.certify-cuda-kernel-ast) => #t)
+      (check (procedure? stl-cuda.cuda-tensorcore-mma-admissible?) => #t)
+      (check (eq? (.@ stl-ascend.AscendBackend. backend-sym) 'ascend) => #t)
+      (check (eq? (.@ stl-ascend.AscendTileLowering. backend-sym) 'ascend) => #t)
+      (check (eq? (.@ stl-ascend.AscendPipeTileLowering. backend-sym) 'ascend) => #t)
+      (check (object? stl-ascend.Ascend910BPhysics.) => #t)
+      (check (procedure? stl-ascend.admit-npu-shadow-candidate) => #t)
+      (check (eq? (.@ stl-rocm.RocmBackend. backend-sym) 'rocm) => #t)
+      (check (eq? (.@ stl-rocm.RocmTileLowering. backend-sym) 'rocm) => #t)
+      (check (object? stl-rocm.RocmCdnaPhysics.) => #t)
+      (check (eq? (.@ stl-vulkan.VulkanBackend. backend-sym) 'vulkan) => #t)
+      (check (eq? (.@ stl-vulkan.VulkanTileLowering. backend-sym) 'vulkan) => #t)
+      (check (object? stl-vulkan.VulkanSubgroupPhysics.) => #t)
+      ;; Runtime CUDA feature interface re-exports both `types.ss` and `objects.ss`
+      (check (object? cuda-rt.Feature) => #t)
+      (check (object? cuda-rt.CudaFeatureContract) => #t)
+      (check (procedure? cuda-rt.CudaFeatureIface?) => #t)
+      (check (object? cuda-rt.CudaFeatureExports) => #t)
+      ;; 3. Static S-exp audit matching `gebril-yuanxu@60ad102e` `module-feature-interface?`
+      (let* ((read-forms
+               (lambda (path)
+                 (call-with-input-file path
+                   (lambda (p)
+                     (let lp ((acc '()))
+                       (let ((x (read p)))
+                         (if (eof-object? x) (reverse acc) (lp (cons x acc)))))))))
+             (norm-rel
+               (lambda (s)
+                 (and (string? s)
+                      (if (and (fx>= (string-length s) 2)
+                               (char=? (string-ref s 0) #\.)
+                               (char=? (string-ref s 1) #\/))
+                        (substring s 2 (string-length s))
+                        s))))
+             (imported-sibling?
+               (lambda (file forms)
+                 (let ((norm (norm-rel file)))
+                   (and (string? norm)
+                        (%string-suffix? ".ss" norm)
+                        (not (string=? norm "interface.ss"))
+                        (let lp ((fs forms))
+                          (cond
+                            ((null? fs) #f)
+                            ((and (pair? (car fs)) (eq? (caar fs) 'import)
+                                  (let sp ((xs (cdar fs)))
+                                    (cond
+                                      ((null? xs) #f)
+                                      ((let ((sn (norm-rel (car xs))))
+                                         (and sn (string=? sn norm)))
+                                       #t)
+                                      (else (sp (cdr xs))))))
+                             #t)
+                            (else (lp (cdr fs)))))))))
+             (valid-export-import-spec?
+               (lambda (spec forms)
+                 (and (pair? spec)
+                      (eq? (car spec) 'import:)
+                      (pair? (cdr spec))
+                      (let lp ((xs (cdr spec)))
+                        (cond
+                          ((null? xs) #t)
+                          ((imported-sibling? (car xs) forms) (lp (cdr xs)))
+                          (else #f))))))
+             (has-import-reexport?
+               (lambda (path)
+                 (let ((forms (read-forms path)))
+                   (let lp ((fs forms))
+                     (cond
+                       ((null? fs) #f)
+                       ((and (pair? (car fs)) (eq? (caar fs) 'export))
+                        (let sp ((xs (cdar fs)))
+                          (cond
+                            ((null? xs) #f)
+                            ((valid-export-import-spec? (car xs) forms) #t)
+                            (else (sp (cdr xs))))))
+                       (else (lp (cdr fs))))))))
+             (feature-interface-compliant?
+               (lambda (path)
+                 (let ((forms (read-forms path)))
+                   (let lp ((fs forms) (saw-export? #f) (saw-def? #f))
+                     (cond
+                       ((null? fs) (and saw-export? saw-def?))
+                       ((and (pair? (car fs)) (eq? (caar fs) 'export))
+                        (let* ((specs (cdar fs))
+                               (has-feat? (and (memq 'Feature specs) #t))
+                               (all-ok?
+                                 (let sp ((xs specs))
+                                   (cond
+                                     ((null? xs) #t)
+                                     ((or (eq? (car xs) 'Feature)
+                                          (valid-export-import-spec? (car xs) forms))
+                                      (sp (cdr xs)))
+                                     (else #f)))))
+                          (and has-feat? all-ok? (lp (cdr fs) #t saw-def?))))
+                       ((and (pair? (car fs)) (eq? (caar fs) '.def)
+                             (pair? (cdar fs)) (eq? (cadar fs) 'Feature))
+                        (lp (cdr fs) saw-export? #t))
+                       (else (lp (cdr fs) saw-export? saw-def?)))))))
+             (kernel-ifaces
+               (filter (lambda (p) (%string-suffix? "/interface.ss" p))
+                       (%list-ss-files "kernel")))
+             (ie-ifaces
+               (filter (lambda (p) (%string-suffix? "/interface.ss" p))
+                       (%list-ss-files "runtime/inference-engine")))
+             (missing-kernel-reexport
+               (filter (lambda (p) (not (has-import-reexport? p))) kernel-ifaces))
+             (missing-ie-reexport
+               (filter (lambda (p) (not (has-import-reexport? p))) ie-ifaces))
+             (all-feature-ifaces
+               (apply append
+                 (map (lambda (root)
+                        (filter (lambda (p)
+                                  (and (%string-suffix? "/interface.ss" p)
+                                       (%string-contains? p "/features/")))
+                                (%list-ss-files root)))
+                      '("kernel" "runtime" "std" "models" "compiler" "server" "reasoning"))))
+             (bad-feature-ifaces
+               (filter (lambda (p) (not (feature-interface-compliant? p))) all-feature-ifaces)))
+        (check (fx>= (length kernel-ifaces) 32) => #t)
+        (check missing-kernel-reexport => '())
+        (check (fx>= (length ie-ifaces) 5) => #t)
+        (check missing-ie-reexport => '())
+        (check (fx>= (length all-feature-ifaces) 100) => #t)
+        (check bad-feature-ifaces => '())))))

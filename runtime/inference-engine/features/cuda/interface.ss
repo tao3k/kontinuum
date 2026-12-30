@@ -5,10 +5,11 @@
 ;;; Yuanxu Feature declaration for `(inference-engine +cuda)`.
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" CudaFeatureContract)
-        (only-in "./objects.ss" EnableCudaFeature))
+        "./types.ss"
+        "./objects.ss")
 
-(export Feature)
+(export Feature
+        (import: "./types.ss" "./objects.ss"))
 
 (.def Feature
   requires: '()

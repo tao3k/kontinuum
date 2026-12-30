@@ -10,18 +10,7 @@
         "./objects.ss")
 
 (export Feature
-        TopicDirectoryPolicyBase.
-        LockFreeCowTopicDirectoryPolicy.
-        TopicDirectoryFeatureContract
-        cow-count-alist-inc
-        cow-count-alist-dec
-        cow-count-alist-remove
-        cow-count-alist-keys
-        cow-assoc-set
-        cow-assoc-remove
-        cas-update-atomic-box!
-        TopicDirectoryExports
-        EnableTopicDirectory)
+        (import: "./types.ss" "./objects.ss"))
 
 (.def Feature
   identity: 'topic-directory

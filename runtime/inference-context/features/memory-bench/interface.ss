@@ -4,7 +4,13 @@
 ;;;
 ;;; Unified Public Interface for `Runtime.InferenceContext` Feature (`+memory-bench`).
 
-(import "./objects.ss")
+(import (only-in :clan/poo/object .def)
+        "./objects.ss")
 
-(export
-  (import: "./objects.ss"))
+(export Feature
+        (import: "./objects.ss"))
+
+(.def Feature
+  requires: '()
+  implied-modules: '()
+  refine: EnableMemoryBench)

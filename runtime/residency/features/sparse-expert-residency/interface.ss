@@ -9,8 +9,7 @@
         "./objects.ss")
 
 (export Feature
-        SparseExpertResidencyExports
-        EnableSparseExpertResidency)
+        (import: "./types.ss" "./objects.ss"))
 
 (.def Feature
   identity: 'sparse-expert-residency
