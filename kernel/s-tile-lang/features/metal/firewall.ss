@@ -83,7 +83,11 @@
     (wgg-dn-q4k-256t-bk64-2tg-occupancy-cliff
      . ((scope . wgg-q4k-down)
         (severity . block)
-        (reason . "Scaling single-weight WGG Down Q4_K to 256t BK=64 balloons SRAM from 6,656 B (4 TGs/core) to 13,056 B (2 TGs/core), losing ~14% at B=128 vs 128t BK=32 K-major sB[32][68] with sb-outer hoisted header (-10.6% to -16.0%)")))))
+        (reason . "Scaling single-weight WGG Down Q4_K to 256t BK=64 balloons SRAM from 6,656 B (4 TGs/core) to 13,056 B (2 TGs/core), losing ~14% at B=128 vs 128t BK=32 K-major sB[32][68] with sb-outer hoisted header (-10.6% to -16.0%)")))
+    (pk-verify-small-bm-bk32-barrier-regression
+     . ((scope . paired-k-verify-small-bm)
+        (severity . block)
+        (reason . "Shrinking small-batch verify MMA tiles (BM <= 16, PK-V8/PK-V16) from BK=64 to BK=32 regresses +10% to +41% by doubling threadgroup barriers and superblock header loads on small grids; use BK=64 K-major non-transposed sB[64][68] (-5.2% to -30.8%)")))))
 
 (def (resolve-metal-knowledge-ledger (physics MetalAppleSiliconPhysics.))
   +metal-knowledge-ledger+)

@@ -145,6 +145,14 @@
                                      '(linear-store swiglu warp-argmax softcap-argmax))
                                (memq (.@ self dtype-sym) '(q4_k q4_0 q8_0 q6_k))
                                #t)
+  kmajor-bk64?:           (and (eq? (.@ self op-family) 'paired-k-verify)
+                               (memq (.@ self bm) '(8 16))
+                               (fx= (.@ self bk) 64)
+                               (fx= (.@ self warps) 8)
+                               (memq (.@ self epilogue-id)
+                                     '(linear-store swiglu warp-argmax softcap-argmax closed-set-shortlist))
+                               (memq (.@ self dtype-sym) '(q4_k q4_0 q8_0 q6_k))
+                               #t)
   eff-bk:          (if (.@ self kmajor-bk32?) 32 (.@ self bk))
   ;; Auto-derived algebraic physics, tile geometry algebra & canonical identity
   ;; (recomputed on any `.mix`/`.cc`!)
@@ -176,14 +184,21 @@
   impl-name:       (if (eq? (.@ self accum-prec) 'fp16-high-throughput)
                      'paired-k-zerospill-verify-mma-fp16
                      'paired-k-zerospill-verify-mma-fp32)
-  sram-bytes:      (fx+ (if (.@ self kmajor-bk32?)
-                          (let* ((sw (.@ self staged-weights))
-                                 (sb-str (if (fx= sw 2) 36 68)))
-                            (fx* 2 (fx+ (fx* (.@ self bm) 36)
-                                        (fx* sw (fx* 32 sb-str)))))
-                          (compute-tile-sram-bytes
-                            (.@ self tile-family) (.@ self bm) (.@ self bn) (.@ self bk)
-                            (.@ self bank-pad) (.@ self staged-weights) 2))
+  sram-bytes:      (fx+ (cond
+                          ((.@ self kmajor-bk32?)
+                           (let* ((sw (.@ self staged-weights))
+                                  (sb-str (if (fx= sw 2) 36 68)))
+                             (fx* 2 (fx+ (fx* (.@ self bm) 36)
+                                         (fx* sw (fx* 32 sb-str))))))
+                          ((.@ self kmajor-bk64?)
+                           (let* ((sw (.@ self staged-weights))
+                                  (sb-str (if (fx= sw 2) 36 68)))
+                             (fx* 2 (fx+ (fx* (.@ self bm) (.@ self stride-k))
+                                         (fx* sw (fx* 64 sb-str))))))
+                          (else
+                           (compute-tile-sram-bytes
+                             (.@ self tile-family) (.@ self bm) (.@ self bn) (.@ self bk)
+                             (.@ self bank-pad) (.@ self staged-weights) 2)))
                         (fx+ (.@ self prologue-sram-bytes)
                              (.@ self epilogue-sram-bytes)))
   live-mmas:       (compute-live-mma-accumulators
@@ -272,6 +287,8 @@
       (let* ((bm       (.@ self bm))
              (bn       (.@ self bn))
              (km32?    (.@ self kmajor-bk32?))
+             (km64?    (.@ self kmajor-bk64?))
+             (km?      (or km32? km64?))
              (bk       (.@ self eff-bk))
              (bk128?   (fx= bk 128))
              (k-sh     (cond (km32? 5) (bk128? 7) (else 6)))
@@ -298,11 +315,11 @@
           (decl uint bm (call min (u ,bm) (- B b0)))
           (decl uint nk64 (shr ,kdim (u ,k-sh)))
           (local-array half sA (* bm sk))
-          (if-compile km32?
+          (if-compile km?
             ((if-compile dual?
-               ((local-array half sBg (* 32 36))
-                (local-array half sBu (* 32 36)))
-               ((local-array half sB  (* 32 68)))))
+               ((local-array half sBg (* bk sb-str))
+                (local-array half sBu (* bk sb-str)))
+               ((local-array half sB  (* bk sb-str)))))
             ((if-compile dual?
                ((local-array half sBg (* bn sk))
                 (local-array half sBu (* bn sk)))
@@ -332,14 +349,18 @@
               ((if-compile dual?
                  ((splice (emit-pk-load-w-kmajor-bk32 qname L 'wptr ridx ndim kdim 'k0 'wq 'lr 'wdst 36)))
                  ((splice (emit-pk-load-w-kmajor-bk32 qname L 'W ridx ndim kdim 'k0 'wq 'lr 'sB 68)))))
-              ((if-compile dual?
-                 ((splice (.call self .emit-pk-stage-w L 'wptr ridx ndim 'nk64 'kp 'wq `(+ wdst (* lr (u ,sk))))))
-                 ((if-compile lane16-q4k?
-                    ((for-unroll (it '(0 1))
-                       (scope
-                         (decl uint lr (+ (+ (shl sg_w (u 2)) (u ,(* it 2))) sub_r))
-                         (splice (emit-pk-q4k-stage-bk128-lane16 L 'W ridx ndim 'nk64 'kp 'hl `(+ sB (* lr (u ,sk))))))))
-                    ((splice (.call self .emit-epilogue-stage-w L 'W ridx ndim 'nk64 'kp 'wq `(+ sB (* lr (u ,sk)))))))))))
+              ((if-compile km64?
+                 ((if-compile dual?
+                    ((splice (.call self .emit-epilogue-stage-w-km64 L 'wptr ridx ndim 'nk64 'kp 'wq 'lr 'wdst 36)))
+                    ((splice (.call self .emit-epilogue-stage-w-km64 L 'W ridx ndim 'nk64 'kp 'wq 'lr 'sB 68)))))
+                 ((if-compile dual?
+                    ((splice (.call self .emit-pk-stage-w L 'wptr ridx ndim 'nk64 'kp 'wq `(+ wdst (* lr (u ,sk))))))
+                    ((if-compile lane16-q4k?
+                       ((for-unroll (it '(0 1))
+                          (scope
+                            (decl uint lr (+ (+ (shl sg_w (u 2)) (u ,(* it 2))) sub_r))
+                            (splice (emit-pk-q4k-stage-bk128-lane16 L 'W ridx ndim 'nk64 'kp 'hl `(+ sB (* lr (u ,sk))))))))
+                       ((splice (.call self .emit-epilogue-stage-w L 'W ridx ndim 'nk64 'kp 'wq `(+ sB (* lr (u ,sk)))))))))))))
             (barrier)
             (if-compile lane16-q4k?
               ((pragma-unroll)
@@ -352,7 +373,7 @@
                  (mma-load b1 sB sk (+ kc0 kk) (u 8) #t)
                  (mma-mulacc c0 a0 b0)
                  (mma-mulacc c1 a0 b1)))
-              ((splice (if km32?
+              ((splice (if km?
                          (if dual?
                            (emit-mma-grid-k-mac! L grid 'sA 'sBg 'sBu sk sb-kmajor?: #t sb-stride: 36 unroll?: #t)
                            (emit-mma-grid-k-mac! L grid 'sA 'sB  #f   sk sb-kmajor?: #t sb-stride: 68 unroll?: #t))

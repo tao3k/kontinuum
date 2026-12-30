@@ -266,6 +266,9 @@
   .emit-epilogue-stage-w:
     (lambda (L wptr ridx ndim nk64-sym kp-sym wq-sym dst-expr)
       (.call self .emit-pk-stage-w L wptr ridx ndim nk64-sym kp-sym wq-sym dst-expr))
+  .emit-epilogue-stage-w-km64:
+    (lambda (L wptr ridx ndim nk64-sym kp-sym wq-sym lr-sym sb-sym sb-stride)
+      (emit-pk-load-w-kmajor-bk64 (.@ self qname) L wptr ridx ndim nk64-sym kp-sym wq-sym lr-sym sb-sym sb-stride))
   .emit-epilogue:         (lambda (_L) '()))
 
 (.def (LinearStoreEpilogue. self [EpilogueBase.])
@@ -645,12 +648,16 @@
   .emit-token-id-expr: (lambda (_L pos-sym) `(ref cand_ids ,pos-sym))
   .emit-epilogue-stage-w:
     (lambda (L wptr ridx ndim nk64-sym kp-sym wq-sym dst-expr)
-      (let ((sk (.@ self stride-k)))
+      (let (sk (.@ self stride-k))
         (tile-ir-stmts L
           (if (< (+ n0 lr) ,ndim)
             ((splice (.call self .emit-pk-stage-w L wptr ridx '(u 1073741824) nk64-sym kp-sym wq-sym dst-expr)))
             ((for (decl uint zi (u 0)) (< zi (u 16)) (++ zi)
-               (set! (ref sB (+ (* lr (u ,sk)) (+ (* ,wq-sym (u 16)) zi))) (f16-lit 0.0)))))))))
+               (set! (ref sB (+ (* lr (u ,sk)) (+ (* ,wq-sym (u 16)) zi))) (f16-lit 0.0))))))))
+  .emit-epilogue-stage-w-km64:
+    (lambda (L wptr ridx ndim nk64-sym kp-sym wq-sym lr-sym sb-sym sb-stride)
+      (emit-pk-load-w-kmajor-bk64 (.@ self qname) L wptr ridx '(u 1073741824) nk64-sym kp-sym wq-sym lr-sym sb-sym sb-stride
+                                  guard-expr: `(< (+ n0 ,lr-sym) ,ndim))))
 
 ;; muse-spark Tile-Level Cross-GPU NVLink Direct Store / RoCE RDMA Put Epilogue:
 ;; Eliminates standalone global All-to-All / NCCL kernel launches by writing each

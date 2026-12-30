@@ -132,6 +132,7 @@
         "expert-slab-split-ind"
         "pre-wired-split-moe-ops"
         "pre-wired-grouped-gemm-dispatch"
+        "pre-wired-inram-strided-core"
         "pre-wired-inram-strided"
         "residency-stratum-governor"
         "layer-residency-pipeline"
