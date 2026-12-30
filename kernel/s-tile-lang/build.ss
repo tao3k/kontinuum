@@ -53,6 +53,8 @@
         "contract"
         "no-c-escape-contract"
         "portable-simt-tiles"
+        "portable-moe-tc-tiles"
+        "portable-lmhead-gdn-tiles"
         "pipe-loop"
         "pipe-dag"
         "pipe-gantt"

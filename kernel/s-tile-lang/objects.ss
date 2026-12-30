@@ -27,6 +27,8 @@
         "contract.ss"
         "no-c-escape-contract.ss"
         "portable-simt-tiles.ss"
+        "portable-moe-tc-tiles.ss"
+        "portable-lmhead-gdn-tiles.ss"
         "pipe-loop.ss"
         "target-physics.ss"
         "pipe-gantt.ss"
@@ -72,6 +74,8 @@
   (import: "contract.ss")
   (import: "no-c-escape-contract.ss")
   (import: "portable-simt-tiles.ss")
+  (import: "portable-moe-tc-tiles.ss")
+  (import: "portable-lmhead-gdn-tiles.ss")
   (import: "pipe-loop.ss")
   (import: "target-physics.ss")
   (import: "pipe-gantt.ss")

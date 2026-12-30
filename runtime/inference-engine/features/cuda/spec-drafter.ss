@@ -150,14 +150,17 @@
 (def (cuda-autonomous-drafter-ingest-list! (d : cuda-autonomous-drafter) (toks : :list))
   (for-each (lambda (t) (cuda-autonomous-drafter-ingest-token! d t)) toks))
 
-;; Find most recent prior match position `p < (n - 1)` so at least 1 continuation token exists.
-(def (%find-prior-pos positions (cur-end : :fixnum))
+;; Find most recent prior match position `p < cur-end` that yields at least
+;; `min-avail` real lookahead tokens (`cur-end - p >= min-avail`), falling back
+;; to the most recent `p < cur-end` when only a short local repeat exists.
+(def (%find-prior-pos positions (cur-end : :fixnum) (min-avail : :fixnum := 1))
   (if (not (pair? positions)) #f
-    (let lp ((ps positions))
+    (let lp ((ps positions) (fb #f))
       (cond
-        ((null? ps) #f)
-        ((fx< (car ps) cur-end) (car ps))
-        (else (lp (cdr ps)))))))
+        ((null? ps) fb)
+        ((fx<= (fx+ (car ps) min-avail) cur-end) (car ps))
+        ((and (not fb) (fx< (car ps) cur-end)) (lp (cdr ps) (car ps)))
+        (else (lp (cdr ps) fb))))))
 
 ;; Extract up to `(M - 1)` continuation tokens after matched history index `pos`,
 ;; padding any remaining tail via online Markov transitions (zero hardcoded vocab!).
@@ -189,10 +192,11 @@
       (let* ((t-1 (if (fx>= n 2) (vector-ref h (fx- n 2)) -1))
              (t-2 (if (fx>= n 3) (vector-ref h (fx- n 3)) -1))
              (t-3 (if (fx>= n 4) (vector-ref h (fx- n 4)) -1))
-             ;; Longest-suffix match first: `4-gram -> 3-gram -> 2-gram`
-             (p4  (and (fx>= n 4) (%find-prior-pos (hash-get (cuda-autonomous-drafter-idx4 d) (list t-3 t-2 t-1 cur-tok)) end-i)))
-             (p3  (and (not p4) (fx>= n 3) (%find-prior-pos (hash-get (cuda-autonomous-drafter-idx3 d) (list t-2 t-1 cur-tok)) end-i)))
-             (p2  (and (not p4) (not p3) (fx>= n 2) (%find-prior-pos (hash-get (cuda-autonomous-drafter-idx2 d) (cons t-1 cur-tok)) end-i)))
+             (want-la (if (and (fx>= max-m 8) (cuda-autonomous-drafter-allow-m8? d)) 7 3))
+             ;; Longest-suffix match first (`4-gram -> 3-gram -> 2-gram`), preferring matches with >= want-la lookahead
+             (p4  (and (fx>= n 4) (%find-prior-pos (hash-get (cuda-autonomous-drafter-idx4 d) (list t-3 t-2 t-1 cur-tok)) end-i want-la)))
+             (p3  (and (not p4) (fx>= n 3) (%find-prior-pos (hash-get (cuda-autonomous-drafter-idx3 d) (list t-2 t-1 cur-tok)) end-i want-la)))
+             (p2  (and (not p4) (not p3) (fx>= n 2) (%find-prior-pos (hash-get (cuda-autonomous-drafter-idx2 d) (cons t-1 cur-tok)) end-i 3)))
              (mpos (or p4 p3 p2))
              (mlen (cond (p4 4) (p3 3) (p2 2) (else 0)))
              (avail (if mpos (fx- n mpos) 0))
@@ -205,10 +209,9 @@
           ;; Strong suffix match (`>= 3-gram` with `>= 3` lookahead tokens): shift to `M=4 CUgraph`!
           ((and mpos (fx>= mlen 3) (fx>= avail 3) (fx>= max-m 4))
            (values (%extract-continuation d cur-tok mpos 4) 4 mlen))
-          ;; With zero-replay multi-slot GDN rollback, M=4 breakeven drops from 2.75 to 1.61:
-          ;; safely unlock `2-gram` drafts whenever `ema >= 1.75` (vs `3.2` with full replay)!
+          ;; With zero-replay multi-slot GDN rollback + grouped INT8 TC MoE, M=4 breakeven drops to ~1.35:
           ((and mpos (fx>= mlen 2) (fx>= avail 3) (fx>= max-m 4)
-                (>= ema (if (cuda-autonomous-drafter-zero-replay? d) 1.75 3.2)))
+                (>= ema (if (cuda-autonomous-drafter-zero-replay? d) 1.55 3.2)))
            (values (%extract-continuation d cur-tok mpos 4) 4 mlen))
           ;; High-entropy fallback: query existing POO `MtlGraph.Mcone` hierarchical predictor
           ;; (`4-gram -> 3-gram -> bigram chain`) ONLY when EMA clears the exact renewal breakeven!
@@ -289,7 +292,7 @@
                 (lp nt (fx+ pos 1) (cons nt gen) (fx+ emitted 1)))
               (let-values (((acc-toks new-pos nacc rb?)
                             (cuda-whole-model-spec-verify-and-commit!
-                              spec-ctx draft pos use-graph?: (and use-graph? (fx= M 4)))))
+                              spec-ctx draft pos use-graph?: (and use-graph? (or (fx= M 4) (fx= M 8))))))
                 (cuda-autonomous-drafter-record-outcome! drafter M nacc rb?)
                 ;; Ingest committed tokens & truncate cleanly if a stop token appeared mid-wave
                 (let clp ((xs acc-toks) (g gen) (em emitted) (last cur))

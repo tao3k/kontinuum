@@ -10,13 +10,9 @@
 ;;; (`runtime/inference-engine/features/cuda/spec-prefill.ss`).
 
 (import (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
-                 pack-gpu-dispatch-256b! pack-gpu-blit-copy-256b!
-                 u8-put-f32-le! u8-ref-f32-le u8-ref-u32-le u32s->u8v-le
-                 +gpu-flag-graph-capture+ +gpu-flag-graph-replay+
-                 +gpu-flag-graph-destroy+ tape-record-set-graph-mode!)
-        (only-in "./gguf-reader.ss"
-                 cuda-gguf-tensor-dims cuda-gguf-tensor-offset
-                 cuda-gguf-index-meta cuda-gguf-index-tensors)
+                 pack-gpu-dispatch-256b! pack-gpu-blit-copy-256b! u8-put-f32-le! u8-ref-f32-le u8-ref-u32-le u32s->u8v-le
+                 +gpu-flag-graph-capture+ +gpu-flag-graph-replay+ +gpu-flag-graph-destroy+ tape-record-set-graph-mode!)
+        (only-in "./gguf-reader.ss" cuda-gguf-tensor-dims cuda-gguf-tensor-offset cuda-gguf-index-meta cuda-gguf-index-tensors)
         (only-in "./silicon-probe.ss" probe-cuda-silicon-caps) (prefix-in "./nvrtc-certify.ss" nvrtc.)
         (only-in "./ast/tensorcore-oopp.ss" cuda-caps-supports-tensorcore-mma? build-cuda-tensorcore-oopp-cst)
         (only-in "./ast/spec-prefill-ops.ss" build-cuda-whole-model-spec-prefill-cst)
@@ -30,20 +26,17 @@
         (only-in "./ast/vce2-batch-spec.ss" build-cuda-vce2-batch-spec-cst cuda-vce2-batch-attach! cuda-vce2-batch-emit-lmhead!)
         (only-in "./resident-graph.ss"
                  cuda-whole-model-engine cuda-whole-model-engine-dev cuda-whole-model-engine-idx
-                 cuda-whole-model-engine-layer-bufs cuda-whole-model-engine-layer-base-offs
-                 cuda-whole-model-engine-layer-states cuda-whole-model-engine-emb-buf
-                 cuda-whole-model-engine-out-w-buf cuda-whole-model-engine-out-norm-buf
+                 cuda-whole-model-engine-layer-bufs cuda-whole-model-engine-layer-base-offs cuda-whole-model-engine-layer-states
+                 cuda-whole-model-engine-emb-buf cuda-whole-model-engine-out-w-buf cuda-whole-model-engine-out-norm-buf
                  cuda-whole-model-engine-use-vce? cuda-whole-model-engine-vce-bufs)
         (only-in :tao3k/kontinuum/std/contracts/blind-gpu-device-capability
-                 blind-gpu-dev-alloc-buf! blind-gpu-dev-write-buf! blind-gpu-dev-read-buf!
-                 blind-gpu-dev-resolve-pso!
+                 blind-gpu-dev-alloc-buf! blind-gpu-dev-write-buf! blind-gpu-dev-read-buf! blind-gpu-dev-resolve-pso!
                  blind-gpu-dev-submit-tape! blind-gpu-dev-wait-ticket! blind-gpu-dev-release-tickets!))
 
 (export (struct-out cuda-whole-model-spec-ctx)
-        cuda-whole-model-spec-attach! cuda-whole-model-spec-wave!
-        cuda-whole-model-spec-rollback! cuda-whole-model-spec-verify-and-commit!
-        cuda-whole-model-chunked-prefill! cuda-whole-model-spec-reset-telemetry!
-        cuda-whole-model-spec-detach!)
+        cuda-whole-model-spec-attach! cuda-whole-model-spec-wave! cuda-whole-model-spec-rollback!
+        cuda-whole-model-spec-verify-and-commit! cuda-whole-model-chunked-prefill!
+        cuda-whole-model-spec-reset-telemetry! cuda-whole-model-spec-detach!)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -51,7 +44,8 @@
   (base max-batch tc-enabled? psos bufs snap-states snap-slots
    rollback-tapes rollback-n vce-batch-psos vce-batch-bufs vce-tau-mnats vce-max-surv
    zero-replay-rollbacks replay-fallbacks
-   graph-slot-m4 graph-m4-captured? graph-m4-tape graph-m4-n)
+   graph-slot-m4 graph-m4-captured? graph-m4-tape graph-m4-n
+   graph-slot-m8 graph-m8-captured? graph-m8-tape graph-m8-n)
   transparent: #t final: #t)
 
 (def (%f32->u32 x) (let ((b (make-u8vector 4 0))) (u8-put-f32-le! b 0 x) (u8-ref-u32-le b 0)))
@@ -70,6 +64,7 @@
 (def (cuda-whole-model-spec-attach! (eng : cuda-whole-model-engine)
                                     max-batch: (max-b : :fixnum := 64)
                                     graph-slot-m4: (gs4 : :fixnum := 1)
+                                    graph-slot-m8: (gs8 : :fixnum := 2)
                                     snap-slots: (nslots-in : :fixnum := 3)
                                     use-vce-batch?: (use-vb? : :boolean := #t)
                                     vce-tau-mnats: (vce-tau : :fixnum := 100)
@@ -110,8 +105,13 @@
                    (if tc? (rp 7 "kont_cuda_f32_to_f16_pack_u32") -1) (if tc? (rp 7 "kont_cuda_tc_mma_gemm_f16_f32") -1)
                    (rp 2 "kont_cuda_embed_q8_0_lookup_f32")
                    (if tc? (rp 7 "kont_stile_tc_int8_q8_0_fused4_f32") -1) (if tc? (rp 7 "kont_stile_tc_int8_q8_0_gemm_f32") -1)
-                   (if tc? (rp 7 "kont_stile_tc_int8_shexp_gu_f32") -1) (if tc? (rp 7 "kont_stile_tc_int8_shexp_down_f32") -1)))
-           (lm-m (min max-b 24))
+                   (if tc? (rp 7 "kont_stile_tc_int8_shexp_gu_f32") -1) (if tc? (rp 7 "kont_stile_tc_int8_shexp_down_f32") -1)
+                   (if tc? (rp 7 "kont_stile_moe_group_experts_m24_f32") -1)
+                   (if tc? (rp 7 "kont_stile_tc_int8_moe_grouped_q4k_swiglu_m24_f32") -1)
+                   (if tc? (rp 7 "kont_stile_tc_int8_moe_grouped_q5k_down_m24_f32") -1)
+                   (rp 6 "kont_cuda_moe_reduce_topk_add_f32")
+                   (if tc? (rp 7 "kont_stile_tc_int8_lmhead_q6k_argmax_f32") -1)))
+           (lm-m (min max-b 24)) (g-sl (* lm-m topk))
            (bufs (vector
                    (alloc (* max-b H 4)) (alloc (* max-b H 4)) (alloc (* max-b (fxquotient (max H vdim qdim (* topk mffn)) 32) 40))
                    (alloc (* max-b (max conv-ch (* 2 qdim)) 4)) (alloc (* max-b (max vdim qdim) 4)) (alloc (* max-b nv 4)) (alloc (* max-b nv 4))
@@ -119,7 +119,8 @@
                    (alloc (* max-b topk 4)) (alloc (* max-b topk 4)) (alloc (* max-b 4)) (alloc (* max-b topk mffn 4)) (alloc (* max-b sffn 4))
                    (alloc (* lm-m V 4)) (alloc (* lm-m 256 4)) (alloc (* lm-m 256 4)) (alloc (* lm-m 4)) (alloc (* lm-m 4)) (alloc 16) (alloc 64)
                    (if tc? (alloc (* (max conv-ch (* 2 qdim)) H 2)) -1) (if tc? (alloc (* max-b (max H vdim qdim) 2)) -1)
-                   (if tc? (alloc (* max-b H 4)) -1) (alloc (* max-b 4))))
+                   (if tc? (alloc (* max-b H 4)) -1) (alloc (* max-b 4))
+                   (alloc 16) (alloc (* g-sl 4)) (alloc (* g-sl 4)) (alloc (* g-sl 24 4)) (alloc (* g-sl H 4))))
            (snaps (make-vector nl #f)) (lsts (cuda-whole-model-engine-layer-states eng))
            (csz (* 3 conv-ch 4)) (ssz (* nv dk dk 4)) (rbtapes (make-vector nslots #f)) (rbn 0))
       (let-values (((vb-psos vb-bufs) (if vb? (cuda-vce2-batch-attach! dev 6 V lm-m vce-cap) (values #f #f))))
@@ -138,7 +139,7 @@
                 (set! rbn (fx+ rbn 2))))
             (lp (fx+ l 1))))
         (make-cuda-whole-model-spec-ctx eng max-b tc? psos bufs snaps nslots rbtapes rbn
-                                        vb-psos vb-bufs vce-tau vce-cap 0 0 gs4 #f #f 0)))))
+                                        vb-psos vb-bufs vce-tau vce-cap 0 0 gs4 #f #f 0 gs8 #f #f 0)))))
 
 (def (cuda-whole-model-spec-reset-telemetry! (ctx : cuda-whole-model-spec-ctx))
   (cuda-whole-model-spec-ctx-zero-replay-rollbacks-set! ctx 0) (cuda-whole-model-spec-ctx-replay-fallbacks-set! ctx 0))
@@ -167,8 +168,10 @@
          (tc-on? (and use-tc? (cuda-whole-model-spec-ctx-tc-enabled? ctx) (fx>= M 16)))
          (tc8?   (and (not tc-on?) (fx>= M 5) (fx<= M 24) (cuda-whole-model-spec-ctx-tc-enabled? ctx)
                       (fx>= (vector-length psos) 27) (fx>= (vector-ref psos 23) 0)))
+         (gmoe?  (and (fx>= M 5) (fx<= M 24) (cuda-whole-model-spec-ctx-tc-enabled? ctx)
+                      (fx>= (vector-length psos) 32) (fx>= (vector-ref psos 27) 0) (fx>= (vector-ref psos 28) 0)))
          (gy4 (fxquotient (fx+ M 3) 4)) (gy24 (fxquotient (fx+ M 23) 24))
-         (tape (make-u8vector (* (+ (* nl 28) 24) 256) 0)) (rc 0)
+         (tape (make-u8vector (* (+ (* nl 30) 24) 256) 0)) (rc 0)
          (emit-raw! (lambda (pso gx gy bx by bufs imms)
                       (pack-gpu-dispatch-256b! tape rc 0 pso gx gy 1 bx by 1 bufs imms) (set! rc (fx+ rc 1))))
          (emit! (lambda (pi gx gy bx by bufs imms) (emit-raw! (vector-ref psos pi) gx gy bx by bufs imms)))
@@ -253,13 +256,23 @@
           (emit! (if tc8? 25 5) (if tc8? (fxquotient (+ sffn 15) 16) (fxquotient sffn 4)) (if tc8? gy24 gy4) (if tc8? 128 32) (if tc8? 1 4)
                  (list (cons 0 (wref "ffn_gate_shexp.weight")) (cons 1 (wref "ffn_up_shexp.weight")) (list 2 b-q8) (list 3 b-sact))
                  (list (list 4 (u32s->u8v-le (list sffn H M 0)))))
-          (emit! 16 (fxquotient mffn 4) (* M topk) 32 4
-                 (list (cons 0 (wref "ffn_gate_exps.weight")) (cons 1 (wref "ffn_up_exps.weight")) (list 2 b-q8) (list 3 b-tids) (list 4 b-mact))
-                 (list (list 5 (u32s->u8v-le (list mffn H topk M mgu-str)))))
-          (emit! 0 (fxquotient mffn 32) (* M topk) 32 1 (list (list 0 b-mact) (list 1 b-q8)) (list (list 2 (u32s->u8v-le (list (* M topk) mffn)))))
-          (emit! 17 (fxquotient H 4) M 32 4
-                 (list (cons 0 (wref "ffn_down_exps.weight")) (list 1 b-q8) (list 2 b-tids) (list 3 b-tw) (list 4 b-x))
-                 (list (list 5 (u32s->u8v-le (list H mffn topk M mdn-str)))))
+          (let ((nsl (* M topk)))
+            (if gmoe?
+              (begin
+                (emit! 27 1 1 256 1 (list (list 0 b-tids) (list 1 (vector-ref B 28)) (list 2 (vector-ref B 29)) (list 3 (vector-ref B 30)) (list 4 (vector-ref B 31)) (list 5 b-tw))
+                       (list (list 6 (u32s->u8v-le (list nsl nexp 24 0)))))
+                (emit! 28 (fxquotient mffn 4) nsl 128 1 (list (cons 0 (wref "ffn_gate_exps.weight")) (cons 1 (wref "ffn_up_exps.weight")) (list 2 b-q8) (list 3 (vector-ref B 28)) (list 4 (vector-ref B 29)) (list 5 (vector-ref B 30)) (list 6 (vector-ref B 31)) (list 7 b-mact))
+                       (list (list 8 (u32s->u8v-le (list mffn H topk 24 mgu-str)))))
+                (emit! 0 (fxquotient mffn 32) nsl 32 1 (list (list 0 b-mact) (list 1 b-q8)) (list (list 2 (u32s->u8v-le (list nsl mffn)))))
+                (emit! 29 (fxquotient (+ H 15) 16) nsl 128 1 (list (cons 0 (wref "ffn_down_exps.weight")) (list 1 b-q8) (list 2 (vector-ref B 28)) (list 3 (vector-ref B 29)) (list 4 (vector-ref B 30)) (list 5 (vector-ref B 31)) (list 6 (vector-ref B 32)))
+                       (list (list 7 (u32s->u8v-le (list H mffn topk 24 mdn-str)))))
+                (emit! 30 (fxquotient (+ H 255) 256) M 256 1 (list (list 0 (vector-ref B 32)) (list 1 b-tw) (list 2 b-x)) (list (list 3 (u32s->u8v-le (list H topk M 0))))))
+              (begin
+                (emit! 16 (fxquotient mffn 4) nsl 32 4 (list (cons 0 (wref "ffn_gate_exps.weight")) (cons 1 (wref "ffn_up_exps.weight")) (list 2 b-q8) (list 3 b-tids) (list 4 b-mact))
+                       (list (list 5 (u32s->u8v-le (list mffn H topk M mgu-str)))))
+                (emit! 0 (fxquotient mffn 32) nsl 32 1 (list (list 0 b-mact) (list 1 b-q8)) (list (list 2 (u32s->u8v-le (list nsl mffn)))))
+                (emit! 17 (fxquotient H 4) M 32 4 (list (cons 0 (wref "ffn_down_exps.weight")) (list 1 b-q8) (list 2 b-tids) (list 3 b-tw) (list 4 b-x))
+                       (list (list 5 (u32s->u8v-le (list H mffn topk M mdn-str))))))))
           (when tc8? (emit! 0 (fxquotient sffn 32) M 32 1 (list (list 0 b-sact) (list 1 b-q8)) (list (list 2 (u32s->u8v-le (list M sffn))))))
           (emit! (if tc8? 26 6) (if tc8? (fxquotient (+ H 15) 16) (fxquotient H 4)) (if tc8? gy24 M) (if tc8? 128 32) (if tc8? 1 4)
                  (list (cons 0 (wref "ffn_down_shexp.weight")) (list 1 (if tc8? b-q8 b-sact)) (list 2 b-shg) (list 3 b-x))
@@ -269,25 +282,26 @@
       ((eq? lm-mode 'all)
        (emit! 3 M 1 256 1 (list (list 0 b-x) (list 1 (cuda-whole-model-engine-out-norm-buf eng)) (list 2 b-h) (list 3 b-q8))
               (list (list 4 (u32s->u8v-le (list H 0 M eps-u)))))
-       (let ((vbp (cuda-whole-model-spec-ctx-vce-batch-psos ctx)) (vbb (cuda-whole-model-spec-ctx-vce-batch-bufs ctx)))
-         (if (and vbp vbb)
-           (cuda-vce2-batch-emit-lmhead! emit-raw! vbp vbb (cuda-whole-model-engine-vce-bufs eng)
-                                         (cuda-whole-model-engine-out-w-buf eng) b-q8 b-log b-bv b-bi b-otok
-                                         V H M gy4 (cuda-whole-model-spec-ctx-vce-max-surv ctx)
-                                         (cuda-whole-model-spec-ctx-vce-tau-mnats ctx))
-           (begin
-             (emit! 1 (fxquotient (+ V 3) 4) gy4 32 4
-                    (list (list 0 (cuda-whole-model-engine-out-w-buf eng)) (list 1 b-q8) (list 2 b-log) (list 3 b-dum))
-                    (list (list 4 (u32s->u8v-le (list V H M 0)))))
-             (emit! 12 256 M 256 1 (list (list 0 b-log) (list 1 b-bv) (list 2 b-bi)) (list (list 3 (u32s->u8v-le (list V 256 M 0))))))))
+       (let ((vbp (cuda-whole-model-spec-ctx-vce-batch-psos ctx)) (vbb (cuda-whole-model-spec-ctx-vce-batch-bufs ctx))
+             (lm-tc? (and (fx>= M 5) (fx<= M 24) (fx>= (vector-length psos) 32) (fx>= (vector-ref psos 31) 0))))
+         (cond
+           (lm-tc?
+            (emit! 31 256 gy24 128 1 (list (list 0 (cuda-whole-model-engine-out-w-buf eng)) (list 1 b-q8) (list 2 b-bv) (list 3 b-bi))
+                   (list (list 4 (u32s->u8v-le (list V H 256 M))))))
+           ((and vbp vbb)
+            (cuda-vce2-batch-emit-lmhead! emit-raw! vbp vbb (cuda-whole-model-engine-vce-bufs eng)
+                                          (cuda-whole-model-engine-out-w-buf eng) b-q8 b-log b-bv b-bi b-otok
+                                          V H M gy4 (cuda-whole-model-spec-ctx-vce-max-surv ctx)
+                                          (cuda-whole-model-spec-ctx-vce-tau-mnats ctx)))
+           (else
+            (emit! 1 (fxquotient (+ V 3) 4) gy4 32 4 (list (list 0 (cuda-whole-model-engine-out-w-buf eng)) (list 1 b-q8) (list 2 b-log) (list 3 b-dum))
+                   (list (list 4 (u32s->u8v-le (list V H M 0)))))
+            (emit! 12 256 M 256 1 (list (list 0 b-log) (list 1 b-bv) (list 2 b-bi)) (list (list 3 (u32s->u8v-le (list V 256 M 0))))))))
        (emit! 13 1 M 256 1 (list (list 0 b-bv) (list 1 b-bi) (list 2 b-otok) (list 3 b-oval)) (list (list 4 (u32s->u8v-le (list V 256 M 0))))))
       ((eq? lm-mode 'last-only)
-       (let ((lo (* (- M 1) H 4)))
-         (emit! 3 1 1 256 1 (list (list 0 b-x lo) (list 1 (cuda-whole-model-engine-out-norm-buf eng)) (list 2 b-h) (list 3 b-q8))
-                (list (list 4 (u32s->u8v-le (list H 0 1 eps-u)))))
-         (emit! 1 (fxquotient (+ V 3) 4) 1 32 4
-                (list (list 0 (cuda-whole-model-engine-out-w-buf eng)) (list 1 b-q8) (list 2 b-log) (list 3 b-dum))
-                (list (list 4 (u32s->u8v-le (list V H 1 0)))))
+        (let ((lo (* (- M 1) H 4)))
+         (emit! 3 1 1 256 1 (list (list 0 b-x lo) (list 1 (cuda-whole-model-engine-out-norm-buf eng)) (list 2 b-h) (list 3 b-q8)) (list (list 4 (u32s->u8v-le (list H 0 1 eps-u)))))
+         (emit! 1 (fxquotient (+ V 3) 4) 1 32 4 (list (list 0 (cuda-whole-model-engine-out-w-buf eng)) (list 1 b-q8) (list 2 b-log) (list 3 b-dum)) (list (list 4 (u32s->u8v-le (list V H 1 0)))))
          (emit! 12 256 1 256 1 (list (list 0 b-log) (list 1 b-bv) (list 2 b-bi)) (list (list 3 (u32s->u8v-le (list V 256 1 0)))))
          (emit! 13 1 1 256 1 (list (list 0 b-bv) (list 1 b-bi) (list 2 b-otok) (list 3 b-oval)) (list (list 4 (u32s->u8v-le (list V 256 1 0))))))))
     (values tape rc)))
@@ -297,48 +311,44 @@
     (blind-gpu-dev-write-buf! dev (vector-ref B 27) 0 (u32s->u8v-le tok-ids) (* (length tok-ids) 4))
     (blind-gpu-dev-write-buf! dev (vector-ref B 22) 0 (u32s->u8v-le (list pos0)) 4)))
 
-(def (cuda-whole-model-spec-rollback! (ctx : cuda-whole-model-spec-ctx) slot: (slot : :fixnum := 0))
-  (let* ((dev (cuda-whole-model-engine-dev (cuda-whole-model-spec-ctx-base ctx)))
-         (rt  (vector-ref (cuda-whole-model-spec-ctx-rollback-tapes ctx) slot))
-         (tk  (blind-gpu-dev-submit-tape! dev rt (cuda-whole-model-spec-ctx-rollback-n ctx))))
-    (unless (and (fx>= tk 0) (fx= (blind-gpu-dev-wait-ticket! dev tk) 0))
-      (error "cuda-spec-rollback!: failed" tk slot))
+(def (%submit-wait! dev tape rc tag)
+  (let ((tk (blind-gpu-dev-submit-tape! dev tape rc)))
+    (unless (and (fx>= tk 0) (fx= (blind-gpu-dev-wait-ticket! dev tk) 0)) (error tag tk rc))
     (blind-gpu-dev-release-tickets! dev)))
 
+(def (cuda-whole-model-spec-rollback! (ctx : cuda-whole-model-spec-ctx) slot: (slot : :fixnum := 0))
+  (%submit-wait! (cuda-whole-model-engine-dev (cuda-whole-model-spec-ctx-base ctx))
+                 (vector-ref (cuda-whole-model-spec-ctx-rollback-tapes ctx) slot)
+                 (cuda-whole-model-spec-ctx-rollback-n ctx) "cuda-spec-rollback!: failed"))
+
 (def (cuda-whole-model-spec-wave! (ctx : cuda-whole-model-spec-ctx) (tok-ids : :list) (pos0 : :fixnum)
-                                  save-snap?: (save-snap? : :boolean := #t)
-                                  multi-slot?: (multi-slot? : :boolean := #t)
+                                  save-snap?: (save-snap? : :boolean := #t) multi-slot?: (multi-slot? : :boolean := #t)
                                   use-graph?: (use-graph? : :boolean := #f))
   (let* ((M (length tok-ids)) (dev (cuda-whole-model-engine-dev (cuda-whole-model-spec-ctx-base ctx)))
          (B (cuda-whole-model-spec-ctx-bufs ctx))
-         (ss-mode (cond ((not save-snap?) 0)
-                        ((and multi-slot? (fx> M 1)) (fx+ 1 (min (fx- M 1) (cuda-whole-model-spec-ctx-snap-slots ctx))))
-                        (else 1))))
+         (ss-mode (cond ((not save-snap?) 0) ((and multi-slot? (fx> M 1)) (fx+ 1 (min (fx- M 1) (cuda-whole-model-spec-ctx-snap-slots ctx)))) (else 1)))
+         (g4? (and use-graph? (fx= M 4) (fx> ss-mode 1))) (g8? (and use-graph? (fx= M 8) (fx> ss-mode 1))))
     (%upload-tok-ids! ctx tok-ids pos0)
     (let-values (((tape rc)
-                  (if (and use-graph? (fx= M 4) (fx> ss-mode 1) (cuda-whole-model-spec-ctx-graph-m4-tape ctx))
-                    (values (cuda-whole-model-spec-ctx-graph-m4-tape ctx) (cuda-whole-model-spec-ctx-graph-m4-n ctx))
-                    (%build-wave-tape ctx M save-snap-mode: ss-mode lmhead-mode: 'all use-tc?: #f))))
-      (when (and use-graph? (fx= M 4) (fx> ss-mode 1))
-        (unless (cuda-whole-model-spec-ctx-graph-m4-tape ctx)
-          (cuda-whole-model-spec-ctx-graph-m4-tape-set! ctx tape)
-          (cuda-whole-model-spec-ctx-graph-m4-n-set! ctx rc))
-        (let ((gs (cuda-whole-model-spec-ctx-graph-slot-m4 ctx)))
-          (if (cuda-whole-model-spec-ctx-graph-m4-captured? ctx)
-            (tape-record-set-graph-mode! tape 0 +gpu-flag-graph-replay+ gs)
+                  (cond ((and g4? (cuda-whole-model-spec-ctx-graph-m4-tape ctx)) (values (cuda-whole-model-spec-ctx-graph-m4-tape ctx) (cuda-whole-model-spec-ctx-graph-m4-n ctx)))
+                        ((and g8? (cuda-whole-model-spec-ctx-graph-m8-tape ctx)) (values (cuda-whole-model-spec-ctx-graph-m8-tape ctx) (cuda-whole-model-spec-ctx-graph-m8-n ctx)))
+                        (else (%build-wave-tape ctx M save-snap-mode: ss-mode lmhead-mode: 'all use-tc?: #f)))))
+      (when (or g4? g8?)
+        (let ((gs (if g4? (cuda-whole-model-spec-ctx-graph-slot-m4 ctx) (cuda-whole-model-spec-ctx-graph-slot-m8 ctx)))
+              (cap? (if g4? (cuda-whole-model-spec-ctx-graph-m4-captured? ctx) (cuda-whole-model-spec-ctx-graph-m8-captured? ctx))))
+          (if g4?
+            (unless (cuda-whole-model-spec-ctx-graph-m4-tape ctx) (cuda-whole-model-spec-ctx-graph-m4-tape-set! ctx tape) (cuda-whole-model-spec-ctx-graph-m4-n-set! ctx rc))
+            (unless (cuda-whole-model-spec-ctx-graph-m8-tape ctx) (cuda-whole-model-spec-ctx-graph-m8-tape-set! ctx tape) (cuda-whole-model-spec-ctx-graph-m8-n-set! ctx rc)))
+          (if cap? (tape-record-set-graph-mode! tape 0 +gpu-flag-graph-replay+ gs)
             (begin (tape-record-set-graph-mode! tape 0 +gpu-flag-graph-capture+ gs)
-                   (cuda-whole-model-spec-ctx-graph-m4-captured?-set! ctx #t)))))
-      (let ((tk (blind-gpu-dev-submit-tape! dev tape rc)))
-        (unless (and (fx>= tk 0) (fx= (blind-gpu-dev-wait-ticket! dev tk) 0)) (error "cuda-spec-wave!: failed" tk))
-        (blind-gpu-dev-release-tickets! dev))
+                   (if g4? (cuda-whole-model-spec-ctx-graph-m4-captured?-set! ctx #t) (cuda-whole-model-spec-ctx-graph-m8-captured?-set! ctx #t))))))
+      (%submit-wait! dev tape rc "cuda-spec-wave!: failed")
       (let ((tb (make-u8vector (* M 4) 0)) (vb (make-u8vector (* M 4) 0)) (ids (make-vector M 0)) (vals (make-vector M 0.0)))
-        (blind-gpu-dev-read-buf! dev (vector-ref B 20) 0 tb (* M 4))
-        (blind-gpu-dev-read-buf! dev (vector-ref B 21) 0 vb (* M 4))
+        (blind-gpu-dev-read-buf! dev (vector-ref B 20) 0 tb (* M 4)) (blind-gpu-dev-read-buf! dev (vector-ref B 21) 0 vb (* M 4))
         (let lp ((i 0)) (when (fx< i M) (vector-set! ids i (u8-ref-u32-le tb (* i 4))) (vector-set! vals i (u8-ref-f32-le vb (* i 4))) (lp (fx+ i 1))))
         (values ids vals)))))
 
-(def (cuda-whole-model-spec-verify-and-commit! (ctx : cuda-whole-model-spec-ctx)
-                                               (draft-ids : :list) (pos0 : :fixnum)
+(def (cuda-whole-model-spec-verify-and-commit! (ctx : cuda-whole-model-spec-ctx) (draft-ids : :list) (pos0 : :fixnum)
                                                use-graph?: (use-graph? : :boolean := #f))
   (let* ((M (length draft-ids)) (dvec (list->vector draft-ids)) (nslots (cuda-whole-model-spec-ctx-snap-slots ctx)))
     (let-values (((preds _pvals) (cuda-whole-model-spec-wave! ctx draft-ids pos0 save-snap?: #t multi-slot?: #t use-graph?: use-graph?)))
@@ -348,12 +358,10 @@
             ((fx= (fx+ k 1) M) (values (reverse (cons tk acc)) (fx+ pos0 M) M #f))
             ((fx= tk (vector-ref dvec (fx+ k 1))) (lp (fx+ k 1) (cons tk acc)))
             ((fx< k nslots)
-             ;; Zero-Replay Instant Rollback (`1-CB BLIT_COPY` from post-token-`k` slot, 0 replay!)
              (cuda-whole-model-spec-rollback! ctx slot: k)
              (cuda-whole-model-spec-ctx-zero-replay-rollbacks-set! ctx (fx+ (cuda-whole-model-spec-ctx-zero-replay-rollbacks ctx) 1))
              (values (reverse (cons tk acc)) (fx+ pos0 (fx+ k 1)) (fx+ k 1) #t))
             (else
-             ;; Tail fallback when `k >= nslots`: restore slot `s = nslots-1`, replay only `(k - s)` tokens!
              (let* ((s (fx- nslots 1))
                     (rem (let g ((i (fx+ s 1)) (r '())) (if (fx> i k) (reverse r) (g (fx+ i 1) (cons (vector-ref dvec i) r)))))
                     (dev (cuda-whole-model-engine-dev (cuda-whole-model-spec-ctx-base ctx))))
@@ -361,38 +369,29 @@
                (cuda-whole-model-spec-ctx-replay-fallbacks-set! ctx (fx+ (cuda-whole-model-spec-ctx-replay-fallbacks ctx) 1))
                (%upload-tok-ids! ctx rem (fx+ pos0 (fx+ s 1)))
                (let-values (((rtape rrc) (%build-wave-tape ctx (length rem) save-snap-mode: 0 lmhead-mode: 'none use-tc?: #f)))
-                 (let ((tid (blind-gpu-dev-submit-tape! dev rtape rrc)))
-                   (unless (and (fx>= tid 0) (fx= (blind-gpu-dev-wait-ticket! dev tid) 0)) (error "cuda-spec-verify: tail replay failed" tid))
-                   (blind-gpu-dev-release-tickets! dev))))
+                 (%submit-wait! dev rtape rrc "cuda-spec-verify: tail replay failed")))
              (values (reverse (cons tk acc)) (fx+ pos0 (fx+ k 1)) (fx+ k 1) #t))))))))
 
 (def (cuda-whole-model-chunked-prefill! (ctx : cuda-whole-model-spec-ctx) (prompt-ids : :list) (pos0 : :fixnum)
-                                        use-tc?: (use-tc? : :boolean := #t)
-                                        oopp-bmask: (bmask-buf : :fixnum := -1)
-                                        oopp-block-size: (bsz : :fixnum := 0))
-  (let* ((M (length prompt-ids)) (dev (cuda-whole-model-engine-dev (cuda-whole-model-spec-ctx-base ctx)))
-         (B (cuda-whole-model-spec-ctx-bufs ctx)))
+                                        use-tc?: (use-tc? : :boolean := #t) oopp-bmask: (bmask-buf : :fixnum := -1) oopp-block-size: (bsz : :fixnum := 0))
+  (let* ((M (length prompt-ids)) (dev (cuda-whole-model-engine-dev (cuda-whole-model-spec-ctx-base ctx))) (B (cuda-whole-model-spec-ctx-bufs ctx)))
     (%upload-tok-ids! ctx prompt-ids pos0)
-    (let-values (((tape rc) (%build-wave-tape ctx M save-snap-mode: 0 lmhead-mode: 'last-only
-                                              use-tc?: use-tc? oopp-bmask: bmask-buf oopp-block-size: bsz)))
-      (let ((tk (blind-gpu-dev-submit-tape! dev tape rc)))
-        (unless (and (fx>= tk 0) (fx= (blind-gpu-dev-wait-ticket! dev tk) 0)) (error "cuda-chunked-prefill!: failed" tk))
-        (blind-gpu-dev-release-tickets! dev)))
+    (let-values (((tape rc) (%build-wave-tape ctx M save-snap-mode: 0 lmhead-mode: 'last-only use-tc?: use-tc? oopp-bmask: bmask-buf oopp-block-size: bsz)))
+      (%submit-wait! dev tape rc "cuda-chunked-prefill!: failed"))
     (let ((tb (make-u8vector 4 0)) (vb (make-u8vector 4 0)))
       (blind-gpu-dev-read-buf! dev (vector-ref B 20) 0 tb 4) (blind-gpu-dev-read-buf! dev (vector-ref B 21) 0 vb 4)
       (values (u8-ref-u32-le tb 0) (u8-ref-f32-le vb 0) (fx+ pos0 M)))))
 
 (def (cuda-whole-model-spec-detach! (ctx : cuda-whole-model-spec-ctx))
   (let ((dev (cuda-whole-model-engine-dev (cuda-whole-model-spec-ctx-base ctx))))
-    (when (cuda-whole-model-spec-ctx-graph-m4-captured? ctx)
-      (let ((dt (make-u8vector 256 0)))
-        (tape-record-set-graph-mode! dt 0 +gpu-flag-graph-destroy+ (cuda-whole-model-spec-ctx-graph-slot-m4 ctx))
-        (let ((tk (blind-gpu-dev-submit-tape! dev dt 1)))
-          (when (fx>= tk 0) (blind-gpu-dev-wait-ticket! dev tk) (blind-gpu-dev-release-tickets! dev))))
-      (cuda-whole-model-spec-ctx-graph-m4-captured?-set! ctx #f))
-    (for-each (lambda (vec)
-                (when (vector? vec)
-                  (let lp ((i 0)) (when (fx< i (vector-length vec)) (let ((b (vector-ref vec i))) (when (fx>= b 0) (blind-gpu-dev-alloc-buf! dev 0 b))) (lp (fx+ i 1))))))
+    (for-each (lambda (cap? gs set-cap!)
+                (when cap?
+                  (let ((dt (make-u8vector 256 0))) (tape-record-set-graph-mode! dt 0 +gpu-flag-graph-destroy+ gs) (%submit-wait! dev dt 1 "detach"))
+                  (set-cap! ctx #f)))
+              (list (cuda-whole-model-spec-ctx-graph-m4-captured? ctx) (cuda-whole-model-spec-ctx-graph-m8-captured? ctx))
+              (list (cuda-whole-model-spec-ctx-graph-slot-m4 ctx) (cuda-whole-model-spec-ctx-graph-slot-m8 ctx))
+              (list cuda-whole-model-spec-ctx-graph-m4-captured?-set! cuda-whole-model-spec-ctx-graph-m8-captured?-set!))
+    (for-each (lambda (vec) (when (vector? vec) (let lp ((i 0)) (when (fx< i (vector-length vec)) (let ((b (vector-ref vec i))) (when (fx>= b 0) (blind-gpu-dev-alloc-buf! dev 0 b))) (lp (fx+ i 1))))))
               (list (cuda-whole-model-spec-ctx-bufs ctx) (cuda-whole-model-spec-ctx-vce-batch-bufs ctx)))
     (let ((sn (cuda-whole-model-spec-ctx-snap-states ctx)))
       (let lp ((i 0)) (when (fx< i (vector-length sn)) (let ((p (vector-ref sn i))) (when (pair? p) (blind-gpu-dev-alloc-buf! dev 0 (car p)) (blind-gpu-dev-alloc-buf! dev 0 (cdr p)))) (lp (fx+ i 1)))))))

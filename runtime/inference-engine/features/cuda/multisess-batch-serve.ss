@@ -35,7 +35,7 @@
         cuda-multisess-save-gdn-to-slot! cuda-multisess-copy-gdn-slot!
         cuda-multisess-zero-gdn-slot! cuda-multisess-seal-prefix!
         cuda-multisess-fork-session! cuda-multisess-step-wave!
-        cuda-multisess-decode-loop! cuda-multisess-holo-stats cuda-multisess-detach!)
+        cuda-multisess-decode-loop! cuda-multisess-holo-stats cuda-multisess-entropy-stats cuda-multisess-detach!)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -95,9 +95,12 @@
                           (rp-opt 7 "kont_stile_tc_int8_shexp_gu_f32") (rp-opt 7 "kont_stile_tc_int8_shexp_down_f32")
                           (rp-opt 7 "kont_stile_gdn_f32_to_f16_slot") (rp-opt 7 "kont_stile_gdn_state_multisess_f16store_f32")
                           (rp-opt 7 "kont_holo_moe_coroute_b") (rp-opt 7 "kont_logit_entropy_b")
-                          (rp-opt 7 "kont_gqa_certified_env_range_f16") (rp-opt 7 "kont_gqa_certified_super32_f16_d256")))
+                          (rp-opt 7 "kont_gqa_certified_env_range_f16") (rp-opt 7 "kont_gqa_certified_super32_f16_d256")
+                          (rp-opt 7 "kont_stile_moe_group_experts_m24_f32") (rp-opt 7 "kont_stile_tc_int8_moe_grouped_q4k_swiglu_m24_f32")
+                          (rp-opt 7 "kont_stile_tc_int8_moe_grouped_q5k_down_m24_f32") (rp-opt 7 "kont_stile_tc_int8_lmhead_q6k_argmax_f32")
+                          (rp-opt 7 "kont_stile_gdn_state_multisess_spec_f16store_f32")))
          (eff-fp16? (and fp16-gdn? (fx>= (vector-ref pg-psos 20) 0) (fx>= (vector-ref pg-psos 21) 0)))
-         (gbufs (vector (alloc 16) (alloc (* max-sl 4)) (alloc (* max-sl 4)) (alloc (* max-sl 8 4)) (alloc (* max-sl H0 4))))
+         (gbufs (vector (alloc 16) (alloc (* max-sl 4)) (alloc (* max-sl 4)) (alloc (* max-sl 24 4)) (alloc (* max-sl H0 4))))
          (hbufs (ffn.cuda-multisess-alloc-holo-bufs! dev nl max-s))
          (kv-pool (pg.cuda-paged-pool-create! eng total-pages: tpages max-blks: mblks))
          (cpools (make-vector nl -1)) (spools (make-vector nl -1)) (gids '()))
@@ -255,6 +258,7 @@
                                                 layer-idx: l holo-bufs: hbufs))
           (lp (fx+ l 1))))
       (ffn.cuda-multisess-emit-lmhead! emit! emit-raw! eng sctx B b-dum V H B-sz eps-u
+                                       lm-tc-pso: (vector-ref pgps 29)
                                        ent-pso: (vector-ref pgps 23) holo-bufs: hbufs))
     (cons tape rc)))
 
@@ -369,16 +373,24 @@
   (let ((dev (cuda-whole-model-engine-dev (cuda-whole-model-spec-ctx-base (cuda-multisess-ctx-spec-ctx mctx)))))
     (ffn.cuda-multisess-read-holo-stats dev (cuda-multisess-ctx-holo-bufs mctx))))
 
+(def (cuda-multisess-entropy-stats (mctx : cuda-multisess-ctx) (B-sz : :fixnum))
+  (let ((dev (cuda-whole-model-engine-dev (cuda-whole-model-spec-ctx-base (cuda-multisess-ctx-spec-ctx mctx)))))
+    (ffn.cuda-multisess-read-entropy-stats dev (cuda-multisess-ctx-holo-bufs mctx) B-sz)))
+
 (def (cuda-multisess-detach! (mctx : cuda-multisess-ctx)) => :void
   (let* ((dev (cuda-whole-model-engine-dev (cuda-whole-model-spec-ctx-base (cuda-multisess-ctx-spec-ctx mctx))))
-         (sov (cuda-multisess-ctx-slot-owner-vec mctx)))
+         (sov (cuda-multisess-ctx-slot-owner-vec mctx))
+         (free-b (lambda (b) (when (and (fixnum? b) (fx>= b 0)) (blind-gpu-dev-alloc-buf! dev 0 b))))
+         (free-v (lambda (v) (when (vector? v) (let lp ((i 0)) (when (fx< i (vector-length v)) (free-b (vector-ref v i)) (lp (fx+ i 1))))))))
     (let lp ((sl 4))
       (when (fx< sl 15)
         (when (vector-ref sov sl)
           (let ((t (make-u8vector 256 0)))
             (tape-record-set-graph-mode! t 0 +gpu-flag-graph-destroy+ sl)
-            (let ((tk (blind-gpu-dev-submit-tape! dev t 1)))
-              (when (fx>= tk 0) (blind-gpu-dev-wait-ticket! dev tk) (blind-gpu-dev-release-tickets! dev))))
+            (let ((tk (blind-gpu-dev-submit-tape! dev t 1))) (when (fx>= tk 0) (blind-gpu-dev-wait-ticket! dev tk) (blind-gpu-dev-release-tickets! dev))))
           (vector-set! sov sl #f))
         (lp (fx+ sl 1))))
+    (for-each free-v (list (cuda-multisess-ctx-gdn-conv-pools mctx) (cuda-multisess-ctx-gdn-state-pools mctx) (cuda-multisess-ctx-grp-bufs mctx)))
+    (let ((hb (cuda-multisess-ctx-holo-bufs mctx))) (when (vector? hb) (for-each (lambda (i) (free-b (vector-ref hb i))) '(0 1 2 3 5 6 7))))
+    (for-each free-b (list (cuda-multisess-ctx-b-seq-pos mctx) (cuda-multisess-ctx-b-gdn-slots mctx) (cuda-multisess-ctx-b-blk-tbl mctx) (cuda-multisess-ctx-b-bmask mctx)))
     (pg.cuda-paged-pool-close! (cuda-multisess-ctx-kv-pool mctx)) (void)))

@@ -99,12 +99,15 @@
          (mblks (ms.cuda-multisess-ctx-max-blks mctx)) (phys (ms.cuda-multisess-ctx-stile-physics mctx))
          (b-x (vector-ref B 0)) (b-h (vector-ref B 1)) (b-q8 (vector-ref B 2)) (b-qkv (vector-ref B 3))
          (b-gate (vector-ref B 4)) (b-al (vector-ref B 5)) (b-bt (vector-ref B 6)) (b-yraw (vector-ref B 7))
-         (b-k (vector-ref B 8)) (b-v (vector-ref B 9)) (b-q (vector-ref B 10)) (b-dum (vector-ref B 22)) (b-tin (vector-ref B 27))
+         (b-k (vector-ref B 8)) (b-v (vector-ref B 9)) (b-q (vector-ref B 10)) (b-dum (vector-ref B 23)) (b-tin (vector-ref B 27))
          (b-spos (ms.cuda-multisess-ctx-b-seq-pos mctx)) (b-gsl (ms.cuda-multisess-ctx-b-gdn-slots mctx))
          (b-btbl (ms.cuda-multisess-ctx-b-blk-tbl mctx)) (b-bm (ms.cuda-multisess-ctx-b-bmask mctx))
          (gb (ms.cuda-multisess-ctx-grp-bufs mctx))
-         (conv-sp (cuda-multisess-spec-ctx-conv-spec-pso msctx)) (gdn-sp (cuda-multisess-spec-ctx-gdn-spec-pso msctx))
-         (tape (make-u8vector (* (+ (* nl 22) 24) 256) 0)) (rc 0)
+         (conv-sp (cuda-multisess-spec-ctx-conv-spec-pso msctx))
+         (fp16?   (and (ms.cuda-multisess-ctx-fp16-gdn? mctx) (fx>= (vector-length pgps) 31) (fx>= (vector-ref pgps 30) 0)))
+         (gdn-sp  (if fp16? (vector-ref pgps 30) (cuda-multisess-spec-ctx-gdn-spec-pso msctx)))
+         (gdn-bx  (if fp16? 128 32)) (gdn-by (if fp16? 1 4))
+         (tape (make-u8vector (* (+ (* nl 30) 28) 256) 0)) (rc 0)
          (emit-raw! (lambda (pso gx gy bx by bufs imms)
                       (pack-gpu-dispatch-256b! tape rc 0 pso gx gy 1 bx by 1 bufs imms) (set! rc (fx+ rc 1))))
          (emit! (lambda (pi gx gy bx by bufs imms) (emit-raw! (vector-ref psos pi) gx gy bx by bufs imms)))
@@ -135,7 +138,7 @@
                 (emit-raw! conv-sp (fxquotient (+ conv-ch 255) 256) B-sz 256 1
                            (list (list 0 b-qkv) (list 1 (vector-ref cpls l)) (cons 2 (wref "ssm_conv1d.weight")) (list 3 b-gsl))
                            (list (list 4 (u32s->u8v-le (list conv-ch B-sz K 0)))))
-                (emit-raw! gdn-sp (* B-sz nv) (fxquotient (+ dk 3) 4) 32 4
+                (emit-raw! gdn-sp (* B-sz nv) (fxquotient (+ dk 3) 4) gdn-bx gdn-by
                            (list (list 0 b-qkv) (list 1 b-al) (list 2 b-bt) (cons 3 (wref "ssm_a")) (cons 4 (wref "ssm_dt.bias"))
                                  (list 5 (vector-ref spls l)) (list 6 b-gsl) (list 7 b-yraw))
                            (list (list 8 (u32s->u8v-le (list nk nv dk dk B-sz K eps-u 0)))))
@@ -161,7 +164,9 @@
                        (list (list 3 (u32s->u8v-le (list H qdim M 1)))))))
             (ffn.cuda-multisess-emit-layer-ffn! emit! emit-raw! wref pgps B gb rt-p gy-rt rpc M H nexp topk mffn sffn eps-u mgu-str mdn-str grp-q5k?))
           (lp (fx+ l 1))))
-      (ffn.cuda-multisess-emit-lmhead! emit! emit-raw! eng sctx B b-dum V H M eps-u))
+      (ffn.cuda-multisess-emit-lmhead! emit! emit-raw! eng sctx B b-dum V H M eps-u
+                                       lm-tc-pso: (if (fx>= (vector-length pgps) 30) (vector-ref pgps 29) -1)
+                                       ent-pso: (vector-ref pgps 23) holo-bufs: (ms.cuda-multisess-ctx-holo-bufs mctx)))
     (cons tape rc)))
 
 ;; Verify ONE `B x K` multi-session speculative superwave with `0.000 ms` zero-copy GDN slot-swap & paged KV rollback!
