@@ -5,10 +5,12 @@
 ;;; Yuanxu Feature declaration for `(decode +unified-wave-compiler)`.
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" DecodeUnifiedWaveCompilerFeatureContract)
-        (only-in "./objects.ss" EnableDecodeUnifiedWaveCompiler))
+        "./types.ss"
+        "./objects.ss")
 
-(export Feature)
+(export Feature
+        (import: "./types.ss")
+        (import: "./objects.ss"))
 
 (.def Feature
   requires: '()

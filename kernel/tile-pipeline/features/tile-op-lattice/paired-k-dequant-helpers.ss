@@ -27,21 +27,13 @@
           (cond
             ((string=? qname "q4_0")
              ;; IEEE-754 FP16 magic-bias `0x64006400` zero-convert Q4_0 unpack (`0-ULP` exact!):
-             ;;   lo: (as_half2(0x64006400 | lo_pair) - 1032.0h) * d  == (l - 8) * d
-             ;;   hi: (as_half2(0x64006400 | hi_pair) * 0.0625h - 72.0h) * d == (h - 8) * d
-             ;; Eliminates all 16 scalar ushort->half conversions per thread per BK=64 step.
-             (let ((lo2 (lambda (u hd)
-                          `(* (- ,(.call L .u32-as-f16x2
-                                    `(bit-or (bit-or (bit-and ,u (u 15))
-                                                     (shl (bit-and ,u (u 3840)) (u 8)))
-                                             (u 1677747200)))
-                                 h1032) ,hd)))
-                   (hi2 (lambda (u hd)
-                          `(* (- (* ,(.call L .u32-as-f16x2
-                                       `(bit-or (bit-or (bit-and ,u (u 240))
-                                                        (shl (bit-and ,u (u 61440)) (u 8)))
-                                                (u 1677747200)))
-                                    h0625) h72) ,hd))))
+             ;;   `packed_ushort2` burst + `shr 4` sharing single `h1032` constant (eliminates `h0625`/`h72` FMA).
+             (let ((q4-2 (lambda (u hd)
+                           `(* (- ,(.call L .u32-as-f16x2
+                                     `(bit-or (bit-or (bit-and ,u (u 15))
+                                                      (shl (bit-and ,u (u 3840)) (u 8)))
+                                              (u 1677747200)))
+                                  h1032) ,hd))))
                `((decl uint blk0 (shl ,kp-sym (u 1)))
                  (decl uint nblk (shl ,nk64-sym (u 1)))
                  (decl ,(.call L .gptr-ro 'uchar) b0
@@ -50,19 +42,15 @@
                  (decl half2 hd0 (call half2 ,(.call L .ld-f16-raw 'b0)))
                  (decl half2 hd1 (call half2 ,(.call L .ld-f16-raw 'b1)))
                  (decl half2 h1032 (call half2 ,(.call L .f16-lit 1032.0)))
-                 (decl half2 h0625 (call half2 ,(.call L .f16-lit 0.0625)))
-                 (decl half2 h72   (call half2 ,(.call L .f16-lit 72.0)))
                  (decl uint off (* ,wq-sym (u 4)))
-                 (decl ,(.call L .gptr-ro 'uchar) p0 (+ (+ b0 (u 2)) off))
-                 (decl ,(.call L .gptr-ro 'uchar) p1 (+ (+ b1 (u 2)) off))
-                 (decl uint u0 (call uint ,(.call L .ld-ro 'ushort 'p0)))
-                 (decl uint u1 (call uint ,(.call L .ld-ro 'ushort '(+ p0 (u 2)))))
-                 (decl uint v0 (call uint ,(.call L .ld-ro 'ushort 'p1)))
-                 (decl uint v1 (call uint ,(.call L .ld-ro 'ushort '(+ p1 (u 2)))))
-                 ,(.call L .st-local 'half4 `(+ ,dst-expr off)          `(call half4 ,(lo2 'u0 'hd0) ,(lo2 'u1 'hd0)))
-                 ,(.call L .st-local 'half4 `(+ (+ ,dst-expr off) (u 16)) `(call half4 ,(hi2 'u0 'hd0) ,(hi2 'u1 'hd0)))
-                 ,(.call L .st-local 'half4 `(+ (+ ,dst-expr off) (u 32)) `(call half4 ,(lo2 'v0 'hd1) ,(lo2 'v1 'hd1)))
-                 ,(.call L .st-local 'half4 `(+ (+ ,dst-expr off) (u 48)) `(call half4 ,(hi2 'v0 'hd1) ,(hi2 'v1 'hd1))))))
+                 (decl uint q0 ,(.call L .ld-packed-u16x2 '(+ (+ b0 (u 2)) off)))
+                 (decl uint q1 ,(.call L .ld-packed-u16x2 '(+ (+ b1 (u 2)) off)))
+                 (decl uint q0h (shr q0 (u 4)))
+                 (decl uint q1h (shr q1 (u 4)))
+                 ,(.call L .st-local 'half4 `(+ ,dst-expr off)          `(call half4 ,(q4-2 'q0 'hd0)  ,(q4-2 '(shr q0 (u 16)) 'hd0)))
+                 ,(.call L .st-local 'half4 `(+ (+ ,dst-expr off) (u 16)) `(call half4 ,(q4-2 'q0h 'hd0) ,(q4-2 '(shr q0h (u 16)) 'hd0)))
+                 ,(.call L .st-local 'half4 `(+ (+ ,dst-expr off) (u 32)) `(call half4 ,(q4-2 'q1 'hd1)  ,(q4-2 '(shr q1 (u 16)) 'hd1)))
+                 ,(.call L .st-local 'half4 `(+ (+ ,dst-expr off) (u 48)) `(call half4 ,(q4-2 'q1h 'hd1) ,(q4-2 '(shr q1h (u 16)) 'hd1))))))
             ((string=? qname "q5_0")
              ;; IEEE-754 FP16 magic-bias `0x64006400` zero-convert Q5_0 unpack (`0-ULP` exact!):
              ;;   as_half2(0x64006400 | lo_bits | hi_bits) - 1040.0h == half2(q0 - 16, q1 - 16)
@@ -164,19 +152,14 @@
                             '(0 4)))))))
             ((string=? qname "q4_k")
              ;; Single `uint4` 128-bit superblock header load + IEEE-754 FP16 `0x64006400`
-             ;; zero-convert magic-bias `half2` unpack (`0-ULP` exact, eliminates 16 scalar int->half casts).
-             (let ((q4k-lo2 (lambda (u ds dm)
-                              `(fma (- ,(.call L .u32-as-f16x2
-                                          `(bit-or (bit-or (bit-and ,u (u 15))
-                                                           (shl (bit-and ,u (u 3840)) (u 8)))
-                                                   (u 1677747200)))
-                                       h1024) ,ds ,dm)))
-                   (q4k-hi2 (lambda (u ds dm)
-                              `(fma (fma ,(.call L .u32-as-f16x2
-                                           `(bit-or (bit-or (bit-and ,u (u 240))
-                                                            (shl (bit-and ,u (u 61440)) (u 8)))
-                                                    (u 1677747200)))
-                                         h0625 hneg64) ,ds ,dm))))
+             ;; zero-convert magic-bias `half2` unpack (`0-ULP` exact; `shr 4` shares `h1024`,
+             ;; eliminating `h0625`/`hneg64` extra FMA & registers).
+             (let ((q4k-2 (lambda (u ds dm)
+                            `(fma (- ,(.call L .u32-as-f16x2
+                                        `(bit-or (bit-or (bit-and ,u (u 15))
+                                                         (shl (bit-and ,u (u 3840)) (u 8)))
+                                                 (u 1677747200)))
+                                     h1024) ,ds ,dm))))
                `((decl uint sb  (shr ,kp-sym (u 2)))
                  (decl uint pis (bit-and ,kp-sym (u 3)))
                  (decl uint nsb (shr ,nk64-sym (u 2)))
@@ -202,20 +185,18 @@
                  (decl half2 dms0 (call half2 (call half (neg (* dm (call float mn0))))))
                  (decl half2 ds1  (call half2 (call half (* d (call float sc1)))))
                  (decl half2 dms1 (call half2 (call half (neg (* dm (call float mn1))))))
-                 (decl half2 h1024  (call half2 ,(.call L .f16-lit 1024.0)))
-                 (decl half2 h0625  (call half2 ,(.call L .f16-lit 0.0625)))
-                 (decl half2 hneg64 (call half2 ,(.call L .f16-lit -64.0)))
+                 (decl half2 h1024 (call half2 ,(.call L .f16-lit 1024.0)))
                  (decl uint off (* ,wq-sym (u 8)))
                  (decl ,(.call L .gptr-ro 'uchar) qc (+ (+ (+ bp (u 16)) (* pis (u 32))) off))
                  (decl uint2 qv ,(.call L .ld-ro 'uint2 'qc))
                  (decl uint wl (field qv x))
                  (decl uint wh (field qv y))
-                 (decl uint wlh (shr wl (u 16)))
-                 (decl uint whh (shr wh (u 16)))
-                 ,(.call L .st-local 'half4 `(+ ,dst-expr off)          `(call half4 ,(q4k-lo2 'wl 'ds0 'dms0) ,(q4k-lo2 'wlh 'ds0 'dms0)))
-                 ,(.call L .st-local 'half4 `(+ (+ ,dst-expr off) (u 4))  `(call half4 ,(q4k-lo2 'wh 'ds0 'dms0) ,(q4k-lo2 'whh 'ds0 'dms0)))
-                 ,(.call L .st-local 'half4 `(+ (+ ,dst-expr off) (u 32)) `(call half4 ,(q4k-hi2 'wl 'ds1 'dms1) ,(q4k-hi2 'wlh 'ds1 'dms1)))
-                 ,(.call L .st-local 'half4 `(+ (+ ,dst-expr off) (u 36)) `(call half4 ,(q4k-hi2 'wh 'ds1 'dms1) ,(q4k-hi2 'whh 'ds1 'dms1))))))
+                 (decl uint wlh (shr wl (u 4)))
+                 (decl uint whh (shr wh (u 4)))
+                 ,(.call L .st-local 'half4 `(+ ,dst-expr off)          `(call half4 ,(q4k-2 'wl  'ds0 'dms0) ,(q4k-2 '(shr wl (u 16))  'ds0 'dms0)))
+                 ,(.call L .st-local 'half4 `(+ (+ ,dst-expr off) (u 4))  `(call half4 ,(q4k-2 'wh  'ds0 'dms0) ,(q4k-2 '(shr wh (u 16))  'ds0 'dms0)))
+                 ,(.call L .st-local 'half4 `(+ (+ ,dst-expr off) (u 32)) `(call half4 ,(q4k-2 'wlh 'ds1 'dms1) ,(q4k-2 '(shr wlh (u 16)) 'ds1 'dms1)))
+                 ,(.call L .st-local 'half4 `(+ (+ ,dst-expr off) (u 36)) `(call half4 ,(q4k-2 'whh 'ds1 'dms1) ,(q4k-2 '(shr whh (u 16)) 'ds1 'dms1))))))
             ((string=? qname "q5_k")
              `((decl uint sb  (shr ,kp-sym (u 2)))
                (decl uint pis (bit-and ,kp-sym (u 3)))

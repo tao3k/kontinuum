@@ -5,10 +5,12 @@
 ;;; Yuanxu Feature declaration for `(decode +core-schedulers)`.
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" DecodeCoreSchedulersFeatureContract)
-        (only-in "./objects.ss" EnableDecodeCoreSchedulers))
+        "./types.ss"
+        "./objects.ss")
 
-(export Feature)
+(export Feature
+        (import: "./types.ss")
+        (import: "./objects.ss"))
 
 (.def Feature
   requires: '()

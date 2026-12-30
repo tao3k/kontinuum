@@ -5,10 +5,12 @@
 ;;; Yuanxu Feature declaration for `(decode +compute-dag-installer)`.
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" DecodeComputeDagInstallerFeatureContract)
-        (only-in "./objects.ss" EnableDecodeComputeDagInstaller))
+        "./types.ss"
+        "./objects.ss")
 
-(export Feature)
+(export Feature
+        (import: "./types.ss")
+        (import: "./objects.ss"))
 
 (.def Feature
   requires: '()

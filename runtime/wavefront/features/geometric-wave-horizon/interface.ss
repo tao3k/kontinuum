@@ -5,10 +5,12 @@
 ;;; Yuanxu Feature declaration for `(decode +geometric-wave-horizon)`.
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" DecodeGeometricWaveHorizonFeatureContract)
-        (only-in "./objects.ss" EnableDecodeGeometricWaveHorizon))
+        "./types.ss"
+        "./objects.ss")
 
-(export Feature)
+(export Feature
+        (import: "./types.ss")
+        (import: "./objects.ss"))
 
 (.def Feature
   requires: '()

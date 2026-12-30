@@ -5,10 +5,12 @@
 ;;; Yuanxu Feature declaration for `(decode +wavefront-runtime)`.
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" DecodeWavefrontRuntimeFeatureContract)
-        (only-in "./objects.ss" EnableDecodeWavefrontRuntime))
+        "./types.ss"
+        "./objects.ss")
 
-(export Feature)
+(export Feature
+        (import: "./types.ss")
+        (import: "./objects.ss"))
 
 (.def Feature
   requires: '(wavefront/expert-planner)

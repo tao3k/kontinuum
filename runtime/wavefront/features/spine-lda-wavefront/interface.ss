@@ -5,10 +5,12 @@
 ;;; Yuanxu Feature declaration for `(decode +spine-lda-wavefront)`.
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" DecodeSpineLdaWavefrontFeatureContract)
-        (only-in "./objects.ss" EnableDecodeSpineLdaWavefront))
+        "./types.ss"
+        "./objects.ss")
 
-(export Feature)
+(export Feature
+        (import: "./types.ss")
+        (import: "./objects.ss"))
 
 (.def Feature
   requires: '(wavefront/expert-planner wavefront/wavefront-runtime)

@@ -63,7 +63,15 @@
     (kmajor-linear-doublebuf-sa-sram-bloat
      . ((scope . kmajor-q4k-linear)
         (severity . block)
-        (reason . "Double-buffering sA on 128t KMajorPrefetchQ4kLinearOp regresses +9.7% (m8) and +31.7% (m16) due to SRAM occupancy drop")))))
+        (reason . "Double-buffering sA on 128t KMajorPrefetchQ4kLinearOp regresses +9.7% (m8) and +31.7% (m16) due to SRAM occupancy drop")))
+    (pk-m64-q5-0-packed-u16x2-unaligned-replay
+     . ((scope . paired-k-q5-0-prefill)
+        (severity . block)
+        (reason . "Using 4-byte packed_ushort2 loads on 22-byte-strided Q5_0 blocks in BM=64 prefill regresses +25.7% on Apple Silicon due to 2B-aligned odd-block LSU replays; keep 2B ushort loads")))
+    (q4k-v16-cntgt8-qv-prefetch-reg-spill
+     . ((scope . moe-hot-v16-q4k)
+        (severity . block)
+        (reason . "Keeping prefetched Q4_K hd/d/dm/qv live across dual-accumulator c0+c1 MMA loop in cnt>8 Hot-MoE Down regresses +4.7% via register spill; use sb-outer register-lean loop (-18.7%)")))))
 
 (def (resolve-metal-knowledge-ledger (physics MetalAppleSiliconPhysics.))
   +metal-knowledge-ledger+)

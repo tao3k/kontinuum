@@ -7,12 +7,12 @@
 ;;; compose explicitly as `+feature` extensions under `./features/`.
 
 (import (only-in :clan/poo/object .def .o)
-        "types.ss"
-        "objects.ss")
+        "./types.ss"
+        "./objects.ss")
 
 (export WaveCompiler
-        (import: "types.ss")
-        (import: "objects.ss"))
+        (import: "./types.ss")
+        (import: "./objects.ss"))
 
 (.def WaveCompiler
   identity: 'wave-compiler

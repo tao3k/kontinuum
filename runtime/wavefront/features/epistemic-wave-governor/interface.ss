@@ -5,10 +5,12 @@
 ;;; Yuanxu Feature declaration for `(decode +epistemic-wave-governor)`.
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" DecodeEpistemicWaveGovernorFeatureContract)
-        (only-in "./objects.ss" EnableDecodeEpistemicWaveGovernor))
+        "./types.ss"
+        "./objects.ss")
 
-(export Feature)
+(export Feature
+        (import: "./types.ss")
+        (import: "./objects.ss"))
 
 (.def Feature
   requires: '()

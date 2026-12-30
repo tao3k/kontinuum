@@ -174,15 +174,17 @@
       (check (wavefront-coal-hot-km-w8-v16-admissible? 16 2816 704) => #t)
       (check (wavefront-coal-hot-km-w8-v16-admissible? 17 2816 704) => #f)
       (check (wavefront-coal-hot-km-w8-v16-admissible? 16 2816 700) => #f)
-      ;; All 5 dual-tier K-major v16 MoE kernels emitted cleanly
+      ;; All 7 dual-tier K-major v16 MoE kernels emitted cleanly
       (let* ((ast (emit-kmajor-prefetch-moe-v16-tiles-ast))
              (txt (object->string ast)))
-        (check (length ast) => 5)
+        (check (length ast) => 7)
         (check (not (not (string-contains txt "mg_moe_gu_ind_hot_kmajor_pf_w8_v16_f32_q4_k"))) => #t)
         (check (not (not (string-contains txt "mg_moe_gu_ind_hot_kmajor_pf_w8_v16_f32_q4_0"))) => #t)
         (check (not (not (string-contains txt "mg_moe_down_ind_hot_kmajor_pf_w4_v16_f32_q8_0"))) => #t)
         (check (not (not (string-contains txt "mg_moe_down_ind_hot_kmajor_pf_w4_v16_f32_q4_0"))) => #t)
-        (check (not (not (string-contains txt "mg_moe_down_ind_hot_kmajor_pf_w4_v16_f32_q5_0"))) => #t))
+        (check (not (not (string-contains txt "mg_moe_down_ind_hot_kmajor_pf_w4_v16_f32_q5_0"))) => #t)
+        (check (not (not (string-contains txt "mg_moe_down_ind_hot_kmajor_pf_w4_v16_f32_q4_k"))) => #t)
+        (check (not (not (string-contains txt "mg_moe_down_ind_hot_kmajor_pf_w4_v16_f32_q6_k"))) => #t))
       ;; Fused read-only narrow GDN kernel supports linear-RO (is_tree_m == 0) without 2-pass fallback
       (let* ((gast (emit-moe-gdn-decode-tiles-ast))
              (gtxt (object->string gast)))

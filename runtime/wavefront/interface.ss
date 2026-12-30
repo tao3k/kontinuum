@@ -5,11 +5,12 @@
 ;;; Canonical Yuanxu Module Interface (`runtime/wavefront/interface.ss`).
 
 (import (only-in :clan/poo/object .def .o)
-        :tao3k/kontinuum/compiler/abi/interface-macro
-        "types.ss"
-        (prefix-in "objects.ss" impl.))
+        "./types.ss"
+        "./objects.ss")
 
-(export WavefrontEngine)
+(export WavefrontEngine
+        (import: "./types.ss")
+        (import: "./objects.ss"))
 
 (.def WavefrontEngine
   identity: 'wavefront
@@ -23,9 +24,8 @@
   (.o admissions: (.o)
       scope-contract: WavefrontScopeType
       exports:
-      (export-impl-slots impl.
-        wavefront-substrate-id
-        wavefront-active-features))
+      (.o wavefront-substrate-id: wavefront-substrate-id
+          wavefront-active-features: wavefront-active-features))
   features: '(epistemic-wave-governor
               unified-wave-compiler
               geometric-wave-horizon

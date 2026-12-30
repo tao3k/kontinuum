@@ -567,6 +567,12 @@
              (server-ifaces
                (filter (lambda (p) (%string-suffix? "/interface.ss" p))
                        (%list-ss-files "server")))
+             (wavefront-ifaces
+               (filter (lambda (p) (%string-suffix? "/interface.ss" p))
+                       (%list-ss-files "runtime/wavefront")))
+             (wave-compiler-ifaces
+               (filter (lambda (p) (%string-suffix? "/interface.ss" p))
+                       (%list-ss-files "runtime/wave-compiler")))
              (missing-kernel-reexport
                (filter (lambda (p) (not (has-import-reexport? p))) kernel-ifaces))
              (missing-compiler-reexport
@@ -581,6 +587,10 @@
                (filter (lambda (p) (not (has-import-reexport? p))) reasoning-ifaces))
              (missing-server-reexport
                (filter (lambda (p) (not (has-import-reexport? p))) server-ifaces))
+             (missing-wavefront-reexport
+               (filter (lambda (p) (not (has-import-reexport? p))) wavefront-ifaces))
+             (missing-wave-compiler-reexport
+               (filter (lambda (p) (not (has-import-reexport? p))) wave-compiler-ifaces))
              (all-feature-ifaces
                (apply append
                  (map (lambda (root)
@@ -605,5 +615,9 @@
         (check missing-reasoning-reexport => '())
         (check (fx>= (length server-ifaces) 39) => #t)
         (check missing-server-reexport => '())
+        (check (fx>= (length wavefront-ifaces) 16) => #t)
+        (check missing-wavefront-reexport => '())
+        (check (fx>= (length wave-compiler-ifaces) 7) => #t)
+        (check missing-wave-compiler-reexport => '())
         (check (fx>= (length all-feature-ifaces) 100) => #t)
         (check bad-feature-ifaces => '())))))
