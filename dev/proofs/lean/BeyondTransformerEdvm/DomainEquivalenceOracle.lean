@@ -13,6 +13,7 @@ import BeyondTransformerEdvm.AsyncColdTrimAndGatewayFederationLaw
 import BeyondTransformerEdvm.WorkerTier1TrimAndCadenceLaw
 import BeyondTransformerEdvm.LumiBoundedRssAndNocacheSlabLaw
 import BeyondTransformerEdvm.OntologyIntentElasticHotloadLaw
+import BeyondTransformerEdvm.SplitSurgeAndSessionOntologyLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -45,6 +46,7 @@ open BeyondTransformerEdvm.AsyncColdTrimAndGatewayFederationLaw
 open BeyondTransformerEdvm.WorkerTier1TrimAndCadenceLaw
 open BeyondTransformerEdvm.LumiBoundedRssAndNocacheSlabLaw
 open BeyondTransformerEdvm.OntologyIntentElasticHotloadLaw
+open BeyondTransformerEdvm.SplitSurgeAndSessionOntologyLaw
 
 /-- Canonical 2-bit C-ABI encoding of `ResyncAction`:
     `0 = noop`, `1 = syncPrefill`, `2 = rollbackPrefix`, `3 = purgeReset`. -/
@@ -443,6 +445,43 @@ def kontEqOehOverlapAmortizationPack
     (oehOverlapAmortizationPack
       tGpuUs.toNat tAsyncIoUs.toNat batchWidth.toNat
       uniqueColdExperts.toNat sliceKib.toNat (ringHit != 0))
+
+@[export kont_eq_sso_split_surge_admissible]
+def kontEqSsoSplitSurgeAdmissible
+    (closed splitIndReady t2Ready indGateReady compactPlanReady hasSaveRes : UInt8)
+    (hasRecurrent gatedRecReady gatedBatchRecReady : UInt8)
+    (batch maxIndB gdnRo cooldownLeft surgeLive effLive nExperts topK : UInt64) : UInt64 :=
+  if splitSurgeSingleCbAdmissible
+       (closed != 0) (splitIndReady != 0) (t2Ready != 0)
+       (indGateReady != 0) (compactPlanReady != 0) (hasSaveRes != 0)
+       (hasRecurrent != 0) (gatedRecReady != 0) (gatedBatchRecReady != 0)
+       batch.toNat maxIndB.toNat gdnRo.toNat cooldownLeft.toNat
+       surgeLive.toNat effLive.toNat nExperts.toNat topK.toNat
+  then 1 else 0
+
+@[export kont_eq_sso_lumi_defer_evict]
+def kontEqSsoLumiDeferEvict
+    (hasLumiSlab splitT2Direct isPrefill : UInt8) : UInt64 :=
+  if lumiMidDecodeDeferEvict (hasLumiSlab != 0) (splitT2Direct != 0) (isPrefill != 0)
+  then 1 else 0
+
+@[export kont_eq_sso_session_lease_pack]
+def kontEqSsoSessionLeasePack
+    (sameConcept surgeActive hasLearnedAffinity : UInt8)
+    (eventKind availRamMib totalRamMib pressureLevel swapoutPps idleSec : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (sessionLeasePack
+      eventKind.toNat (sameConcept != 0)
+      availRamMib.toNat totalRamMib.toNat pressureLevel.toNat swapoutPps.toNat idleSec.toNat
+      (surgeActive != 0) (hasLearnedAffinity != 0))
+
+@[export kont_eq_sso_wave_union_kib_per_tok]
+def kontEqSsoWaveUnionKibPerTok
+    (allResident : UInt8)
+    (batchWidth uniqueColdExperts sliceKib : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (waveUnionAmortizedColdKibPerTok
+      batchWidth.toNat uniqueColdExperts.toNat sliceKib.toNat (allResident != 0))
 
 /-- `encodeResyncAction` is injective across all 4 `ResyncAction` constructors. -/
 theorem encode_resync_action_injective (a b : ResyncAction)

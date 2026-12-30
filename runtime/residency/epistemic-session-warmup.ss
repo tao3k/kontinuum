@@ -37,7 +37,12 @@
                  pre-wired-expert-slab-driver-shared-chunk-mode?
                  pre-wired-expert-slab-driver-quiescent-promote!)
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-transient-staging
-                 pre-wired-transient-staging? pre-wired-transient-layer-live-hot)
+                 pre-wired-transient-staging pre-wired-transient-staging?
+                 pre-wired-transient-layer-live-hot
+                 pre-wired-transient-staging-lumi-slab)
+        (only-in :tao3k/kontinuum/runtime/wavefront/lumi-nocache-slab
+                 lumi-nocache-slab lumi-nocache-slab?
+                 lumi-nocache-slab-surge-cap lumi-nocache-slab-surge-live-at)
         (only-in :tao3k/kontinuum/runtime/wavefront/expert-overlay-loader
                  expert-extract-top-candidates expert-fill-free-dynamic-layers!)
         (only-in :tao3k/kontinuum/runtime/wavefront/topic-expert-lifecycle
@@ -250,11 +255,18 @@
        (let ((pool (pre-wired-expert-slab-driver-pool pdrv)))
          (if (not (pre-wired-pool-state? pool))
            #t
-           (let ((cap    (pre-wired-pool-state-cap-per-layer (:- pool pre-wired-pool-state)))
-                 (E      (pre-wired-pool-state-n-experts     (:- pool pre-wired-pool-state)))
-                 (sp-b?  (pre-wired-expert-slab-driver-split-ind-batch-ready? pdrv))
-                 (bkl-p  (fxmax 25 (fxmin 75 (active-headroom-bkl-single-cb-min-cap-pct)))))
-             (epistemic-mtp-roi-admissible-with-split-ind? #f sp-b? cap E bkl-p min-pct))))))))
+           (let* ((cap    (pre-wired-pool-state-cap-per-layer (:- pool pre-wired-pool-state)))
+                  (E      (pre-wired-pool-state-n-experts     (:- pool pre-wired-pool-state)))
+                  (stg    (pre-wired-expert-slab-driver-staging pdrv))
+                  (lslab  (and (pre-wired-transient-staging? stg)
+                               (pre-wired-transient-staging-lumi-slab (:- stg pre-wired-transient-staging))))
+                  (sg-cap (if (lumi-nocache-slab? lslab) (lumi-nocache-slab-surge-cap (:- lslab lumi-nocache-slab)) 0))
+                  (sg-liv (lumi-nocache-slab-surge-live-at lslab 0))
+                  (eff-c  (fxmin E (fx+ cap sg-cap)))
+                  (sp-b?  (pre-wired-expert-slab-driver-split-ind-batch-ready? pdrv))
+                  (bkl-p  (fxmax 25 (fxmin 75 (active-headroom-bkl-single-cb-min-cap-pct)))))
+             (or (and sp-b? (fx> sg-liv 0) (fx> E 0) (fx>= (fx* eff-c 100) (fx* E 15)))
+                 (epistemic-mtp-roi-admissible-with-split-ind? #f sp-b? eff-c E bkl-p min-pct)))))))))
 
 ;; Quiescent turn-boundary Hot-Core promotion (`MGS-5`: runs ONLY after turn
 ;; completion under calm UMA headroom with `0 ms` active-decode IOMMU stall).

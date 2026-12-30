@@ -38,6 +38,8 @@
                  graph-tape-encoder? graph-tape-encoder-cache-hits graph-tape-encoder-cache-misses)
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver? pre-wired-expert-slab-driver-stats)
+        (only-in :tao3k/kontinuum/runtime/wavefront/ontology-session-surge-lease
+                 ontology-session-surge-stats-for-driver)
         (only-in "../idwr-span-stream/spine-slab-ledger.ss"
                  slot-spine-slab-ledger? slot-spine-slab-ledger-stats)
         (only-in :tao3k/kontinuum/std/protocols/syntax feature-module-plan?)
@@ -246,7 +248,8 @@
                          ("active_cert_rank" (%alist-ref tl-opt 'nd13-active-cert-rank 2)))
                    #f))
          (pw-h   (if (pre-wired-expert-slab-driver? pdrv-opt)
-                   (let ((st (pre-wired-expert-slab-driver-stats pdrv-opt)))
+                   (let ((st  (pre-wired-expert-slab-driver-stats pdrv-opt))
+                         (lst (ontology-session-surge-stats-for-driver pdrv-opt)))
                      (hash ("be_env_cap" (%alist-ref st 'be-env-cap 0))
                            ("budget_mib" (%alist-ref st 'be-safe-budget-mib 0))
                            ("live_hot" (%alist-ref st 'live-resident-slots 0))
@@ -313,7 +316,13 @@
                            ("oeh_surge_mounts" (%alist-ref st 'oeh-surge-mounts 0))
                            ("oeh_surge_unloads" (%alist-ref st 'oeh-surge-unloads 0))
                            ("oeh_surge_hot_loads" (%alist-ref st 'oeh-surge-hot-loads 0))
-                           ("oeh_surge_causal_unloads" (%alist-ref st 'oeh-surge-causal-unloads 0))))
+                           ("oeh_surge_causal_unloads" (%alist-ref st 'oeh-surge-causal-unloads 0))
+                           ("oeh_lease_retains" (%alist-ref lst 'oeh-lease-retains 0))
+                           ("oeh_lease_mounts" (%alist-ref lst 'oeh-lease-mounts 0))
+                           ("oeh_lease_contracts" (%alist-ref lst 'oeh-lease-contracts 0))
+                           ("oeh_lease_expirations" (%alist-ref lst 'oeh-lease-expirations 0))
+                           ("oeh_incremental_loads" (%alist-ref lst 'oeh-incremental-loads 0))
+                           ("oeh_lease_ttl_sec" (%alist-ref lst 'oeh-lease-ttl-sec 0))))
                    #f))
          (em-h   (if (and (pair? emmu-opt) (pair? (car emmu-opt)))
                    (hash ("gql_nodes" (%alist-ref emmu-opt 'gql-nodes 0))

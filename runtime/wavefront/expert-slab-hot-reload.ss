@@ -482,7 +482,15 @@
       (when (and (fx>= li 0) (fx< li (expert-slab-ind-table-n-layers t))
                  (fx>= eid 0) (fx< eid (expert-slab-ind-table-n-experts t)))
         (%ind-write-u64-addr! prog (s32vector-ref (expert-slab-ind-table-e2addr-gu-bufs t) li) eid ga tmp2)
-        (%ind-write-u64-addr! prog (s32vector-ref (expert-slab-ind-table-e2addr-dn-bufs t) li) eid da tmp2))))
+        (%ind-write-u64-addr! prog (s32vector-ref (expert-slab-ind-table-e2addr-dn-bufs t) li) eid da tmp2)
+        (when (expert-slab-ind-table-t2-ready? t)
+          (let ((slv  (expert-slab-ind-table-t2-slot-layer t))
+                (sev2 (expert-slab-ind-table-t2-slot-eid t))
+                (sc   (expert-slab-ind-table-t2-sc t)))
+            (do ((s 0 (fx+ s 1))) ((fx>= s sc))
+              (when (and (fx= (s32vector-ref slv s) li) (fx= (s32vector-ref sev2 s) eid))
+                (s32vector-set! slv s -1)
+                (s32vector-set! sev2 s -1))))))))
   (void))
 
 (def (expert-slab-ind-sync-unbind-eid! tbl prog (li : :fixnum) (eid : :fixnum)) => :void
@@ -566,6 +574,10 @@
                  (fx< (pre-wired-pool-lookup-slot pool li eid) 0)
                  (or (not (procedure? surge-lookup-fn))
                      (fx< (:- (surge-lookup-fn li eid) :fixnum) 0)))
+        (let ((oli (s32vector-ref (expert-slab-ind-table-t2-slot-layer t) s))
+              (oe  (s32vector-ref (expert-slab-ind-table-t2-slot-eid t) s)))
+          (when (and (fx>= oli 0) (fx>= oe 0) (not (and (fx= oli li) (fx= oe eid))))
+            (expert-slab-ind-t2-unbind-slot! tbl prog pool s surge-lookup-fn)))
         (let ((tmp2 (expert-slab-ind-table-t2-tmp2 t)))
           (%ind-write-u64-addr! prog (s32vector-ref (expert-slab-ind-table-e2addr-gu-bufs t) li) eid
             (+ (expert-slab-ind-table-t2-base-gu t) (* s (expert-slab-ind-table-t2-gs t))) tmp2)

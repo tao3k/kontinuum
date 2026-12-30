@@ -14,6 +14,7 @@
                  split-ind-prefill-harvest-admissible?)
         (only-in :tao3k/kontinuum/std/lease/host-uma-weight-profile host-uma-probe-gguf-weight-profile host-uma-weight-profile-active-working-set-mib)
         (only-in :tao3k/kontinuum/std/lease/slab-residency-single-cb-closure slab-mid-decode-evict-defer-to-quiescent?)
+        (prefix-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/interface ewm.)
         :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool :tao3k/kontinuum/std/lease/holographic-residency-corouting
         :tao3k/kontinuum/std/lease/belady-moe-envelope-residency :tao3k/kontinuum/std/lease/fused-prefill-verify-and-hotcore-closure :tao3k/kontinuum/std/lease/tight-moe-shared-cut-nodecode :tao3k/kontinuum/std/lease/dependent-tier-fpv-and-zero-spill-moe :tao3k/kontinuum/std/lease/hotcore-invariant-prefix-and-cold-fpv :tao3k/kontinuum/std/lease/tight-causality-cold-convergence :tao3k/kontinuum/std/lease/tight-moe-zero-spill-and-title-cold-subslice :tao3k/kontinuum/std/lease/single-authority-corouting-and-mcone-bulk-prefill
         (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy wave-gov-is-prefill-wave? wave-gov-tape-cache-target wave-gov-residency-invariant-row-prune)
@@ -344,7 +345,10 @@
     (let-values (((res-e trans-e bind-plans unbind-sl)
                   (pre-wired-transient-plan-layer-wave!
                     stg pool li eids-list wave-ep #f batch: 1 is-prefill?: #f
-                    defer-evict-to-quiescent?: (slab-mid-decode-evict-defer-to-quiescent? (pre-wired-split-t2-direct-ready? (pre-wired-expert-slab-driver-split-up drv)) #f))))
+                    defer-evict-to-quiescent?: (ewm.sso-lumi-mid-decode-defer-evict?
+                                                 (lumi-nocache-slab? (pre-wired-transient-staging-lumi-slab stg))
+                                                 (pre-wired-split-t2-direct-ready? (pre-wired-expert-slab-driver-split-up drv))
+                                                 #f))))
       (%materialize-tier1-binds! drv lay bind-plans unbind-sl)
       (let ((stage-e2s (and (pair? trans-e)
                             (pre-wired-split-stage-chunk-with-preadvise!
@@ -527,7 +531,10 @@
       (let-values (((res-e trans-e bind-plans unbind-sl)
                     (pre-wired-transient-plan-layer-wave!
                       stg pool li ord-eids plan-ep freq-al batch: B is-prefill?: pf? fused-spine?: fused?
-                      defer-evict-to-quiescent?: (slab-mid-decode-evict-defer-to-quiescent? (and (not pf?) (pre-wired-split-t2-direct-ready? (pre-wired-expert-slab-driver-split-up drv))) #f))))
+                      defer-evict-to-quiescent?: (ewm.sso-lumi-mid-decode-defer-evict?
+                                                   (lumi-nocache-slab? (pre-wired-transient-staging-lumi-slab stg))
+                                                   (pre-wired-split-t2-direct-ready? (pre-wired-expert-slab-driver-split-up drv))
+                                                   pf?))))
         (%materialize-tier1-binds! drv lay bind-plans unbind-sl)
         (let* ((tchunks (if (null? trans-e) (list '()) (pre-wired-transient-chunk-by-n trans-e sc)))
                (nw      (length tchunks))
@@ -797,6 +804,14 @@
                    (rl2-l (and (fx>= li 0) (fx< li (vector-length rl2s))
                                (:- (vector-ref rl2s li) :s32vector))))
               (gpu-prog-read-u32! prog (pre-wired-slab-layer-b-top-ids lay) 0 ids need)
+              (let ((hk (concurrent-table-ref +pool-slab-hooks+ 'observe #f)))
+                (when hk
+                  (let ((ws (if (fx<= need (f32vector-length (pre-wired-expert-slab-driver-tmp-ws-f32 drv)))
+                              (pre-wired-expert-slab-driver-tmp-ws-f32 drv)
+                              (let ((nw (make-f32vector need 0.0)))
+                                (set! (pre-wired-expert-slab-driver-tmp-ws-f32 drv) nw) nw))))
+                    (gpu-prog-read-f32! prog (pre-wired-slab-layer-b-top-w lay) 0 ws need)
+                    (hk drv li effB K E ids ws))))
               (let ((eids '()) (top1 -1) (top2 -1) (top3 -1))
                 (do ((i (fx- need 1) (fx- i 1))) ((fx< i 0))
                   (let ((e (u32vector-ref ids i)))
@@ -872,6 +887,14 @@
                 (when (fx< (s32vector-ref live-v li) lcap)
                   (set! any-free? #t))
                 (gpu-prog-read-u32! prog (pre-wired-slab-layer-b-top-ids lay) 0 ids need)
+                (let ((hk (concurrent-table-ref +pool-slab-hooks+ 'observe #f)))
+                  (when hk
+                    (let ((ws (if (fx<= need (f32vector-length (pre-wired-expert-slab-driver-tmp-ws-f32 drv)))
+                                (pre-wired-expert-slab-driver-tmp-ws-f32 drv)
+                                (let ((nw (make-f32vector need 0.0)))
+                                  (set! (pre-wired-expert-slab-driver-tmp-ws-f32 drv) nw) nw))))
+                      (gpu-prog-read-f32! prog (pre-wired-slab-layer-b-top-w lay) 0 ws need)
+                      (hk drv li B K E ids ws))))
                 (do ((i 0 (fx+ i 1))) ((fx>= i need))
                   (let ((e (u32vector-ref ids i)))
                     (when (and (fx>= e 0) (fx< e E))

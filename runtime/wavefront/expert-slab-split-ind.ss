@@ -47,6 +47,7 @@
                  wave-gov-single-cb-superblock-layers wave-gov-single-cb-max-layer-misses)
         (only-in :tao3k/kontinuum/runtime/config/active-snapshot
                  active-headroom-bkl-single-cb-min-cap-pct)
+        (prefix-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/interface ewm.)
         "device-program.ss"
         "unified-wave-compiler.ss"
         "graph-dispatch-encoder.ss"
@@ -132,7 +133,8 @@
        (fl-root : :fixnum) (fl-spec : :fixnum) (k-min : :fixnum)
        (ids : :u32vector) (ws : :f32vector) (e2s : :s32vector)
        (t2-rlayer #f) (t2-reid #f) (layer-idx : :fixnum := -1)
-       (prefix-50pct? : :boolean := #f)) => :list
+       (prefix-50pct? : :boolean := #f)
+       (surge-lookup-fn #f)) => :list
   (let* ((e2s-len (s32vector-length e2s))
          (in-t2   (make-u8vector (fxmax 1 E) 0))
          (picked  (make-u8vector (fxmax 1 E) 0))
@@ -148,11 +150,16 @@
                 (u8vector-set! in-t2 eid 1)))))))
     (let ((is-res? (lambda (e)
                      (and (fx>= e 0) (fx< e E)
-                          (or (and (fx< e e2s-len) (fx>= (s32vector-ref e2s e) 0))
-                              (not (fx= (u8vector-ref in-t2 e) 0))))))
+                          (ewm.sso-split-surge-expert-resident?
+                            (and (fx< e e2s-len) (fx>= (s32vector-ref e2s e) 0))
+                            (and surge-lookup-fn (fx>= layer-idx 0)
+                                 (fx>= (:- (surge-lookup-fn layer-idx e) :fixnum) 0))
+                            (not (fx= (u8vector-ref in-t2 e) 0))))))
           (add!    (lambda (e)
                      (when (and (fx>= e 0) (fx< e E)
                                 (not (and (fx< e e2s-len) (fx>= (s32vector-ref e2s e) 0)))
+                                (not (and surge-lookup-fn (fx>= layer-idx 0)
+                                          (fx>= (:- (surge-lookup-fn layer-idx e) :fixnum) 0)))
                                 (fx= (u8vector-ref in-t2 e) 0)
                                 (fx= (u8vector-ref picked e) 0))
                        (u8vector-set! picked e 1)
@@ -485,13 +492,29 @@
                     #t (expert-slab-split-ind-table-gated-rec-ready? t)
                     (fx>= (expert-slab-split-ind-table-save-res-buf t) 0)
                     B max-b gdn-ro
-                    cap E K live-hot eff-cd bkl-p 50 brec?))))
+                    cap E K live-hot eff-cd bkl-p 50 brec?)))
+           (surge-1cb?
+             (and (not std-ok?)
+                  (not ckpt-mode-b?)
+                  (ewm.sso-split-surge-single-cb-admissible?
+                    (expert-slab-split-ind-table-closed? t)
+                    #t
+                    (expert-slab-split-ind-table-t2-ready? t)
+                    (expert-slab-split-ind-table-ind-gate-ready? t)
+                    (expert-slab-split-ind-table-compact-plan-ready? t)
+                    (fx>= (expert-slab-split-ind-table-save-res-buf t) 0)
+                    (expert-slab-split-ind-table-has-recurrent? t)
+                    (expert-slab-split-ind-table-gated-rec-ready? t)
+                    brec?
+                    B max-b gdn-ro eff-cd
+                    (fxmin (expert-slab-split-ind-table-surge-cap-extra t) (fxmax 0 live-hot))
+                    (fxmax 0 live-hot) E K))))
       (cond
         ((and (fx> cd 0) (not sl-gg?))
          (set! (expert-slab-split-ind-table-cooldown-left t) (fx- cd 1)) #f)
         ((and (fx>= B 9) (not sl-gg?))
          #f)
-        ((not (or std-ok? ckpt-mode-b?))
+        ((not (or std-ok? ckpt-mode-b? surge-1cb?))
          #f)
         (else
          (case (.call SlabConvergencePolicy. entropy-stratum res-floor-q16 h-ok? eff-h)
@@ -629,7 +652,7 @@
                                    (set! (expert-slab-split-ind-table-in-place-plan-resumes t)
                                      (fx+ (expert-slab-split-ind-table-in-place-plan-resumes t) 1))
                                    (hlp (cons (vector mk e m-lo hi hlm? sctx1 prec) (cdr hs)) hits-n nm bailed? mk))
-                                 (let ((direct? (or ig-used? (and (fx= mk e) (not hlm?)))))
+                                 (let ((direct? (and (not ig-used?) (fx= mk e) (not hlm?))))
                                    (unless ig-used?
                                      (gpu-prog-copy-buf! prog sres (fx* miss-li l-str) prog b-res 0 b-rb))
                                    (let ((etk (run-exact-subrange! m-lo m-hi (if (and (fx= m-hi hi) hlm?) 1 0) direct?)))

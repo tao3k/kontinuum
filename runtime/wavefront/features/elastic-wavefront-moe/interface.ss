@@ -9,12 +9,14 @@
         "./objects.ss"
         "./coexistent-spacetime-policy.ss"
         "./lumi-bounded-residency-policy.ss"
-        "./adaptive-elastic-residency-policy.ss")
+        "./adaptive-elastic-residency-policy.ss"
+        "./session-ontology-surge-policy.ss")
 
 (export Feature
         (import: "./types.ss" "./objects.ss" "./coexistent-spacetime-policy.ss"
                  "./lumi-bounded-residency-policy.ss"
-                 "./adaptive-elastic-residency-policy.ss"))
+                 "./adaptive-elastic-residency-policy.ss"
+                 "./session-ontology-surge-policy.ss"))
 
 (.def Feature
   requires: '(wavefront/expert-planner wavefront/wavefront-runtime wavefront/spine-lda-wavefront)

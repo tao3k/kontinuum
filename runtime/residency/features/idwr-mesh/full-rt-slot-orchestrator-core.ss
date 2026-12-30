@@ -41,8 +41,10 @@
                  pre-wired-transient-staging? pre-wired-transient-staging-lumi-slab)
         (only-in :tao3k/kontinuum/runtime/wavefront/lumi-nocache-slab lumi-nocache-slab?)
         (only-in :tao3k/kontinuum/runtime/wavefront/ontology-intent-hot-loader
-                 ontology-intent-loader-for-prog
-                 ontology-intent-contract-on-pressure!)
+                 ontology-intent-loader-for-prog)
+        (only-in :tao3k/kontinuum/runtime/wavefront/ontology-session-surge-lease
+                 ontology-session-surge-quiescent-tick!
+                 ontology-session-surge-close!)
         (prefix-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/interface ewm.)
         (only-in :tao3k/kontinuum/profiles/inference/objects
                  resolve-model-profile model-profile-dflash-dir)
@@ -200,6 +202,8 @@
       (set! (full-rt-worker-ctx-mimo-gdn-pool st) #f)
       (set! (full-rt-worker-ctx-actuator st) #f)
       (when cur-rt
+        (let ((obk (ontology-intent-loader-for-prog (model-session-graph cur-rt))))
+          (when obk (ontology-session-surge-close! obk)))
         (full-rt-wave-session-release! (model-session-graph cur-rt))
         (step-fn "swap-session-close" (lambda () (model-session-close! cur-rt)))
         (set! (full-rt-worker-ctx-rt st) #f))
@@ -385,7 +389,7 @@
                                  (lumi-nocache-slab? (pre-wired-transient-staging-lumi-slab sq)))))
           (let ((obk (ontology-intent-loader-for-prog prog)))
             (when obk
-              (ontology-intent-contract-on-pressure! obk))))
+              (ontology-session-surge-quiescent-tick! obk))))
         (when (and pdrv-q
                    (not (pre-wired-expert-slab-driver-inram-strided? pdrv-q))
                    (and ap (idwr-plan-overram-quiescent-residency? ap))

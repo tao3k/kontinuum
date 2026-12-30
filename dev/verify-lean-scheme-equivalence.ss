@@ -75,7 +75,11 @@
         %lean-oeh-adaptive-envelope-pack
         %lean-oeh-ontology-action
         %lean-oeh-continuous-hotreload
-        %lean-oeh-overlap-pack)
+        %lean-oeh-overlap-pack
+        %lean-sso-split-surge
+        %lean-sso-lumi-defer
+        %lean-sso-session-lease
+        %lean-sso-wave-union)
 
 (begin-foreign
   (namespace ("tao3k/kontinuum/dev/verify-lean-scheme-equivalence#"
@@ -124,7 +128,11 @@
               %lean-oeh-adaptive-envelope-pack
               %lean-oeh-ontology-action
               %lean-oeh-continuous-hotreload
-              %lean-oeh-overlap-pack))
+              %lean-oeh-overlap-pack
+              %lean-sso-split-surge
+              %lean-sso-lumi-defer
+              %lean-sso-session-lease
+              %lean-sso-wave-union))
   (c-declare #<<END-C
 #include <dlfcn.h>
 #include <stdint.h>
@@ -178,6 +186,10 @@ static uint64_t (*g_fn_oeh_env)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t
 static uint64_t (*g_fn_oeh_ont)(uint8_t, uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
 static uint64_t (*g_fn_oeh_hot)(uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
 static uint64_t (*g_fn_oeh_ovl)(uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_sso_split)(uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_sso_defer)(uint8_t, uint8_t, uint8_t) = NULL;
+static uint64_t (*g_fn_sso_lease)(uint8_t, uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_sso_wu)(uint8_t, uint64_t, uint64_t, uint64_t) = NULL;
 
 static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     if (g_fn_resync != NULL) return 1;
@@ -250,6 +262,10 @@ static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     g_fn_oeh_ont     = dlsym(h, "kont_eq_oeh_ontology_residency_action");
     g_fn_oeh_hot     = dlsym(h, "kont_eq_oeh_continuous_hotreload_decision");
     g_fn_oeh_ovl     = dlsym(h, "kont_eq_oeh_overlap_amortization_pack");
+    g_fn_sso_split   = dlsym(h, "kont_eq_sso_split_surge_admissible");
+    g_fn_sso_defer   = dlsym(h, "kont_eq_sso_lumi_defer_evict");
+    g_fn_sso_lease   = dlsym(h, "kont_eq_sso_session_lease_pack");
+    g_fn_sso_wu      = dlsym(h, "kont_eq_sso_wave_union_kib_per_tok");
     return (g_fn_resync && g_fn_root_w && g_fn_horizon &&
             g_fn_scratch && g_fn_ewma && g_fn_regime &&
             g_fn_sc3_ucap && g_fn_quot_acc && g_fn_coexist && g_fn_latent &&
@@ -261,7 +277,8 @@ static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
             g_fn_trim_mode && g_fn_stride_cnt && g_fn_dg_route && g_fn_dag_dig &&
             g_fn_wtc_probe && g_fn_wtc_trim_acc && g_fn_wtc_b3_step &&
             g_fn_lumi_plan && g_fn_lumi_repl && g_fn_lumi_util && g_fn_probe_act &&
-            g_fn_oeh_env && g_fn_oeh_ont && g_fn_oeh_hot && g_fn_oeh_ovl) ? 1 : 0;
+            g_fn_oeh_env && g_fn_oeh_ont && g_fn_oeh_hot && g_fn_oeh_ovl &&
+            g_fn_sso_split && g_fn_sso_defer && g_fn_sso_lease && g_fn_sso_wu) ? 1 : 0;
 }
 
 static int64_t kont_call_resync(int so, int es, int cg, int64_t db, int64_t da, int64_t tp) {
@@ -422,6 +439,23 @@ static int64_t kont_call_oeh_hot(int sp, int pf, int dt, int op, int t2,
 static uint64_t kont_call_oeh_ovl(int rh, int64_t tg, int64_t ti, int64_t bw, int64_t uc, int64_t sk) {
     return g_fn_oeh_ovl((uint8_t)rh, (uint64_t)tg, (uint64_t)ti, (uint64_t)bw, (uint64_t)uc, (uint64_t)sk);
 }
+static int64_t kont_call_sso_split(int cl, int si, int t2, int ig, int cp, int sr, int hr, int gr, int gbr,
+                                   int64_t b, int64_t mb, int64_t gdn, int64_t cd, int64_t sg, int64_t ef, int64_t ne, int64_t tk) {
+    return (int64_t)g_fn_sso_split((uint8_t)cl, (uint8_t)si, (uint8_t)t2, (uint8_t)ig, (uint8_t)cp, (uint8_t)sr,
+                                   (uint8_t)hr, (uint8_t)gr, (uint8_t)gbr,
+                                   (uint64_t)b, (uint64_t)mb, (uint64_t)gdn, (uint64_t)cd,
+                                   (uint64_t)sg, (uint64_t)ef, (uint64_t)ne, (uint64_t)tk);
+}
+static int64_t kont_call_sso_defer(int hl, int t2d, int pf) {
+    return (int64_t)g_fn_sso_defer((uint8_t)hl, (uint8_t)t2d, (uint8_t)pf);
+}
+static int64_t kont_call_sso_lease(int sc, int sa, int hl, int64_t ev, int64_t av, int64_t tr, int64_t pr, int64_t sw, int64_t id) {
+    return (int64_t)g_fn_sso_lease((uint8_t)sc, (uint8_t)sa, (uint8_t)hl,
+                                   (uint64_t)ev, (uint64_t)av, (uint64_t)tr, (uint64_t)pr, (uint64_t)sw, (uint64_t)id);
+}
+static int64_t kont_call_sso_wu(int ar, int64_t bw, int64_t uc, int64_t sk) {
+    return (int64_t)g_fn_sso_wu((uint8_t)ar, (uint64_t)bw, (uint64_t)uc, (uint64_t)sk);
+}
 END-C
 )
   (define %oracle-load! (c-lambda (UTF-8-string UTF-8-string) int "kont_oracle_load"))
@@ -469,7 +503,11 @@ END-C
   (define %lean-oeh-adaptive-envelope-pack (c-lambda (int64 int64 int64 int64 int64 int64 int64 int64 int64 int64 int64) unsigned-int64 "kont_call_oeh_env"))
   (define %lean-oeh-ontology-action (c-lambda (int int int int64 int64 int64 int64 int64) int64 "kont_call_oeh_ont"))
   (define %lean-oeh-continuous-hotreload (c-lambda (int int int int int int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_oeh_hot"))
-  (define %lean-oeh-overlap-pack (c-lambda (int int64 int64 int64 int64 int64) unsigned-int64 "kont_call_oeh_ovl")))
+  (define %lean-oeh-overlap-pack (c-lambda (int int64 int64 int64 int64 int64) unsigned-int64 "kont_call_oeh_ovl"))
+  (define %lean-sso-split-surge (c-lambda (int int int int int int int int int int64 int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_sso_split"))
+  (define %lean-sso-lumi-defer (c-lambda (int int int) int64 "kont_call_sso_defer"))
+  (define %lean-sso-session-lease (c-lambda (int int int int64 int64 int64 int64 int64 int64) int64 "kont_call_sso_lease"))
+  (define %lean-sso-wave-union (c-lambda (int int64 int64 int64) int64 "kont_call_sso_wu")))
 
 (def (%lcg-next (s : :fixnum)) => :fixnum
   (fxand (fx+ (fx* (fxand s #x7fffff) 1103515245) 12345) #x3fffffff))
@@ -967,8 +1005,67 @@ END-C
                   (ewm.oeh-overlap-amortization-pack tg ti bw uc sk rh?)
                   (%lean-oeh-overlap-pack (if rh? 1 0) tg ti bw uc sk)
                   (list rh? tg ti bw uc sk)))
+          ;; 46. `splitSurgeSingleCbAdmissible` (`SSO-1`)
+          (let* ((cl?  (fx= (next-r! 8) 0))
+                 (si?  (fx> (next-r! 8) 0))
+                 (t2?  (fx> (next-r! 8) 0))
+                 (ig?  (fx> (next-r! 8) 0))
+                 (cp?  (fx> (next-r! 8) 0))
+                 (sr?  (fx> (next-r! 8) 0))
+                 (hr?  (fx= (next-r! 2) 1))
+                 (gr?  (fx> (next-r! 4) 0))
+                 (gbr? (fx= (next-r! 2) 1))
+                 (b    (next-r! 12))
+                 (mb   (next-r! 12))
+                 (gdn  (next-r! 3))
+                 (cd   (if (fx= (next-r! 4) 0) (fx+ 1 (next-r! 4)) 0))
+                 (sg   (if (fx= (next-r! 4) 0) 0 (fx+ 1 (next-r! 80))))
+                 (ef   (next-r! 260))
+                 (ne   (if (fx= (next-r! 16) 0) 0 (fx+ 1 (next-r! 256))))
+                 (tk   (next-r! 12)))
+            (chk! "sso-split-surge-admissible"
+                  (if (ewm.sso-split-surge-single-cb-admissible?
+                        cl? si? t2? ig? cp? sr? hr? gr? gbr? b mb gdn cd sg ef ne tk)
+                    1 0)
+                  (%lean-sso-split-surge
+                    (if cl? 1 0) (if si? 1 0) (if t2? 1 0) (if ig? 1 0) (if cp? 1 0)
+                    (if sr? 1 0) (if hr? 1 0) (if gr? 1 0) (if gbr? 1 0)
+                    b mb gdn cd sg ef ne tk)
+                  (list cl? si? t2? ig? cp? sr? hr? gr? gbr? b mb gdn cd sg ef ne tk)))
+          ;; 47. `lumiMidDecodeDeferEvict` (`SSO-2`)
+          (let* ((hl?  (fx= (next-r! 2) 1))
+                 (t2d? (fx= (next-r! 2) 1))
+                 (pf?  (fx= (next-r! 2) 1)))
+            (chk! "sso-lumi-defer-evict"
+                  (if (ewm.sso-lumi-mid-decode-defer-evict? hl? t2d? pf?) 1 0)
+                  (%lean-sso-lumi-defer (if hl? 1 0) (if t2d? 1 0) (if pf? 1 0))
+                  (list hl? t2d? pf?)))
+          ;; 48. `sessionLeasePack` (`SSO-3`)
+          (let* ((ev  (next-r! 6))
+                 (sc? (fx= (next-r! 2) 1))
+                 (tr  (if (fx= (next-r! 16) 0) 0 (fx+ 4096 (fx* 1024 (next-r! 64)))))
+                 (av  (if (fx= tr 0) 0 (next-r! (fx+ tr 1))))
+                 (pr  (if (fx= (next-r! 5) 0) (fx+ 1 (next-r! 2)) 0))
+                 (sw  (if (fx= (next-r! 5) 0) (fx+ 1 (next-r! 4)) 0))
+                 (id  (next-r! 200))
+                 (sa? (fx= (next-r! 2) 1))
+                 (hl? (fx= (next-r! 2) 1)))
+            (chk! "sso-session-lease-pack"
+                  (ewm.sso-session-lease-pack ev sc? av tr pr sw id sa? hl?)
+                  (%lean-sso-session-lease
+                    (if sc? 1 0) (if sa? 1 0) (if hl? 1 0) ev av tr pr sw id)
+                  (list ev sc? av tr pr sw id sa? hl?)))
+          ;; 49. `waveUnionAmortizedColdKibPerTok` (`SSO-4`)
+          (let* ((ar? (fx= (next-r! 4) 0))
+                 (bw  (next-r! 10))
+                 (uc  (next-r! 64))
+                 (sk  (fx+ 128 (next-r! 4096))))
+            (chk! "sso-wave-union-kib-per-tok"
+                  (ewm.sso-wave-union-cold-kib-per-tok bw uc sk ar?)
+                  (%lean-sso-wave-union (if ar? 1 0) bw uc sk)
+                  (list ar? bw uc sk)))
           (lp (fx+ i 1))))
-      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=45 samples_per_law=" samples
+      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=49 samples_per_law=" samples
                  " total_checks=" total " mismatches=" mismatches)
       total)))
 

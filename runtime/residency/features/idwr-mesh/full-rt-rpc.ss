@@ -45,7 +45,17 @@
                  gpu-prog-oopp-compacted? gpu-prog-op-count gpu-prog-read-op +mg-op-gqa-attn+)
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver-for-prog pre-wired-expert-slab-driver-set-certificate!
-                 pre-wired-expert-slab-driver-inram-strided? pre-wired-expert-slab-driver-coal-ready?)
+                 pre-wired-expert-slab-driver-inram-strided? pre-wired-expert-slab-driver-coal-ready?
+                 pre-wired-expert-slab-driver-staging)
+        (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-transient-staging
+                 pre-wired-transient-staging? pre-wired-transient-staging-lumi-slab)
+        (only-in :tao3k/kontinuum/runtime/wavefront/lumi-nocache-slab lumi-nocache-slab?)
+        (only-in :tao3k/kontinuum/runtime/wavefront/ontology-intent-hot-loader
+                 ontology-intent-loader-for-prog)
+        (only-in :tao3k/kontinuum/runtime/wavefront/ontology-session-surge-lease
+                 ontology-session-surge-begin-turn!
+                 ontology-session-surge-end-turn!
+                 ontology-session-surge-close!)
         (only-in :tao3k/kontinuum/std/lease/stream-cert-and-memory-rectification
                  StreamCertGovernancePolicy. resolve-stream-cert-governance
                  stream-cert-governance-config-caller-floor-rank
@@ -409,7 +419,8 @@
                         (force-output (host-console-error-port))
                         (%write-frame+payload! conn (%enc-frame +op-idwr-full-stream+ seq 2 (list 2 dl)) db dl)
                         (force-output conn))
-                      (let ((topic-open? #f))
+                      (let ((topic-open? #f)
+                            (oeh-focals  (list (if (and (string? slot-pid) (fx> (string-length slot-pid) 0)) slot-pid "reasoning-turn"))))
                         (let ((c4-pre (full-rt-worker-ctx-c4-stack st)))
                           (when (c4-rewriter-stack? c4-pre) (c4-rewriter-stack-on-turn-reset! c4-pre)))
                         (let ((rt-pre (full-rt-worker-ctx-rt st)))
@@ -425,10 +436,38 @@
                                   ((fx= pf-rk 0) (pre-wired-expert-slab-driver-set-certificate! pdrv-pre BoundedKlCert.))
                                   ((fx= pf-rk 1) (pre-wired-expert-slab-driver-set-certificate! pdrv-pre ArgmaxInvariantCert.))
                                   ((fx>= pf-rk 2) (pre-wired-expert-slab-driver-set-certificate! pdrv-pre ZeroUlpExactCert.))))
-                              (topic-lifecycle-begin-turn!
-                                prog-pre turns-str (full-rt-worker-ctx-live-kv-len st)
-                                tenant-domain: "worker-chat" slot-id: slot corpus-epoch: 1)
-                              (set! topic-open? #t))))
+                              (let-values (((t-shift? _t-rec _t-recalled? _t-ff)
+                                            (topic-lifecycle-begin-turn!
+                                              prog-pre turns-str (full-rt-worker-ctx-live-kv-len st)
+                                              tenant-domain: "worker-chat" slot-id: slot corpus-epoch: 1)))
+                                (set! topic-open? #t)
+                                ;; Derive conversation-root concept key from the first turn segment of `turns-str`
+                                ;; (delimited by `\x01` in OpenAI chat encoding): identical across multi-turn
+                                ;; continuations (`RETAIN_AND_REFRESH`, 0 redundant reloads) and distinct on a
+                                ;; new conversation or topic shift (`CONTRACT_TO_BASE_FLOOR`, zero zombies).
+                                (let* ((n-ts  (if (string? turns-str) (string-length turns-str) 0))
+                                       (root-seg
+                                         (if (fx<= n-ts 0)
+                                           ""
+                                           (let* ((st0 (if (char=? (string-ref turns-str 0) (integer->char 1)) 1 0))
+                                                  (en0 (let slp ((i st0))
+                                                         (cond ((fx>= i n-ts) n-ts)
+                                                               ((char=? (string-ref turns-str i) (integer->char 1)) i)
+                                                               (else (slp (fx+ i 1)))))))
+                                             (substring turns-str st0 (fxmin en0 (fx+ st0 256)))))))
+                                  (when (fx> (string-length root-seg) 0)
+                                    (set! oeh-focals
+                                      (list (string-append "session:" (number->string (equal?-hash root-seg)))))))
+                                (when (and pdrv-pre
+                                           (let ((stg-p (pre-wired-expert-slab-driver-staging pdrv-pre)))
+                                             (and (pre-wired-transient-staging? stg-p)
+                                                  (lumi-nocache-slab? (pre-wired-transient-staging-lumi-slab stg-p)))))
+                                  (let ((obk (ontology-intent-loader-for-prog prog-pre)))
+                                    (when obk
+                                      (ontology-session-surge-begin-turn!
+                                        obk oeh-focals
+                                        same-topic?: (not t-shift?)
+                                        demand-bps: (if think-val 8500 7000)))))))))
                         (let* ((tf0     (full-rt-slot-now-us))
                                (rt-pre0 (full-rt-worker-ctx-rt st))
                                (em-st   (or (full-rt-worker-ctx-emmu-org-gql st)
@@ -763,6 +802,16 @@
                                               (%write-frame+payload! conn (%enc-frame +op-idwr-full-stream+ seq +stream-status-done+
                                                 (list emitted-n (vector-ref tel-summary 1) (vector-ref tel-summary 2) (vector-ref tel-summary 3) (vector-ref tel-summary 4) (vector-ref tel-summary 5) rss-end 0 fr-code meta-len)) meta-u8 meta-len)
                                               (force-output conn)))
+                                            (let ((pdrv-e2 (pre-wired-expert-slab-driver-for-prog prog)))
+                                              (when (and pdrv-e2
+                                                         (let ((stg-e2 (pre-wired-expert-slab-driver-staging pdrv-e2)))
+                                                           (and (pre-wired-transient-staging? stg-e2)
+                                                                (lumi-nocache-slab? (pre-wired-transient-staging-lumi-slab stg-e2)))))
+                                                (let ((obk2 (ontology-intent-loader-for-prog prog)))
+                                                  (when obk2
+                                                    (ontology-session-surge-end-turn!
+                                                      obk2 oeh-focals
+                                                      demand-bps: (if think-val 8500 7000))))))
                                             (set! quiescent-job
                                               (vector rt prog slot slot-pid gguf turns-str pos-before
                                                       (atomic-fxbox-ref think-tok-cnt (memory-order relaxed))
@@ -797,7 +846,10 @@
   (let ((st (.@ host full-rt-state)))
     (when st
       (let ((rt (full-rt-worker-ctx-rt st)))
-        (when rt (full-rt-wave-session-release! (model-session-graph rt))))
+        (when rt
+          (let ((obk (ontology-intent-loader-for-prog (model-session-graph rt))))
+            (when obk (ontology-session-surge-close! obk)))
+          (full-rt-wave-session-release! (model-session-graph rt))))
       (full-rt-worker-close! st)))
   (atomic-box-set! (.@ host active-slot-box) 0))
 

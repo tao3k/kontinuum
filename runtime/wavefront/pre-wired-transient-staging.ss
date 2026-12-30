@@ -431,7 +431,8 @@
        (up-base-off : :integer := 0)
        (up-stride : :integer := 0)
        (up-fstride : :integer := 0)
-       (max-k : :fixnum := 2)) => :fixnum
+       (max-k : :fixnum := 2)
+       (extra-t2-unbind-fn : :t := #f)) => :fixnum
   (if (or (null? cand-eids) (fx<= max-k 0) (fx< nli 0)
           (fx>= nli (pre-wired-transient-staging-n-layers stg))
           (not (pre-wired-transient-staging-cold-dontneed? stg)))
@@ -487,6 +488,8 @@
                            (n-tks 0))
                       (when ind
                         (expert-slab-ind-t2-unbind-slot! ind prog pool cur sg-fn))
+                      (when (procedure? extra-t2-unbind-fn)
+                        (extra-t2-unbind-fn cur))
                       (u8vector-set! rinf cur 1)
                       (%stg-t2-replace-map! rlayer reid rcred rle2s cur nli e)
                       (set! n-tks (gpu-prog-copy-mmap-stripes-async! prog mi (+ gu-base-off (* e fgs)) sgu (* cur gs) fgs tks n-tks st-sz))

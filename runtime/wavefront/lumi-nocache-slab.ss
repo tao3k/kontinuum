@@ -330,13 +330,14 @@
 ;; ── On-Demand Elastic Surge Slab Lifecycle (`OEH-1` / `OEH-2`) ──────────────
 
 (def (lumi-nocache-slab-mount-surge!
-       (slab : lumi-nocache-slab) (n-experts : :fixnum) (surge-cap-per-layer : :fixnum)) => :boolean
+       (slab : lumi-nocache-slab) (n-experts : :fixnum) (surge-cap-per-layer : :fixnum)
+       (unbind-fn : :t := #f)) => :boolean
   (cond
     ((or (lumi-nocache-slab-closed? slab) (fx<= surge-cap-per-layer 0) (fx<= n-experts 0)) #f)
     ((fx>= (lumi-nocache-slab-surge-cap slab) surge-cap-per-layer) #t)
     (else
      (when (fx> (lumi-nocache-slab-surge-cap slab) 0)
-       (lumi-nocache-slab-unload-surge! slab #f))
+       (lumi-nocache-slab-unload-surge! slab unbind-fn))
      (let* ((prog  (lumi-nocache-slab-prog slab))
             (nl    (lumi-nocache-slab-n-layers slab))
             (sp?   (lumi-nocache-slab-split-gu? slab))
@@ -570,7 +571,10 @@
               (let ((eid (s32vector-ref seid s)))
                 (when (fx>= eid 0)
                   (unbind-ind-fn l eid)
-                  (set! unb (fx+ unb 1))))))))
+                  (set! unb (fx+ unb 1)))))))
+        (when (fx> unb 0)
+          (set! (lumi-nocache-slab-surge-causal-u slab)
+            (fx+ (lumi-nocache-slab-surge-causal-u slab) unb))))
       (when prog
         ;; Drain completed Metal tickets FIRST so `n_active_tickets == 0` and
         ;; `gpu-prog-free-buf!` immediately purges (`MTLPurgeableStateEmpty`) +

@@ -41,6 +41,9 @@
   ontology-intent-loader-for-prog
   ontology-intent-extend-contract!
   ontology-intent-seed-concept-affinity!
+  ontology-intent-has-learned-affinity?
+  ontology-intent-set-focals!
+  ontology-intent-refresh-surge!
   ontology-intent-activate!
   ontology-intent-retract-or-close!
   ontology-intent-contract-on-pressure!
@@ -210,6 +213,7 @@
 
 (def (%driver-surge-bind/unbind (drv : pre-wired-expert-slab-driver))
   (let ((prog (pre-wired-expert-slab-driver-prog drv))
+        (pool (:- (pre-wired-expert-slab-driver-pool drv) pre-wired-pool-state))
         (stg  (:- (pre-wired-expert-slab-driver-staging drv) pre-wired-transient-staging))
         (sup  (pre-wired-expert-slab-driver-split-up drv))
         (sp?  (pre-wired-slab-layer-split-gu? (:- (vector-ref (pre-wired-expert-slab-driver-layers drv) 0) pre-wired-slab-layer))))
@@ -219,9 +223,10 @@
           (pre-wired-split-sync-ind-bind-surge-u64! sup prog li eid ga ua da)
           (pre-wired-transient-sync-ind-bind-surge-u64! stg prog li eid ga da)))
       (lambda (li eid)
-        (if sp?
-          (pre-wired-split-sync-ind-unbind-eid! sup prog li eid)
-          (pre-wired-transient-sync-ind-unbind-eid! stg prog li eid))))))
+        (when (fx< (pre-wired-pool-lookup-slot pool li eid) 0)
+          (if sp?
+            (pre-wired-split-sync-ind-unbind-eid! sup prog li eid)
+            (pre-wired-transient-sync-ind-unbind-eid! stg prog li eid)))))))
 
 ;; Activate Ontology-Memory reasoning intent (`focal-concepts` + open-world `edges`):
 ;; evaluates hardware-adaptive `OEH-1` envelope (ZERO hardcoded `4G`!), mounts unzeroed
@@ -285,12 +290,14 @@
             ;; Exact-fit demand-driven surge sizing: NEVER allocate unused empty surge slots!
             ;; When a new concept has 0 learned affinities yet (`max-c == 0`), keep Base Floor
             ;; intact (`0 MiB` extra) while `active-focals` observes router affinities live.
-            (let ((need-cap (fxmin scap max-c)))
+            (let ((need-cap (if (fx> max-c 0)
+                              (fxmin scap (fxmax max-c (fxmin scap (fx+ max-c 8))))
+                              0)))
               (cond
                 ((fx<= scap 0)
                  (lumi-nocache-slab-unload-surge! ls ufn)
                  (%sync-driver-surge-extra! drv 0))
-                ((and (fx> need-cap 0) (lumi-nocache-slab-mount-surge! ls E need-cap))
+                ((and (fx> need-cap 0) (lumi-nocache-slab-mount-surge! ls E need-cap ufn))
                  (let ((owner-tag (if (pair? focal-concepts) (car focal-concepts) "intent")))
                    (do ((l 0 (fx+ l 1))) ((fx>= l nl))
                      (let* ((lay   (:- (vector-ref lays l) pre-wired-slab-layer))
@@ -364,6 +371,79 @@
     (set! (ontology-intent-residency-bank-causal-unloaded bk)
       (fx+ (ontology-intent-residency-bank-causal-unloaded bk) unloaded))
     unloaded))
+
+(def (ontology-intent-has-learned-affinity?
+       (bk : ontology-intent-residency-bank) (concepts : :list)) => :boolean
+  (let ((ht (ontology-intent-residency-bank-concept-aff-ht bk)))
+    (let lp ((cs concepts))
+      (if (null? cs)
+        #f
+        (let ((vecs (and (string? (car cs)) (hash-ref ht (car cs) #f))))
+          (if (and (vector? vecs) (fx> (vector-length vecs) 0))
+            (let* ((v0 (:- (vector-ref (:- vecs :vector) 0) :s32vector))
+                   (n  (s32vector-length v0)))
+              (if (let scan ((e 0))
+                    (cond ((fx>= e n) #f)
+                          ((fx> (s32vector-ref v0 e) 0) #t)
+                          (else (scan (fx+ e 1)))))
+                #t
+                (lp (cdr cs))))
+            (lp (cdr cs))))))))
+
+(def (ontology-intent-set-focals!
+       (bk : ontology-intent-residency-bank) (focal-concepts : :list)) => :void
+  (set! (ontology-intent-residency-bank-active-focals bk) focal-concepts)
+  (void))
+
+;; Incrementally load newly-learned high-affinity experts into open Surge slots
+;; without tearing down or reloading already-resident Surge experts (`0` redundant NVMe!).
+(def (ontology-intent-refresh-surge!
+       (bk : ontology-intent-residency-bank) (focal-concepts : :list)) => :fixnum
+  (let* ((drv   (ontology-intent-residency-bank-drv bk))
+         (pool  (:- (pre-wired-expert-slab-driver-pool drv) pre-wired-pool-state))
+         (stg   (:- (pre-wired-expert-slab-driver-staging drv) pre-wired-transient-staging))
+         (lslab (pre-wired-transient-staging-lumi-slab stg)))
+    (set! (ontology-intent-residency-bank-active-focals bk) focal-concepts)
+    (if (not (and (lumi-nocache-slab? lslab)
+                  (fx> (lumi-nocache-slab-surge-cap (:- lslab lumi-nocache-slab)) 0)))
+      0
+      (let* ((ls     (:- lslab lumi-nocache-slab))
+             (cur-c  (lumi-nocache-slab-surge-cap ls))
+             (lays   (pre-wired-expert-slab-driver-layers drv))
+             (nl     (ontology-intent-residency-bank-n-layers bk))
+             (owner  (if (pair? focal-concepts) (car focal-concepts) "intent"))
+             (loaded 0))
+        (pre-wired-pool-complete-epoch! pool (pre-wired-expert-slab-driver-wave-epoch drv))
+        (let-values (((bfn ufn) (%driver-surge-bind/unbind drv)))
+          (do ((l 0 (fx+ l 1))) ((fx>= l nl))
+            (let* ((lay   (:- (vector-ref lays l) pre-wired-slab-layer))
+                   (seid  (:- (vector-ref (:- (lumi-nocache-slab-surge-slot-eids ls) :vector) l) :s32vector))
+                   (cands (%top-concept-experts-for-layer bk pool l focal-concepts cur-c))
+                   (plans '())
+                   (s-cur 0))
+              (for-each
+                (lambda (pr)
+                  (let ((eid (:- (car pr) :fixnum)))
+                    (when (fx< (lumi-nocache-slab-lookup-surge-slot ls l eid) 0)
+                      (let flp ((s s-cur))
+                        (when (fx< s cur-c)
+                          (if (fx< (s32vector-ref seid s) 0)
+                            (begin
+                              (set! plans (cons (cons eid s) plans))
+                              (set! s-cur (fx+ s 1)))
+                            (flp (fx+ s 1))))))))
+                cands)
+              (when (pair? plans)
+                (set! loaded
+                  (fx+ loaded
+                       (lumi-nocache-slab-load-surge-plans!
+                         ls l (pre-wired-slab-layer-gu-base-off lay)
+                         (pre-wired-slab-layer-up-base-off lay)
+                         (pre-wired-slab-layer-dn-base-off lay)
+                         (reverse plans) owner ufn bfn)))))))
+        (set! (ontology-intent-residency-bank-hot-loaded-exps bk)
+          (fx+ (ontology-intent-residency-bank-hot-loaded-exps bk) loaded))
+        loaded))))
 
 (def (ontology-intent-contract-on-pressure! (bk : ontology-intent-residency-bank)) => :boolean
   (let* ((tel (host-os-detailed-memory-telemetry))

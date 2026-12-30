@@ -380,6 +380,8 @@
                   (pre-wired-split-sync-ind-t2-bind-slot! stg-up prog pool-opt s tli te sg-fn)))
               (set! (pre-wired-transient-staging-madvise-prefetches stg)
                 (fx+ (pre-wired-transient-staging-madvise-prefetches stg) 1))
+              (set! (pre-wired-transient-staging-async-la-reaped stg)
+                (fx+ (pre-wired-transient-staging-async-la-reaped stg) 1))
               (set! reaped (fx+ reaped 1)))))))
     reaped))
 

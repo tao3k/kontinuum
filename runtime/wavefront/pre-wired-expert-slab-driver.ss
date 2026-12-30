@@ -41,7 +41,10 @@
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate coerce-information-certificate cert-moe-corouting-alpha-q16 cert-residency-mass-floor-q16)
         "gguf-mmap-store.ss" "device-program.ss" "graph-dispatch-encoder.ss" "wavefront-residency-algebra.ss" "lumi-nocache-slab.ss" "pre-wired-transient-staging.ss" "pre-wired-split-moe-ops.ss" "pre-wired-grouped-gemm-dispatch.ss" "pre-wired-inram-strided.ss" "residency-stratum-governor.ss" "layer-residency-pipeline.ss"
         (only-in "expert-slab-hot-reload.ss" expert-slab-ind-table expert-slab-ind-table? expert-slab-ind-table-coal-st)
-        (only-in "expert-slab-split-ind.ss" current-split-ind-plan-resume-stager current-bt-mcde-active? split-ind-plan-select-non-t1)
+        (only-in "expert-slab-split-ind.ss"
+                 expert-slab-split-ind-table expert-slab-split-ind-table?
+                 expert-slab-split-ind-table-t2-slot-layer expert-slab-split-ind-table-t2-slot-eid
+                 current-split-ind-plan-resume-stager current-bt-mcde-active? split-ind-plan-select-non-t1)
         (only-in "expert-slab-coalesced-ind.ss" expert-slab-coal-ind-state expert-slab-coal-ind-state? expert-slab-coal-ind-state-ready?)
         (only-in "per-expert-sliced-driver.ss" +lazy-expert-wid-base+ current-per-expert-sliced-moe-mode current-per-expert-sliced-cap-per-layer gguf-header-requests-per-expert-sliced? gguf-store-supports-per-expert-sliced?)
         "./pre-wired-expert-slab-driver-core.ss")
@@ -96,29 +99,46 @@
           (when hk (hk drv li B K E ids ws)))
         (let* ((e2s (:- (vector-ref (pre-wired-pool-state-e2s-vec pool) li) :s32vector))
                (lslab (pre-wired-transient-staging-lumi-slab stg))
-               (raw-non-t1 (split-ind-plan-select-non-t1
-                             B K E root-b fl-root fl-spec kmin-r ids ws e2s
-                             (pre-wired-transient-staging-ring-slot-layer stg)
-                             (pre-wired-transient-staging-ring-slot-eid stg)
-                             li
-                             prefix-50pct?))
-               (non-t1 (if (lumi-nocache-slab? lslab)
-                         (let lp ((xs raw-non-t1) (a '()))
-                           (if (null? xs) (reverse a)
-                             (let ((e (:- (car xs) :fixnum)))
-                               (lp (cdr xs)
-                                   (if (fx>= (lumi-nocache-slab-lookup-surge-slot lslab li e) 0) a (cons e a))))))
-                         raw-non-t1))
+               (sg-fn (and (lumi-nocache-slab? lslab)
+                           (lambda (l e) (lumi-nocache-slab-lookup-surge-slot lslab l e))))
+               (ind-s (pre-wired-split-up-staging-ind-table (:- sup pre-wired-split-up-staging)))
+               (t2-rl (if (expert-slab-split-ind-table? ind-s)
+                        (expert-slab-split-ind-table-t2-slot-layer (:- ind-s expert-slab-split-ind-table))
+                        (pre-wired-transient-staging-ring-slot-layer stg)))
+               (t2-re (if (expert-slab-split-ind-table? ind-s)
+                        (expert-slab-split-ind-table-t2-slot-eid (:- ind-s expert-slab-split-ind-table))
+                        (pre-wired-transient-staging-ring-slot-eid stg)))
+               (non-t1 (split-ind-plan-select-non-t1
+                         B K E root-b fl-root fl-spec kmin-r ids ws e2s
+                         t2-rl t2-re li prefix-50pct? sg-fn))
                (n-need (length non-t1)))
           (if (or (fx<= n-need 0) (fx> n-need sc))
             #f
             (let* ((ep (fx+ (pre-wired-expert-slab-driver-wave-epoch drv) 1))
-                   (fal (map (lambda (e) (cons e 1)) non-t1)))
+                   ;; Pin ALL currently active Tier-1 experts of layer `li` BEFORE Pass 2
+                   ;; so mid-decode continuous hot-reload can NEVER evict an expert actively
+                   ;; routed by this very layer during `Plan(li)` suffix-resume!
+                   (pin-eids
+                     (let ((seen (make-u8vector (fxmax 1 E) 0)))
+                       (for-each (lambda (e) (when (and (fx>= e 0) (fx< e E)) (u8vector-set! seen e 1))) non-t1)
+                       (let lp ((i 0) (acc non-t1))
+                         (if (fx>= i need)
+                           acc
+                           (let ((e (u32vector-ref ids i)))
+                             (if (and (fx>= e 0) (fx< e E)
+                                      (fx= (u8vector-ref seen e) 0)
+                                      (fx>= (s32vector-ref e2s e) 0))
+                               (begin (u8vector-set! seen e 1) (lp (fx+ i 1) (cons e acc)))
+                               (lp (fx+ i 1) acc)))))))
+                   (fal (map (lambda (e) (cons e 1)) pin-eids)))
               (set! (pre-wired-expert-slab-driver-wave-epoch drv) ep)
               (let-values (((res-e trans-e bind-plans unbind-sl)
                             (pre-wired-transient-plan-layer-wave!
-                              stg pool li non-t1 ep fal batch: B is-prefill?: #f fused-spine?: #f
-                              defer-evict-to-quiescent?: (slab-mid-decode-evict-defer-to-quiescent? (pre-wired-split-t2-direct-ready? sup) #f))))
+                              stg pool li pin-eids ep fal batch: B is-prefill?: #f fused-spine?: #f
+                              defer-evict-to-quiescent?: (ewm.sso-lumi-mid-decode-defer-evict?
+                                                           (lumi-nocache-slab? lslab)
+                                                           (pre-wired-split-t2-direct-ready? sup)
+                                                           #f))))
                 (%materialize-tier1-binds! drv lay bind-plans unbind-sl)
                 (let* ((lays   (pre-wired-expert-slab-driver-layers drv))
                        (nl     (vector-length lays))
@@ -191,13 +211,41 @@
                                 (and (pair? items)
                                      (vector 'multi-hop nl items))))))
                   (when (pair? trans-e)
-                    (pre-wired-split-stage-chunk-with-preadvise!
-                      stg sup #t
-                      (pre-wired-slab-layer-gu-path lay) (pre-wired-slab-layer-gu-base-off lay)
-                      (pre-wired-slab-layer-up-path lay) (pre-wired-slab-layer-up-base-off lay)
-                      (pre-wired-slab-layer-dn-path lay) (pre-wired-slab-layer-dn-base-off lay)
-                      li trans-e (pre-wired-pool-state-completed-epoch pool) pool la-spec)
-                    (pre-wired-transient-mark-stage-submitted! stg ep))
+                    ;; Pin every routed expert of layer `li` already bound in GPU Tier-2 (`t2-rl`/`t2-re`)
+                    ;; by passing it alongside `trans-e` (`0` NVMe hit in Pass 1 -> `pinned[s] = 1`),
+                    ;; so Pass 2 CLOCK replacement can NEVER evict layer `li`'s own active Tier-2 slot!
+                    (let* ((t2-pin
+                             (if (and (s32vector? t2-rl) (s32vector? t2-re))
+                               (let ((seen (make-u8vector (fxmax 1 E) 0))
+                                     (sc2  (fxmin (s32vector-length (:- t2-rl :s32vector))
+                                                  (s32vector-length (:- t2-re :s32vector))))
+                                     (rl2  (:- t2-rl :s32vector))
+                                     (re2  (:- t2-re :s32vector))
+                                     (in-r (make-u8vector (fxmax 1 E) 0)))
+                                 (do ((s 0 (fx+ s 1))) ((fx>= s sc2))
+                                   (when (fx= (s32vector-ref rl2 s) li)
+                                     (let ((e (s32vector-ref re2 s)))
+                                       (when (and (fx>= e 0) (fx< e E)) (u8vector-set! in-r e 1)))))
+                                 (for-each (lambda (e) (when (and (fx>= e 0) (fx< e E)) (u8vector-set! seen e 1))) trans-e)
+                                 (let lp ((i 0) (acc trans-e) (cnt (length trans-e)))
+                                   (if (or (fx>= i need) (fx>= cnt sc))
+                                     acc
+                                     (let ((e (u32vector-ref ids i)))
+                                       (if (and (fx>= e 0) (fx< e E)
+                                                (fx= (u8vector-ref seen e) 0)
+                                                (not (fx= (u8vector-ref in-r e) 0))
+                                                (fx< (s32vector-ref e2s e) 0)
+                                                (or (not sg-fn) (fx< (:- (sg-fn li e) :fixnum) 0)))
+                                         (begin (u8vector-set! seen e 1) (lp (fx+ i 1) (cons e acc) (fx+ cnt 1)))
+                                         (lp (fx+ i 1) acc cnt))))))
+                               trans-e)))
+                      (pre-wired-split-stage-chunk-with-preadvise!
+                        stg sup #t
+                        (pre-wired-slab-layer-gu-path lay) (pre-wired-slab-layer-gu-base-off lay)
+                        (pre-wired-slab-layer-up-path lay) (pre-wired-slab-layer-up-base-off lay)
+                        (pre-wired-slab-layer-dn-path lay) (pre-wired-slab-layer-dn-base-off lay)
+                        li t2-pin (pre-wired-pool-state-completed-epoch pool) pool la-spec)
+                      (pre-wired-transient-mark-stage-submitted! stg ep)))
                   (pre-wired-pool-mark-wave-submitted! pool li res-e ep)
                   ;; Train immediate `(li-1) -> li` transitions (`top1` + `top2`) for `root-b` across
                   ;; decode batch widths and publish `MADV_WILLNEED` on Near-RAM strictly BEFORE GPU resume.
@@ -384,7 +432,10 @@
                                   (if (and sp-nxt? (pre-wired-split-up-staging? sup))
                                     (pre-wired-split-up-staging-up-stride (:- sup pre-wired-split-up-staging)) 0)
                                   (if sp-nxt? (pre-wired-slab-layer-up-stride next-lay) 0)
-                                  2))))
+                                  2
+                                  (and (pre-wired-split-up-staging? sup)
+                                       (let ((sg-fn (lambda (l e) (lumi-nocache-slab-lookup-surge-slot lslab l e))))
+                                         (lambda (s) (pre-wired-split-sync-ind-t2-unbind-slot! sup prog pool s sg-fn))))))))
                           (let ((advise?
                                   (if (wave-layer-residency-cache? lcache)
                                     (let ((nproto

@@ -28,5 +28,6 @@ roots = [
   "BeyondTransformerEdvm.WorkerTier1TrimAndCadenceLaw",
   "BeyondTransformerEdvm.LumiBoundedRssAndNocacheSlabLaw",
   "BeyondTransformerEdvm.OntologyIntentElasticHotloadLaw",
+  "BeyondTransformerEdvm.SplitSurgeAndSessionOntologyLaw",
   "BeyondTransformerEdvm.DomainEquivalenceOracle"
 ]
