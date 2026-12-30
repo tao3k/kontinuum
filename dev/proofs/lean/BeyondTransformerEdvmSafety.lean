@@ -103,6 +103,7 @@ import BeyondTransformerEdvm.UnifiedSpeculativeSpacetimeAndCoexistentElasticMoeL
 import BeyondTransformerEdvm.QuaternaryGpuManifoldAndL0MorphismLaw
 import BeyondTransformerEdvm.CudaWholeModelCeilingAndSpecPrefillLaw
 import BeyondTransformerEdvm.CudaAutonomousSpecVceAndPrefixReuseLaw
+import BeyondTransformerEdvm.CudaZeroReplayRollbackAndOverVramShannonLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors

@@ -58,6 +58,7 @@ import QuintProjection.BeyondTransformerCudaCeilingBreakthroughSpec
 import QuintProjection.BeyondTransformerCudaTensorCoreOoppSpec
 import QuintProjection.BeyondTransformerCudaWholeModelSpecSpec
 import QuintProjection.BeyondTransformerCudaAutonomousSpecPrefixSpec
+import QuintProjection.BeyondTransformerCudaZeroReplayOverVramSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -313,6 +314,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/beyond_transformer_cuda_autonomous_spec_prefix_spec.qnt"
       "beyond_transformer_cuda_autonomous_spec_prefix_positive"
-      (fun _ => BeyondTransformerCudaAutonomousSpecPrefix.artifact) ]
+      (fun _ => BeyondTransformerCudaAutonomousSpecPrefix.artifact),
+    mkTarget
+      "dev/proofs/quint/beyond_transformer_cuda_zero_replay_overvram_spec.qnt"
+      "beyond_transformer_cuda_zero_replay_overvram_positive"
+      (fun _ => BeyondTransformerCudaZeroReplayOverVram.artifact) ]
 
 end Kontinuum.QuintProjection.EmmuAndSecurityRegistry

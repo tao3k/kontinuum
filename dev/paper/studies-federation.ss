@@ -49,14 +49,19 @@
         (sysml-contract
           "compiler/structural-context/edvm-cuda-autonomous-spec-vce-and-prefix-reuse"
           "requirement <'REQ-EDVM-67'> CudaConformalVce2AndAutonomousSpecReq"
-          "requirement <'REQ-EDVM-68'> CudaMultiturnPrefixReuseAndAdaptivePrefillReq"))
+          "requirement <'REQ-EDVM-68'> CudaMultiturnPrefixReuseAndAdaptivePrefillReq")
+        (sysml-contract
+          "compiler/structural-context/edvm-cuda-zero-replay-rollback-and-overvram-shannon"
+          "requirement <'REQ-EDVM-69'> CudaZeroReplayMultiSlotGdnAndBatchedVce2Req"
+          "requirement <'REQ-EDVM-70'> CudaOverVramAsyncDoubleBufferShannonReq"))
       (list "KontinuumHeterogeneousEpistemicFederationAndCartridgeProtocol"
             "KontinuumEdvmVocabCentroidEpilogueAndTriFabricScheduler"
             "KontinuumEdvmCudaBlindTapeAndDynamicShannonProbe"
             "KontinuumEdvmCudaHardwareCeilingAndShannonBreakthrough"
             "KontinuumEdvmCudaTensorCoreOoppAndWholeModelGraph"
             "KontinuumEdvmCudaWholeModelCeilingAndSpecPrefill"
-            "KontinuumEdvmCudaAutonomousSpecVceAndPrefixReuse")
+            "KontinuumEdvmCudaAutonomousSpecVceAndPrefixReuse"
+            "KontinuumEdvmCudaZeroReplayRollbackAndOverVramShannon")
       (list
         (lean-proof "BeyondTransformerEdvm/CrossSiliconShannonChannelLaw"
           "shannon_source_channel_subsumes_degenerate_roofline"
@@ -109,7 +114,13 @@
           "asv1_conformal_vce2_prunes_and_exact_fails_closed"
           "asv2_and_asv3_autonomous_spec_and_prefix_reuse_shatter_walls"
           "asv_f1b_stale_prefix_and_oracle_peeking_refuted"
-          "asv4_selective_recertification_discharges_one_of_five"))
+          "asv4_selective_recertification_discharges_one_of_five")
+        (lean-proof "BeyondTransformerEdvm/CudaZeroReplayRollbackAndOverVramShannonLaw"
+          "zrr1_zero_replay_gdn_and_batched_vce2_dominance"
+          "zrr_f1_legacy_replay_penalty_refuted"
+          "ovs1_overvram_async_streaming_fits_and_shatters_pcie_wall"
+          "ovs_f1_oom_and_m1_pcie_trap_refuted"
+          "zrr_ovs4_selective_recertification_discharges_one_of_five"))
       (list
         (quint-model "beyond_transformer_frontier_falsification_spec"
           "positiveBeyondTransformerFrontierFalsificationLifecycleTest")
@@ -124,7 +135,9 @@
         (quint-model "beyond_transformer_cuda_whole_model_spec_spec"
           "positiveBeyondTransformerCudaWholeModelSpecLifecycleTest")
         (quint-model "beyond_transformer_cuda_autonomous_spec_prefix_spec"
-          "positiveBeyondTransformerCudaAutonomousSpecPrefixLifecycleTest"))
+          "positiveBeyondTransformerCudaAutonomousSpecPrefixLifecycleTest")
+        (quint-model "beyond_transformer_cuda_zero_replay_overvram_spec"
+          "positiveBeyondTransformerCudaZeroReplayOverVramLifecycleTest"))
       (list
         (cbmc-harness "epistemic-federation-staging-ring-c11" "int main")
         (cbmc-harness "vocab-centroid-epilogue-tri-fabric-c11" "int main")
@@ -132,7 +145,8 @@
         (cbmc-harness "cuda-ceiling-shannon-breakthrough-c11" "int main")
         (cbmc-harness "cuda-tensorcore-oopp-whole-model-graph-c11" "int main")
         (cbmc-harness "cuda-whole-model-ceiling-spec-prefill-c11" "int main")
-        (cbmc-harness "cuda-autonomous-spec-vce-prefix-c11" "int main"))
+        (cbmc-harness "cuda-autonomous-spec-vce-prefix-c11" "int main")
+        (cbmc-harness "cuda-zero-replay-overvram-shannon-c11" "int main"))
       "8" #t
       ["std/contracts/shannon-channel.ss" "runtime/edvm/silicon-channel.ss"
        "runtime/edvm/shannon-channel-ablation.ss" "std/algorithms/epistemic-federation.ss"

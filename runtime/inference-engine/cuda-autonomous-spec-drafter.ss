@@ -19,6 +19,8 @@
                  cuda-whole-model-engine cuda-whole-model-step!)
         (only-in :tao3k/kontinuum/runtime/inference-engine/cuda-whole-model-spec-prefill-engine
                  cuda-whole-model-spec-ctx cuda-whole-model-spec-ctx-base
+                 cuda-whole-model-spec-ctx-zero-replay-rollbacks
+                 cuda-whole-model-spec-ctx-replay-fallbacks
                  cuda-whole-model-spec-verify-and-commit!))
 
 (export (struct-out cuda-autonomous-drafter)
@@ -35,7 +37,7 @@
 
 (defstruct cuda-autonomous-drafter
   (hist len cap idx4 idx3 idx2 trans
-   ema-acc max-m allow-m8?
+   ema-acc max-m allow-m8? zero-replay?
    waves-m1 waves-m4 waves-m8
    total-drafted total-accepted rollbacks)
   transparent: #t final: #t)
@@ -43,19 +45,21 @@
 (defstruct cuda-autonomous-gen-stats
   (tokens-generated waves-m1 waves-m4 waves-m8
    total-drafted total-accepted rollbacks
-   mean-accepted-per-spec-wave wall-seconds tok-per-sec)
+   mean-accepted-per-spec-wave wall-seconds tok-per-sec
+   zero-replay-rollbacks replay-fallbacks)
   transparent: #t final: #t)
 
 (def (create-cuda-autonomous-drafter
        max-m: (max-m : :fixnum := 8)
        init-cap: (init-cap : :fixnum := 4096)
-       allow-m8?: (allow-m8? : :boolean := #t))
+       allow-m8?: (allow-m8? : :boolean := #t)
+       zero-replay?: (zr? : :boolean := #t))
   => cuda-autonomous-drafter
   (let ((cap (max 64 init-cap)))
     (make-cuda-autonomous-drafter
       (make-vector cap 0) 0 cap
       (make-hash-table) (make-hash-table) (make-hash-table) (make-hash-table)
-      2.0 (min 8 (max 1 max-m)) allow-m8?
+      2.0 (min 8 (max 1 max-m)) allow-m8? zr?
       0 0 0 0 0 0)))
 
 (def (cuda-autonomous-drafter-reset! (d : cuda-autonomous-drafter))
@@ -191,8 +195,10 @@
           ;; Strong suffix match (`>= 3-gram` with `>= 3` lookahead tokens): shift to `M=4 CUgraph`!
           ((and mpos (fx>= mlen 3) (fx>= avail 3) (fx>= max-m 4))
            (values (%extract-continuation d cur-tok mpos 4) 4 mlen))
-          ;; `2-gram` match only when EMA proves strong structured repetition (`ema >= 3.2`, avoids `<think>` noise!)
-          ((and mpos (fx>= mlen 2) (fx>= avail 3) (fx>= max-m 4) (>= ema 3.2))
+          ;; With zero-replay multi-slot GDN rollback, M=4 breakeven drops from 2.75 to 1.61:
+          ;; safely unlock `2-gram` drafts whenever `ema >= 1.75` (vs `3.2` with full replay)!
+          ((and mpos (fx>= mlen 2) (fx>= avail 3) (fx>= max-m 4)
+                (>= ema (if (cuda-autonomous-drafter-zero-replay? d) 1.75 3.2)))
            (values (%extract-continuation d cur-tok mpos 4) 4 mlen))
           ;; High-entropy novel segment: stay on fast `M=1 CUgraph` (zero wasted rollback!)
           (else
@@ -225,6 +231,8 @@
                                 use-graph?: (use-graph? : :boolean := #t))
   (let* ((eng (cuda-whole-model-spec-ctx-base spec-ctx))
          (t0  (##current-time-point))
+         (zr0 (cuda-whole-model-spec-ctx-zero-replay-rollbacks spec-ctx))
+         (rf0 (cuda-whole-model-spec-ctx-replay-fallbacks spec-ctx))
          (stop? (lambda (t) (and (pair? stop-toks) (memv t stop-toks) #t))))
     (let lp ((cur first-tok) (pos pos0) (gen (list first-tok)) (emitted 1))
       (if (or (fx>= emitted max-new-tokens) (stop? cur))
@@ -245,7 +253,9 @@
                     (cuda-autonomous-drafter-total-drafted drafter)
                     (cuda-autonomous-drafter-total-accepted drafter)
                     (cuda-autonomous-drafter-rollbacks drafter)
-                    mean dt (/ (exact->inexact (fx- ntok 1)) dt))))
+                    mean dt (/ (exact->inexact (fx- ntok 1)) dt)
+                    (fx- (cuda-whole-model-spec-ctx-zero-replay-rollbacks spec-ctx) zr0)
+                    (fx- (cuda-whole-model-spec-ctx-replay-fallbacks spec-ctx) rf0))))
         (let ((rem (fx- max-new-tokens emitted)))
           (let-values (((draft M _mlen) (cuda-autonomous-drafter-propose drafter cur remaining: rem)))
             (if (fx= M 1)
