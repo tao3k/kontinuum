@@ -12,8 +12,12 @@
         :tao3k/kontinuum/runtime/epistemic-collapse/dflash-governance-policy
         :tao3k/kontinuum/std/decoding/features/dflash/tree-builder
         :tao3k/kontinuum/runtime/wavefront/gpu-weight-arena
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/kmajor-prefetch-q6k-linear-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/kmajor-prefetch-moe-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/kmajor-prefetch-moe-v16-tiles
+        :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-cost-model
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-spec
+        :tao3k/kontinuum/std/algorithms/entropy-tree-governor
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/moe-gdn-decode-tiles
         :tao3k/kontinuum/std/algorithms/expert-slab-single-cb-and-cold-boot-policy
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/gpu-quant-tiles
@@ -289,7 +293,31 @@
         (check (not (not (string-contains msl-km "1677747200u"))) => #t)
         ;; Fast 0x000F000F (`983055u`) nibble-pair extraction in K-major Q4_0 Hot-MoE unpack
         (check (not (not (string-contains msl-km "983055u"))) => #t)
-        ;; Zero-extra-SRAM 1-barrier double-buffered sA on v16 cnt<=8 Q4_0 Hot-MoE kernels
+        ;; Zero-extra-SRAM 1-barrier double-buffered sA on v16 cnt<=8 Q4_0/Q4_K/Q8_0/Q5_0 Hot-MoE kernels
         (check (not (not (string-contains msl-v16 "sA_cur"))) => #t)
         (check (not (not (string-contains msl-v16 "sA_nxt"))) => #t)
-        (check (not (not (string-contains msl-v16 "simdgroup_barrier(mem_flags::mem_threadgroup)"))) => #t)))))
+        (check (not (not (string-contains msl-v16 "simdgroup_barrier(mem_flags::mem_threadgroup)"))) => #t)))
+
+    (test-case "K-Major Q6_K/Q8_0/Q5_0 m16 Pareto selection, byte-interleaved unpack, & dense B=16 priors"
+      (let* ((msl-q6k (emit-msl-sexpr (cons 'msl-unit (emit-kmajor-prefetch-q6k-linear-tiles-ast MetalTileLowering.))))
+             (gov-d   (create-entropy-tree-governor 2380000000.0 #f #f)))
+        ;; Byte-interleaved `(0,2)/(1,3)` `0x000F000F` (`983055u`) + `0x00030003` (`196611u`) unpack
+        (check (not (not (string-contains msl-q6k "983055u"))) => #t)
+        (check (not (not (string-contains msl-q6k "196611u"))) => #t)
+        ;; Full-vocab Q6_K LM-Head m16 and dense Q6_K/Q8_0/Q5_0 m16 symbols emitted cleanly
+        (check (not (not (string-contains msl-q6k "mg_lmhead_kmajor_pf_f32_q6_k_m16"))) => #t)
+        (check (not (not (string-contains msl-q6k "mg_qmm_kmajor_pf_f32_q6_k_m16"))) => #t)
+        (check (not (not (string-contains msl-q6k "mg_qmm_kmajor_pf_f32_q8_0_m16"))) => #t)
+        (check (not (not (string-contains msl-q6k "mg_qmm_kmajor_pf_f32_q5_0_m16"))) => #t)
+        ;; Pareto Tile Solver selects K-major FP32 0-ULP m16 winners at B=16
+        (check (plan-name (spec-lmhead-q6k-plan 14 16 #t 262144 2816)) => "mg_lmhead_kmajor_pf_f32_q6_k_m16")
+        (check (plan-name (spec-qmm-plan 14 16 #t 2816 2816)) => "mg_qmm_kmajor_pf_f32_q6_k_m16")
+        (check (plan-name (spec-qmm-plan 8  16 #t 2816 2816)) => "mg_qmm_kmajor_pf_f32_q8_0_m16")
+        (check (plan-name (spec-qmm-plan 6  16 #t 2816 2816)) => "mg_qmm_kmajor_pf_f32_q5_0_m16")
+        ;; Split-K K-major exemption preserves 4-arg legacy law while exempting 256t BK=128 tiles
+        (check (tile-solver-lmhead-tg-overhead-penalty 'lm-head 262144 32 20) => 1.15)
+        (check (tile-solver-lmhead-tg-overhead-penalty 'lm-head 262144 32 20 #t) => 1.0)
+        ;; Dense B=8/B=16 silicon-calibrated governor priors stay strictly monotone
+        (check (fl<= (entropy-tree-governor-tau-b8 gov-d) 2.0) => #t)
+        (check (fl<= (entropy-tree-governor-tau-b16 gov-d) 2.85) => #t)
+        (check (fl< (entropy-tree-governor-tau-b8 gov-d) (entropy-tree-governor-tau-b16 gov-d)) => #t)))))

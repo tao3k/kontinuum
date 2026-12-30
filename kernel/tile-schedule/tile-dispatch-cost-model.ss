@@ -180,10 +180,14 @@
         (let ((pct (fxmin 300 (fxquotient (fx+ (fx* target-tgs 100) (fx- grid-tgs 1)) grid-tgs))))
           (* 0.01 (exact->inexact pct)))))))
 
-;; Pure Lean-bound profile-parameterized wide-vocab `LM-Head` reduction grid law (`SQ-3`).
+;; Pure Lean-bound profile-parameterized wide-vocab `LM-Head` reduction grid law (`SQ-3`):
+;; exempts `256t` `BK=128` split-K K-major tiles (`split-k-kmajor? = #t`), whose 8-warp
+;; K-major density matches `BN=64` on wide vocabularies.
 (def (tile-solver-lmhead-tg-overhead-penalty
-       (op-kind : :symbol) (N : :fixnum) (bn : :fixnum) (cus : :fixnum)) => :flonum
-  (if (or (not (eq? op-kind 'lm-head)) (fx<= N 0) (fx<= bn 0) (fx<= cus 0) (fx>= bn 64))
+       (op-kind : :symbol) (N : :fixnum) (bn : :fixnum) (cus : :fixnum)
+       (split-k-kmajor? : :boolean := #f)) => :flonum
+  (if (or (not (eq? op-kind 'lm-head)) split-k-kmajor?
+          (fx<= N 0) (fx<= bn 0) (fx<= cus 0) (fx>= bn 64))
     1.0
     (if (fx> (%cdiv N bn) (fx* 32 cus))
       1.15
@@ -418,5 +422,8 @@
                 (+ 1.0 (* 0.35 (/ (exact->inexact (fx- need-warps tot-warps))
                                   (exact->inexact need-warps)))))
                (else 1.0)))
-           (lm-tg-pen  (tile-solver-lmhead-tg-overhead-penalty d.op-kind N bn cus)))
+           (lm-tg-pen  (tile-solver-lmhead-tg-overhead-penalty
+                         d.op-kind N bn cus
+                         (and (eq? fam 'coalesced-ktrans-notrans-mma)
+                              (fx>= warps 8) (fx>= bk 128)))))
       (* t-smooth occ-pen dual-w-pen starv-pen wq-pen lm-tg-pen))))

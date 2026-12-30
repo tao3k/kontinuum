@@ -334,8 +334,8 @@
     (if has-moe? 22.5 16.7)
     (if has-moe? 1.55 1.42)
     (if has-moe? 2.15 2.00)
-    (if has-moe? 2.60 2.16)
-    (if has-moe? 3.85 3.29)
+    (if has-moe? 2.60 1.90)
+    (if has-moe? 3.85 2.75)
     0 0 0.0 0.0 0.0 0.0 0 0 0 0 0 0 #f 0.0 0 0))
 
 ;; Pure Lean-bound zero-hardcode jitter-robust `t1-ms-ewma` calibration
