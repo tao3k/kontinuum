@@ -12,11 +12,13 @@
                  pack-gpu-blit-copy-256b! pack-gpu-blit-zero-256b!)
         (only-in "./gguf-reader.ss"
                  cuda-gguf-index-meta cuda-gguf-index-tensors)
+        (only-in :tao3k/kontinuum/kernel/s-tile-lang/features/cuda/firewall
+                 cuda-adaptive-prefill-crossover
+                 cuda-select-adaptive-prefill-path-by-hw)
         (only-in "./silicon-probe.ss"
                  cuda-silicon-caps cuda-silicon-caps-sm-count
-                 cuda-silicon-caps-cc-major probe-cuda-silicon-caps)
-        (only-in "./ast/tensorcore-oopp.ss"
-                 cuda-caps-supports-tensorcore-mma?)
+                 cuda-silicon-caps-cc-major cuda-silicon-caps-warp-size
+                 probe-cuda-silicon-caps)
         (only-in "./resident-graph.ss"
                  cuda-whole-model-engine cuda-whole-model-engine-dev
                  cuda-whole-model-engine-idx cuda-whole-model-engine-layer-states
@@ -53,24 +55,27 @@
 
 ;; Derive `dp4a` vs Dynamic-CC `TC-MMA + Native OOPP` crossover chunk size `M_cross`
 ;; purely from physical GPU `"KCUD"` register capabilities and model hidden dim `H`
-;; (zero hardcoded GPU SKU names, zero hardcoded compute targets, strictly native OOPP!).
+;; via `kernel/s-tile-lang/features/cuda/firewall` SSOT (zero hardcoded GPU SKU names).
 (def (cuda-derive-adaptive-prefill-crossover caps (H : :fixnum)) => :fixnum
-  (if (or (not caps) (not (cuda-caps-supports-tensorcore-mma? caps)))
+  (if (not caps)
     0
-    (let* ((sms  (max 16 (cuda-silicon-caps-sm-count caps)))
-           (hd   (max 16 (fxquotient (max 256 H) 64)))
-           ;; Amortize `Q8_0->F16` on-the-fly dequant across SMs and hidden dim, rounded to tile multiple of 16
-           (raw  (fxquotient (fx* 32 sms) hd))
-           (r16  (fx* (fxquotient (fx+ raw 15) 16) 16)))
-      (min 128 (max 32 r16)))))
+    (cuda-adaptive-prefill-crossover
+      (cuda-silicon-caps-cc-major caps)
+      (cuda-silicon-caps-warp-size caps)
+      (cuda-silicon-caps-sm-count caps)
+      H)))
 
-;; Select chunked prefill compute path dynamically: `'tc-mma-oopp` iff `cc_major >= 8` and `M >= M_cross`,
-;; else `'dp4a-oopp`.
+;; Select chunked prefill compute path dynamically via `s-tile-lang` SSOT:
+;; `'tc-mma-oopp` iff `cc_major >= 8` and `M >= M_cross`, else `'dp4a-oopp`.
 (def (cuda-select-adaptive-prefill-path caps (H : :fixnum) (M : :fixnum)) => :symbol
-  (let ((mc (cuda-derive-adaptive-prefill-crossover caps H)))
-    (if (and (fx> mc 0) (fx>= M mc))
-      'tc-mma-oopp
-      'dp4a-oopp)))
+  (if (not caps)
+    'dp4a-oopp
+    (cuda-select-adaptive-prefill-path-by-hw
+      (cuda-silicon-caps-cc-major caps)
+      (cuda-silicon-caps-warp-size caps)
+      (cuda-silicon-caps-sm-count caps)
+      H
+      M)))
 
 ;; Deterministic 61-bit FNV-style hash over exact prefix token sequence.
 (def (cuda-prefix-tokens-hash64 (toks : :list)) => :integer

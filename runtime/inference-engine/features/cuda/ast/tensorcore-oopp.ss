@@ -19,6 +19,8 @@
         :tao3k/kontinuum/compiler/abi/c/audit
         :tao3k/kontinuum/compiler/abi/gpu-dsl
         :tao3k/kontinuum/compiler/abi/c-ast
+        (only-in :tao3k/kontinuum/kernel/s-tile-lang/features/cuda/firewall
+                 cuda-tensorcore-mma-admissible?)
         (only-in "../silicon-probe.ss"
                  cuda-silicon-caps cuda-silicon-caps-cc-major cuda-silicon-caps-warp-size))
 
@@ -29,10 +31,11 @@
 (declare (block) (standard-bindings) (extended-bindings))
 
 ;; Dynamic silicon capability gate for Tensor Core `mma.sync.aligned.m16n8k16`
-;; (`cc_major >= 8`, warp=32; ZERO hardcoded GPU SKUs or SM lookup tables).
+;; (`cc_major >= 8`, warp=32; delegated to `s-tile-lang/features/cuda/firewall` SSOT).
 (def (cuda-caps-supports-tensorcore-mma? (caps : cuda-silicon-caps)) => :boolean
-  (and (fx>= (cuda-silicon-caps-cc-major caps) 8)
-       (fx= (cuda-silicon-caps-warp-size caps) 32)))
+  (cuda-tensorcore-mma-admissible?
+    (cuda-silicon-caps-cc-major caps)
+    (cuda-silicon-caps-warp-size caps)))
 
 (def (%emit-tc-mma-into-arr arr-base idx a0 a1 a2 a3 b0 b1) => :list
   (let ((i (gpu-dsl-expr #t (u ,idx))))

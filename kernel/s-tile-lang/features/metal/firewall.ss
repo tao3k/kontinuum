@@ -6,15 +6,13 @@
 ;;; Knowledge Ledger, Single-Source Split-K Dispatch Guard, & Static CST
 ;;; Kernel Certification (`kernel/s-tile-lang/features/metal/firewall.ss`).
 ;;;
-;;; Symmetric counterpart to `features/ascend/shadow-firewall.ss` so Apple
-;;; Silicon SIMT/AMX kernels receive the exact same compile-time hardware
-;;; physics protection as Ascend NPU kernels.
+;;; Delegates CST certification mechanics to the shared SIMT firewall engine
+;;; (`kernel/s-tile-lang/simt-firewall.ss`) so Metal and CUDA enforce symmetric
+;;; compile-time hardware physics contracts with zero duplicated logic.
 ;;; Strictly ZERO C/FFI, ZERO `eval`, ZERO `Any`, ZERO raw mutexes.
 
-(import (only-in :clan/poo/object .@ .cc .call object?)
-        :tao3k/kontinuum/compiler/abi/c-ast
-        :tao3k/kontinuum/compiler/abi/c/audit
-        "../../receipt-base.ss"
+(import (only-in :clan/poo/object .@)
+        "../../simt-firewall.ss"
         "./lowering.ss"
         "./physics.ss")
 
@@ -95,13 +93,6 @@
     ((wide-attn attn-d512)             (.@ physics wide-attn-sram-cap-bytes))
     (else                              (.@ physics sram-bytes))))
 
-;; Certify a lowered Metal `c-node` CST against Apple Silicon hardware physics:
-;;   1. Valid Metal CST buffer bindings (`c-tree-validate!`)
-;;   2. Strict FP32 `0-ULP` accumulation cleanliness when `require-0ulp?` is `#t`
-;;   3. Zero `smem-raw-missing-barrier` hazards (`c-tree-resource-report-smem-hazards`)
-;;   4. Static SRAM bytes `<= metal-sram-tier-cap-bytes(sram-tier)`
-;;   5. Total static barriers `<= max-barriers` when `max-barriers` is provided
-;;   6. Pattern not blocked by `+metal-knowledge-ledger+`
 (def (certify-metal-kernel-cst tree
                                physics: (physics MetalAppleSiliconPhysics.)
                                sram-tier: (sram-tier : :symbol := 'dual-tg)
@@ -110,47 +101,18 @@
                                require-0ulp?: (require-0ulp? : :boolean := #t)
                                forbid-indirect-core?: (forbid-indirect-core? : :boolean := #f)
                                pattern-tags: (pattern-tags : :list := '()))
-  (let* ((sram-cap  (metal-sram-tier-cap-bytes sram-tier physics))
-         (valid?    (c-tree-validate! tree))
-         (zero-ulp? (or (not require-0ulp?) (c-tree-audit-0ulp-clean? tree)))
-         (rep       (analyze-c-tree-resources tree
-                      tg-threads: tg-threads
-                      max-sram-bytes: sram-cap
-                      require-audit-0ulp?: require-0ulp?
-                      forbid-indirect-core?: forbid-indirect-core?))
-         (sram-b    (c-tree-resource-report-sram-bytes rep))
-         (bars      (c-tree-resource-report-barrier-count rep))
-         (hazards   (c-tree-resource-report-smem-hazards rep))
-         (led-blks  (let lp ((xs pattern-tags) (acc '()))
-                      (if (null? xs)
-                        (reverse acc)
-                        (let ((tag (car xs)))
-                          (lp (cdr xs)
-                              (if (metal-knowledge-ledger-blocked? tag physics)
-                                (cons (list 'ledger-blocked tag) acc)
-                                acc))))))
-         (reasons   (append
-                      (if valid? '() '(invalid-c-tree))
-                      (if zero-ulp? '() '(audit-0ulp-failed))
-                      (if (null? hazards) '() (list (cons 'smem-hazards hazards)))
-                      (if (fx<= sram-b sram-cap) '()
-                        (list (list 'sram-cliff-exceeded sram-b sram-cap sram-tier)))
-                      (if (and (fixnum? max-barriers) (fx> bars max-barriers))
-                        (list (list 'barrier-budget-exceeded bars max-barriers))
-                        '())
-                      led-blks))
-         (admitted? (null? reasons)))
-    (.cc ReceiptBase.
-      receipt-kind:  'metal-kernel-physics-certification
-      profile-id:    (.@ physics profile-id)
-      sram-tier:     sram-tier
-      sram-cap:      sram-cap
-      sram-bytes:    sram-b
-      barrier-count: bars
-      zero-ulp-ok?:  zero-ulp?
-      smem-hazards:  hazards
-      admitted?:     admitted?
-      reasons:       reasons)))
+  (certify-simt-kernel-cst tree
+    backend-sym: 'metal
+    receipt-kind: 'metal-kernel-physics-certification
+    physics: physics
+    sram-tier-cap-fn: metal-sram-tier-cap-bytes
+    ledger-blocked-fn: metal-knowledge-ledger-blocked?
+    sram-tier: sram-tier
+    tg-threads: tg-threads
+    max-barriers: max-barriers
+    require-0ulp?: require-0ulp?
+    forbid-indirect-core?: forbid-indirect-core?
+    pattern-tags: pattern-tags))
 
 (def (certify-metal-kernel-ast ast
                                lowering: (lowering MetalTileLowering.)
@@ -161,13 +123,16 @@
                                require-0ulp?: (require-0ulp? : :boolean := #t)
                                forbid-indirect-core?: (forbid-indirect-core? : :boolean := #f)
                                pattern-tags: (pattern-tags : :list := '()))
-  (let* ((bid  (.@ lowering backend-id))
-         (tree (tile-kernel-ast->c-tree bid ast)))
-    (certify-metal-kernel-cst tree
-      physics: physics
-      sram-tier: sram-tier
-      tg-threads: tg-threads
-      max-barriers: max-barriers
-      require-0ulp?: require-0ulp?
-      forbid-indirect-core?: forbid-indirect-core?
-      pattern-tags: pattern-tags)))
+  (certify-simt-kernel-ast ast
+    lowering: lowering
+    backend-sym: 'metal
+    receipt-kind: 'metal-kernel-physics-certification
+    physics: physics
+    sram-tier-cap-fn: metal-sram-tier-cap-bytes
+    ledger-blocked-fn: metal-knowledge-ledger-blocked?
+    sram-tier: sram-tier
+    tg-threads: tg-threads
+    max-barriers: max-barriers
+    require-0ulp?: require-0ulp?
+    forbid-indirect-core?: forbid-indirect-core?
+    pattern-tags: pattern-tags))

@@ -28,8 +28,11 @@
         "pipe-loop.ss"
         "target-physics.ss"
         "pipe-gantt.ss"
+        "simt-firewall.ss"
         "./features/ascend/shadow-firewall.ss"
         "./features/metal/firewall.ss"
+        "./features/cuda/firewall.ss"
+        "./features/cuda/physics.ss"
         "pipe-session.ss"
         "sram-lifetime.ss"
         "tail-split.ss"
@@ -68,8 +71,11 @@
   (import: "pipe-loop.ss")
   (import: "target-physics.ss")
   (import: "pipe-gantt.ss")
+  (import: "simt-firewall.ss")
   (import: "./features/ascend/shadow-firewall.ss")
   (import: "./features/metal/firewall.ss")
+  (import: "./features/cuda/firewall.ss")
+  derive-cuda-physics-from-hw-caps
   (import: "pipe-session.ss")
   (import: "sram-lifetime.ss")
   (import: "tail-split.ss")
@@ -245,6 +251,31 @@
   .metal-splitk-wks-admissible?: metal-splitk-wks-admissible?
   .certify-metal-cst:        certify-metal-kernel-cst
   .certify-metal-kernel:     certify-metal-kernel-ast
+  .resolve-cuda-knowledge-ledger: resolve-cuda-knowledge-ledger
+  .cuda-knowledge-ledger-blocked?: cuda-knowledge-ledger-blocked?
+  .cuda-tensorcore-mma-admissible?: cuda-tensorcore-mma-admissible?
+  .cuda-adaptive-prefill-crossover: cuda-adaptive-prefill-crossover
+  .cuda-select-adaptive-prefill-path: cuda-select-adaptive-prefill-path-by-hw
+  .derive-cuda-physics-from-hw-caps: derive-cuda-physics-from-hw-caps
+  .certify-cuda-cst:         certify-cuda-kernel-cst
+  .certify-cuda-kernel:      certify-cuda-kernel-ast
+  .make-simt-kernel-contract: make-simt-kernel-contract-spec
+  .certify-simt-cst-catalog: certify-simt-cst-catalog
+  .assert-simt-cst-catalog-admitted!: assert-simt-cst-catalog-admitted!
+  .certify-simt-cst:
+    (lambda (backend-id tree . kw-args)
+      (let* ((b  (resolve-target-backend backend-id))
+             (fn (.@ b certify-cst)))
+        (unless (procedure? fn)
+          (error "STileLang.certify-simt-cst: backend has no CST firewall" backend-id))
+        (apply fn tree kw-args)))
+  .certify-simt-kernel:
+    (lambda (backend-id ast . kw-args)
+      (let* ((b  (resolve-target-backend backend-id))
+             (fn (.@ b certify-ast)))
+        (unless (procedure? fn)
+          (error "STileLang.certify-simt-kernel: backend has no AST firewall" backend-id))
+        (apply fn ast kw-args)))
   .emit-amx-diag-rescale:    emit-simt-amx-diag-rescale-stmts
   .emit-rope-freq-init:      emit-simt-rope-freq-table-init-stmts
   .emit-amx-warp-epilogue:   emit-simt-amx-warp-private-store-stmts

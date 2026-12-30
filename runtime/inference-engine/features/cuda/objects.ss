@@ -7,6 +7,9 @@
 ;;; and `oopp/features/prefill/objects.ss`).
 
 (import (only-in :clan/poo/object .o object? force-object)
+        (prefix-in :tao3k/kontinuum/kernel/s-tile-lang/features/cuda/firewall cuda-fw.)
+        (only-in :tao3k/kontinuum/kernel/s-tile-lang/features/cuda/physics
+                 derive-cuda-physics-from-hw-caps)
         "./types.ss"
         (prefix-in "./compound-serve.ss" impl.))
 
@@ -65,6 +68,10 @@
       (library := 'tao3k/kontinuum/runtime/inference-engine/features/cuda/interface)
       (cuda-iface := (CudaFeatureIface (make-cuda-feature-obj-adapter)))
       (CudaFeatureProto. := impl.CudaFeatureProto.)
+      (certify-kernel-cst := cuda-fw.certify-cuda-kernel-cst)
+      (certify-kernel-ast := cuda-fw.certify-cuda-kernel-ast)
+      (resolve-knowledge-ledger := cuda-fw.resolve-cuda-knowledge-ledger)
+      (derive-physics-from-hw-caps := derive-cuda-physics-from-hw-caps)
       (telemetry := impl.cuda-feature-metrics)
       (reset-telemetry! := impl.reset-cuda-feature-metrics!)
       (probe-silicon := impl.cuda-probe-silicon)

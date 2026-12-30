@@ -25,7 +25,10 @@
   physics:          #f
   physics-profiles: '()
   csrc-dir:         ""
-  scheduler-caps:   '())
+  scheduler-caps:   '()
+  certify-cst:      #f
+  certify-ast:      #f
+  knowledge-ledger: #f)
 
 (def (target-backend-valid? b) => :boolean
   (if (and (object? b)

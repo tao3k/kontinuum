@@ -22,7 +22,8 @@
   physics:          ph.Ascend910BPhysics.
   physics-profiles: (list ph.Ascend910BPhysics. ph.Ascend910CPhysics. ph.TpuV5ePhysics. ph.Xdna2Physics.)
   csrc-dir:         "csrc/backends/ascend"
-  scheduler-caps:   '(davinci-5tier-sram cube-16x16x16-fractal aic-1-aiv-2-disagg pingpong-ub-cube shadow-firewall pareto-autotune))
+  scheduler-caps:   '(davinci-5tier-sram cube-16x16x16-fractal aic-1-aiv-2-disagg pingpong-ub-cube shadow-firewall pareto-autotune)
+  knowledge-ledger: fw.resolve-npu-knowledge-ledger)
 
 (.def s-tile-lang-ascend-feature
   feature: 's-tile-lang-ascend

@@ -20,7 +20,10 @@
   physics:          ph.MetalAppleSiliconPhysics.
   physics-profiles: (list ph.MetalAppleSiliconPhysics.)
   csrc-dir:         "csrc/backends/metal"
-  scheduler-caps:   '(simdgroup-mma-8x8 uma-zero-copy packed-char4-s8))
+  scheduler-caps:   '(simdgroup-mma-8x8 uma-zero-copy packed-char4-s8)
+  certify-cst:      fw.certify-metal-kernel-cst
+  certify-ast:      fw.certify-metal-kernel-ast
+  knowledge-ledger: fw.resolve-metal-knowledge-ledger)
 
 (.def s-tile-lang-metal-feature
   feature: 's-tile-lang-metal
