@@ -10,6 +10,7 @@ import BeyondTransformerEdvm.CrossVocabTargetedMarginAndFederatedL0Law
 import BeyondTransformerEdvm.BidirectionalFederationAndFailoverCadenceLaw
 import BeyondTransformerEdvm.ColdExpertTrimAndDaemonFederationLaw
 import BeyondTransformerEdvm.AsyncColdTrimAndGatewayFederationLaw
+import BeyondTransformerEdvm.WorkerTier1TrimAndCadenceLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -39,6 +40,7 @@ open BeyondTransformerEdvm.CrossVocabTargetedMarginAndFederatedL0Law
 open BeyondTransformerEdvm.BidirectionalFederationAndFailoverCadenceLaw
 open BeyondTransformerEdvm.ColdExpertTrimAndDaemonFederationLaw
 open BeyondTransformerEdvm.AsyncColdTrimAndGatewayFederationLaw
+open BeyondTransformerEdvm.WorkerTier1TrimAndCadenceLaw
 
 /-- Canonical 2-bit C-ABI encoding of `ResyncAction`:
     `0 = noop`, `1 = syncPrefill`, `2 = rollbackPrefix`, `3 = purgeReset`. -/
@@ -331,6 +333,33 @@ def kontEqDagDescDigestMatchAdmitted
        loweredDigest.toNat computedDigest.toNat flags.toNat
        knownMask.toNat require0ulpBit.toNat fastOnlyMask.toNat (req0 != 0)
   then 1 else 0
+
+@[export kont_eq_worker_tier1_probe_admission]
+def kontEqWorkerTier1ProbeAdmission
+    (shuttingDown slotLoaded progReady : UInt8)
+    (activeTurns vmPressure promptBytes lemmaBytes maxPromptBytes maxLemmaBytes : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (workerTier1ProbeAdmission
+      (shuttingDown != 0) (slotLoaded != 0) (progReady != 0)
+      activeTurns.toNat vmPressure.toNat promptBytes.toNat lemmaBytes.toNat
+      maxPromptBytes.toNat maxLemmaBytes.toNat)
+
+@[export kont_eq_worker_trim_snapshot_accept]
+def kontEqWorkerTrimSnapshotAccept
+    (prevTrims prevBytesMib prevSpans
+     candTrims candAsync candSync candUrgent candBytesMib candSpans : UInt64) : UInt64 :=
+  if workerTrimSnapshotAccept
+       prevTrims.toNat prevBytesMib.toNat prevSpans.toNat
+       candTrims.toNat candAsync.toNat candSync.toNat candUrgent.toNat
+       candBytesMib.toNat candSpans.toNat
+  then 1 else 0
+
+@[export kont_eq_gateway_bucket3_cadence_step]
+def kontEqGatewayBucket3CadenceStep
+    (tokensBefore cutInterval tailLimit emittedTokens : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (gatewayBucket3CadenceStep
+      tokensBefore.toNat cutInterval.toNat tailLimit.toNat emittedTokens.toNat)
 
 /-- `encodeResyncAction` is injective across all 4 `ResyncAction` constructors. -/
 theorem encode_resync_action_injective (a b : ResyncAction)

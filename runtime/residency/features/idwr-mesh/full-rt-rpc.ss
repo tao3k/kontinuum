@@ -20,6 +20,7 @@
         "full-rt-feature-assembly.ss"
         "runtime-module-graph.ss"
         "full-rt-slot-orchestrator.ss"
+        "worker-tier1-trim-actor.ss"
         "quiescent-post-turn-actor.ss"
         "worker-acceleration-telemetry.ss"
         "turn-cert-observer.ss"
@@ -254,9 +255,14 @@
           (let-values (((_act res)
                         (%feat silence-warm dispatch! %full-rt-silence-warm slot async?
                           (lambda ()
-                            (full-rt-run-silence-warm-phases!
-                              host st slot entry close-moe-fn
-                              %full-rt-silence-warm %full-rt-active-turns %full-rt-rpc-step!))
+                            (let ((wres (full-rt-run-silence-warm-phases!
+                                          host st slot entry close-moe-fn
+                                          %full-rt-silence-warm %full-rt-active-turns %full-rt-rpc-step!))
+                                  (rt-w (full-rt-worker-ctx-rt st)))
+                              (when (and rt-w (model-session-graph rt-w))
+                                (full-rt-worker-trigger-quiescent-cold-trim!
+                                  (model-session-graph rt-w) 1))
+                              wres))
                           (lambda (ph)
                             (let* ((rt  (full-rt-worker-ctx-rt st))
                                    (vs  (if rt (model-session-vocab-size rt) 0))
@@ -751,7 +757,7 @@
                                                  (egov-opt (and (fx>= (vector-length tel-summary) 7) (vector-ref tel-summary 6)))
                                                  (cb-opt (and (fx>= (vector-length tel-summary) 8) (vector-ref tel-summary 7)))
                                                  (meta-u8 (let-values (((adv tot cur res) (%feat idwr-span-stream wiring-stats st)) ((swp prs) (full-rt-live-swap-pressure)))
-                                                            (worker-collect-acceleration-json (full-rt-worker-ctx-c4-stack st) (full-rt-worker-ctx-trace-jit st) egov-opt adv tot cur res cb-opt swp prs (make-metal-tape-encoder prog) (atomic-box-ref nf-box) (full-rt-worker-ctx-spine-slab-ledger st) (topic-lifecycle-stats prog) (pre-wired-expert-slab-driver-for-prog prog) (%feat idwr-context-folding stats (full-rt-worker-ctx-emmu-org-gql st)) (full-rt-enabled-features) (full-rt-wave-session-stats prog) (full-rt-wave-session-dflash-stats prog) (full-rt-wave-session-stability-stats prog))))
+                                                            (worker-collect-acceleration-json (full-rt-worker-ctx-c4-stack st) (full-rt-worker-ctx-trace-jit st) egov-opt adv tot cur res cb-opt swp prs (make-metal-tape-encoder prog) (atomic-box-ref nf-box) (full-rt-worker-ctx-spine-slab-ledger st) (topic-lifecycle-stats prog) (pre-wired-expert-slab-driver-for-prog prog) (%feat idwr-context-folding stats (full-rt-worker-ctx-emmu-org-gql st)) (full-rt-enabled-features) (full-rt-wave-session-stats prog) (full-rt-wave-session-dflash-stats prog) (full-rt-wave-session-stability-stats prog) (full-rt-worker-cold-trim-stats))))
                                                  (meta-len (u8vector-length meta-u8)))
                                             (%full-rt-rpc-step! "stream-done-reply" (lambda ()
                                               (%write-frame+payload! conn (%enc-frame +op-idwr-full-stream+ seq +stream-status-done+
@@ -782,9 +788,12 @@
         active-slot-box:  (make-atomic-box 0)
         swap-cnt-box:     (make-atomic-box 0)
         step-cnt-box:     (make-atomic-box 0)
+        closing-box:      (make-atomic-box #f)
         full-rt-state:    (make-full-rt-worker-state))))
 
 (def (full-rt-direct-host-close! host)
+  (atomic-box-set! (.@ host closing-box) #t (memory-order release))
+  (full-rt-worker-release-cold-trim!)
   (let ((st (.@ host full-rt-state)))
     (when st
       (let ((rt (full-rt-worker-ctx-rt st)))
@@ -803,4 +812,9 @@
        (full-rt-worker-handle-stream! host st conn req seq void) #t)
       ((fx= op +op-idwr-full-warm+)
        (full-rt-worker-handle-warm! host st conn req seq void) #t)
+      ((fx= op +op-idwr-full-tier1-probe+)
+       (full-rt-worker-handle-tier1-probe!
+         host st conn req seq %full-rt-active-turns %full-rt-kv-gen
+         (lambda () (and (atomic-box-ref (.@ host closing-box) (memory-order acquire)) #t)))
+       #t)
       (else #f))))

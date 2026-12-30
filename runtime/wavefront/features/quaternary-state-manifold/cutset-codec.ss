@@ -30,6 +30,7 @@
   gpu-prog-collect-quaternary-segments
   gpu-cutset-compute-merkle-spine
   gpu-prog-serialize-quaternary-cutset
+  gpu-cutset-pack-cadence-slab
   gpu-cutset-parse-slab-header
   gpu-cutset-reassemble-and-restore!)
 
@@ -290,6 +291,19 @@
           (make-gpu-cutset-bundle
             wmerkle layout-u32 (:- cut-pos :fixnum) dred-ep plast-ep next-in-tok
             spine raw-len slabs fnvs))))))
+
+;; Pack a verified `KGS4` Split-Merkle `Bucket-3` cadence checkpoint slab with `0` GPU calls.
+(def (gpu-cutset-pack-cadence-slab
+       (cut-pos : :fixnum) (dred-ep : :fixnum) (plast-ep : :fixnum)
+       (vocab-digest : :fixnum) (dirty-bytes : :fixnum) (cgen : :integer)) => :u8vector
+  (let ((buf (make-u8vector (fx+ +kgs4-cutset-hdr-bytes+ 32) 0)))
+    (u8-put-u32-le! buf 64 cut-pos) (u8-put-u32-le! buf 68 dred-ep)
+    (u8-put-u32-le! buf 72 plast-ep) (u8-put-u32-le! buf 76 vocab-digest)
+    (u8-put-u32-le! buf 80 dirty-bytes) (u8-put-u64-le! buf 88 cgen)
+    (let* ((fnv (:- (%slab-fnv64 buf +kgs4-cutset-hdr-bytes+ 32) :integer))
+           (spn (gpu-cutset-compute-merkle-spine (vector fnv))))
+      (%pack-kgs4-hdr! buf 0 1 32 0 0 cut-pos dred-ep plast-ep 0 spn fnv cgen)
+      buf)))
 
 (def (gpu-cutset-parse-slab-header (slab-u8 : :u8vector))
   (if (fx< (u8vector-length slab-u8) +kgs4-cutset-hdr-bytes+)

@@ -62,7 +62,10 @@
         %lean-cold-trim-dispatch-mode
         %lean-cold-stride-selected-count
         %lean-delimited-gw-pre-gpu-route
-        %lean-dag-desc-digest-admitted)
+        %lean-dag-desc-digest-admitted
+        %lean-wtc-probe-admission
+        %lean-wtc-trim-snapshot-accept
+        %lean-wtc-b3-cadence-step)
 
 (begin-foreign
   (namespace ("tao3k/kontinuum/dev/verify-lean-scheme-equivalence#"
@@ -100,7 +103,10 @@
               %lean-cold-trim-dispatch-mode
               %lean-cold-stride-selected-count
               %lean-delimited-gw-pre-gpu-route
-              %lean-dag-desc-digest-admitted))
+              %lean-dag-desc-digest-admitted
+              %lean-wtc-probe-admission
+              %lean-wtc-trim-snapshot-accept
+              %lean-wtc-b3-cadence-step))
   (c-declare #<<END-C
 #include <dlfcn.h>
 #include <stdint.h>
@@ -143,6 +149,9 @@ static uint64_t (*g_fn_trim_mode)(uint8_t, uint64_t, uint64_t, uint64_t, uint64_
 static uint64_t (*g_fn_stride_cnt)(uint8_t, uint64_t, uint64_t, uint64_t) = NULL;
 static uint64_t (*g_fn_dg_route)(uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t) = NULL;
 static uint64_t (*g_fn_dag_dig)(uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_wtc_probe)(uint8_t, uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_wtc_trim_acc)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_wtc_b3_step)(uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
 
 static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     if (g_fn_resync != NULL) return 1;
@@ -204,6 +213,9 @@ static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     g_fn_stride_cnt  = dlsym(h, "kont_eq_cold_expert_stride_selected_count");
     g_fn_dg_route    = dlsym(h, "kont_eq_delimited_gateway_pre_gpu_route");
     g_fn_dag_dig     = dlsym(h, "kont_eq_dag_desc_digest_match_admitted");
+    g_fn_wtc_probe   = dlsym(h, "kont_eq_worker_tier1_probe_admission");
+    g_fn_wtc_trim_acc = dlsym(h, "kont_eq_worker_trim_snapshot_accept");
+    g_fn_wtc_b3_step = dlsym(h, "kont_eq_gateway_bucket3_cadence_step");
     return (g_fn_resync && g_fn_root_w && g_fn_horizon &&
             g_fn_scratch && g_fn_ewma && g_fn_regime &&
             g_fn_sc3_ucap && g_fn_quot_acc && g_fn_coexist && g_fn_latent &&
@@ -212,7 +224,8 @@ static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
             g_fn_tmode && g_fn_xv_step && g_fn_xv_verd && g_fn_fed_l0 &&
             g_fn_tpl_align && g_fn_b3_cad && g_fn_b3_retry && g_fn_fed_boot &&
             g_fn_cold_trim && g_fn_daemon_t1 && g_fn_b3_health && g_fn_backoff_bud &&
-            g_fn_trim_mode && g_fn_stride_cnt && g_fn_dg_route && g_fn_dag_dig) ? 1 : 0;
+            g_fn_trim_mode && g_fn_stride_cnt && g_fn_dg_route && g_fn_dag_dig &&
+            g_fn_wtc_probe && g_fn_wtc_trim_acc && g_fn_wtc_b3_step) ? 1 : 0;
 }
 
 static int64_t kont_call_resync(int so, int es, int cg, int64_t db, int64_t da, int64_t tp) {
@@ -327,6 +340,15 @@ static int64_t kont_call_dg_route(int oo, int ht, int wf, int hd, int dt, int ns
 static int64_t kont_call_dag_dig(int r0, uint64_t ld, uint64_t cd, uint64_t fl, uint64_t km, uint64_t r0b, uint64_t fm) {
     return (int64_t)g_fn_dag_dig((uint8_t)r0, ld, cd, fl, km, r0b, fm);
 }
+static int64_t kont_call_wtc_probe(int sd, int sl, int pr, int64_t at, int64_t vp, int64_t pb, int64_t lb, int64_t mpb, int64_t mlb) {
+    return (int64_t)g_fn_wtc_probe((uint8_t)sd, (uint8_t)sl, (uint8_t)pr, (uint64_t)at, (uint64_t)vp, (uint64_t)pb, (uint64_t)lb, (uint64_t)mpb, (uint64_t)mlb);
+}
+static int64_t kont_call_wtc_trim_acc(int64_t pt, int64_t pb, int64_t ps, int64_t ct, int64_t ca, int64_t cs, int64_t cu, int64_t cb, int64_t csp) {
+    return (int64_t)g_fn_wtc_trim_acc((uint64_t)pt, (uint64_t)pb, (uint64_t)ps, (uint64_t)ct, (uint64_t)ca, (uint64_t)cs, (uint64_t)cu, (uint64_t)cb, (uint64_t)csp);
+}
+static int64_t kont_call_wtc_b3_step(int64_t tb, int64_t ci, int64_t tl, int64_t em) {
+    return (int64_t)g_fn_wtc_b3_step((uint64_t)tb, (uint64_t)ci, (uint64_t)tl, (uint64_t)em);
+}
 END-C
 )
   (define %oracle-load! (c-lambda (UTF-8-string UTF-8-string) int "kont_oracle_load"))
@@ -363,7 +385,10 @@ END-C
   (define %lean-cold-trim-dispatch-mode (c-lambda (int int64 int64 int64 int64) int64 "kont_call_trim_mode"))
   (define %lean-cold-stride-selected-count (c-lambda (int int64 int64 int64) int64 "kont_call_stride_cnt"))
   (define %lean-delimited-gw-pre-gpu-route (c-lambda (int int int int int int int int) int64 "kont_call_dg_route"))
-  (define %lean-dag-desc-digest-admitted (c-lambda (int unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int64) int64 "kont_call_dag_dig")))
+  (define %lean-dag-desc-digest-admitted (c-lambda (int unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int64) int64 "kont_call_dag_dig"))
+  (define %lean-wtc-probe-admission (c-lambda (int int int int64 int64 int64 int64 int64 int64) int64 "kont_call_wtc_probe"))
+  (define %lean-wtc-trim-snapshot-accept (c-lambda (int64 int64 int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_wtc_trim_acc"))
+  (define %lean-wtc-b3-cadence-step (c-lambda (int64 int64 int64 int64) int64 "kont_call_wtc_b3_step")))
 
 (def (%lcg-next (s : :fixnum)) => :fixnum
   (fxand (fx+ (fx* (fxand s #x7fffff) 1103515245) 12345) #x3fffffff))
@@ -714,8 +739,43 @@ END-C
                   (%lean-dag-desc-digest-admitted
                     (if r0? 1 0) ld cd fl +dag-known-flags-mask+ +dag-require-0ulp+ +dag-fast-only-flags-mask+)
                   (list r0? ld cd fl)))
+          ;; 35. `workerTier1ProbeAdmission`
+          (let* ((sd? (fx= (next-r! 3) 0))
+                 (sl? (fx= (next-r! 3) 1))
+                 (pr? (fx= (next-r! 3) 1))
+                 (at  (next-r! 3))
+                 (vp  (next-r! 3))
+                 (pb  (if (fx= (next-r! 6) 0) (next-r! 5000) (next-r! 4200)))
+                 (lb  (if (fx= (next-r! 6) 0) (next-r! 400) (next-r! 300))))
+            (chk! "worker-tier1-probe-admission"
+                  (qsm.worker-tier1-probe-admission sd? sl? pr? at vp pb lb 4096 256)
+                  (%lean-wtc-probe-admission (if sd? 1 0) (if sl? 1 0) (if pr? 1 0) at vp pb lb 4096 256)
+                  (list sd? sl? pr? at vp pb lb)))
+          ;; 36. `workerTrimSnapshotAccept`
+          (let* ((pt  (next-r! 20))
+                 (pb  (next-r! 4000))
+                 (ps  (next-r! 2000))
+                 (ca  (next-r! 25))
+                 (cs  (next-r! 25))
+                 (ct  (if (fx= (next-r! 4) 0) (next-r! 30) (fx+ ca cs)))
+                 (cu  (next-r! 26))
+                 (cb  (next-r! 5000))
+                 (csp (next-r! 3000)))
+            (chk! "worker-trim-snapshot-accept"
+                  (if (qsm.worker-trim-snapshot-accept? pt pb ps ct ca cs cu cb csp) 1 0)
+                  (%lean-wtc-trim-snapshot-accept pt pb ps ct ca cs cu cb csp)
+                  (list pt pb ps ct ca cs cu cb csp)))
+          ;; 37. `gatewayBucket3CadenceStep`
+          (let* ((tb (next-r! 64))
+                 (ci (next-r! 24))
+                 (tl (if (fx= (next-r! 6) 0) (fx+ 250 (next-r! 20)) (next-r! 32)))
+                 (em (next-r! 128)))
+            (chk! "gateway-bucket3-cadence-step"
+                  (qsm.gateway-bucket3-cadence-step tb ci tl em)
+                  (%lean-wtc-b3-cadence-step tb ci tl em)
+                  (list tb ci tl em)))
           (lp (fx+ i 1))))
-      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=34 samples_per_law=" samples
+      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=37 samples_per_law=" samples
                  " total_checks=" total " mismatches=" mismatches)
       total)))
 

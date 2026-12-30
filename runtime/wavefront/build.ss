@@ -100,6 +100,7 @@
         "features/quaternary-state-manifold/cutset-codec"
         "features/quaternary-state-manifold/targeted-margin-probe"
         "features/quaternary-state-manifold/async-trim-policy"
+        "features/quaternary-state-manifold/worker-gateway-policy"
         "features/quaternary-state-manifold/cold-expert-trim"
         "features/quaternary-state-manifold/interface"
         "certified-mimo-splitk-plan"

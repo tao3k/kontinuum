@@ -60,7 +60,8 @@
         "full-rt-feature-assembly.ss"
         "runtime-module-graph.ss"
         "wave-session-runner.ss"
-        "full-rt-slot-orchestrator.ss")
+        "full-rt-slot-orchestrator.ss"
+        "worker-tier1-trim-actor.ss")
 
 (export
   full-rt-spawn-quiescent-post-turn!)
@@ -249,6 +250,12 @@
                                     (eq? (full-rt-worker-ctx-rt st) rt)
                                     (fx= (full-rt-worker-ctx-active-slot st) slot))))
                  (yielded?   (lambda () (not (idle?)))))
+            ;; 0. Non-blocking async strided cold-expert trim (`AFG-1/AFG-2`) FIRST (< 0.5 ms
+            ;;    enqueue under calm pressure, immediate urgent sync relief under VM pressure)
+            ;;    so back-to-back turns never starve cold-expert reclamation behind excision.
+            (when (idle?)
+              (step-fn "quiescent-cold-expert-trim"
+                (lambda () (full-rt-worker-trigger-quiescent-cold-trim! prog 1))))
             ;; 1. Non-blocking async auxiliary-drafter preparation:
             ;;    CPU O(V) shortlist ranking runs completely OUTSIDE `mu`, and GPU attach
             ;;    acquires `mu` only when `active_turns == 0` with immediate preemption!

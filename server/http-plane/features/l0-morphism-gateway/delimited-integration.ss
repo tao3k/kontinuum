@@ -11,16 +11,29 @@
 ;;; consumed from `delimited-gateway` strictly via `(prefix-in ... l0gw.)`.
 ;;; Zero extra HTTP routes, zero C/FFI, `< 120 LOC`.
 
-(import (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
+(import :std/sync/atomic
+        (only-in :clan/poo/object .@ .has? object?)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
                  host-clock-now-s)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
+                 host-hw-vm-pressure-level)
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability
+                 host-console-error-port)
+        (only-in :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-rpc-client
+                 remote-moe-full-tier1-probe!)
         (prefix-in :tao3k/kontinuum/runtime/wavefront/features/quaternary-state-manifold/interface qsm.)
+        (prefix-in :tao3k/kontinuum/server/actor-protocol/features/epistemic-federation/interface efed.)
         "./types.ss"
         "./func.ss"
-        "./objects.ss")
+        "./objects.ss"
+        "./federated-boot.ss")
 
 (export
   delimited-gateway-l0-revoke-dred!
   delimited-gateway-l0-record-gpu-dispatch!
+  delimited-gateway-bind-worker-tier1-verifier!
+  delimited-gateway-sync-worker-accel-trim!
+  delimited-gateway-record-decoded-tokens!
   try-delimited-gateway-l0-short-circuit!)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -55,6 +68,124 @@
 (def (delimited-gateway-l0-record-gpu-dispatch! (gw-opt #f)) => :fixnum
   (let ((gw (if (l0-morphism-gateway? gw-opt) gw-opt (default-l0-morphism-gateway))))
     (l0-morphism-gateway-record-gpu-dispatch! gw)))
+
+(def %b3-cadence-cut-seq-af (make-atomic-fxbox 0))
+
+;; Bind the isolated GPU worker's `+op-idwr-full-tier1-probe+` (`WTC-1`) RPC behind
+;; Lean Law `CHF-2` (`make-daemon-guarded-tier1-margin-fn`) so the `0-MB-GPU` coordinator
+;; verifies cross-vocab `Bucket-1` frames on the real loaded worker strictly while idle,
+;; and monotonically merges returned worker `cold_expert_trim` stats (`WTC-2`).
+(def (delimited-gateway-bind-worker-tier1-verifier!
+       gw sess
+       gateway:        (gw-l0-opt #f)
+       force?:         (force? : :boolean := #f)
+       vm-pressure-fn: (pr-fn : :t := #f)) => :boolean
+  (let ((peer (active-live-federation-peer)))
+    (if (not (and (efed.epistemic-federation-peer? peer)
+                  (object? gw) (object? sess)
+                  (or force? (live-federation-uses-default-stub-verifier?))))
+      #f
+      (let* ((gw-l0    (if (l0-morphism-gateway? gw-l0-opt) gw-l0-opt (default-l0-morphism-gateway)))
+             (infl-fn  (lambda ()
+                         (if (.has? gw in-flight-atomic)
+                           (:- (atomic-fxbox-ref (.@ gw in-flight-atomic) (memory-order acquire)) :fixnum)
+                           0)))
+             (sd-fn    (lambda ()
+                         (or (and (.has? sess closed-box)
+                                  (atomic-box-ref (.@ sess closed-box) (memory-order acquire))
+                                  #t)
+                             (and (.has? gw hibernated-atomic)
+                                  (atomic-box-ref (.@ gw hibernated-atomic) (memory-order acquire))
+                                  #t))))
+             (probe-fn (lambda (prompt-utf8 lemma-utf8)
+                         (let ((client (and (.has? sess client-box)
+                                            (atomic-box-ref (.@ sess client-box) (memory-order acquire)))))
+                           (if (not client)
+                             0
+                             (with-catch
+                               (lambda (e)
+                                 (let ((ep (host-console-error-port)))
+                                   (display "[delimited-l0-tier1] probe fault: " ep)
+                                   (display-exception e ep)
+                                   (force-output ep))
+                                 0)
+                               (lambda ()
+                                 (let* ((res (remote-moe-full-tier1-probe!
+                                               client 0 prompt-utf8 lemma-utf8
+                                               eps-hw-milli: (live-federation-eps-hw-milli)))
+                                        (st  (let ((p (assq 'status res))) (and p (cdr p))))
+                                        (tr  (let ((p (assq 'cold-expert-trim res))) (and p (cdr p)))))
+                                   (when (pair? tr)
+                                     (update-remote-cold-expert-trim-snapshot! tr))
+                                   (if (eq? st 'executed)
+                                     (let ((g (lambda (k d) (let ((p (assq k res))) (if p (cdr p) d)))))
+                                       (qsm.make-cross-vocab-seq-verify-result
+                                         (g 'verdict-sym 'reject-drop)
+                                         (g 'min-margin-milli 0)
+                                         (g 'tokens-total 0)
+                                         (g 'tokens-checked 0)
+                                         (g 'waves-saved 0)
+                                         (and (g 'short-circuited? #f) #t)
+                                         (g 'total-tgs-dispatched 0)))
+                                     0))))))))
+             (guarded  (make-daemon-guarded-tier1-margin-fn
+                         tier1-probe-fn:   probe-fn
+                         shutting-down-fn: sd-fn
+                         vm-pressure-fn:   (if (procedure? pr-fn)
+                                             pr-fn
+                                             (lambda () (:- (host-hw-vm-pressure-level) :fixnum)))
+                         active-reqs-fn:   infl-fn
+                         inflight-gpu-fn:  infl-fn
+                         max-bg-active:    0)))
+        (l0-morphism-gateway-attach-federation-peer! gw-l0 peer guarded)
+        (mark-live-federation-verifier-upgraded!)
+        #t))))
+
+;; Merge worker-resident `cold_expert_trim` stats piggybacked in stream `acceleration` JSON (`WTC-2`).
+(def (delimited-gateway-sync-worker-accel-trim! accel-opt) => :boolean
+  (if (not (hash-table? accel-opt))
+    #f
+    (let ((tr (hash-ref accel-opt "cold_expert_trim" #f)))
+      (if (hash-table? tr)
+        (update-remote-cold-expert-trim-snapshot! tr)
+        #f))))
+
+;; Drive live `Bucket-3` Split-Merkle cut-set cadence (`WTC-3` + `BFL-2` + `CHF-3`)
+;; from real multi-turn GPU decode emissions on `delimited-gateway`.
+;; `O(1)` no-op when federation is detached. Returns count of `Bucket-3` cuts emitted.
+(def (delimited-gateway-record-decoded-tokens!
+       (emitted-tokens : :fixnum)
+       (dirty-bytes : :fixnum := 0)
+       (vocab-digest : :fixnum := 0)
+       gateway: (gw-opt #f)) => :fixnum
+  (let ((b3c (active-live-bucket3-cadence-controller)))
+    (if (or (fx<= emitted-tokens 0) (not (efed.epistemic-bucket3-cadence-controller? b3c)))
+      0
+      (let* ((st       (efed.bucket3-cadence-stats b3c))
+             (g        (lambda (k) (let ((p (assq k st))) (if (and p (fixnum? (cdr p))) (:- (cdr p) :fixnum) 0))))
+             (packed   (qsm.gateway-bucket3-cadence-step
+                         (g 'tokens-since-cut) (g 'cut-interval) (g 'tail-limit) emitted-tokens)))
+        (if (fx<= packed 0)
+          0
+          (let ((peer   (active-live-federation-peer))
+                (gw     (if (l0-morphism-gateway? gw-opt) gw-opt (default-l0-morphism-gateway)))
+                (per-tk (fxmax 1 (fxquotient (fxmax 0 dirty-bytes) (fxmax 1 emitted-tokens))))
+                (cuts   0))
+            (do ((i 0 (fx+ i 1))) ((fx>= i emitted-tokens))
+              (when (eq? (efed.bucket3-cadence-record-token! b3c per-tk) 'emit-cutset)
+                (let ((cgen (fx+ 1 (:- (atomic-fxbox-fetch-add! %b3-cadence-cut-seq-af 1 (memory-order acquire-release)) :fixnum))))
+                  (when (efed.epistemic-federation-peer? peer)
+                    (let ((slab (qsm.gpu-cutset-pack-cadence-slab
+                                  (fx* cgen (g 'cut-interval))
+                                  (l0-morphism-gateway-dred-epoch gw)
+                                  (l0-morphism-gateway-plasticity-epoch gw)
+                                  vocab-digest
+                                  dirty-bytes
+                                  cgen)))
+                      (efed.epistemic-federation-publish-cutset-slab! peer slab))))
+                (efed.bucket3-cadence-mark-cut-emitted! b3c)
+                (set! cuts (fx+ cuts 1))))
+            cuts))))))
 
 ;; Evaluate Lean Law `AFG-3` (`delimited-gateway-pre-gpu-route`) and attempt
 ;; dual-epoch fenced local/federated `L0` short-circuit before waking the GPU worker.

@@ -74,6 +74,7 @@
 (def +op-full-step+            26)
 (def +op-full-stream+          27)
 (def +op-full-warm+            28)
+(def +op-full-tier1-probe+     29)
 
 (def *worker-process-fault-count* (make-atomic-fxbox 0))
 (def (worker-process-fault-count) => :fixnum (atomic-fxbox-ref *worker-process-fault-count* (memory-order acquire)))
@@ -167,7 +168,8 @@
 
 (def (%full-rt-op? (op : :fixnum)) => :boolean
   (or (fx= op +op-full-prefill+) (fx= op +op-full-step+)
-      (fx= op +op-full-stream+)  (fx= op +op-full-warm+)))
+      (fx= op +op-full-stream+)  (fx= op +op-full-warm+)
+      (fx= op +op-full-tier1-probe+)))
 
 (def (%load-full-rt-engine! registry)
   (let ((host (make-full-rt-direct-host registry)))

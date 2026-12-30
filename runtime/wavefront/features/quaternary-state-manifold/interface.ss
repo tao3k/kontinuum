@@ -11,6 +11,7 @@
         "./cutset-codec.ss"
         "./targeted-margin-probe.ss"
         "./async-trim-policy.ss"
+        "./worker-gateway-policy.ss"
         "./cold-expert-trim.ss")
 
 (export Feature
@@ -20,6 +21,7 @@
         (import: "./cutset-codec.ss")
         (import: "./targeted-margin-probe.ss")
         (import: "./async-trim-policy.ss")
+        (import: "./worker-gateway-policy.ss")
         (import: "./cold-expert-trim.ss"))
 
 (.def Feature

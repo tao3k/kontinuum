@@ -213,6 +213,7 @@
              (plane (make-idwr-delimited-control-plane sess))
              (gw    (attach-openai-sse-gateway-actors!
                       (make-openai-sse-gateway hport sess plane tok-g tok-q)))
+             (_t1   (l0gw.delimited-gateway-bind-worker-tier1-verifier! gw sess))
              (close! (lambda ()
                        (detach-openai-sse-gateway-actors! gw)
                        (session-close! sess)

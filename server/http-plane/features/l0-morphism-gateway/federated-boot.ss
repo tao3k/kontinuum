@@ -39,6 +39,11 @@
   attach-live-bucket3-cadence-controller!
   active-live-cold-expert-trim-governor
   attach-live-cold-expert-trim-governor!
+  active-remote-cold-expert-trim-snapshot
+  update-remote-cold-expert-trim-snapshot!
+  live-federation-uses-default-stub-verifier?
+  mark-live-federation-verifier-upgraded!
+  live-federation-eps-hw-milli
   l0-morphism-gateway-bucket3-cadence-healthy?
   make-daemon-guarded-tier1-margin-fn
   boot-and-attach-live-federation-peer!
@@ -120,9 +125,12 @@
 
 ;; ── Live Atomic Attachments (`peer`, `Bucket-3` cadence, `cold-expert-trim`) ──
 
-(def %active-live-fed-peer-box   (make-atomic-box #f))
-(def %active-live-b3-cadence-box (make-atomic-box #f))
-(def %active-live-cold-trim-box  (make-atomic-box #f))
+(def %active-live-fed-peer-box    (make-atomic-box #f))
+(def %active-live-b3-cadence-box  (make-atomic-box #f))
+(def %active-live-cold-trim-box   (make-atomic-box #f))
+(def %remote-cold-trim-snap-box   (make-atomic-box #f))
+(def %live-fed-default-stub-box   (make-atomic-box #f))
+(def %live-fed-eps-hw-box         (make-atomic-fxbox 15))
 
 (def (active-live-federation-peer)
   (atomic-box-ref %active-live-fed-peer-box (memory-order acquire)))
@@ -146,6 +154,65 @@
     (if (qsm.cold-expert-trim-governor? gov) gov #f)
     (memory-order release))
   (void))
+
+(def (active-remote-cold-expert-trim-snapshot)
+  (atomic-box-ref %remote-cold-trim-snap-box (memory-order acquire)))
+
+(def (live-federation-uses-default-stub-verifier?) => :boolean
+  (and (atomic-box-ref %live-fed-default-stub-box (memory-order acquire)) #t))
+
+(def (mark-live-federation-verifier-upgraded!) => :void
+  (atomic-box-set! %live-fed-default-stub-box #f (memory-order release))
+  (void))
+
+(def (live-federation-eps-hw-milli) => :fixnum
+  (:- (atomic-fxbox-ref %live-fed-eps-hw-box (memory-order acquire)) :fixnum))
+
+(def (%snap-fx obj (sym-k : :symbol) (str-k : :string) (defv : :fixnum)) => :fixnum
+  (let ((v (cond ((hash-table? obj) (hash-ref obj str-k #f))
+                 ((list? obj) (let ((p (assq sym-k obj))) (and p (cdr p))))
+                 (else #f))))
+    (if (fixnum? v) (:- v :fixnum) defv)))
+
+(def (%snap-bool obj (sym-k : :symbol) (str-k : :string)) => :boolean
+  (let ((v (cond ((hash-table? obj) (hash-ref obj str-k #f))
+                 ((list? obj) (let ((p (assq sym-k obj))) (and p (cdr p))))
+                 (else #f))))
+    (and v #t)))
+
+;; Lean Law `WTC-2`: Monotonically merge a worker-resident `cold_expert_trim`
+;; telemetry snapshot (alist or JSON hash) into the `0-MB-GPU` coordinator cache.
+(def (update-remote-cold-expert-trim-snapshot! snap-obj) => :boolean
+  (if (not (or (hash-table? snap-obj) (and (pair? snap-obj) (pair? (car snap-obj)))))
+    #f
+    (let* ((prev   (active-remote-cold-expert-trim-snapshot))
+           (pt     (if (list? prev) (%alist-fx prev 'trims-executed 0) 0))
+           (pb     (if (list? prev) (%alist-fx prev 'bytes-advised-mib 0) 0))
+           (ps     (if (list? prev) (%alist-fx prev 'spans-evicted 0) 0))
+           (ct     (%snap-fx snap-obj 'trims-executed "trims_executed" 0))
+           (ca     (%snap-fx snap-obj 'async-trims "async_trims" 0))
+           (cs     (%snap-fx snap-obj 'sync-trims "sync_trims" 0))
+           (cu     (%snap-fx snap-obj 'urgent-trims "urgent_trims" 0))
+           (cb     (%snap-fx snap-obj 'bytes-advised-mib "bytes_advised_mib" 0))
+           (csp    (%snap-fx snap-obj 'spans-evicted "spans_evicted" 0)))
+      (if (not (qsm.worker-trim-snapshot-accept? pt pb ps ct ca cs cu cb csp))
+        #f
+        (begin
+          (atomic-box-set!
+            %remote-cold-trim-snap-box
+            `((is-moe            . ,(%snap-bool snap-obj 'is-moe "is_moe"))
+              (expert-span-count . ,(%snap-fx snap-obj 'expert-span-count "expert_span_count" 0))
+              (stride-k          . ,(%snap-fx snap-obj 'stride-k "stride_k" 2))
+              (has-async-actor   . ,(%snap-bool snap-obj 'has-async-actor "has_async_actor"))
+              (trims-executed    . ,ct)
+              (async-trims       . ,ca)
+              (sync-trims        . ,cs)
+              (urgent-trims      . ,cu)
+              (spans-evicted     . ,csp)
+              (bytes-advised-mib . ,cb)
+              (source            . "worker-resident"))
+            (memory-order release))
+          #t)))))
 
 (def (%alist-fx (al : :list) (k : :symbol) (defv : :fixnum)) => :fixnum
   (let ((p (assq k al)))
@@ -207,7 +274,10 @@
          (b3c    (active-live-bucket3-cadence-controller))
          (b3-st  (if (efed.epistemic-bucket3-cadence-controller? b3c) (efed.bucket3-cadence-stats b3c) '()))
          (trim   (active-live-cold-expert-trim-governor))
-         (tr-st  (if (qsm.cold-expert-trim-governor? trim) (qsm.cold-expert-trim-governor-stats trim) '())))
+         (rtrim  (active-remote-cold-expert-trim-snapshot))
+         (tr-st  (cond ((qsm.cold-expert-trim-governor? trim) (qsm.cold-expert-trim-governor-stats trim))
+                       ((list? rtrim) rtrim)
+                       (else '()))))
     (%sync-slot-gauge! 0 (g 'l0-hits))
     (%sync-slot-gauge! 1 (g 'l0-cache-hits))
     (%sync-slot-gauge! 2 (g 'l0-fresh-distills))
@@ -240,7 +310,13 @@
          (attached (atomic-box-ref (l0-morphism-gateway-attached-peer-box gw) (memory-order acquire)))
          (peer-obj (and (pair? attached) (efed.epistemic-federation-peer? (car attached)) (car attached)))
          (b3c      (active-live-bucket3-cadence-controller))
-         (trim     (active-live-cold-expert-trim-governor)))
+         (trim     (active-live-cold-expert-trim-governor))
+         (rtrim    (active-remote-cold-expert-trim-snapshot))
+         (tr-hash  (cond ((qsm.cold-expert-trim-governor? trim)
+                          (%alist->string-key-hash (qsm.cold-expert-trim-governor-stats trim)))
+                         ((list? rtrim)
+                          (%alist->string-key-hash rtrim))
+                         (else #f))))
     (hash ("dred_epoch"              (g 'dred-epoch))
           ("plasticity_epoch"        (g 'plasticity-epoch))
           ("l0_hits"                 (g 'l0-hits))
@@ -261,9 +337,7 @@
                                        (%alist->string-key-hash (efed.bucket3-cadence-stats b3c))
                                        #f))
           ("bucket3_cadence_healthy" (l0-morphism-gateway-bucket3-cadence-healthy? b3c))
-          ("cold_expert_trim"        (if (qsm.cold-expert-trim-governor? trim)
-                                       (%alist->string-key-hash (qsm.cold-expert-trim-governor-stats trim))
-                                       #f)))))
+          ("cold_expert_trim"        tr-hash))))
 
 ;; ── Zero-Interference `CHF-2` Daemon `Tier-1` Margin Callback Factory ──
 
@@ -289,12 +363,14 @@
                      (:- (ig-fn) :fixnum))))
         (if (not (fx= admit 2))
           0
-          (let ((margin (:- (probe-fn prompt-utf8 lemma-utf8) :fixnum))
-                (trim   (active-live-cold-expert-trim-governor)))
+          (let ((res  (probe-fn prompt-utf8 lemma-utf8))
+                (trim (active-live-cold-expert-trim-governor)))
             (when (qsm.cold-expert-trim-governor? trim)
               (qsm.cold-expert-trim-governor-after-harvest!
                 trim verifies-added: 1 active-decode-wave?: #f))
-            margin))))))
+            (if (qsm.cross-vocab-seq-verify-result? res)
+              res
+              (if (fixnum? res) (:- res :fixnum) 0))))))))
 
 ;; ── Live Boot & Graceful Teardown of Optional `MAP_SHARED` Epistemic Federation Peer ──
 
@@ -304,7 +380,7 @@
 (def (boot-and-attach-live-federation-peer!
        env-lookup:     (env-fn : :procedure := (lambda (k) (host-env-get k #f)))
        vocab-digest:   (vdig-ov : :t := #f)
-       recv-margin-fn: (rm-fn : :procedure := (lambda (_p _l) 0))
+       recv-margin-fn: (rm-fn : :t := #f)
        gateway:        (gw-opt #f))
   (let ((cfg (resolve-live-federation-boot-config env-lookup: env-fn)))
     (unless (live-federation-boot-config-admitted? cfg)
@@ -316,18 +392,23 @@
              (live-federation-boot-config-lease-max-retries cfg)))
     (if (not (live-federation-boot-config-enabled? cfg))
       #f
-      (let* ((gw   (if (l0-morphism-gateway? gw-opt) gw-opt (default-l0-morphism-gateway)))
-             (vdig (if (fixnum? vdig-ov) (:- vdig-ov :fixnum) (live-federation-boot-config-vocab-digest cfg)))
-             (peer (efed.epistemic-federation-peer-create
-                     (live-federation-boot-config-local-did cfg)
-                     shm-path:     (live-federation-boot-config-shm-path cfg)
-                     vocab-digest: vdig
-                     eps-hw-milli: (live-federation-boot-config-eps-hw-milli cfg)))
-             (b3c  (efed.create-bucket3-cadence-controller
-                     cut-interval: (live-federation-boot-config-cut-interval cfg)
-                     tail-limit:   (live-federation-boot-config-tail-limit cfg))))
-        (l0-morphism-gateway-attach-federation-peer! gw peer rm-fn)
+      (let* ((gw       (if (l0-morphism-gateway? gw-opt) gw-opt (default-l0-morphism-gateway)))
+             (vdig     (if (fixnum? vdig-ov) (:- vdig-ov :fixnum) (live-federation-boot-config-vocab-digest cfg)))
+             (custom?  (procedure? rm-fn))
+             (eff-fn   (if custom? (:- rm-fn :procedure) (lambda (_p _l) 0)))
+             (eps-hw   (live-federation-boot-config-eps-hw-milli cfg))
+             (peer     (efed.epistemic-federation-peer-create
+                         (live-federation-boot-config-local-did cfg)
+                         shm-path:     (live-federation-boot-config-shm-path cfg)
+                         vocab-digest: vdig
+                         eps-hw-milli: eps-hw))
+             (b3c      (efed.create-bucket3-cadence-controller
+                         cut-interval: (live-federation-boot-config-cut-interval cfg)
+                         tail-limit:   (live-federation-boot-config-tail-limit cfg))))
+        (l0-morphism-gateway-attach-federation-peer! gw peer eff-fn)
         (attach-live-bucket3-cadence-controller! b3c)
+        (atomic-box-set! %live-fed-default-stub-box (not custom?) (memory-order release))
+        (atomic-fxbox-set! %live-fed-eps-hw-box eps-hw (memory-order release))
         (atomic-box-set! %active-live-fed-peer-box peer (memory-order release))
         peer))))
 
@@ -337,6 +418,9 @@
     (l0-morphism-gateway-attach-federation-peer! gw #f #f)
     (attach-live-bucket3-cadence-controller! #f)
     (attach-live-cold-expert-trim-governor! #f)
+    (atomic-box-set! %remote-cold-trim-snap-box #f (memory-order release))
+    (atomic-box-set! %live-fed-default-stub-box #f (memory-order release))
+    (atomic-fxbox-set! %live-fed-eps-hw-box 15 (memory-order release))
     (when (efed.epistemic-federation-peer? peer)
       (efed.epistemic-federation-peer-close! peer))
     (void)))

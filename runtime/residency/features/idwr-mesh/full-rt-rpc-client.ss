@@ -30,6 +30,7 @@
   +op-idwr-full-step+
   +op-idwr-full-stream+
   +op-idwr-full-warm+
+  +op-idwr-full-tier1-probe+
   +stream-status-token+
   +stream-status-done+
   +stream-status-reasoning+
@@ -38,6 +39,7 @@
   remote-moe-full-prefill!
   remote-moe-full-step!
   remote-moe-full-warm!
+  remote-moe-full-tier1-probe!
   remote-moe-full-stream!
   open-remote-moe-full-stream!
   remote-moe-full-stream-next!
@@ -47,8 +49,9 @@
 (def +full-rpc-frame-bytes+ 64)
 (def +op-idwr-full-prefill+ 25)
 (def +op-idwr-full-step+    26)
-(def +op-idwr-full-stream+  27)
-(def +op-idwr-full-warm+    28)
+(def +op-idwr-full-stream+      27)
+(def +op-idwr-full-warm+        28)
+(def +op-idwr-full-tier1-probe+ 29)
 (def +stream-status-token+     10)
 (def +stream-status-done+      11)
 (def +stream-status-reasoning+ 12)
@@ -352,3 +355,80 @@
             (when on-piece-fn (on-piece-fn (cadr ev) (caddr ev) (cadddr ev)))
             (lp))
           (cdr ev))))))
+
+;; Opcode 29 (`+op-idwr-full-tier1-probe+`): Zero-GPU coordinator RPC dispatching
+;; a `WTC-1` idle-gated `1`-TG cross-vocab margin probe to the isolated GPU worker.
+;; Returns a pure Scheme alist (status `'executed | 'skipped | 'error`, verdict,
+;; signed `min-margin-milli`, `tokens-checked`, `waves-saved`, `tgs-dispatched`,
+;; `prefix-aligned`, and live worker `cold-expert-trim` stats).
+(def (remote-moe-full-tier1-probe! client (slot 0) (prompt-utf8 "") (lemma-utf8 "")
+                                   eps-hw-milli:   (eps-hw 15)
+                                   max-tokens-cap: (max-toks 32)
+                                   max-prefix-cap: (max-pfx 2))
+  (let* ((seq    (%client-next-seq! client))
+         (pbytes (string->utf8 (if (string? prompt-utf8) prompt-utf8 "")))
+         (lbytes (string->utf8 (if (string? lemma-utf8) lemma-utf8 "")))
+         (plen   (u8vector-length pbytes))
+         (llen   (u8vector-length lbytes))
+         (hdr    (%enc-frame +op-idwr-full-tier1-probe+ seq 0
+                             (list (max 0 slot) plen llen (max 0 eps-hw) (max 1 max-toks) (max 0 max-pfx))))
+         (conn   (host-transport-open-tcp-client
+                   (list server-address: (.@ client host-addr)
+                         port-number:    (.@ client tcp-port)
+                         coalesce:       #f))))
+    (try
+      (let ((pkt (make-u8vector (+ 64 plen llen) 0)))
+        (subu8vector-move! hdr 0 64 pkt 0)
+        (when (> plen 0) (subu8vector-move! pbytes 0 plen pkt 64))
+        (when (> llen 0) (subu8vector-move! lbytes 0 llen pkt (+ 64 plen)))
+        (%write-exact-bytes conn pkt 0 (+ 64 plen llen))
+        (force-output conn))
+      (let ((rep (%read-exact-bytes conn 64)))
+        (if (not (and rep (= (%get-u32 rep 0) +full-rpc-magic+)
+                      (= (%get-u32 rep 1) +op-idwr-full-tier1-probe+)
+                      (= (%get-u32 rep 2) seq)))
+          `((status . error) (verdict-sym . reject-drop) (min-margin-milli . 0))
+          (let* ((st-code (%get-u32 rep 3))
+                 (w4      (%get-u32 rep 4))
+                 (vcode   (bitwise-and w4 #xF))
+                 (sc?     (= 1 (bitwise-and (arithmetic-shift w4 -4) 1)))
+                 (pfx-al  (bitwise-and (arithmetic-shift w4 -5) #x7))
+                 (tr-act  (bitwise-and (arithmetic-shift w4 -8) #x7))
+                 (is-moe? (= 1 (bitwise-and (arithmetic-shift w4 -11) 1)))
+                 (str-k   (max 1 (bitwise-and (arithmetic-shift w4 -12) #xF)))
+                 (n-spans (arithmetic-shift w4 -16))
+                 (bmargin (min 2000000 (%get-u32 rep 5)))
+                 (margin  (- bmargin 1000000))
+                 (vsym    (cond ((= vcode 1) 'mount-zero-gpu)
+                                ((= vcode 2) 'tie-reanchor-one-wave)
+                                ((= vcode 3) 'slash-byzantine)
+                                (else        'reject-drop)))
+                 (trims   (%get-u32 rep 10))
+                 (atrims  (%get-u32 rep 11))
+                 (strims  (%get-u32 rep 12))
+                 (utrims  (%get-u32 rep 13))
+                 (sp-ev   (%get-u32 rep 14))
+                 (b-mib   (%get-u32 rep 15)))
+            `((status               . ,(cond ((= st-code 1) 'executed)
+                                             ((= st-code 3) 'skipped)
+                                             (else          'error)))
+              (verdict-sym          . ,vsym)
+              (min-margin-milli     . ,margin)
+              (tokens-total         . ,(%get-u32 rep 6))
+              (tokens-checked       . ,(%get-u32 rep 7))
+              (waves-saved          . ,(%get-u32 rep 8))
+              (total-tgs-dispatched . ,(%get-u32 rep 9))
+              (short-circuited?     . ,sc?)
+              (prefix-aligned       . ,pfx-al)
+              (cold-expert-trim     . ((is-moe            . ,is-moe?)
+                                       (expert-span-count . ,n-spans)
+                                       (stride-k          . ,str-k)
+                                       (has-async-actor   . #t)
+                                       (action-code       . ,tr-act)
+                                       (trims-executed    . ,trims)
+                                       (async-trims       . ,atrims)
+                                       (sync-trims        . ,strims)
+                                       (urgent-trims      . ,utrims)
+                                       (spans-evicted     . ,sp-ev)
+                                       (bytes-advised-mib . ,b-mib)))))))
+      (finally (%client-rpc-step! "tier1-probe-client-close" (lambda () (host-port-close! conn)))))))

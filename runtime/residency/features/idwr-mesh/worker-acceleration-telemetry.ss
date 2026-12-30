@@ -111,7 +111,8 @@
                                        (yuanxu-features-opt #f)
                                        (wave-stats-opt #f)
                                        (dflash-stats-opt #f)
-                                       (stab-stats-opt #f))
+                                       (stab-stats-opt #f)
+                                       (cold-trim-stats-opt #f))
   => :u8vector
   (let* ((layers (if (c4-rewriter-stack? c4-opt)
                    (map symbol->string (c4-rewriter-stack-active-layers c4-opt))
@@ -435,6 +436,18 @@
                 ("lemmas" (%alist-ref bt 'lemma-capsules 0))
                 ("mcde"   (%alist-ref bt 'depth-exits-cert 0))
                 ("bypass" (%alist-ref bt 'lossless-or-json-bypasses 0))))))
+    (when (and (pair? cold-trim-stats-opt) (pair? (car cold-trim-stats-opt)))
+      (hash-put! root "cold_expert_trim"
+        (hash ("is_moe"            (and (%alist-ref cold-trim-stats-opt 'is-moe #f) #t))
+              ("expert_span_count" (%alist-ref cold-trim-stats-opt 'expert-span-count 0))
+              ("stride_k"          (%alist-ref cold-trim-stats-opt 'stride-k 2))
+              ("has_async_actor"   (and (%alist-ref cold-trim-stats-opt 'has-async-actor #f) #t))
+              ("trims_executed"    (%alist-ref cold-trim-stats-opt 'trims-executed 0))
+              ("async_trims"       (%alist-ref cold-trim-stats-opt 'async-trims 0))
+              ("sync_trims"        (%alist-ref cold-trim-stats-opt 'sync-trims 0))
+              ("urgent_trims"      (%alist-ref cold-trim-stats-opt 'urgent-trims 0))
+              ("spans_evicted"     (%alist-ref cold-trim-stats-opt 'spans-evicted 0))
+              ("bytes_advised_mib" (%alist-ref cold-trim-stats-opt 'bytes-advised-mib 0)))))
     (let ((rgp (active-idwr-runtime-module-plan)))
       (when (feature-module-plan? rgp)
         (hash-put! root "runtime_graph"
