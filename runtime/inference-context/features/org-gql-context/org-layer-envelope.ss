@@ -479,6 +479,53 @@
                                  c)))))
           (values (fxmin n-lays cnt) n-lays))))))
 
+;; O(1) structural guard for explicit `:EMUU_PREFIX_LEVEL:` hierarchical boundaries.
+(def (%fast-has-prefix-level? (s : :string)) => :boolean
+  (let ((p (str-find-sub s ":EMUU_PREFIX_LEVEL:")))
+    (and (fixnum? p) (fx>= p 0))))
+
+(def (%turn-has-org-headline? (body : :string)) => :boolean
+  (or (and (fx>= (string-length body) 2) (string=? (substring body 0 2) "* "))
+      (let ((p (str-find-sub body "\n* "))) (and (fixnum? p) (fx>= p 0)))))
+
+;; Semantic multi-Org-turn selection:
+;; When BOTH the `system` turn (e.g. a `$LAB` Org reader contract with `:EMUU_STRATUM: 0`)
+;; AND a non-`system` turn (e.g. a `user` Org-Fold memory context with `:EMUU_STRATUM:` and
+;; `:EMUU_PREFIX_LEVEL:`) are Org documents, select the non-`system` structured memory turn
+;; so `pre-turns` carries the full system contract and `canonical-prefix-boundaries` captures
+;; the complete `(system + Stratum-0 Anchor + Stratum-1 canonical prefix)` span!
+;; Precedence:
+;;   1. Last non-`system` turn containing BOTH `:EMUU_STRATUM:` and `:EMUU_PREFIX_LEVEL:`
+;;   2. Last non-`system` turn containing `:EMUU_STRATUM:`
+;;   3. First `system` turn containing `:EMUU_STRATUM:`
+;;   4. First non-`system` turn containing Org headlines (`* `)
+;;   5. First `system` turn containing Org headlines (`* `)
+(def (%select-primary-org-turn-index (turns : :list)) => :fixnum
+  (let ((u-cpfx -1) (u-str -1) (s-str -1) (u-hdr -1) (s-hdr -1))
+    (let lp ((xs turns) (i 0))
+      (when (pair? xs)
+        (let* ((role (if (string? (caar xs)) (:- (caar xs) :string) ""))
+               (body (if (string? (cdar xs)) (:- (cdar xs) :string) ""))
+               (sys? (string-ci=? role "system"))
+               (str? (ics-envelope-fast-has-org-strata? body))
+               (cp?  (and str? (%fast-has-prefix-level? body)))
+               (hdr? (or str? (%turn-has-org-headline? body))))
+          (if sys?
+            (begin
+              (when (and str? (fx< s-str 0)) (set! s-str i))
+              (when (and hdr? (fx< s-hdr 0)) (set! s-hdr i)))
+            (begin
+              (when cp? (set! u-cpfx i))
+              (when str? (set! u-str i))
+              (when (and hdr? (fx< u-hdr 0)) (set! u-hdr i)))))
+        (lp (cdr xs) (fx+ i 1))))
+    (cond
+      ((fx>= u-cpfx 0) u-cpfx)
+      ((fx>= u-str  0) u-str)
+      ((fx>= s-str  0) s-str)
+      ((fx>= u-hdr  0) u-hdr)
+      (else s-hdr))))
+
 ;; Build an `ics-resolved-turn-envelope` from live chat `turns-str`.
 ;; Fast-paths in O(1) when neither `:EMUU_STRATUM:` nor Org headlines `* ` are present.
 (def (ics-build-structural-turn-envelope (turns-str : :string)) => ics-resolved-turn-envelope
@@ -491,16 +538,7 @@
         (lambda ()
           (let* ((turns (%parse-turns-wire turns-str))
                  (nt    (length turns))
-                 (org-idx
-                   (let lp ((xs turns) (i 0))
-                     (cond
-                       ((null? xs) -1)
-                       ((and (string? (cdar xs))
-                             (or (ics-envelope-fast-has-org-strata? (cdar xs))
-                                 (and (fx>= (string-length (cdar xs)) 2) (string=? (substring (cdar xs) 0 2) "* "))
-                                 (let ((p (str-find-sub (cdar xs) "\n* "))) (and (fixnum? p) (fx>= p 0)))))
-                        i)
-                       (else (lp (cdr xs) (fx+ i 1)))))))
+                 (org-idx (%select-primary-org-turn-index turns)))
             (if (fx< org-idx 0)
               (%make-empty-envelope turns-str)
               (let* ((org-turn  (list-ref turns org-idx))
@@ -567,13 +605,16 @@
                                                'strict-bit-zero-ulp))
                                  (dom-str2   (or (%env-extract-drawer-prop anc-raw "TENANT_DOMAIN") "worker-chat"))
                                  (dtag2      (%env-tenant-tag dom-str2))
-                                 ;; Arbitrary-Depth Hierarchical Canonical Prefix Cascade (`Theorems 118-119`):
+                                 (pre-dig    (if (pair? pre-turns)
+                                               (number->string (c4-fnv1a-64-string (%env-encode-turns-wire pre-turns)) 16)
+                                               "0"))
+                                 ;; Arbitrary-Depth Hierarchical Canonical Prefix Cascade:
                                  ;; Collect contiguous non-decreasing `:EMUU_PREFIX_LEVEL: <n>` (`n >= 1`)
                                  ;; Stratum-1 sections and emit Merkle-chained `(level chain-digest prefix-wire)`
-                                 ;; boundaries for EVERY depth present (0, 1, 2, ..., d — zero fixed tier count!).
+                                 ;; boundaries cryptographically bound to `pre-turns` (`system` contract!) + `anc-dig`.
                                  (cpfx-bounds
                                   (let lp ((xs siblings) (cur-lvl 0) (cur-digs '()) (cur-bend anc-bend)
-                                           (prev-chain (string-append (number->string dtag2) "|" anc-dig))
+                                           (prev-chain (string-append (number->string dtag2) "|" pre-dig "|" anc-dig))
                                            (acc '()))
                                     (def (flush-level lvl digs bend pchain out)
                                       (if (or (fx<= lvl 0) (null? digs) (fx<= bend anc-bend))

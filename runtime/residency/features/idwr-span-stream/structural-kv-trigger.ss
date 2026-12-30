@@ -350,6 +350,7 @@
              (vbytes (structural-anchor-emkv2-entry-byte-size victim)))
         (set! (structural-kv-pool-anchor-emkv2s p) (filter (lambda (x) (not (eq? x victim))) ancs))
         (set! (structural-kv-pool-host-anchor-bytes p) (max 0 (- (structural-kv-pool-host-anchor-bytes p) vbytes)))
+        (when (>= vbytes (* 32 1024 1024)) (##gc))
         #t))))
 
 ;; Mode 3 DReD `O(blast_radius)` Invalidation (Lean Theorem 5):
@@ -513,49 +514,60 @@
         (if exists?
           #t
           (with-catch
-            (lambda (_e)
+            (lambda (e)
               (atomic-fxbox-fetch-add! p.faults-b 1 (memory-order acquire-release))
+              (display "[structural-kv-capture] fault: " (host-console-error-port))
+              (display-exception e (host-console-error-port))
+              (force-output (host-console-error-port))
               #f)
             (lambda ()
               (let ((topo (ics-discover-gpu-topology prog)))
                 (if (not (ics-emmu-kv-checkpoint-admissible? topo anc-len))
                   #f
                   (let* ((tel (host-os-detailed-memory-telemetry))
+                         (avail-m (host-memory-telemetry-effective-avail-mib tel))
+                         (pres-l  (host-memory-telemetry-kernel-pressure-level tel))
                          (eff-cap (structural-kv-adaptive-host-anchor-cap-bytes
-                                    (host-memory-telemetry-effective-avail-mib tel)
-                                    (host-memory-telemetry-kernel-pressure-level tel)
-                                    p.max-host-bytes))
+                                    avail-m pres-l p.max-host-bytes))
                          (est-b (ics-physical-emmu-kv-bundle-byte-size prog topo anc-len)))
-                    (let trim ((g 0))
-                      (when (and (fx< g 64) (> p.host-anchor-bytes eff-cap)
-                                 (%evict-lru-anchor-emkv2! p tenant-tag doc-key anc-len))
-                        (trim (fx+ g 1))))
-                    (if (or (<= eff-cap 0) (> est-b eff-cap))
-                      #f
-                      (let ((bnd #f) (raw #f))
-                        (dynamic-wind void
-                          (lambda ()
-                            (set! bnd (ics-capture-physical-emmu-kv-bundle! prog topo 0 anc-len))
-                            (set! raw (ics-encode-physical-emmu-kv-bundle prog topo bnd anc-toks)))
-                          (lambda () (when bnd (ics-free-physical-emmu-kv-bundle! prog bnd))))
-                        (let ((rlen (if (u8vector? raw) (u8vector-length raw) 0)))
-                          (if (or (<= rlen 0) (> rlen eff-cap))
-                            #f
-                            (begin
-                              (let ev ((g 0))
-                                (when (and (fx< g 64) (> (+ p.host-anchor-bytes rlen) eff-cap)
-                                           (%evict-lru-anchor-emkv2! p tenant-tag doc-key anc-len))
-                                  (ev (fx+ g 1))))
-                              (if (> (+ p.host-anchor-bytes rlen) eff-cap)
-                                #f
-                                (begin
-                                  (set! p.seq (fx+ p.seq 1))
-                                  (set! p.anchor-emkv2s
-                                        (cons (make-structural-anchor-emkv2-entry
-                                                tenant-tag anchor-dig anc-toks anc-len raw rlen p.seq doc-key)
-                                              p.anchor-emkv2s))
-                                  (set! p.host-anchor-bytes (+ p.host-anchor-bytes rlen))
-                                  #t)))))))))))))))))
+                    ;; Fail-closed critical pressure relief (`pressure >= 2` -> `eff-cap = 0`):
+                    ;; release Host-RAM anchors immediately. Under non-critical pressure, an
+                    ;; oversized candidate (`est-b > eff-cap`) MUST be rejected BEFORE any LRU
+                    ;; eviction so rejected candidates never destroy valid cached canonical prefixes!
+                    (cond
+                      ((<= eff-cap 0)
+                       (let trim ((g 0))
+                         (when (and (fx< g 64) (> p.host-anchor-bytes 0)
+                                    (%evict-lru-anchor-emkv2! p tenant-tag doc-key anc-len))
+                           (trim (fx+ g 1))))
+                       #f)
+                      ((> est-b eff-cap)
+                       #f)
+                      (else
+                       (let ((bnd #f) (raw #f))
+                         (dynamic-wind void
+                           (lambda ()
+                             (set! bnd (ics-capture-physical-emmu-kv-bundle! prog topo 0 anc-len))
+                             (set! raw (ics-encode-physical-emmu-kv-bundle prog topo bnd anc-toks)))
+                           (lambda () (when bnd (ics-free-physical-emmu-kv-bundle! prog bnd))))
+                         (let ((rlen (if (u8vector? raw) (u8vector-length raw) 0)))
+                           (if (or (<= rlen 0) (> rlen eff-cap))
+                             #f
+                             (begin
+                               (let ev ((g 0))
+                                 (when (and (fx< g 64) (> (+ p.host-anchor-bytes rlen) eff-cap)
+                                            (%evict-lru-anchor-emkv2! p tenant-tag doc-key anc-len))
+                                   (ev (fx+ g 1))))
+                               (if (> (+ p.host-anchor-bytes rlen) eff-cap)
+                                 #f
+                                 (begin
+                                   (set! p.seq (fx+ p.seq 1))
+                                   (set! p.anchor-emkv2s
+                                         (cons (make-structural-anchor-emkv2-entry
+                                                 tenant-tag anchor-dig anc-toks anc-len raw rlen p.seq doc-key)
+                                               p.anchor-emkv2s))
+                                   (set! p.host-anchor-bytes (+ p.host-anchor-bytes rlen))
+                                   #t))))))))))))))))))
 
 (def (structural-kv-try-mount-origin-anchor!
        (pool : structural-kv-pool) prog
@@ -654,9 +666,12 @@
                  (sum-sib  (let lp ((xs sib-toks-list) (a 0)) (if (null? xs) a (lp (cdr xs) (fx+ a (length (car xs)))))))
                  (tot-ctx  (fx+ anc-len sum-sib))
                  (tot-all  (fx+ tot-ctx (length tail-toks))))
-            ;; Lean Theorem 4 (`[RED-NEG 96]`): verify SWA + kv-cap geometry BEFORE any blit/capture.
+            ;; Lean Theorem 4 (`[RED-NEG 96]`): verify BOTH origin Anchor mount AND non-origin
+            ;; sibling section mount (`dst-pos = anc-len > 0`, requiring `swa-win == 0 || tot-all <= swa-win`)
+            ;; BEFORE doing any GPU prefill or slab capture — zero wasted prefill on SWA > swa-win turns!
             (if (or (fx< anc-len +structural-kv-min-anchor-tokens+)
                     (null? tail-toks)
+                    (and (fx> sum-sib 0) (fx> swa-win 0) (fx> tot-all swa-win))
                     (not (ics-emmu-kv-slab-mount-admissible? topo 0 tot-ctx (fxmax 1 tot-all))))
               (values #f 0 0 'cold-prefill)
               ;; Mode 3 DReD `O(blast_radius)` invalidation of edited sections & causal dependents.

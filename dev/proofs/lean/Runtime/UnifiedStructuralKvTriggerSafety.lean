@@ -352,4 +352,168 @@ theorem org_c4_layer_paragraph_edit_preserves_prefix_and_isolates_edit
     beq_false_of_ne hDistinct
   simp [hNe]
 
+-- ============================================================================
+-- 7. Multi-Org-Turn Primary Selection & Adaptive Host-RAM Anchor Pool Bounds
+-- ============================================================================
+
+structure OrgTurnDescriptor where
+  isSystem        : Bool
+  hasStrata       : Bool
+  hasPrefixLevel  : Bool
+  hasHeadline     : Bool
+  deriving DecidableEq, Repr
+
+/-- Exact semantic multi-Org-turn selection mirroring `org-layer-envelope.ss`:
+    Prefers the last non-system turn with `:EMUU_STRATUM:` + `:EMUU_PREFIX_LEVEL:`,
+    then the last non-system turn with `:EMUU_STRATUM:`, then system `:EMUU_STRATUM:`,
+    then non-system Org headlines, then system Org headlines. -/
+def selectPrimaryOrgTurnIndex (turns : List OrgTurnDescriptor) : Option Nat :=
+  let rec go (xs : List OrgTurnDescriptor) (i : Nat)
+      (uCpfx uStr sStr uHdr sHdr : Option Nat) : Option Nat :=
+    match xs with
+    | [] =>
+      match uCpfx with
+      | some k => some k
+      | none =>
+        match uStr with
+        | some k => some k
+        | none =>
+          match sStr with
+          | some k => some k
+          | none =>
+            match uHdr with
+            | some k => some k
+            | none => sHdr
+    | t :: rest =>
+      let cp := t.hasStrata && t.hasPrefixLevel
+      let hdr := t.hasStrata || t.hasHeadline
+      if t.isSystem then
+        let sStr' := if t.hasStrata && sStr.isNone then some i else sStr
+        let sHdr' := if hdr && sHdr.isNone then some i else sHdr
+        go rest (i + 1) uCpfx uStr sStr' uHdr sHdr'
+      else
+        let uCpfx' := if cp then some i else uCpfx
+        let uStr'  := if t.hasStrata then some i else uStr
+        let uHdr'  := if hdr && uHdr.isNone then some i else uHdr
+        go rest (i + 1) uCpfx' uStr' sStr uHdr' sHdr
+  go turns 0 none none none none none
+
+/-- When turn 0 is an Org system contract (`isSystem = true, hasStrata = true`) and
+    turn 1 is a user Org-Fold memory turn (`isSystem = false, hasStrata = true,
+    hasPrefixLevel = true`), primary turn selection MUST pick turn 1 (never turn 0),
+    exposing `canonical-prefix-boundaries` covering `system + Stratum-0 + Stratum-1`. -/
+theorem primary_org_turn_prefers_user_canonical_prefix_over_system_org
+    (sysT usrT : OrgTurnDescriptor)
+    (hSys : sysT.isSystem = true)
+    (hUsrNotSys : usrT.isSystem = false)
+    (hUsrStr : usrT.hasStrata = true)
+    (hUsrCpfx : usrT.hasPrefixLevel = true) :
+    selectPrimaryOrgTurnIndex [sysT, usrT] = some 1 := by
+  unfold selectPrimaryOrgTurnIndex
+  simp [selectPrimaryOrgTurnIndex.go, hSys, hUsrNotSys, hUsrStr, hUsrCpfx]
+
+/-- When ONLY the system turn has `:EMUU_STRATUM:` and the user turn is plain text,
+    primary turn selection cleanly falls back to turn 0 (system Org contract). -/
+theorem primary_org_turn_falls_back_to_system_when_user_plain
+    (sysT usrT : OrgTurnDescriptor)
+    (hSys : sysT.isSystem = true)
+    (hSysStr : sysT.hasStrata = true)
+    (hUsrNotSys : usrT.isSystem = false)
+    (hUsrNoStr : usrT.hasStrata = false) :
+    selectPrimaryOrgTurnIndex [sysT, usrT] = some 0 := by
+  unfold selectPrimaryOrgTurnIndex
+  simp [selectPrimaryOrgTurnIndex.go, hSys, hSysStr, hUsrNotSys, hUsrNoStr]
+
+/-- Pure adaptive Host-RAM EMKV2 anchor pool ceiling in MiB
+    (0 B persistent GPU VRAM), mirroring `structural-kv-adaptive-host-anchor-cap-bytes`. -/
+def adaptiveHostAnchorCapMib (availRamMib pressureLvl staticCapMib : Nat) : Nat :=
+  if pressureLvl >= 2 then
+    0
+  else if availRamMib == 0 then
+    Nat.min staticCapMib 256
+  else if pressureLvl >= 1 then
+    let warnMib :=
+      if availRamMib >= 1536 then
+        Nat.min 320 (availRamMib / 7)
+      else
+        Nat.min 64 (Nat.max 32 (availRamMib / 24))
+    Nat.min staticCapMib warnMib
+  else
+    let nomMib := Nat.max 64 (availRamMib / 8)
+    Nat.min staticCapMib nomMib
+
+theorem adaptive_host_anchor_cap_never_exceeds_static_and_fails_closed_at_critical
+    (availRamMib pressureLvl staticCapMib : Nat) :
+    adaptiveHostAnchorCapMib availRamMib pressureLvl staticCapMib <= staticCapMib ∧
+    (pressureLvl >= 2 -> adaptiveHostAnchorCapMib availRamMib pressureLvl staticCapMib = 0) := by
+  constructor
+  · unfold adaptiveHostAnchorCapMib
+    split
+    · exact Nat.zero_le _
+    · split
+      · exact Nat.min_le_left _ _
+      · split
+        · exact Nat.min_le_left _ _
+        · exact Nat.min_le_left _ _
+  · intro hCrit
+    unfold adaptiveHostAnchorCapMib
+    simp [hCrit]
+
+theorem adaptive_host_anchor_cap_admits_large_swa_checkpoint_when_healthy
+    (availRamMib pressureLvl : Nat)
+    (hAvail : availRamMib >= 2048)
+    (hNotCrit : pressureLvl < 2) :
+    adaptiveHostAnchorCapMib availRamMib pressureLvl 640 >= 256 := by
+  unfold adaptiveHostAnchorCapMib
+  have hNotGe2 : ¬ (pressureLvl >= 2) := by omega
+  have hNotZero : (availRamMib == 0) = false := by
+    have : availRamMib ≠ 0 := by omega
+    exact beq_false_of_ne this
+  simp only [hNotGe2, ↓reduceIte, hNotZero, Bool.false_eq_true]
+  split
+  · have hWarnAvail : availRamMib >= 1536 := by omega
+    have hDiv7 : availRamMib / 7 >= 292 := by omega
+    simp only [hWarnAvail, ↓reduceIte]
+    exact Nat.le_min.mpr ⟨by omega, Nat.le_min.mpr ⟨by omega, by omega⟩⟩
+  · have hDiv8 : availRamMib / 8 >= 256 := by omega
+    have hMax : Nat.max 64 (availRamMib / 8) >= 256 :=
+      Nat.le_trans hDiv8 (Nat.le_max_right 64 (availRamMib / 8))
+    exact Nat.le_min.mpr ⟨by omega, by omega⟩
+
+/-- Post-admission Host-RAM pool occupancy model:
+    - Critical pressure (`effCap = 0`): evicts all cached anchors to `0` (`fail-closed`).
+    - Oversized candidate under non-critical pressure (`effCap > 0`, `candBytes > effCap`):
+      rejects immediately and preserves `poolBytes` unchanged (zero destructive eviction).
+    - Admissible candidate (`candBytes <= effCap`): bounded strictly by `effCap`. -/
+def postCapturePoolBytes (poolBytes candBytes effCap : Nat) : Nat :=
+  if effCap = 0 then 0
+  else if candBytes > effCap then poolBytes
+  else Nat.min effCap (Nat.min poolBytes (effCap - candBytes) + candBytes)
+
+theorem oversized_candidate_rejection_preserves_existing_pool
+    (poolBytes candBytes effCap : Nat)
+    (hNonCrit : effCap > 0)
+    (hOversized : candBytes > effCap) :
+    postCapturePoolBytes poolBytes candBytes effCap = poolBytes := by
+  unfold postCapturePoolBytes
+  have hNe0 : effCap ≠ 0 := by omega
+  simp [hNe0, hOversized]
+
+theorem critical_pressure_evicts_pool_to_zero
+    (poolBytes candBytes : Nat) :
+    postCapturePoolBytes poolBytes candBytes 0 = 0 := by
+  unfold postCapturePoolBytes
+  simp
+
+theorem admitted_capture_respects_effective_cap
+    (poolBytes candBytes effCap : Nat)
+    (hNonCrit : effCap > 0)
+    (hFits : candBytes <= effCap) :
+    postCapturePoolBytes poolBytes candBytes effCap <= effCap := by
+  unfold postCapturePoolBytes
+  have hNe0 : effCap ≠ 0 := by omega
+  have hNotGt : ¬ (candBytes > effCap) := by omega
+  simp only [hNe0, ↓reduceIte, hNotGt]
+  exact Nat.min_le_left _ _
+
 end Kontinuum.Runtime.UnifiedStructuralKvTrigger

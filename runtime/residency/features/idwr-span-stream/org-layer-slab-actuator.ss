@@ -418,22 +418,27 @@
          (min-step +structural-kv-min-anchor-tokens+)
          (cpfx-bs  (if (ics-resolved-turn-envelope? env)
                      (ics-resolved-turn-envelope-canonical-prefix-boundaries env) '()))
-         ;; Arbitrary-Depth Hierarchical Canonical Prefix Capture (`Theorem 118`):
-         ;; Capture `L_0` plus EVERY ascending canonical prefix boundary `P_1, P_2, ..., P_d`
-         ;; (`> swa-win = 1024` supported via `Theorem ZP-1c`) in ONE single prefill pass!
-         (bnds-0   (let lp ((xs layers) (prev start-pos) (acc '()))
-                     (if (null? xs)
-                       (reverse acc)
-                       (let* ((lay   (car xs))
-                              (pwire (:- (.@ lay prefix-wire) :string))
-                              (apids (model-session-encode-chat-tokens rt pwire think?))
-                              (tlen  (if (list? apids) (%lcp-len apids pids tot) 0)))
-                         (if (and (fx>= tlen min-step)
-                                  (fx>= (fx- tlen prev) 16)
-                                  (fx< tlen tot))
-                           (lp (cdr xs) tlen
-                               (cons (cons tlen (:- (.@ lay layer-digest) :string)) acc))
-                           (lp (cdr xs) prev acc))))))
+         ;; Declarative Hierarchical Canonical Prefix Capture:
+         ;; When explicit `:EMUU_PREFIX_LEVEL: 1..d` boundaries (`cpfx-bs`) exist on a
+         ;; Star-Causal Org document, capture ONLY those declarative boundaries (`P_1..P_d`)
+         ;; instead of redundantly capturing `L_0` (which prevents 2x Host-RAM thrashing on
+         ;; large SWA models while covering `system + Stratum-0 Anchor + Stratum-1 L0/Ontology`
+         ;; in ONE single zero-extra-GEMM checkpoint!).
+         (bnds-0   (if (and str-evo? (pair? cpfx-bs))
+                     '()
+                     (let lp ((xs layers) (prev start-pos) (acc '()))
+                       (if (null? xs)
+                         (reverse acc)
+                         (let* ((lay   (car xs))
+                                (pwire (:- (.@ lay prefix-wire) :string))
+                                (apids (model-session-encode-chat-tokens rt pwire think?))
+                                (tlen  (if (list? apids) (%lcp-len apids pids tot) 0)))
+                           (if (and (fx>= tlen min-step)
+                                    (fx>= (fx- tlen prev) 16)
+                                    (fx< tlen tot))
+                             (lp (cdr xs) tlen
+                                 (cons (cons tlen (:- (.@ lay layer-digest) :string)) acc))
+                             (lp (cdr xs) prev acc)))))))
          (bnds     (if (null? cpfx-bs)
                      bnds-0
                      (let lp-cp ((bs cpfx-bs)

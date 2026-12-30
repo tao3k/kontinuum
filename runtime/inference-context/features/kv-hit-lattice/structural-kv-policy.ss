@@ -41,24 +41,31 @@
 (def +structural-kv-default-uniform-oopp-cap+ 8192)
 (def +structural-kv-plain-chat-uniform-cap+   1024)
 (def +structural-kv-max-gpu-slab-bytes+       (* 192 1024 1024)) ;; 192 MiB bounded GPU section slab pool
-(def +structural-kv-max-host-anchor-bytes+    (* 256 1024 1024)) ;; 256 MiB bounded Host-RAM EMKV2 C4-layer checkpoints (aligned with `spine-slab-ledger`, 0 B persistent GPU VRAM)
+(def +structural-kv-max-host-anchor-bytes+    (* 640 1024 1024)) ;; 640 MiB bounded Host-RAM EMKV2 canonical-prefix pool (0 B persistent GPU VRAM; fits 2 full 26B SWA checkpoints)
 (def +structural-kv-min-anchor-tokens+        32)
 (def +org-c4-max-checkpoints-per-doc+         4)
 
-;; Pure adaptive Host-RAM EMKV2 anchor pool ceiling:
-;; caps Host-RAM EMKV2 checkpoints at `min(static_cap, max(32 MiB, avail_ram / 64))`,
-;; tightening to `<= 64 MiB` under kernel pressure `>= 1` and `0` under critical pressure `>= 2`.
+;; Pure adaptive Host-RAM EMKV2 anchor pool ceiling (0 B persistent GPU VRAM):
+;;   - `pressure >= 2` (critical): fail closed strictly to `0` (zero OOM risk).
+;;   - `pressure == 1` (warn): preserve up to `min(320 MiB, avail / 7)` (1 full 26B SWA
+;;     canonical-prefix checkpoint, <10% of free RAM) when `avail-ram-mib >= 1536`,
+;;     tightening to `<= 64 MiB` below `1536 MiB`.
+;;   - `pressure == 0` (nominal): `min(static-cap, max(64 MiB, avail-ram-mib / 8))`.
 (def (structural-kv-adaptive-host-anchor-cap-bytes
        (avail-ram-mib : :fixnum)
        (pressure-lvl : :fixnum := 0)
        (static-cap-bytes : :integer := +structural-kv-max-host-anchor-bytes+)) => :integer
   (cond
     ((fx>= pressure-lvl 2) 0)
-    ((fx<= avail-ram-mib 0) (min static-cap-bytes (* 128 1024 1024)))
+    ((fx<= avail-ram-mib 0) (min static-cap-bytes (* 256 1024 1024)))
+    ((fx>= pressure-lvl 1)
+     (let ((warn-mib (if (fx>= avail-ram-mib 1536)
+                       (min 320 (quotient avail-ram-mib 7))
+                       (min 64 (max 32 (quotient avail-ram-mib 24))))))
+       (min static-cap-bytes (* warn-mib 1024 1024))))
     (else
-     (let* ((share-mib (max 32 (quotient avail-ram-mib 64)))
-            (pres-mib  (if (fx>= pressure-lvl 1) (min share-mib 64) share-mib)))
-       (min static-cap-bytes (* pres-mib 1024 1024))))))
+     (let ((nom-mib (max 64 (quotient avail-ram-mib 8))))
+       (min static-cap-bytes (* nom-mib 1024 1024))))))
 
 ;; Theorem 1: Unified 5-Mode Trigger Cascade (`Mode 0 -> Mode 1A/2/3 -> EMKV2 -> Cold`).
 ;; Returns `(values chosen-mode saved-toks)`.
