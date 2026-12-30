@@ -51,17 +51,17 @@ theorem calibrated_think_budget_guarantees_headroom
   omega
 
 def explicitThinkGrace (b : Nat) : Nat :=
-  if b ≥ 96 then Nat.min 128 (b / 4) else 0
+  if b ≥ 96 then Nat.min 64 (b / 8) else 0
 
 def explicitSoftBudget (b : Nat) : Nat :=
   b - explicitThinkGrace b
 
 theorem explicit_budget_grace_window_preserves_clause_margin
     (b : Nat) (hb : b ≥ 96) :
-    explicitThinkGrace b ≥ 24 ∧
-    explicitThinkGrace b ≤ 128 ∧
+    explicitThinkGrace b ≥ 12 ∧
+    explicitThinkGrace b ≤ 64 ∧
     explicitSoftBudget b + explicitThinkGrace b = b ∧
-    explicitSoftBudget b ≥ 64 := by
+    explicitSoftBudget b ≥ 84 := by
   unfold explicitSoftBudget
   unfold explicitThinkGrace
   simp only [hb, ↓reduceIte, Nat.min_def]

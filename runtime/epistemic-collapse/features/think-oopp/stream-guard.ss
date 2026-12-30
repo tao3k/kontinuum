@@ -199,7 +199,7 @@
                        (values 32 0 0 4))
                       ((and (fixnum? eff-max-opt) (fx> (:- eff-max-opt :fixnum) 0))
                        (let* ((b     (:- eff-max-opt :fixnum))
-                              (grace (if (fx>= b 96) (fxmin 128 (fxquotient b 4)) 0))
+                              (grace (if (fx>= b 96) (fxmin 64 (fxquotient b 8)) 0))
                               (sbud  (fxmax (fxmin 32 b) (fx- b grace))))
                          (values (fxmin 32 sbud) sbud b 3)))
                       ((fx= sym-effort 1) (values 32 192  320  3))

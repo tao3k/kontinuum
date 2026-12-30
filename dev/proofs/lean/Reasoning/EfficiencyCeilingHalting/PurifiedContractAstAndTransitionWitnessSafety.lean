@@ -157,6 +157,21 @@ theorem ordered_list_ordinal_bounds_preserved
   unfold orderedListOrdinal
   omega
 
+def astShareBpe (remBpe : Nat) : Nat :=
+  if remBpe ≥ 88 then Nat.min 210 ((remBpe * 55) / 100) else 0
+
+theorem fair_ast_verbatim_split_guarantees_verbatim_floor
+    (remBpe : Nat) :
+    astShareBpe remBpe ≤ remBpe ∧
+    (remBpe ≥ 88 → (remBpe - astShareBpe remBpe) * 100 ≥ remBpe * 45) ∧
+    (remBpe < 88 → astShareBpe remBpe = 0) := by
+  unfold astShareBpe
+  by_cases h : remBpe ≥ 88
+  · simp only [h, ↓reduceIte, Nat.min_def]
+    split <;> omega
+  · simp only [h, ↓reduceIte]
+    refine ⟨by omega, fun hge => by omega, fun _ => trivial⟩
+
 -- 4. L1 Flow-Precedence, Endpoint-Preserving Clip & Action-Header IDF Tiebreak
 def l1FlowBudget (dl1 hdrBpe flowBpe : Nat) : Nat :=
   Nat.min flowBpe (dl1 - hdrBpe)

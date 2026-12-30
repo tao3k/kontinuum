@@ -207,12 +207,14 @@
       local-sum)))
 
 (def (compute-local-dred-epistemic-status
-       (links : :list) (evidence-seal : :string) min-weight: (min-w : :fixnum := 333))
+       (links : :list) (evidence-seal : :string) min-weight: (min-w : :fixnum := 333) min-atoms: (min-m : :fixnum := 2))
   (let ((evolves (filter (lambda (lnk)
                            (and (eq? (list-ref lnk 4) 'evolves-to)
                                 (fx>= (cadddr lnk) min-w)
                                 (let ((m (if (fx>= (length lnk) 6) (list-ref lnk 5) 2)) (a (caddr lnk)))
-                                  (or (fx>= m 2) (and (string? a) (fx>= (string-length a) 8))))))
+                                  (or (fx>= m min-m)
+                                      (and (fx<= min-m 2) (string? a) (fx>= (string-length a) 8))
+                                      (and (string? a) (fx>= (string-length a) 14))))))
                          links)))
     (if (null? evolves)
       (values '() (make-hash-table))
@@ -390,6 +392,6 @@
                (top-links (append (take-k evolves-links 2) (take-k sib-links 2)))
                (dred-cands (filter (lambda (l) (and (member (car l) seeds) #t)) evolves-links))
                (seal (seal-evidence-frontier-provenance ord-dids dag-ok?)))
-          (let-values (((dred-ret dred-ht) (compute-local-dred-epistemic-status dred-cands seal min-weight: 300)))
+          (let-values (((dred-ret dred-ht) (compute-local-dred-epistemic-status dred-cands seal min-weight: (if (fx>= n-secs 16) 1800 300) min-atoms: (if (fx>= n-secs 16) 3 2))))
             (make-ics-reasoning-lineage-receipt
               hop-scores top-links dag-ok? seal contrast-dids impacted-dids sibling-scores dred-ret dred-ht)))))))

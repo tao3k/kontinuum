@@ -92,8 +92,8 @@ module gpu_grounded_bounded_think_closure_spec {
   val invRpcWirePreservesBudget = rpcWireVal == thinkBudget and rpcWireVal >= 16 and rpcWireVal <= 16384
   val invAnswerHeadroomBounded = (maxTokens - thinkBudget) >= 512 and thinkBudget >= 64
   val invGraceWindowSafe = {
-    val g = if (thinkBudget >= 96) (if (thinkBudget / 4 <= 128) thinkBudget / 4 else 128) else 0
-    g >= 24 and g <= 128 and (thinkBudget - g) >= 64
+    val g = if (thinkBudget >= 96) (if (thinkBudget / 8 <= 64) thinkBudget / 8 else 64) else 0
+    g >= 12 and g <= 64 and (thinkBudget - g) >= 84
   }
   val invRareReserveConservation =
     (primarySlots + rareReserve == directSlots) and rareReserve <= 1 and rareScore <= top1Score
