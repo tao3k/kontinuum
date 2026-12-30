@@ -33,6 +33,9 @@
         (prefix-in "./prefix-adaptive-prefill.ss" pfx.)
         (prefix-in "./overvram-streaming.ss" ovram.)
         (prefix-in "./overvram-spec.ss" ovspec.)
+        (prefix-in "./paged-emmu-kv.ss" pgkv.)
+        (prefix-in "./multisess-batch-serve.ss" msess.)
+        (prefix-in "./openai-serve-adapter.ss" oai.)
         "./types.ss")
 
 (export
@@ -76,7 +79,22 @@
   cuda-reset-overvram-kv!
   cuda-overvram-forward-wave!
   cuda-overvram-spec-verify-and-commit!
-  cuda-close-overvram-engine!)
+  cuda-close-overvram-engine!
+  cuda-paged-pool-create!
+  cuda-paged-seq-cow-fork!
+  cuda-paged-seq-sync-emmu-layout!
+  cuda-paged-pool-invalidate-dred!
+  cuda-multisess-graph-slot-for-b
+  cuda-attach-multisess-ctx!
+  cuda-multisess-seal-prefix!
+  cuda-multisess-fork-session!
+  cuda-multisess-step-wave!
+  cuda-multisess-decode-loop!
+  cuda-openai-make-req
+  cuda-openai-format-sse-chunk
+  cuda-openai-format-completion-json
+  cuda-openai-serve-batch!
+  cuda-detach-multisess-ctx!)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -309,3 +327,18 @@
 (def cuda-overvram-forward-wave!           ovram.cuda-overvram-forward-wave!)
 (def cuda-overvram-spec-verify-and-commit! ovram.cuda-overvram-spec-verify-and-commit!)
 (def cuda-close-overvram-engine!           ovram.cuda-overvram-close!)
+(def cuda-paged-pool-create!               pgkv.cuda-paged-pool-create!)
+(def cuda-paged-seq-cow-fork!              pgkv.cuda-paged-seq-cow-fork!)
+(def cuda-paged-seq-sync-emmu-layout!      pgkv.cuda-paged-seq-sync-emmu-layout!)
+(def cuda-paged-pool-invalidate-dred!      pgkv.cuda-paged-pool-invalidate-dred!)
+(def cuda-multisess-graph-slot-for-b       msess.cuda-multisess-graph-slot-for-b)
+(def cuda-attach-multisess-ctx!            msess.cuda-multisess-attach!)
+(def cuda-multisess-seal-prefix!           msess.cuda-multisess-seal-prefix!)
+(def cuda-multisess-fork-session!          msess.cuda-multisess-fork-session!)
+(def cuda-multisess-step-wave!             msess.cuda-multisess-step-wave!)
+(def cuda-multisess-decode-loop!           msess.cuda-multisess-decode-loop!)
+(def cuda-openai-make-req                  oai.make-cuda-openai-req)
+(def cuda-openai-format-sse-chunk          oai.cuda-openai-format-sse-chunk)
+(def cuda-openai-format-completion-json    oai.cuda-openai-format-completion-json)
+(def cuda-openai-serve-batch!              oai.cuda-openai-serve-batch!)
+(def cuda-detach-multisess-ctx!            msess.cuda-multisess-detach!)

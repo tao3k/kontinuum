@@ -16,6 +16,7 @@
                               "profiles/platforms/specs/vulkan-compute.json"
                               "profiles/platforms/specs/cpu-simd.json")))
         "platform-spec-contracts"
+        "cuda-formal-policy"
         (gxc: "cuda-nvidia"
               (extra-inputs: ("profiles/platforms/specs/cuda-ada.json"
                               "profiles/platforms/specs/cuda-hopper.json")))

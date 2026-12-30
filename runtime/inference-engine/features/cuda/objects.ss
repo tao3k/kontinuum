@@ -62,6 +62,17 @@
     (impl.cuda-overvram-autonomous-generate!
       eng dr ft p0 mn async-stream?: async? use-vce?: vce?)))
 
+(defmethod {multisess-graph-slot-for-b cuda-feature-obj-adapter}
+  (lambda (_s b) (impl.cuda-multisess-graph-slot-for-b b)))
+
+(defmethod {openai-format-sse-chunk cuda-feature-obj-adapter}
+  (lambda (_s rid mdl content fin)
+    (impl.cuda-openai-format-sse-chunk rid mdl content finish-reason: fin)))
+
+(defmethod {openai-serve-batch! cuda-feature-obj-adapter}
+  (lambda (_s mctx pfx reqs tok->piece ug?)
+    (impl.cuda-openai-serve-batch! mctx pfx reqs tok->piece use-graph?: ug?)))
+
 (def CudaFeatureExports
   (.o (feature := 'inference-engine-cuda)
       (implementation := 'zero-hardcoding-cuda-shannon-acceleration-feature)
@@ -110,7 +121,22 @@
       (reset-overvram-kv! := impl.cuda-reset-overvram-kv!)
       (overvram-forward-wave! := impl.cuda-overvram-forward-wave!)
       (overvram-spec-verify-and-commit! := impl.cuda-overvram-spec-verify-and-commit!)
-      (close-overvram-engine! := impl.cuda-close-overvram-engine!)))
+      (close-overvram-engine! := impl.cuda-close-overvram-engine!)
+      (paged-pool-create! := impl.cuda-paged-pool-create!)
+      (paged-seq-cow-fork! := impl.cuda-paged-seq-cow-fork!)
+      (paged-seq-sync-emmu-layout! := impl.cuda-paged-seq-sync-emmu-layout!)
+      (paged-pool-invalidate-dred! := impl.cuda-paged-pool-invalidate-dred!)
+      (multisess-graph-slot-for-b := impl.cuda-multisess-graph-slot-for-b)
+      (attach-multisess-ctx! := impl.cuda-attach-multisess-ctx!)
+      (multisess-seal-prefix! := impl.cuda-multisess-seal-prefix!)
+      (multisess-fork-session! := impl.cuda-multisess-fork-session!)
+      (multisess-step-wave! := impl.cuda-multisess-step-wave!)
+      (multisess-decode-loop! := impl.cuda-multisess-decode-loop!)
+      (openai-make-req := impl.cuda-openai-make-req)
+      (openai-format-sse-chunk := impl.cuda-openai-format-sse-chunk)
+      (openai-format-completion-json := impl.cuda-openai-format-completion-json)
+      (openai-serve-batch! := impl.cuda-openai-serve-batch!)
+      (detach-multisess-ctx! := impl.cuda-detach-multisess-ctx!)))
 
 (force-object CudaFeatureExports)
 

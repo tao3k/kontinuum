@@ -20,12 +20,13 @@
         (only-in "./silicon-probe.ss" probe-cuda-silicon-caps)
         (only-in "./ast/tensorcore-oopp.ss"
                  cuda-caps-supports-tensorcore-mma? render-cuda-tensorcore-oopp-source)
-        (only-in "./ast/spec-prefill-ops.ss"
-                 render-cuda-whole-model-spec-prefill-source)
-        (only-in "./ast/hybrid-spec-tree-ops.ss"
-                 render-cuda-hybrid-spec-tree-source)
-        (only-in "./ast/spec-moe-ops.ss"
-                 render-cuda-whole-model-spec-moe-source)
+        (only-in "./ast/spec-prefill-ops.ss" render-cuda-whole-model-spec-prefill-source)
+        (only-in "./ast/hybrid-spec-tree-ops.ss" render-cuda-hybrid-spec-tree-source)
+        (only-in "./ast/paged-emmu-batch-ops.ss" render-cuda-paged-emmu-batch-ops-source)
+        (only-in "./ast/multisess-spec-ops.ss" render-cuda-multisess-spec-ops-source)
+        (only-in "./ast/spec-moe-ops.ss" render-cuda-whole-model-spec-moe-source)
+        (only-in "./ast/grouped-moe-ops.ss" render-cuda-grouped-moe-ops-source)
+        (only-in "./ast/q80-m8-batch-ops.ss" render-cuda-q80-m8-batch-ops-source)
         (only-in "./ast/vce2-batch-spec.ss"
                  render-cuda-vce2-batch-spec-source cuda-vce2-batch-attach! cuda-vce2-batch-emit-lmhead!)
         (only-in "./resident-graph.ss"
@@ -88,12 +89,14 @@
          (alloc (lambda (n) (let ((b (blind-gpu-dev-alloc-buf! dev n 0))) (unless (fx>= b 0) (error "cuda-spec-attach: alloc" n b)) b))))
     (unless (and (fx= (blind-gpu-dev-load-library! dev 5
                         (string-append (render-cuda-whole-model-spec-prefill-source) "\n"
-                                       (render-cuda-hybrid-spec-tree-source)) 0) 0)
+                                       (render-cuda-hybrid-spec-tree-source) "\n"
+                                       (render-cuda-paged-emmu-batch-ops-source) "\n"
+                                       (render-cuda-multisess-spec-ops-source)) 0) 0)
                  (fx= (blind-gpu-dev-load-library! dev 6
-                        (if vb?
-                          (string-append (render-cuda-whole-model-spec-moe-source) "\n"
-                                         (render-cuda-vce2-batch-spec-source))
-                          (render-cuda-whole-model-spec-moe-source))
+                        (string-append (render-cuda-whole-model-spec-moe-source) "\n"
+                                       (render-cuda-grouped-moe-ops-source) "\n"
+                                       (render-cuda-q80-m8-batch-ops-source)
+                                       (if vb? (string-append "\n" (render-cuda-vce2-batch-spec-source)) ""))
                         0) 0)
                  (or (not tc?) (fx= (blind-gpu-dev-load-library! dev 7 (render-cuda-tensorcore-oopp-source) 0) 0)))
       (error "cuda-spec-attach: NVRTC library load failed"))
@@ -111,7 +114,7 @@
                    (rp 6 "kont_cuda_dequant_q8_0_to_f16u32") (rp 6 "kont_cuda_add_inplace_f32")
                    (if tc? (rp 7 "kont_cuda_f32_to_f16_pack_u32") -1) (if tc? (rp 7 "kont_cuda_tc_mma_gemm_f16_f32") -1)
                    (rp 2 "kont_cuda_embed_q8_0_lookup_f32")))
-           (lm-m (min max-b 8))
+           (lm-m (min max-b 12))
            (bufs (vector
                    (alloc (* max-b H 4)) (alloc (* max-b H 4))
                    (alloc (* max-b (fxquotient (max H vdim qdim (* topk mffn)) 32) 40))

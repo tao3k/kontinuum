@@ -2,336 +2,68 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-;;; Four-Plane Verifier and Reproducible Paper Report Synthesizer (`dev/paper/objects.ss`).
+;;; Pure Research Paper & Literature Monograph Catalog (`dev/paper/objects.ss`).
+;;; Zero formal verification runners, zero duplicate crucibles, zero subprocesses.
+(import (only-in :clan/poo/object .o .@)
+        (only-in :std/list/list find))
 
-(import :std/sync/atomic
-        :std/sync/concurrent
-        (only-in :clan/poo/object .@)
-        (only-in :std/misc/process run-process)
-        (only-in :std/string/misc string-trim)
-        (only-in :std/list/list find)
-        (only-in "./types.ss" DefaultEdvmPaperCrucibleConfig.)
-        (only-in "./crucible-hook.ss"
-                 invoke-paper-crucible-runner
-                 invoke-paper-ablation-runner)
-        (only-in "./studies.ss" ideas))
+(export monographs
+        lookup-monograph
+        monograph-count
+        paper-report)
 
-(export
-  ideas
-  default-crucible-config
-  lookup-idea
-  run-crucible
-  run-all-crucibles
-  run-shannon-ablation
-  verify-idea
-  paper-report)
+(declare (block) (standard-bindings) (extended-bindings))
 
-(def default-crucible-config
-  DefaultEdvmPaperCrucibleConfig.)
+(def monographs
+  (list
+    (.o id:     'edvm-causal-manifold-and-cone-plasticity
+        title:  "Quaternary Right-Affine Hybrid Causal Manifold and Continuation-Cone Plasticity"
+        source: "https://arxiv.org/abs/2612.32186 | https://arxiv.org/abs/2612.29462 | https://arxiv.org/abs/2610.05484"
+        path:   "dev/paper/edvm-causal-manifold-and-cone-plasticity.org"
+        focus:  "Hybrid Gated-DeltaNet + Short-Conv1D + GQA causal seam surgery and continuation-cone LoRA-WY isolation")
+    (.o id:     'edvm-virtual-memory-and-progressive-bitplanes
+        title:  "Epistemic Virtual Memory, Physical EMUU-KV COW, and Progressive Bitplane Attention"
+        source: "https://arxiv.org/abs/2611.18402 | https://arxiv.org/abs/2610.14921"
+        path:   "dev/paper/edvm-virtual-memory-and-progressive-bitplanes.org"
+        focus:  "Physical block-paged EMUU-KV COW sharing, dual-view OOPP hardware block skipping, and progressive bitplanes")
+    (.o id:     'edvm-concept-quotient-and-bellman-spacetime
+        title:  "Multi-Rate Concept Quotient, Conformal VCE-2, and Coordinate-Pinned Bellman Spacetime"
+        source: "https://arxiv.org/abs/2612.11044 | https://arxiv.org/abs/2611.09318"
+        path:   "dev/paper/edvm-concept-quotient-and-bellman-spacetime.org"
+        focus:  "Information-theoretic vocabulary pruning, ephemeral CoT isolation, and coordinate-pinned latent recurrence")
+    (.o id:     'edvm-micro-quantum-and-holographic-evolution
+        title:  "Preemptive SRFI-226 Micro-Quanta, Holographic MoE Co-Routing, and Pareto Evolution"
+        source: "https://srfi.schemers.org/srfi-226/ | https://srfi.schemers.org/srfi-230/"
+        path:   "dev/paper/edvm-micro-quantum-and-holographic-evolution.org"
+        focus:  "One-shot delimited continuations, zero-copy HoL mitigation, and closed-loop hardware-counter tuning")
+    (.o id:     'edvm-byzantine-federation-and-shannon-channel
+        title:  "Open-Extensible Two-Sort Byzantine Federation and Cross-Silicon Shannon Source-Channel Law"
+        source: "https://arxiv.org/abs/2611.12062"
+        path:   "dev/paper/edvm-byzantine-federation-and-shannon-channel.org"
+        focus:  "Shannon rate-distortion subsumption over degenerate Roofline and linear 2M cross-silicon federation")))
 
-(def (lookup-idea id)
-  (or (find (lambda (idea) (eq? id (.@ idea id))) ideas)
-      (error "Unknown research idea" id)))
+(def (lookup-monograph (id : :symbol))
+  (or (find (lambda (m) (eq? id (.@ m id))) monographs)
+      (error "Unknown research monograph" id)))
 
-(def (verify-reference id ref)
-  (def path (.@ ref path))
-  (unless (file-exists? path)
-    (error "Missing research reference" id path))
-  (def source (call-with-input-file path (lambda (p) (read-line p #f))))
-  (def lines (if (string? source) (map string-trim (string-split source #\newline)) []))
-  (for-each
-    (lambda (decl)
-      (unless (ormap (lambda (line)
-                       (or (equal? line decl)
-                           (ormap (lambda (end)
-                                    (string-prefix? (string-append decl end) line))
-                                  [" " "\t" ":" "(" "{"])))
-                     lines)
-        (error "Missing research declaration" id path decl)))
-    (.@ ref declarations)))
+(def (monograph-count) => :fixnum
+  (length monographs))
 
-(def (verify-ref-or-list id ref)
-  (if (list? ref)
-    (for-each (lambda (r) (verify-reference id r)) ref)
-    (verify-reference id ref)))
-
-(def +paper-crucible-memo+ (make-concurrent-table 16 eq? eq?-hash))
-(def *paper-ablation-memo* (make-atomic-box #f))
-
-(def (run-crucible (id : :symbol))
-  (lookup-idea id)
-  (or (concurrent-table-ref +paper-crucible-memo+ id #f)
-      (let ((rcpt (invoke-paper-crucible-runner id default-crucible-config)))
-        (concurrent-table-set! +paper-crucible-memo+ id rcpt)
-        rcpt)))
-
-(def (run-all-crucibles)
-  (map (lambda (item) (run-crucible (.@ item id))) ideas))
-
-(def (run-shannon-ablation)
-  (or (atomic-box-ref *paper-ablation-memo* (memory-order acquire))
-      (let ((ab (invoke-paper-ablation-runner default-crucible-config)))
-        (atomic-box-set! *paper-ablation-memo* ab (memory-order release))
-        ab)))
-
-(def (verify-empirical-receipt! id rcpt markers)
-  (unless (.@ rcpt zero-ulp-parity?)
-    (error "Empirical crucible failed 0-ULP parity obligation" id (.@ rcpt summary)))
-  (unless (.@ rcpt strict-dominance?)
-    (error "Empirical crucible failed strict dominance obligation" id (.@ rcpt summary)))
-  (unless (= (.@ rcpt zero-counter-violations) 0)
-    (error "Empirical crucible observed non-zero counterexample invariant"
-           id (.@ rcpt zero-counter-violations) (.@ rcpt summary)))
-  (unless (<= (.@ rcpt conformal-risk-mnats) (.@ rcpt tau-cert-mnats))
-    (error "Empirical crucible breached conformal risk ceiling"
-           id (.@ rcpt conformal-risk-mnats) (.@ rcpt tau-cert-mnats)))
-  (unless (= (.@ rcpt proof-cert-mask) (.@ rcpt required-cert-mask))
-    (error "Empirical crucible failed LeanPoo.FFI obligation closure"
-           id (.@ rcpt proof-cert-mask) (.@ rcpt required-cert-mask)))
-  (let ((summary (.@ rcpt summary)))
-    (for-each
-      (lambda (marker)
-        (unless (string-contains summary marker)
-          (error "Empirical crucible receipt missing registered evidence marker"
-                 id marker summary)))
-      markers)))
-
-(def (execute-check! id check)
-  (let ((kind (.@ check kind)))
-    (cond
-      ((eq? kind 'process)
-       (let* ((argv   (.@ check argv))
-              (output (run-process argv)))
-         (for-each
-           (lambda (marker)
-             (unless (string-contains output marker)
-               (error "Research check did not exercise the registered evidence"
-                      id argv marker output)))
-           (.@ check markers))))
-      ((eq? kind 'empirical-crucible)
-       (let ((rcpt (run-crucible (.@ check study-id))))
-         (verify-empirical-receipt! id rcpt (.@ check markers))))
-      (else
-       (error "Unsupported research check kind" id kind)))))
-
-(def (verify-idea id)
-  (def item (lookup-idea id))
-  (unless (file-exists? (.@ item monograph))
-    (error "Missing paper monograph" id (.@ item monograph)))
-  (for-each (lambda (ref) (verify-ref-or-list id ref))
-            [(.@ item sysml) (.@ item lean) (.@ item quint) (.@ item cbmc)])
-  (let loop ((stages (.@ item milestones))
-             (allowed '(modeled formally-verified implemented))
-             (status 'proposed))
-    (if (null? stages)
-      status
-      (let ((step (car stages)))
-        (unless (and (pair? allowed) (eq? (.@ step stage) (car allowed)))
-          (error "Research milestone out of order" id (.@ step stage) status))
-        (when (or (null? (.@ step artifacts)) (null? (.@ step checks)))
-          (error "Research milestone requires sources and a check" id (.@ step stage)))
-        (for-each
-          (lambda (path)
-            (unless (file-exists? path)
-              (error "Missing research artifact" id path)))
-          (.@ step artifacts))
-        (for-each (lambda (check) (execute-check! id check)) (.@ step checks))
-        (loop (cdr stages) (cdr allowed) (.@ step stage))))))
-
-(def (show-reference out label ref)
-  (display "\n  " out) (display label out) (display "  " out)
-  (display (.@ ref path) out) (display "  " out) (write (.@ ref declarations) out))
-
-(def (show-ref-or-list out label ref)
-  (if (list? ref)
-    (for-each (lambda (r) (show-reference out label r)) ref)
-    (show-reference out label ref)))
-
-(def (show-receipt out rcpt)
-  (display "  Empirical receipt  " out)
-  (display (.@ rcpt primary-metric-label) out)
-  (display "=" out)
-  (display (.@ rcpt primary-metric-value) out)
-  (display " | zero-ulp=" out) (write (.@ rcpt zero-ulp-parity?) out)
-  (display " | zero-counter-violations=" out) (display (.@ rcpt zero-counter-violations) out)
-  (display " | risk=" out) (display (.@ rcpt conformal-risk-mnats) out)
-  (display "/" out) (display (.@ rcpt tau-cert-mnats) out) (display " mnats" out)
-  (display " | cert-mask=" out) (display (.@ rcpt proof-cert-mask) out)
-  (display "\n  Summary  " out) (display (.@ rcpt summary) out) (newline out))
-
-(def (show-study out item)
-  (display (.@ item id) out) (display " | " out) (display (.@ item title) out)
-  (display "\n  Registered stages  " out)
-  (write (cons 'proposed (map (lambda (s) (.@ s stage)) (.@ item milestones))) out)
-  (display "\n  Monograph  " out) (display (.@ item monograph) out)
-  (display "\n  Source  " out) (display (.@ item source) out)
-  (display "\n  Claim   " out) (display (.@ item claim) out)
-  (show-ref-or-list out "SysML" (.@ item sysml))
-  (show-ref-or-list out "Lean " (.@ item lean))
-  (show-ref-or-list out "Quint" (.@ item quint))
-  (show-ref-or-list out "CBMC " (.@ item cbmc))
-  (display "\n  Evidence scope  " out) (display (.@ item coverage) out)
-  (display "\n  Next  " out) (display (.@ item next) out) (newline out))
-
-(def (show-shannon-ablation out ab)
-  (display "Beyond-Transformer EDVM Cumulative Shannon Rate-Distortion & Source-Channel Ablation" out)
-  (display "\n  Strict Pareto chain  " out) (write (.@ ab strict-pareto-chain?) out)
-  (display " | Degenerate Roofline subsumed  " out) (write (.@ ab roofline-subsumed-all-3?) out)
-  (display " | Dynamic envelope 1/4 recert  " out) (write (.@ ab envelope-selective-recert-ok?) out)
-  (display " | Peak G_Shannon=" out) (display (.@ ab peak-shannon-coding-gain) out)
-  (display "\n  Live Neural CFMS 0-ULP  " out) (write (.@ ab live-neural-cfms-0ulp?) out)
-  (display " (G_CFMS=" out) (display (.@ ab live-cfms-shannon-gain) out) (display ")" out)
-  (display " | Live Split-Merkle EMUU-KV 0-ULP  " out) (write (.@ ab live-split-merkle-0ulp?) out)
-  (display " (G_Wire=" out) (display (.@ ab live-split-merkle-wire-gain) out) (display ")" out)
-  (display "\n  Live Two-Sided Neural Spacetime  " out) (write (.@ ab live-two-sided-spacetime-ok?) out)
-  (display " | Tri-Arch Byzantine Cartridge L0  " out) (write (.@ ab live-heterogeneous-cartridge?) out)
-  (display "\n  Live Conformal Elastic Spacetime  " out) (write (.@ ab live-conformal-spacetime-ok?) out)
-  (display " (G_Engine=" out) (display (.@ ab live-conformal-engine-gain) out) (display ")" out)
-  (display " | Live Actor N:M Epistemic Mesh 0-ULP  " out) (write (.@ ab live-actor-nm-mesh-0ulp?) out)
-  (display " (G_Canonical=" out) (display (.@ ab live-actor-canonical-gain) out) (display ")" out)
-  (display "\n  Live Runtime.Jepa Quotient 0-ULP  " out) (write (.@ ab live-jepa-neural-quotient-0ulp?) out)
-  (display " (G_Layer=" out) (display (.@ ab live-jepa-quotient-layer-gain) out) (display ")" out)
-  (display " | Multi-Horizon CEM  " out) (write (.@ ab live-jepa-multi-horizon-ok?) out)
-  (display " (G_CEM=" out) (display (.@ ab live-jepa-cem-dram-gain) out) (display ")" out)
-  (display " | CFMS-JEPA Batch  " out) (write (.@ ab live-jepa-cfms-quotient-ok?) out)
-  (display "\n  Live Full-Duplex Epistemic Director  " out) (write (.@ ab live-duplex-director-ok?) out)
-  (display " (G_Director=" out) (display (.@ ab live-duplex-director-gain) out) (display ")" out)
-  (display " | Self-Accelerating 0-Wave Session  " out) (write (.@ ab live-self-accelerating-ok?) out)
-  (display " (G_SelfAccel=" out) (display (.@ ab live-self-accelerating-gain) out) (display ")" out)
-  (display "\n  Live Concurrent Async EoRA & Federation  " out) (write (.@ ab live-federated-refinement-ok?) out)
-  (display " (EoRA_MSE_Drop%=" out) (display (.@ ab live-eora-mse-reduction-pct) out) (display ")" out)
-  (display " | H-JEPA Cone-Plastic World  " out) (write (.@ ab live-hjepa-plastic-world-ok?) out)
-  (display " (G_HJEPA=" out) (display (.@ ab live-hjepa-hierarchy-gain) out) (display ")" out)
-  (display " | Actor JEPA Mesh 0-ULP  " out) (write (.@ ab live-jepa-actor-mesh-0ulp?) out)
-  (display " (G_JMesh=" out) (display (.@ ab live-jepa-actor-layer-gain) out) (display ")" out)
-  (display "\n  Live JEPA Speculative Cascade  " out) (write (.@ ab live-jepa-spec-cascade-ok?) out)
-  (display " (G_JSpec=" out) (display (.@ ab live-jepa-spec-verify-gain) out) (display ")" out)
-  (display " | Heterogeneous 0-Wave Crystal Fed  " out) (write (.@ ab live-jepa-crystal-federation-ok?) out)
-  (display "\n  Live Zero-Copy Speculative Tree 0-ULP  " out) (write (.@ ab live-speculative-tree-0ulp?) out)
-  (display " (G_SpecTree=" out) (display (.@ ab live-speculative-tree-gain) out) (display ")" out)
-  (display " | WEAVE & Endogenous Router  " out) (write (.@ ab live-weave-router-ok?) out)
-  (display " (G_Weave=" out) (display (.@ ab live-weave-router-gain) out) (display ")" out)
-  (display "\n  Live Online JEPA Epistemic Plasticity  " out) (write (.@ ab live-online-jepa-plasticity-ok?) out)
-  (display " (OOD_MSE_Drop%=" out) (display (.@ ab live-online-jepa-mse-drop-pct) out) (display ")" out)
-  (display "\n  Live JEPA Causal-Monoid Rollout  " out) (write (.@ ab live-jepa-causal-rollout-ok?) out)
-  (display " (G_JCausal=" out) (display (.@ ab live-jepa-causal-rollout-gain) out) (display ")" out)
-  (display " | Dual Pyramidal AGM DRed Memory  " out) (write (.@ ab live-jepa-pyramidal-dred-ok?) out)
-  (display "\n  Live Closed-Loop Spec Plasticity 0-ULP  " out) (write (.@ ab live-closed-loop-spec-0ulp?) out)
-  (display " (G_CLSpec=" out) (display (.@ ab live-closed-loop-spec-gain) out)
-  (display ", MSE_Drop%=" out) (display (.@ ab live-closed-loop-mse-drop-pct) out) (display ")" out)
-  (display " | WEAVE JEPA DRed-Epoch Router  " out) (write (.@ ab live-weave-jepa-epoch-router-ok?) out)
-  (display " (G_WeaveJepa=" out) (display (.@ ab live-weave-jepa-epoch-gain) out) (display ")" out)
-  (display " | Atomic 4-Store DRed  " out) (write (.@ ab live-atomic-dred-4store-ok?) out)
-  (display "\n  Live Router-Kernel 256B Superwave  " out) (write (.@ ab live-router-kernel-superwave-ok?) out)
-  (display " (G_Superwave=" out) (display (.@ ab live-router-kernel-superwave-gain) out) (display ")" out)
-  (display " | WEAVE-Server Closed-Loop Gateway  " out) (write (.@ ab live-weave-epistemic-gateway-ok?) out)
-  (display " (G_GatewayL0=" out) (display (.@ ab live-weave-gateway-l0-gain) out) (display ")" out)
-  (display "\n  Live Hoisted-Batch SMP Spec Tree 0-ULP  " out) (write (.@ ab live-hoisted-batch-smp-tree-ok?) out)
-  (display " (G_HoistTree=" out) (display (.@ ab live-hoisted-batch-tree-gain) out) (display ")" out)
-  (display " | Unified Full-Wave GQA+MoE+LMHead Pool  " out) (write (.@ ab live-unified-batched-spec-tree-ok?) out)
-  (display " (G_UnifiedFullWave=" out) (display (.@ ab live-unified-batched-spec-tree-gain) out) (display ")" out)
-  (display "\n  Live Sub-Turn WEAVE Split-Merkle 0-ULP  " out) (write (.@ ab live-weave-subturn-migration-0ulp?) out)
-  (display " (G_Subturn=" out) (display (.@ ab live-weave-subturn-handoff-gain) out) (display ")" out)
-  (display " | Quotient Forest & 4D Pareto  " out) (write (.@ ab live-weave-pareto-forest-ok?) out)
-  (display " (G_Forest=" out) (display (.@ ab live-weave-pareto-forest-gain) out) (display ")" out)
-  (display "\n  Live Persistent Zero-Alloc Spec Tree Arena  " out) (write (.@ ab live-persistent-spec-tree-arena-ok?) out)
-  (display " (G_PersistentArena=" out) (display (.@ ab live-persistent-spec-tree-arena-gain) out) (display ")" out)
-  (display " | Batched MLA+FlatKV & Tombstone Eviction  " out) (write (.@ ab live-mla-flatkv-tombstone-cluster-ok?) out)
-  (display " (G_MlaFlatKv=" out) (display (.@ ab live-mla-flatkv-spec-tree-gain) out) (display ")" out)
-  (display "\n  Live Quiescent 7-Gate VSync Superwave  " out) (write (.@ ab live-quiescent-superwave-ok?) out)
-  (display " (G_QuiescentSW=" out) (display (.@ ab live-quiescent-superwave-gain) out) (display ")" out)
-  (display " | HTTP WEAVE Forest & 5-Plane DRed  " out) (write (.@ ab live-http-weave-forest-ok?) out)
-  (display " (G_HttpForest=" out) (display (.@ ab live-http-weave-forest-gain) out) (display ")" out)
-  (display "\n  Live Thinking Convergence & Ephemeral CoT KV 0-ULP  " out) (write (.@ ab live-thinking-convergence-cot-ok?) out)
-  (display " (G_ThinkCoT=" out) (display (.@ ab live-thinking-convergence-cot-gain) out) (display ")" out)
-  (display " | Industry CoT Pathology Resolution 0-ULP  " out) (write (.@ ab live-cot-pathology-resolution-ok?) out)
-  (display " (G_CotPath=" out) (display (.@ ab live-cot-pathology-resolution-gain) out) (display ")" out)
-  (display " | Client-Stripped Multi-Turn CoT Virtual Prefix 0-ULP  " out) (write (.@ ab live-virtual-prefix-cot-align-ok?) out)
-  (display " (G_VpaReuse=" out) (display (.@ ab live-virtual-prefix-cot-align-gain) out) (display ")" out)
-  (display "\n  Live Hybrid-SSM Pre-<think> Clean Checkpoint & Disk Sidecar 0-ULP  " out) (write (.@ ab live-ssm-cot-and-disk-span-ok?) out)
-  (display " (G_SsmCotReuse=" out) (display (.@ ab live-ssm-cot-and-disk-span-gain) out) (display ")" out)
-  (display " | Causal Chunked Prefill & Zero-Wave Entropy 0-ULP  " out) (write (.@ ab live-causal-prefill-think-0ulp?) out)
-  (display " (G_LmElide=" out) (display (.@ ab live-causal-prefill-lm-elision-gain) out) (display ")" out)
-  (display " | 2D Tiled Online Attn & SMP M=1 0-ULP  " out) (write (.@ ab live-tiled-online-attn-smp-m1-0ulp?) out)
-  (display " (G_KvRead=" out) (display (.@ ab live-tiled-kv-read-reduction-gain) out) (display ")" out)
-  (display " | Resident Metal UMA Dataplane 0-ULP  " out) (write (.@ ab live-metal-resident-uma-dataplane-ok?) out)
-  (display " (G_ResWeight=" out) (display (.@ ab live-metal-resident-weight-reuse-gain) out) (display ")" out)
-  (display " | Metal Super-Block CB Collapse 0-ULP  " out) (write (.@ ab live-metal-superblock-coalescing-ok?) out)
-  (display " (G_CbCollapse=" out) (display (.@ ab live-metal-superblock-cb-collapse-gain) out) (display ")" out)
-  (display " | Metal Whole-Model 1-CB Attention 0-ULP  " out) (write (.@ ab live-metal-whole-model-1cb-ok?) out)
-  (display " (G_WholeModel1CB=" out) (display (.@ ab live-metal-whole-model-1cb-gain) out) (display ")" out)
-  (display " | Metal Deferred KV & FP16 Weights 0-ULP  " out) (write (.@ ab live-metal-deferred-kv-fp16-ok?) out)
-  (display " (G_Fp16Weight=" out) (display (.@ ab live-metal-deferred-kv-fp16-gain) out) (display ")" out)
-  (display " | Metal Prebaked Tape & GPU Argmax 0-ULP  " out) (write (.@ ab live-metal-prebaked-tape-argmax-ok?) out)
-  (display " (G_ReadbackCut=" out) (display (.@ ab live-metal-prebaked-tape-argmax-gain) out) (display ")" out)
-  (display " | Metal Whole-Model MoE, 2-Stage Argmax & M8 Tiled 0-ULP  " out) (write (.@ ab live-metal-whole-model-moe-tiled-ok?) out)
-  (display " (G_MoeCbCollapse=" out) (display (.@ ab live-metal-whole-model-moe-tiled-gain) out) (display ")" out)
-  (display "\n  Live Progressive CEGAR Split-Merkle Cut  " out) (write (.@ ab live-progressive-cegar-cut-ok?) out)
-  (display " (G_ProgCut=" out) (display (.@ ab live-progressive-cegar-cut-gain) out) (display ")" out)
-  (display " | HTTP Bucket-3 Failover & Fused Epilogue  " out) (write (.@ ab live-http-pingpong-failover-ok?) out)
-  (display " (G_Epilogue=" out) (display (.@ ab live-http-pingpong-epilogue-gain) out) (display ")" out)
-  (display "\n  Live Router Spacetime Bellman & CoT KV  " out) (write (.@ ab live-spacetime-thinking-governor-ok?) out)
-  (display " (G_SpacetimeThink=" out) (display (.@ ab live-spacetime-thinking-governor-gain) out) (display ")" out)
-  (display " | HTTP Bucket-1 E_univ 0-Wave Cartridge  " out) (write (.@ ab live-http-bucket1-cartridge-l0-ok?) out)
-  (display " (G_Bucket1L0=" out) (display (.@ ab live-http-bucket1-cartridge-l0-gain) out) (display ")" out)
-  (display "\n  Live EMUU-KV x OOPP Causal-Bitplane Cut  " out) (write (.@ ab live-causal-clause-bitplane-cut-ok?) out)
-  (display " (G_ClauseWire=" out) (display (.@ ab live-causal-clause-bitplane-wire-gain) out) (display ")" out)
-  (display " | HTTP Counter-Pareto Superwave  " out) (write (.@ ab live-http-counter-pareto-superwave-ok?) out)
-  (display " (G_CounterWait=" out) (display (.@ ab live-http-counter-pareto-wait-gain) out) (display ")" out)
-  (display "\n  Live Kernel 256B Super32 Scatter-Gather DMA  " out) (write (.@ ab live-kernel-bitplane-dma-pack-ok?) out)
-  (display " (G_BitplaneDMA=" out) (display (.@ ab live-kernel-bitplane-dma-shannon-gain) out) (display ")" out)
-  (display " | HTTP Bucket-1 Federated Counter Gossip  " out) (write (.@ ab live-http-federated-counter-gossip-ok?) out)
-  (display " (G_FedCounterWait=" out) (display (.@ ab live-http-federated-counter-wait-gain) out) (display ")" out)
-  (display "\n  Live Optical CXL/UB Chained 256B DMA  " out) (write (.@ ab live-cxl-ub-chained-dma-ok?) out)
-  (display " (G_CxlChain=" out) (display (.@ ab live-cxl-ub-chained-dma-gain) out) (display ")" out)
-  (display " | HTTP Bucket-3 Disaggregated Failover  " out) (write (.@ ab live-bucket3-disaggregated-failover-ok?) out)
-  (display " (G_B3Failover=" out) (display (.@ ab live-bucket3-disaggregated-failover-gain) out) (display ")" out)
-  (display "\n  Live Outward Cauchy-Schwarz 256B Vocab Epilogue  " out) (write (.@ ab live-vocab-centroid-epilogue-ok?) out)
-  (display " (G_VocabEpi=" out) (display (.@ ab live-vocab-centroid-epilogue-gain) out) (display ")" out)
-  (display " | HTTP Tri-Fabric TB5/RoCEv2/HIXL Scheduler  " out) (write (.@ ab live-tri-fabric-scheduler-ok?) out)
-  (display " (G_TriFabric=" out) (display (.@ ab live-tri-fabric-scheduler-gain) out) (display ")" out)
-  (display "\n  Cumulative Shannon Ablation Ladder:" out)
-  (for-each
-    (lambda (r)
-      (display "\n    - " out) (display (.@ r tier-id) out)
-      (display " | dram=" out) (display (.@ r physical-dram-bytes) out) (display "B" out)
-      (display " | G_Shannon=" out) (display (.@ r shannon-coding-gain) out)
-      (display " | wait=" out) (display (.@ r tail-wait-us) out) (display "us" out)
-      (display " | energy=" out) (display (.@ r energy-uj) out) (display "uJ" out)
-      (display " | risk=" out) (display (.@ r conformal-risk-mnats) out) (display "mnats" out)
-      (display " | codecs=" out) (display (.@ r federation-codecs) out))
-    (.@ ab ablation-rows))
-  (display "\n  Tri-Substrate Physical Shannon Channels (vs G_Shannon=1 Degenerate Roofline):" out)
-  (for-each
-    (lambda (c)
-      (display "\n    - " out) (display (.@ c substrate-id) out)
-      (display " (" out) (display (.@ c interconnect-driver) out) (display ")" out)
-      (display " | cost=" out) (display (.@ c shannon-channel-cost) out)
-      (display "<" out) (display (.@ c degenerate-roofline-cost) out)
-      (display " | narrow=" out) (display (.@ c narrow-wave-path) out)
-      (display " | wide=" out) (display (.@ c wide-wave-path) out)
-      (display " | pingpong-0hbm=" out) (write (.@ c pingpong-zero-hbm?) out))
-    (.@ ab silicon-channel-rows))
-  (display "\n  Summary  " out) (display (.@ ab summary) out) (newline out))
-
-(def (paper-report selection)
-  (call-with-output-string
-    (lambda (out)
-      (cond
-        ((equal? selection "")
-         (for-each (lambda (item) (show-study out item)) ideas))
-        ((equal? selection "--empirical")
-         (for-each
-           (lambda (rcpt)
-             (display (.@ rcpt id) out) (newline out)
-             (show-receipt out rcpt))
-           (run-all-crucibles)))
-        ((equal? selection "--shannon-ablation")
-         (show-shannon-ablation out (run-shannon-ablation)))
-        (else
-         (let* ((key    (string->symbol selection))
-                (status (verify-idea key))
-                (rcpt   (run-crucible key)))
-           (display selection out) (display " " out) (display status out) (newline out)
-           (show-study out (lookup-idea key))
-           (show-receipt out rcpt)))))))
+(def (paper-report (selector : :string)) => :string
+  (if (or (equal? selector "") (equal? selector "--list"))
+    (let ((out (open-output-string)))
+      (for-each
+        (lambda (m)
+          (display (symbol->string (.@ m id)) out)
+          (display "  " out)
+          (display (.@ m path) out)
+          (display "\n  " out)
+          (display (.@ m title) out)
+          (newline out))
+        monographs)
+      (get-output-string out))
+    (let* ((m (lookup-monograph (string->symbol selector)))
+           (p (.@ m path)))
+      (if (file-exists? p)
+        (call-with-input-file p (lambda (port) (or (read-line port #f) "")))
+        (error "Missing monograph org file" p)))))

@@ -29,7 +29,10 @@
   (recertify-policy! obl-handle new-max-tree-nodes new-max-overvram-m new-c-ffi-cap new-replay-cap)
   (compound-multiturn-tree-serve! bank tctx drafter full-prompt dred-epoch
                                   max-new-tokens save-prefix-len force-path max-nodes)
-  (overvram-autonomous-generate! eng drafter first-tok pos0 max-new-tokens async-stream? use-vce?))
+  (overvram-autonomous-generate! eng drafter first-tok pos0 max-new-tokens async-stream? use-vce?)
+  (multisess-graph-slot-for-b b)
+  (openai-format-sse-chunk req-id model content finish-reason)
+  (openai-serve-batch! mctx pfx-seq reqs tok->piece use-graph?))
 
 (def CudaFeatureContract
   (make-feature-scope-contract
