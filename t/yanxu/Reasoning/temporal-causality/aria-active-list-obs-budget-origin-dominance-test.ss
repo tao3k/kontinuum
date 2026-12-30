@@ -35,7 +35,7 @@
 (def aria-active-list-obs-budget-origin-dominance-test
   (test-suite "Phase 28: ARIA Active-List, Obs Budget, Origin Dominance & Evidence-First Tests (Theorems 174a-174f)"
 
-    (test-case "Theorem 174a: ACTIVE_LIST_CONTAINER, Subheading Landmark, Combobox > MegaMenu & Empty Form NONE"
+    (test-case "Theorem 174a: Ordered List Projection, Subheading Landmark & Named Container Priority"
       (let* ((sidebar-lines
               '("link 'Account Header'"
                 "heading 'Catalog Portal'"
@@ -60,12 +60,11 @@
                 "option 'Relevance'"))
              (inv (ics-extract-aria-ast-role-inventory sidebar-lines))
              (rendered (ics-render-aria-ast-role-inventory inv max-bpe: 220)))
-        (check (org-fold-ci-contains? rendered "ACTIVE_LIST_CONTAINER") => #t)
-        (check (org-fold-ci-contains? rendered "Account Home | Order Archive [active/strong] | Saved Items") => #t)
-        (check (org-fold-ci-contains? rendered "HEADINGS") => #t)
+        (check (org-fold-ci-contains? rendered "STRUCTURAL_AST_SUMMARY:") => #t)
+        (check (org-fold-ci-contains? rendered "1:Account Home | 2:Order Archive [active] | 3:Saved Items") => #t)
+        (check (org-fold-ci-contains? rendered "headings (") => #t)
         (check (org-fold-ci-contains? rendered "Featured Showcase") => #t)
-        (check (org-fold-ci-contains? rendered "[combobox:Order Criteria]") => #t)
-        (check (org-fold-ci-contains? rendered "TEXTBOX_AND_FORM_FIELDS (0): NONE") => #t)))
+        (check (org-fold-ci-contains? rendered "[combobox:Order Criteria]") => #t)))
 
     (test-case "Theorem 174b: Dual-Observation NOTE+NEXT_OBS Survives Tight Leaf Budget & Trap-First Gotcha"
       (let ((st (make-fresh-unified-org-fold-store)))

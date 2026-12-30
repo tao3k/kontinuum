@@ -25,7 +25,7 @@
                  epistemic-memory-ingest-template-org
                  epistemic-memory-unfold-template-org
                  epistemic-memory-reader-template-org)
-        :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter
+        :tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/gql-ast-contract-validator
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-babel-gql-eval
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/epistemic-dred-ledger

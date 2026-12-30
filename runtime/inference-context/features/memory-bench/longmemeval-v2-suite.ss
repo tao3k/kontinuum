@@ -587,15 +587,15 @@
 (def (lme-v2-reader-system-prompt (_domain : :string)) => :string
   (string-append
     (epistemic-memory-reader-template-org)
-    "\n\nOUTPUT FORMAT: First write 2-4 concise evidence-verification lines citing the exact matching page/controls/steps/observations (checking whether any queried option/column/tab/textbox is absent or any action failed). Then on the LAST line put ONLY your bare final answer inside \\boxed{...} (e.g., a single choice letter, True/False, number, exact short label/list, or concise 1-sentence explanation of the absent/impossible premise or trap). NEVER write the bare word `unknown` or `UNKNOWN` inside \\boxed{...}."))
+    "\n\nBENCHMARK OUTPUT FORMAT: Write at most 4 short grounded verification lines citing the exact evidence from memory, then on the LAST line place ONLY your bare final answer inside \\boxed{...} (a single choice letter, True/False, number, concise exact label/list, or a concise 1-sentence explanation when a queried premise is genuinely absent or impossible). Never write bare `unknown` inside \\boxed{...}."))
 
 (def (lme-v2-reader-user-prompt
        (truncated-context : :string)
        (question : :string)
        interactive-unfold?: (unfold-turn1? : :boolean := #f)) => :string
   (let ((inst (if unfold-turn1?
-                "Verify the shown L1/L2 evidence (including ACTIVE_LIST_CONTAINER, HEADINGS, COMPLETE_PAGE_AST_CONTROLS, NEXT_STATE, +DIFF, NOTE, NEXT_OBS, and COUNTERFACTUAL GOTCHA) in 2-4 concise lines FIRST, then put ONLY your bare final answer on the LAST line inside \\boxed{...}. If the exact required page, option price, confirmation banner, or step is truncated or missing from L2, do NOT guess \\boxed{...} — instead emit ONLY ONE #+BEGIN_SRC gql unfold block for the exact GQL_HANDLE id or traj_id."
-                "Verify the exact evidence in 2-4 concise lines FIRST, then put ONLY your bare final answer on the LAST line inside \\boxed{...}.")))
+                "Verify the shown memory evidence concisely, then put ONLY your bare final answer on the LAST line inside \\boxed{...}. If the specific document or section needed to answer is missing or truncated from L2, do NOT guess \\boxed{...} — emit ONLY ONE #+BEGIN_SRC gql unfold block for its exact id from the context."
+                "Verify the shown memory evidence concisely, then put ONLY your bare final answer on the LAST line inside \\boxed{...}.")))
     ;; Preserve Star-Causal Org Turn Envelope (`:EMUU_STRATUM: 0/1/2`) cleanly with ZERO Markdown wrapper!
     (if (bench-ci-contains? truncated-context ":EMUU_STRATUM:")
       (ics-append-star-causal-query-tail truncated-context question instruction: inst)

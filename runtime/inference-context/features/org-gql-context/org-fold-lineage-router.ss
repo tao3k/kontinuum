@@ -8,33 +8,18 @@
 ;;; Lineage Frontier Router (`Theorems 93, 147, 153a, 157a-b, 159a-b, 162a-c`).
 ;;; Strictly decoupled from storage structs and prompt/KV rendering.
 
-(import (only-in :clan/poo/object .def)
-        (only-in :std/string/misc string-join)
+(import (only-in :clan/poo/object .def) (only-in :std/string/misc string-join)
         (only-in :tao3k/kontinuum/compiler/stratum-graph-kv/core c4-stable-sort)
         (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-multilingual-structural-atoms
-                 epistemic-extract-multilingual-atoms
-                 epistemic-extract-quoted-anchors
-                 epistemic-extract-structural-bigrams
-                 epistemic-strip-code-signature-specs
-                 epistemic-extract-allcaps-initialisms
-                 epistemic-text-matches-initialism?)
-        "./org-fold-atomic-store.ss"
-        (prefix-in "./epistemic-causal-lineage-frontier.ss" lin.))
+                 epistemic-extract-multilingual-atoms epistemic-extract-quoted-anchors epistemic-extract-structural-bigrams
+                 epistemic-strip-code-signature-specs epistemic-extract-allcaps-initialisms epistemic-text-matches-initialism?)
+        "./org-fold-atomic-store.ss" (prefix-in "./epistemic-causal-lineage-frontier.ss" lin.))
 
-(export
-  OrgFoldLineageRouter.
-  org-fold-shannon-idf
-  org-fold-route-with-lineage
-  ics-unified-org-fold-route)
-
+(export OrgFoldLineageRouter. org-fold-shannon-idf org-fold-route-with-lineage ics-unified-org-fold-route)
 (declare (block) (standard-bindings) (extended-bindings))
-
 (.def OrgFoldLineageRouter.
-  feature-name:                'org-fold-lineage-router
-  shannon-idf-equivariant?:    #t
-  three-pillar-lineage-routed?: #t
-  zero-nl-phrase-hardcoding?:  #t
-  zero-regex?:                 #t)
+  feature-name: 'org-fold-lineage-router shannon-idf-equivariant?: #t
+  three-pillar-lineage-routed?: #t zero-nl-phrase-hardcoding?: #t zero-regex?: #t)
 
 ;;; Exact corpus-intrinsic Bounded Quadratic Shannon Self-Information (`Theorems 147, 170d`):
 ;;;   - Zero character-length filters, zero natural-language stopword tables!
@@ -69,7 +54,7 @@
          (n-docs (max 1 (hash-length dht))))
     (let-values (((phrases ancs) (epistemic-extract-quoted-anchors eff-q)))
       (let-values (((idf-ht in-c-sorted) (%build-query-idf st q-atoms ancs)))
-        (let ((sec-scores (make-hash-table)) (sec-hits (make-hash-table))
+        (let ((sec-scores (make-hash-table)) (sec-hits (make-hash-table)) (rare-cands '())
               (doc-rsum (make-hash-table)) (doc-rcnt (make-hash-table)) (doc-ur (make-hash-table))
               (anc-ht (let ((h (make-hash-table))) (for-each (lambda (a) (hash-put! h a #t)) ancs) h)))
           (let* ((max-df (max 12 (fxquotient n-secs 2)))
@@ -152,13 +137,12 @@
                 (score-phrase-list! phrases  n-secs                          n-secs                        6 3 180 80)
                 (score-phrase-list! prop-bgs (max 64 (fxquotient n-secs 4))  (max 128 (fxquotient n-secs 2)) 5 0 160  0)
                 (score-phrase-list! adj-bgs  (max 48 (fxquotient n-secs 10)) (max 96 (fxquotient n-secs 4))  3 0   0  0)
-                ;; Theorem 171b: Pure Unicode all-caps initialism matching (`df <= 2`, e.g., `SSD` <-> `Solid State Drive`)!
                 (let ((inits (filter (lambda (it) (fx<= (hash-ref dfht it 0) (max 8 (fxquotient n-secs 200)))) (epistemic-extract-allcaps-initialisms eff-q))))
                   (when (pair? inits)
-                    (let* ((top-pool (let lp ((xs (c4-stable-sort (let ((a '())) (hash-for-each (lambda (k v) (set! a (cons (cons k v) a))) sec-scores) a)
-                                                                  (lambda (a b) (fx> (cdr a) (cdr b)))))
-                                              (k 0) (acc '()))
-                                       (if (or (null? xs) (fx>= k 180)) (reverse acc) (lp (cdr xs) (fx+ k 1) (cons (caar xs) acc))))))
+                    (let* ((p-ht (make-hash-table)) (top-pool '()) (add-p! (lambda (sk) (unless (hash-key? p-ht sk) (hash-put! p-ht sk #t) (set! top-pool (cons sk top-pool))))))
+                      (let lp ((xs (c4-stable-sort (let ((a '())) (hash-for-each (lambda (k v) (set! a (cons (cons k v) a))) sec-scores) a) (lambda (a b) (fx> (cdr a) (cdr b))))) (k 0))
+                        (when (and (pair? xs) (fx< k 180)) (add-p! (caar xs)) (lp (cdr xs) (fx+ k 1))))
+                      (for-each (lambda (w) (let ((df (hash-ref dfht w 0))) (when (and (fx> df 0) (fx<= df (max 20 (fxquotient n-secs 15)))) (for-each add-p! (hash-ref inv w '()))))) (append ancs q-atoms))
                       (for-each
                         (lambda (it)
                           (let ((hits (filter (lambda (sk) (epistemic-text-matches-initialism? (get-blob sk) it)) top-pool)))
@@ -166,29 +150,41 @@
                               (let ((ib (fx* (max 180 (org-fold-shannon-idf n-secs (length hits))) 5)))
                                 (for-each (lambda (sk) (hash-put! sec-scores sk (fx+ (hash-ref sec-scores sk 0) ib))) hits)))))
                         inits)))))
-              ;; Theorem 175a: Document-vocabulary BM25 normalization + single ultra-rare anchor (`ddf <= 3`) preservation!
-              (let* ((doc-top-secs (make-hash-table))
+              ;; Theorem 178d: Snapshot pure section-body scores before doc-title boosts for rare-atom reserve!
+              (let* ((body-scores (let ((h (make-hash-table))) (hash-for-each (lambda (k v) (hash-put! h k v)) sec-scores) h))
+                     (cap-df (max 20 (fxquotient n-secs 15))) (seen-r (make-hash-table)) (r-as '()) (rc-ht (make-hash-table))
+                     (doc-top-secs (make-hash-table))
                      (doc-vocab (lambda (d) (let ((h (make-hash-table)))
                                               (for-each (lambda (s) (for-each (lambda (w) (hash-put! h w #t)) (hash-ref saht (org-fold-sec-key (ics-org-fold-document-doc-id d) (ics-org-fold-section-sec-idx s)) '())))
                                                         (ics-org-fold-document-sections d)) (max 16 (hash-length h)))))
                      (avg-dvoc (max 32 (fxquotient (let ((t 0)) (hash-for-each (lambda (_k vs) (set! t (fx+ t (length vs)))) saht) t) (max 1 (fx* n-docs 3))))))
-                (hash-for-each (lambda (sk sc)
-                                 (let* ((sec (hash-ref sht sk #f)) (did (and sec (ics-org-fold-section-doc-id sec))))
-                                   (when (and did (or (fx>= (hash-ref doc-rcnt did 0) 2) (hash-key? doc-ur did)))
-                                     (hash-put! doc-top-secs did (cons (cons sk sc) (hash-ref doc-top-secs did '()))))))
-                               sec-scores)
+                (for-each (lambda (w) (let ((df (hash-ref dfht w 0))) (when (and (fx> df 0) (fx<= df cap-df) (not (hash-key? seen-r w))) (hash-put! seen-r w #t) (set! r-as (cons (cons w df) r-as))))) (append ancs q-atoms))
+                (let ((ord-r (c4-stable-sort r-as (lambda (a b) (fx< (cdr a) (cdr b))))))
+                  (when (pair? ord-r)
+                    (let ((min-df (cdar ord-r)))
+                      (let lp-r ((xs ord-r) (k 0))
+                        (when (and (pair? xs) (fx< k 2) (fx<= (cdar xs) (max (fx+ min-df 6) (fx* min-df 2))))
+                          (for-each (lambda (sk)
+                                      (let* ((bs0 (hash-ref body-scores sk 0))
+                                             (s   (hash-ref sht sk #f))
+                                             (d   (and s (hash-ref dht (ics-org-fold-section-doc-id s) #f)))
+                                             (ok? (and d (member "outcome_success" (ics-org-fold-document-tags d))))
+                                             (bs  (if ok? (fxquotient (fx* bs0 5) 4) bs0)))
+                                        (when (fx> bs (hash-ref rc-ht sk 0)) (hash-put! rc-ht sk bs))))
+                                    (hash-ref inv (caar xs) '()))
+                          (lp-r (cdr xs) (fx+ k 1)))))))
+                (set! rare-cands (let ((xs '())) (hash-for-each (lambda (k v) (set! xs (cons (cons k v) xs))) rc-ht) (c4-stable-sort xs (lambda (a b) (fx> (cdr a) (cdr b))))))
+                (hash-for-each (lambda (sk sc) (let* ((sec (hash-ref sht sk #f)) (did (and sec (ics-org-fold-section-doc-id sec))))
+                                                 (when (and did (or (fx>= (hash-ref doc-rcnt did 0) 2) (hash-key? doc-ur did)))
+                                                   (hash-put! doc-top-secs did (cons (cons sk sc) (hash-ref doc-top-secs did '())))))) sec-scores)
                 (hash-for-each (lambda (did prs)
-                                 (let* ((rc (hash-ref doc-rcnt did 0)) (rs (hash-ref doc-rsum did 0))
-                                        (doc (hash-ref dht did #f))
-                                        (dvoc (if doc (doc-vocab doc) avg-dvoc))
+                                 (let* ((rc (hash-ref doc-rcnt did 0)) (rs (hash-ref doc-rsum did 0)) (doc (hash-ref dht did #f)) (dvoc (if doc (doc-vocab doc) avg-dvoc))
                                         (db0 (fxquotient (fx* rs (fx+ 1 (min 4 (max 1 (fx- rc 1))))) 2))
                                         (den-pct (min 125 (fxquotient (fx* 10000 avg-dvoc) (max 1 (fx+ (fx* 30 avg-dvoc) (fx* 70 dvoc))))))
-                                        (db  (max 1 (fxquotient (fx* db0 den-pct) 100)))
-                                        (ord (c4-stable-sort prs (lambda (a b) (fx> (cdr a) (cdr b))))))
+                                        (db (max 1 (fxquotient (fx* db0 den-pct) 100))) (ord (c4-stable-sort prs (lambda (a b) (fx> (cdr a) (cdr b))))))
                                    (when (pair? ord)
                                      (hash-put! sec-scores (caar ord) (fx+ (hash-ref sec-scores (caar ord) 0) db))
-                                     (when (pair? (cdr ord))
-                                       (hash-put! sec-scores (caadr ord) (fx+ (hash-ref sec-scores (caadr ord) 0) (fxquotient db 2)))))))
+                                     (when (pair? (cdr ord)) (hash-put! sec-scores (caadr ord) (fx+ (hash-ref sec-scores (caadr ord) 0) (fxquotient db 2)))))))
                                doc-top-secs)
               ;; Theorems 170f & 175a: Hierarchical L1 `doc.title` Shannon-IDF & Unique-Title (`tdf <= 2`) Continuity!
               (let* ((n-docs (max 1 (hash-length dht)))
@@ -233,29 +229,28 @@
                             (hash-put! hdr-bonus sk (fx+ sc (fxquotient dsc 2))))))))
                   sec-scores)
                 (hash-for-each (lambda (sk v) (hash-put! sec-scores sk v)) hdr-bonus))))
-          (let* ((cand-list (let ((xs '()))
-                              (hash-for-each (lambda (k v) (set! xs (cons (cons k v) xs))) sec-scores)
-                              (c4-stable-sort xs (lambda (a b) (fx> (cdr a) (cdr b))))))
-                 (top-cands (let lp ((xs cand-list) (k 0) (acc '()))
-                              (if (or (null? xs) (fx>= k 48)) (reverse acc) (lp (cdr xs) (fx+ k 1) (cons (car xs) acc))))))
+          (let* ((cand-list (let ((xs '())) (hash-for-each (lambda (k v) (set! xs (cons (cons k v) xs))) sec-scores)
+                                 (c4-stable-sort xs (lambda (a b) (fx> (cdr a) (cdr b))))))
+                 (top-cands (let lp ((xs cand-list) (k 0) (acc '())) (if (or (null? xs) (fx>= k 48)) (reverse acc) (lp (cdr xs) (fx+ k 1) (cons (car xs) acc))))))
             (for-each
               (lambda (pr)
-                (let* ((sk (car pr)) (sec (hash-ref sht sk #f))
-                       (doc (and sec (hash-ref dht (ics-org-fold-section-doc-id sec) #f))))
+                (let* ((sk (car pr)) (sec (hash-ref sht sk #f)) (doc (and sec (hash-ref dht (ics-org-fold-section-doc-id sec) #f))))
                   (when (and sec doc)
-                    (let ((app (ics-org-fold-section-appeared sec)) (bonus 0))
-                      ;; Theorem 170f: Only true incremental UI deltas (`<= 64` lines) receive delta bonus — NEVER 500-line full-page dumps!
+                    (let ((app (ics-org-fold-section-appeared sec)) (bonus 0) (mdf (max 12 (fxquotient n-secs 2))) (sh (make-hash-table)) (sn (make-hash-table)))
+                      (let ((hdg (ics-org-fold-section-heading sec)))
+                        (when (fx<= (string-length hdg) 64)
+                          (for-each (lambda (w) (when (and (hash-key? idf-ht w) (not (hash-key? sh w)) (fx<= (hash-ref dfht w 999999) mdf))
+                                                  (hash-put! sh w #t) (set! bonus (fx+ bonus (fxquotient (hash-ref idf-ht w 16) 2)))))
+                                    (epistemic-extract-multilingual-atoms hdg))))
+                      (for-each (lambda (w) (when (and (hash-key? idf-ht w) (not (hash-key? sn w)) (fx<= (hash-ref dfht w 999999) mdf))
+                                              (hash-put! sn w #t) (set! bonus (fx+ bonus (fxquotient (hash-ref idf-ht w 16) 2)))))
+                                (epistemic-extract-multilingual-atoms (ics-org-fold-section-note sec)))
                       (when (and (pair? app) (fx<= (length app) 64))
-                        (let ((app-blob (string-join app "\n")) (seen-a (make-hash-table)))
-                          (for-each
-                            (lambda (w)
-                              (when (and (hash-key? idf-ht w) (not (hash-key? seen-a w))
-                                         (fx<= (hash-ref dfht w 999999) (max 12 (fxquotient n-secs 2))))
-                                (hash-put! seen-a w #t)
-                                (set! bonus (fx+ bonus (fxquotient (hash-ref idf-ht w 16) 2)))))
-                            (epistemic-extract-multilingual-atoms app-blob))))
-                      (when (fx> bonus 0)
-                        (hash-put! sec-scores sk (fx+ (hash-ref sec-scores sk 0) bonus)))))))
+                        (let ((seen-a (make-hash-table)))
+                          (for-each (lambda (w) (when (and (hash-key? idf-ht w) (not (hash-key? seen-a w)) (fx<= (hash-ref dfht w 999999) mdf))
+                                                  (hash-put! seen-a w #t) (set! bonus (fx+ bonus (fxquotient (hash-ref idf-ht w 16) 2)))))
+                                    (epistemic-extract-multilingual-atoms (string-join app "\n")))))
+                      (when (fx> bonus 0) (hash-put! sec-scores sk (fx+ (hash-ref sec-scores sk 0) bonus)))))))
               top-cands))
           (let* ((direct-secs
                   (let ((xs '()))
@@ -298,6 +293,8 @@
                                        ((and (fx>= top-s 6) (pair? (cdr hop1-secs))) 2)
                                        ((fx>= top-s 4) 1) (else 0)))
                    (direct-slots (max 2 (fx- top-s (fx+ hop1-reserve sib-reserve))))
+                   (rare-reserve (if (and (fx>= direct-slots 4) (pair? rare-cands)) 1 0))
+                   (prim-direct  (fx- direct-slots rare-reserve))
                    (top1-dom (if (pair? direct-secs) (let* ((s0 (hash-ref sht (caar direct-secs) #f)) (d0 (and s0 (hash-ref dht (ics-org-fold-section-doc-id s0) #f)))) (if d0 (ics-org-fold-document-domain d0) "")) ""))
                    (comp-sec? (let lp-cs ((xs direct-secs) (k 0))
                                 (and (pair? xs) (fx< k 16) (fx>= (fx* (cdar xs) 2) top1-sc)
@@ -314,15 +311,19 @@
                                     (hash-put! seen-sk sk #t) (when d (hash-put! doc-cnt d (fx+ 1 (hash-ref doc-cnt d 0))))
                                     (when tk (hash-put! seen-act tk #t)) (hash-put! dom-cnt dm (fx+ 1 (hash-ref dom-cnt dm 0)))
                                     (set! picked (cons pr picked)))))))
-              (for-each (lambda (pr)
-                          (let* ((s (hash-ref sht (car pr) #f)) (did (and s (ics-org-fold-section-doc-id s)))
-                                 (doc (and did (hash-ref dht did #f))) (dm (if doc (ics-org-fold-document-domain doc) "")))
-                            (when (and did (fx< (length picked) direct-slots) (fx< (hash-ref dom-cnt dm 0) dom-cap)
-                                       (fx= (hash-ref doc-cnt did 0) 0) (fx>= (fx* (cdr pr) 100) (fx* top1-sc 38)))
-                              (pick-one! pr)))) direct-secs)
+              (for-each (lambda (pr) (let* ((s (hash-ref sht (car pr) #f)) (did (and s (ics-org-fold-section-doc-id s))) (doc (and did (hash-ref dht did #f))) (dm (if doc (ics-org-fold-document-domain doc) "")))
+                                       (when (and did (fx< (length picked) prim-direct) (fx< (hash-ref dom-cnt dm 0) dom-cap) (fx= (hash-ref doc-cnt did 0) 0) (fx>= (fx* (cdr pr) 100) (fx* top1-sc 38))) (pick-one! pr)))) direct-secs)
+              (when (fx> rare-reserve 0)
+                (let lp-rr ((xs rare-cands))
+                  (when (and (pair? xs) (fx< (length picked) direct-slots))
+                    (let* ((sk (caar xs)) (s (hash-ref sht sk #f)) (did (and s (ics-org-fold-section-doc-id s)))
+                           (doc (and did (hash-ref dht did #f))) (dm (if doc (ics-org-fold-document-domain doc) "")))
+                      (if (and did (fx= (hash-ref doc-cnt did 0) 0) (not (hash-key? seen-sk sk))
+                               (or (fx= (string-length top1-dom) 0) (string=? dm top1-dom)))
+                        (pick-one! (cons sk (max 1 (fxquotient (fx* top1-sc 82) 100))))
+                        (lp-rr (cdr xs)))))))
               (for-each (lambda (pr) (let* ((s (hash-ref sht (car pr) #f)) (did (and s (ics-org-fold-section-doc-id s))) (tk (sec-tk s)))
-                                       (when (and did (fx< (hash-ref doc-cnt did 0) 2) (not (and tk (hash-key? seen-act tk)))
-                                                  (fx>= (fx* (cdr pr) 100) (fx* top1-sc 45)) (fx< (length picked) direct-slots)) (pick-one! pr)))) direct-secs)
+                                       (when (and did (fx< (hash-ref doc-cnt did 0) 2) (not (and tk (hash-key? seen-act tk))) (fx>= (fx* (cdr pr) 100) (fx* top1-sc 45)) (fx< (length picked) direct-slots)) (pick-one! pr)))) direct-secs)
               (for-each (lambda (pr) (let* ((s (hash-ref sht (car pr) #f)) (did (and s (ics-org-fold-section-doc-id s))))
                                        (when (and did (fx= (hash-ref doc-cnt did 0) 0) (fx< (length picked) direct-slots)) (pick-one! pr)))) direct-secs)
               (for-each (lambda (pr) (let ((tk (sec-tk (hash-ref sht (car pr) #f))))

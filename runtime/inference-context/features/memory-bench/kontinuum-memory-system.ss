@@ -221,13 +221,22 @@
                       swa-tail-cap-bpe: (.@ sys swa-tail-cap-bpe)
                       dred-ctx-opt: d-ctx
                       scrub-secrets: secs)))
-        (let ((ft     (let ((p (assq 'truncated-tokens tel))) (if p (cdr p) 0)))
-              (kv-rec (ics-verify-star-causal-org-envelope ctx)))
+        (let* ((ft      (let ((p (assq 'truncated-tokens tel))) (if p (cdr p) 0)))
+               (kv-rec  (ics-verify-star-causal-org-envelope ctx))
+               (pfx-bpe (let* ((m ":EMUU_STRATUM: 2") (mn (string-length m)) (cn (string-length ctx))
+                               (pos (let lp ((i 0))
+                                      (cond ((fx> (fx+ i mn) cn) #f)
+                                            ((string=? (substring ctx i (fx+ i mn)) m) i)
+                                            (else (lp (fx+ i 1)))))))
+                          (if (and pos (fx> pos 0))
+                            (epistemic-estimate-calibrated-bpe-tokens (substring ctx 0 pos))
+                            (ics-star-causal-projection-receipt-anchor-est-tokens kv-rec)))))
           (ics-blind-memory-state-total-query-tokens-set!
             st (+ (ics-blind-memory-state-total-query-tokens st) ft))
           (values ctx ret-dids
                   (append tel
                           (list (cons 'core-policy-delegated? #t)
+                                (cons 'canonical-prefix-bpe pfx-bpe)
                                 (cons 'recommended-reasoning-effort effort)
                                 (cons 'adaptive-thinking-budget thk-bpe)
                                 (cons 'has-org-strata? (ics-star-causal-projection-receipt-has-org-strata? kv-rec))

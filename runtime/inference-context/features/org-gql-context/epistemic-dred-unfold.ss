@@ -184,7 +184,7 @@
 
 (def (%ast-header-line? (ln : :string)) => :boolean
   (let ((n (string-length ln)))
-    (or (and (fx>= n 26) (string=? (substring ln 0 26) "COMPLETE_PAGE_AST_CONTROLS"))
+    (or (and (fx>= n 22) (string=? (substring ln 0 22) "STRUCTURAL_AST_SUMMARY"))
         (and (fx>= n 3) (char=? (string-ref ln 0) #\space) (char=? (string-ref ln 1) #\space)))))
 
 (def (%slice-row-payload-optimal (payload : :string) (val-cap : :fixnum) (q-idf : :t)) => :string
@@ -197,7 +197,7 @@
         (let-values (((clipped _rb _fb) (epistemic-truncate-to-calibrated-bpe payload val-cap)))
           clipped)
         ;; Pin clipped line 1 (`<= 64` BPE so raw URLs in `anchor=` never starve AST controls)
-        ;; AND enriched `COMPLETE_PAGE_AST_CONTROLS` block lines (`75%` of `val-cap`)!
+        ;; AND enriched `STRUCTURAL_AST_SUMMARY` block lines (`75%` of `val-cap`)!
         (let* ((l1-cl   (let-values (((c _r _f) (epistemic-truncate-to-calibrated-bpe (car lns) 64))) c))
                (pinned  (let lp ((xs (cdr lns)) (acc (list l1-cl)))
                           (if (and (pair? xs) (%ast-header-line? (car xs)))
