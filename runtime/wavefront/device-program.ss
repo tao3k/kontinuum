@@ -60,9 +60,10 @@
   gpu-prog-alloc-decode-buf!
   gpu-prog-alloc-raw-buf!
   +default-lean-batch-cap+
+  current-gpu-prog-initial-batch-cap
   gpu-prog-free-buf!
   gpu-prog-bind-weight! gpu-prog-bind-file-slice! gpu-prog-bind-file-shared-slice! gpu-prog-unbind-weight-slice!
-  gpu-prog-record-weight-dtype! gpu-prog-advise-file-range! gpu-prog-evict-file-range! gpu-prog-bind-mmap-handle! gpu-prog-copy-mmap-to-buf! gpu-prog-copy-mmap-to-buf-async! gpu-prog-copy-mmap-stripes-async! gpu-prog-poll-async-io-tickets! gpu-prog-await-async-io-tickets! gpu-prog-write-handle-gpu-addr! current-gpu-prog-bind-weight-hook
+  gpu-prog-record-weight-dtype! gpu-prog-advise-file-range! gpu-prog-set-suppress-mmap-advise! gpu-prog-evict-file-range! gpu-prog-bind-mmap-handle! gpu-prog-copy-mmap-to-buf! gpu-prog-copy-mmap-to-buf-async! gpu-prog-copy-mmap-stripes-async! gpu-prog-poll-async-io-tickets! gpu-prog-await-async-io-tickets! gpu-prog-write-handle-gpu-addr! current-gpu-prog-bind-weight-hook
   gpu-prog-bind-ple!
   gpu-prog-append-op!
   gpu-prog-set-output!
@@ -149,11 +150,19 @@
 
 (def +default-prefill-chunk-cap+ 2048)
 
+;; Optional bounded-RSS initial scratch batch capacity (`#f` -> platform default 2048;
+;; positive fixnum e.g. `256` cuts dirty anonymous scratch by ~500-800 MiB while
+;; preserving automatic on-demand growth via `gpu-prog-ensure-batch-capacity!`).
+(def current-gpu-prog-initial-batch-cap (make-parameter #f))
+
 (def (%platform-initial-batch-cap)
-  (let* ((plat (active-execution-platform))
+  (let* ((ovr  (current-gpu-prog-initial-batch-cap))
+         (plat (active-execution-platform))
          (mb   (and plat (.@ plat max-batch)))
          (base (if (and (fixnum? mb) (> mb 0)) mb +default-lean-batch-cap+)))
-    (max base +default-prefill-chunk-cap+)))
+    (if (and (fixnum? ovr) (fx> ovr 0))
+      (fxmax +default-lean-batch-cap+ (fxmin +default-prefill-chunk-cap+ (:- ovr :fixnum)))
+      (max base +default-prefill-chunk-cap+))))
 
 (def (%ensure-vec-cap! vec need (fill 0))
   (let ((len (vector-length vec)))
@@ -322,6 +331,7 @@
 (def (gpu-prog-close! prog)
   (when (and prog (gpu-program-dev prog))
     (concurrent-table-delete! +gpu-prog-mtp-warm-table+ prog)
+    (concurrent-table-delete! +gpu-prog-suppress-advise-table+ prog)
     (%detach-gpu-prog-wake-pipe! prog)
     (ple-host-binding-close! (gpu-program-ple prog))
     (shared-encoder-cell-close! (gpu-program-shared-enc-cell prog))
@@ -448,7 +458,18 @@
 (def (gpu-prog-bind-file-slice! prog file-path byte-off byte-len) (if (and prog (string? file-path) (> byte-len 0)) (blind-gpu-dev-bind-file-range! (gpu-program-dev prog) file-path byte-off (bitwise-ior #x4000000000000000 byte-len)) -1))
 (def (gpu-prog-bind-file-shared-slice! prog file-path byte-off byte-len) (if (and prog (string? file-path) (> byte-len 0)) (blind-gpu-dev-bind-file-range! (gpu-program-dev prog) file-path byte-off byte-len) -1))
 (def (gpu-prog-unbind-weight-slice! prog wid) (if (and prog (>= wid 0)) (blind-gpu-dev-bind-file-range! (gpu-program-dev prog) "" wid (bitwise-ior #x2000000000000000 1)) -1))
-(def (gpu-prog-advise-file-range! prog file-path byte-off byte-len) (if (and prog (string? file-path) (> byte-len 0)) (blind-gpu-dev-bind-file-range! (gpu-program-dev prog) file-path byte-off (bitwise-ior #x8000000000000000 byte-len)) -1))
+(def +gpu-prog-suppress-advise-table+ (make-concurrent-table))
+(def (gpu-prog-set-suppress-mmap-advise! prog flag?)
+  (when prog
+    (if flag?
+      (concurrent-table-set! +gpu-prog-suppress-advise-table+ prog #t)
+      (concurrent-table-delete! +gpu-prog-suppress-advise-table+ prog)))
+  (void))
+(def (gpu-prog-advise-file-range! prog file-path byte-off byte-len)
+  (cond
+    ((not (and prog (string? file-path) (> byte-len 0))) -1)
+    ((concurrent-table-ref +gpu-prog-suppress-advise-table+ prog #f) 0)
+    (else (blind-gpu-dev-bind-file-range! (gpu-program-dev prog) file-path byte-off (bitwise-ior #x8000000000000000 byte-len)))))
 (def (gpu-prog-evict-file-range! prog file-path byte-off byte-len) (if (and prog (string? file-path) (> byte-len 0)) (blind-gpu-dev-bind-file-range! (gpu-program-dev prog) file-path byte-off (bitwise-ior #x8400000000000000 byte-len)) -1))
 (def (gpu-prog-write-handle-gpu-addr! prog dst-buf-id slot-idx src-handle) (if (and prog (>= dst-buf-id 0) (>= slot-idx 0)) (blind-gpu-dev-bind-file-range! (gpu-program-dev prog) "" (bitwise-ior (arithmetic-shift dst-buf-id 32) (bitwise-and slot-idx #xFFFFFFFF)) (bitwise-ior #x0800000000000000 (bitwise-and src-handle #xFFFFFFFF))) -1))
 (def (gpu-prog-bind-mmap-handle! prog file-path) (if (and prog (string? file-path)) (blind-gpu-dev-bind-file-range! (gpu-program-dev prog) file-path 0 #x1000000000000000) -1))

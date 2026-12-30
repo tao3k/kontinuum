@@ -115,6 +115,7 @@ import BeyondTransformerEdvm.CudaPagedEmmuCowAndMultisessBatchLaw
 import BeyondTransformerEdvm.AsyncColdTrimAndGatewayFederationLaw
 import BeyondTransformerEdvm.CudaSTileFirewallM16AndHttpGatewayLaw
 import BeyondTransformerEdvm.WorkerTier1TrimAndCadenceLaw
+import BeyondTransformerEdvm.LumiBoundedRssAndNocacheSlabLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors

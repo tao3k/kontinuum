@@ -18,6 +18,7 @@
                  slab-slot-owner-sync-keep?)
         (only-in :tao3k/kontinuum/std/lease/online-expert-residency-convergence batched-layer-expert-key)
         "device-program.ss"
+        (only-in "lumi-nocache-slab.ss" lumi-nocache-slab? lumi-nocache-slab-layer-caps)
         (only-in "wavefront-residency-algebra.ss"
                  ect-moe-rebalance-single-cb-floor-cap
                  ect-moe-reconcile-sync-bind-cap)
@@ -458,7 +459,12 @@
          (sub-ep  (pre-wired-pool-state-submit-epoch pool))
          (comp-ep (pre-wired-pool-state-completed-epoch pool))
          (strides (temporal-scope-layer-strides-vec drv))
-         (old-caps (temporal-scope-layer-caps-vec drv)))
+         (old-caps (temporal-scope-layer-caps-vec drv))
+         (stg0    (pre-wired-expert-slab-driver-staging drv))
+         (lslab   (and (pre-wired-transient-staging? stg0)
+                       (pre-wired-transient-staging-lumi-slab (:- stg0 pre-wired-transient-staging))))
+         (lcaps   (and (lumi-nocache-slab? lslab)
+                       (lumi-nocache-slab-layer-caps (:- lslab lumi-nocache-slab)))))
     (if (or (not (fx= (vector-length new-caps-vec) nl))
             (fx> sub-ep comp-ep)
             (> (let lp ((l 0) (acc 0))
@@ -469,7 +475,10 @@
             (let bad? ((l 0))
               (and (fx< l nl)
                    (let ((c (:- (vector-ref new-caps-vec l) :fixnum)))
-                     (or (fx< c tk) (fx> c E) (bad? (fx+ l 1)))))))
+                     (or (fx< c tk)
+                         (fx> c E)
+                         (and lcaps (fx> c (s32vector-ref lcaps l)))
+                         (bad? (fx+ l 1)))))))
       (values #f 0 0 0 0)
       (let ((lv (pre-wired-pool-state-layers-vec pool))
             (sh-l 0) (gr-l 0) (freed 0) (added 0))

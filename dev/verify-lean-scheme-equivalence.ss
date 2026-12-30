@@ -15,6 +15,8 @@
 (import (only-in :clan/poo/object .cc)
         (prefix-in :tao3k/kontinuum/runtime/wavefront/device-program-waves wf.)
         (prefix-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/coexistent-spacetime-policy csp.)
+        (prefix-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/interface ewm.)
+        (only-in :tao3k/kontinuum/std/lease/host-os-probe host-os-probe-cache-action)
         (prefix-in :tao3k/kontinuum/runtime/wavefront/features/latent-depth-loop/interface ldl.)
         (prefix-in :tao3k/kontinuum/runtime/wavefront/features/quaternary-state-manifold/interface qsm.)
         (only-in :tao3k/kontinuum/std/contracts/platform-catalog-port-capability
@@ -65,7 +67,11 @@
         %lean-dag-desc-digest-admitted
         %lean-wtc-probe-admission
         %lean-wtc-trim-snapshot-accept
-        %lean-wtc-b3-cadence-step)
+        %lean-wtc-b3-cadence-step
+        %lean-lumi-rss-plan-pack
+        %lean-lumi-slab-replace
+        %lean-lumi-shannon-utility
+        %lean-host-probe-action)
 
 (begin-foreign
   (namespace ("tao3k/kontinuum/dev/verify-lean-scheme-equivalence#"
@@ -106,7 +112,11 @@
               %lean-dag-desc-digest-admitted
               %lean-wtc-probe-admission
               %lean-wtc-trim-snapshot-accept
-              %lean-wtc-b3-cadence-step))
+              %lean-wtc-b3-cadence-step
+              %lean-lumi-rss-plan-pack
+              %lean-lumi-slab-replace
+              %lean-lumi-shannon-utility
+              %lean-host-probe-action))
   (c-declare #<<END-C
 #include <dlfcn.h>
 #include <stdint.h>
@@ -152,6 +162,10 @@ static uint64_t (*g_fn_dag_dig)(uint8_t, uint64_t, uint64_t, uint64_t, uint64_t,
 static uint64_t (*g_fn_wtc_probe)(uint8_t, uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
 static uint64_t (*g_fn_wtc_trim_acc)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
 static uint64_t (*g_fn_wtc_b3_step)(uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_lumi_plan)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_lumi_repl)(uint8_t, uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_lumi_util)(uint8_t, uint8_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_probe_act)(uint8_t, uint8_t, uint64_t, uint64_t, uint64_t) = NULL;
 
 static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     if (g_fn_resync != NULL) return 1;
@@ -216,6 +230,10 @@ static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     g_fn_wtc_probe   = dlsym(h, "kont_eq_worker_tier1_probe_admission");
     g_fn_wtc_trim_acc = dlsym(h, "kont_eq_worker_trim_snapshot_accept");
     g_fn_wtc_b3_step = dlsym(h, "kont_eq_gateway_bucket3_cadence_step");
+    g_fn_lumi_plan   = dlsym(h, "kont_eq_lumi_bounded_rss_plan_pack");
+    g_fn_lumi_repl   = dlsym(h, "kont_eq_lumi_slab_replace_action");
+    g_fn_lumi_util   = dlsym(h, "kont_eq_lumi_shannon_expert_utility");
+    g_fn_probe_act   = dlsym(h, "kont_eq_host_os_probe_cache_action");
     return (g_fn_resync && g_fn_root_w && g_fn_horizon &&
             g_fn_scratch && g_fn_ewma && g_fn_regime &&
             g_fn_sc3_ucap && g_fn_quot_acc && g_fn_coexist && g_fn_latent &&
@@ -225,7 +243,8 @@ static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
             g_fn_tpl_align && g_fn_b3_cad && g_fn_b3_retry && g_fn_fed_boot &&
             g_fn_cold_trim && g_fn_daemon_t1 && g_fn_b3_health && g_fn_backoff_bud &&
             g_fn_trim_mode && g_fn_stride_cnt && g_fn_dg_route && g_fn_dag_dig &&
-            g_fn_wtc_probe && g_fn_wtc_trim_acc && g_fn_wtc_b3_step) ? 1 : 0;
+            g_fn_wtc_probe && g_fn_wtc_trim_acc && g_fn_wtc_b3_step &&
+            g_fn_lumi_plan && g_fn_lumi_repl && g_fn_lumi_util && g_fn_probe_act) ? 1 : 0;
 }
 
 static int64_t kont_call_resync(int so, int es, int cg, int64_t db, int64_t da, int64_t tp) {
@@ -349,6 +368,21 @@ static int64_t kont_call_wtc_trim_acc(int64_t pt, int64_t pb, int64_t ps, int64_
 static int64_t kont_call_wtc_b3_step(int64_t tb, int64_t ci, int64_t tl, int64_t em) {
     return (int64_t)g_fn_wtc_b3_step((uint64_t)tb, (uint64_t)ci, (uint64_t)tl, (uint64_t)em);
 }
+static int64_t kont_call_lumi_plan(int64_t tr, int64_t av, int64_t bc, int64_t dm, int64_t km,
+                                   int64_t nl, int64_t ne, int64_t tk, int64_t sk, int64_t pr, int64_t sw) {
+    return (int64_t)g_fn_lumi_plan((uint64_t)tr, (uint64_t)av, (uint64_t)bc, (uint64_t)dm, (uint64_t)km,
+                                   (uint64_t)nl, (uint64_t)ne, (uint64_t)tk, (uint64_t)sk, (uint64_t)pr, (uint64_t)sw);
+}
+static int64_t kont_call_lumi_repl(int sp, int pf, int dt, int64_t ge, int64_t ce, int64_t vu, int64_t cu, int64_t hy) {
+    return (int64_t)g_fn_lumi_repl((uint8_t)sp, (uint8_t)pf, (uint8_t)dt,
+                                   (uint64_t)ge, (uint64_t)ce, (uint64_t)vu, (uint64_t)cu, (uint64_t)hy);
+}
+static int64_t kont_call_lumi_util(int bc, int pm, int64_t mq, int64_t dw, int64_t hm) {
+    return (int64_t)g_fn_lumi_util((uint8_t)bc, (uint8_t)pm, (uint64_t)mq, (uint64_t)dw, (uint64_t)hm);
+}
+static int64_t kont_call_probe_act(int hs, int inf, int64_t am, int64_t tm, int64_t hm) {
+    return (int64_t)g_fn_probe_act((uint8_t)hs, (uint8_t)inf, (uint64_t)am, (uint64_t)tm, (uint64_t)hm);
+}
 END-C
 )
   (define %oracle-load! (c-lambda (UTF-8-string UTF-8-string) int "kont_oracle_load"))
@@ -388,7 +422,11 @@ END-C
   (define %lean-dag-desc-digest-admitted (c-lambda (int unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int64) int64 "kont_call_dag_dig"))
   (define %lean-wtc-probe-admission (c-lambda (int int int int64 int64 int64 int64 int64 int64) int64 "kont_call_wtc_probe"))
   (define %lean-wtc-trim-snapshot-accept (c-lambda (int64 int64 int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_wtc_trim_acc"))
-  (define %lean-wtc-b3-cadence-step (c-lambda (int64 int64 int64 int64) int64 "kont_call_wtc_b3_step")))
+  (define %lean-wtc-b3-cadence-step (c-lambda (int64 int64 int64 int64) int64 "kont_call_wtc_b3_step"))
+  (define %lean-lumi-rss-plan-pack (c-lambda (int64 int64 int64 int64 int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_lumi_plan"))
+  (define %lean-lumi-slab-replace (c-lambda (int int int int64 int64 int64 int64 int64) int64 "kont_call_lumi_repl"))
+  (define %lean-lumi-shannon-utility (c-lambda (int int int64 int64 int64) int64 "kont_call_lumi_util"))
+  (define %lean-host-probe-action (c-lambda (int int int64 int64 int64) int64 "kont_call_probe_act")))
 
 (def (%lcg-next (s : :fixnum)) => :fixnum
   (fxand (fx+ (fx* (fxand s #x7fffff) 1103515245) 12345) #x3fffffff))
@@ -774,8 +812,61 @@ END-C
                   (qsm.gateway-bucket3-cadence-step tb ci tl em)
                   (%lean-wtc-b3-cadence-step tb ci tl em)
                   (list tb ci tl em)))
+          ;; 38. `lumiBoundedRssPlanPack` (`LBR-1`)
+          (let* ((tr (fx+ 4096 (fx* 1024 (next-r! 64))))
+                 (av (next-r! tr))
+                 (bc (if (fx= (next-r! 3) 0) 0 (fx+ 1024 (next-r! 16384))))
+                 (dm (fx+ 256 (next-r! 3072)))
+                 (km (fx+ 128 (next-r! 1024)))
+                 (nl (if (fx= (next-r! 16) 0) 0 (fx+ 1 (next-r! 64))))
+                 (ne (if (fx= (next-r! 16) 0) 0 (fx+ 1 (next-r! 256))))
+                 (tk (fx+ 1 (next-r! 8)))
+                 (sk (if (fx= (next-r! 16) 0) 0 (fx+ 128 (next-r! 4096))))
+                 (pr (next-r! 3))
+                 (sw (next-r! 3)))
+            (chk! "lumi-bounded-rss-plan-pack"
+                  (ewm.lumi-bounded-rss-plan-pack tr av bc dm km nl ne tk sk pr sw)
+                  (%lean-lumi-rss-plan-pack tr av bc dm km nl ne tk sk pr sw)
+                  (list tr av bc dm km nl ne tk sk pr sw)))
+          ;; 39. `lumiSlabReplaceAction` (`LBR-2`)
+          (let* ((sp? (fx= (next-r! 3) 0))
+                 (pf? (fx= (next-r! 2) 1))
+                 (dt? (fx= (next-r! 2) 1))
+                 (ge  (next-r! 500))
+                 (ce  (next-r! 500))
+                 (vu  (next-r! 200000))
+                 (cu  (next-r! 200000))
+                 (hy  (next-r! 5000)))
+            (chk! "lumi-slab-replace-action"
+                  (ewm.lumi-slab-replace-action sp? pf? dt? ge ce vu cu hy)
+                  (%lean-lumi-slab-replace (if sp? 1 0) (if pf? 1 0) (if dt? 1 0) ge ce vu cu hy)
+                  (list sp? pf? dt? ge ce vu cu hy)))
+          ;; 40. `lumiShannonExpertUtility` (`LBR-3`)
+          (let* ((bc? (fx= (next-r! 2) 1))
+                 (pm? (fx= (next-r! 2) 1))
+                 (mq  (next-r! 100000))
+                 (dw  (next-r! 64))
+                 (hm  (next-r! 4000)))
+            (chk! "lumi-shannon-expert-utility"
+                  (ewm.lumi-shannon-expert-utility bc? pm? mq dw hm)
+                  (%lean-lumi-shannon-utility (if bc? 1 0) (if pm? 1 0) mq dw hm)
+                  (list bc? pm? mq dw hm)))
+          ;; 41. `hostOsProbeCacheAction` (`LBR-4` — checks BOTH `ewm.` and `std/lease/host-os-probe`)
+          (let* ((hs?  (fx= (next-r! 5) 0))
+                 (inf? (fx= (next-r! 2) 1))
+                 (am   (next-r! 3000))
+                 (tm   (fx+ 50 (next-r! 300)))
+                 (hm   (fx+ 500 (next-r! 2500)))
+                 (s1   (ewm.host-os-probe-cache-action hs? inf? am tm hm))
+                 (s2   (host-os-probe-cache-action hs? inf? am tm hm)))
+            (unless (fx= s1 s2)
+              (error "host-os-probe-cache-action drift between ewm and std/lease/host-os-probe" s1 s2))
+            (chk! "host-os-probe-cache-action"
+                  s2
+                  (%lean-host-probe-action (if hs? 1 0) (if inf? 1 0) am tm hm)
+                  (list hs? inf? am tm hm)))
           (lp (fx+ i 1))))
-      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=37 samples_per_law=" samples
+      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=41 samples_per_law=" samples
                  " total_checks=" total " mismatches=" mismatches)
       total)))
 

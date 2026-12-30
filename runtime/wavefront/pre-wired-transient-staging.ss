@@ -35,12 +35,12 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/slab-convergence overram-consistent-be-cap-budget-mib overram-calm-burst-upper-cap)
         (only-in :tao3k/kontinuum/profiles/inference/wave-execution-governor WaveExecutionGovernorSpec.)
         (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.) (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp current-epistemic-collapse-think-oopp-spec) (only-in :tao3k/kontinuum/runtime/config/active-snapshot active-headroom-moe-burst-normal active-headroom-moe-burst-warn)
-        "device-program.ss" "wavefront-residency-algebra.ss" "expert-slab-hot-reload.ss")
+        "device-program.ss" "wavefront-residency-algebra.ss" "expert-slab-hot-reload.ss" "lumi-nocache-slab.ss")
 
 (export
   (struct-out pre-wired-transient-staging)
   pre-wired-transient-staging-create! pre-wired-transient-staging-close!
-  pre-wired-transient-attach-ind! pre-wired-transient-sync-ind-unbind! pre-wired-transient-sync-ind-bind!
+  pre-wired-transient-attach-ind! pre-wired-transient-sync-ind-unbind! pre-wired-transient-sync-ind-bind! pre-wired-transient-sync-ind-bind-u64!
   pre-wired-transient-try-ind! pre-wired-transient-try-ind-b1! pre-wired-transient-short-fpv-admissible? expert-slab-b1-safe-floor-q16
   pre-wired-transient-set-layer-strides! pre-wired-transient-layer-gu-stride pre-wired-transient-layer-dn-stride
   pre-wired-transient-resolve-layer-psos pre-wired-transient-set-base-core-cap!
@@ -115,7 +115,8 @@
    (closed?           : :boolean) (evict-cold-mmap? : :boolean)
    (cold-dontneed?    : :boolean) (total-model-bytes : :integer)
    (scope-victim-eval-fn  : :t)      ;; `#f` or `(li sl eid is-prefill?) => fixnum` (`<0` forbidden)
-   (scope-slot-mutated-fn : :t))     ;; `#f` or `(li sl old-eid new-eid is-prefill?) => void`
+   (scope-slot-mutated-fn : :t)      ;; `#f` or `(li sl old-eid new-eid is-prefill?) => void`
+   (lumi-slab             : :t))     ;; `#f` or `lumi-nocache-slab` (fixed F_NOCACHE GPU Tier-1 pool)
   transparent: #t
   final: #t
   id: tao3k/kontinuum#pre-wired-transient-staging)
@@ -163,7 +164,7 @@
       0 0 0 0 0 0 0 0 0 0 0 0 0 0
       0 (make-s32vector sc -1) (make-s32vector sc -1) (make-s32vector sc 0)
       (make-s32vector sc 0) rl2s (make-u8vector sc 0) (make-vector 4 #f) 0 (make-s32vector sc -1) 0
-      (make-u8vector (fx* (fxmax 1 n-layers) (fxmax 1 n-experts)) 0) #f #f #f #f 0 #f #f)))
+      (make-u8vector (fx* (fxmax 1 n-layers) (fxmax 1 n-experts)) 0) #f #f #f #f 0 #f #f #f)))
 
 (def (pre-wired-transient-set-layer-strides! (stg : pre-wired-transient-staging) (li : :fixnum) (gu-st : :integer) (dn-st : :integer)) => :void
   (let ((gv (pre-wired-transient-staging-layer-gu-strides stg)) (dv (pre-wired-transient-staging-layer-dn-strides stg)))
@@ -203,6 +204,10 @@
               (gpu-prog-await-async-io-tickets! prog (vector-ref ent 3) (vector-ref ent 4))
               (u8vector-set! rinf (vector-ref ent 0) 0)
               (vector-set! pla j #f))))
+        (let ((lslab (pre-wired-transient-staging-lumi-slab stg)))
+          (when (lumi-nocache-slab? lslab)
+            (lumi-nocache-slab-close! lslab)
+            (set! (pre-wired-transient-staging-lumi-slab stg) #f)))
         (let ((ind (pre-wired-transient-staging-ind-table stg)))
           (when ind
             (expert-slab-ind-close! ind prog)
@@ -271,7 +276,8 @@
   (let ((wseq (fx+ (pre-wired-transient-staging-wave-seq stg) 1)))
     (set! (pre-wired-transient-staging-wave-seq stg) wseq)
     (set! (pre-wired-transient-staging-wave-promotes stg) 0)
-    (when (and (pre-wired-transient-staging-evict-cold-mmap? stg)
+    (when (and (not (lumi-nocache-slab? (pre-wired-transient-staging-lumi-slab stg)))
+               (pre-wired-transient-staging-evict-cold-mmap? stg)
                (> (pre-wired-transient-staging-total-model-bytes stg) 0)
                (fx= (fxand wseq 15) 0))
       (set! (pre-wired-transient-staging-cold-dontneed? stg)
@@ -862,7 +868,11 @@
         (let* ((eid (vector-ref evec (if (fx< j en) j 0)))
                (t1s (pre-wired-pool-lookup-slot pool li eid))
                (arg (if (fx>= t1s 0)
-                      (list j (bitwise-ior +dev-buf-weight+ (s32vector-ref slot-wids t1s)))
+                      (let ((lslab (pre-wired-transient-staging-lumi-slab stg)))
+                        (if (lumi-nocache-slab? lslab)
+                          (lumi-nocache-slab-tier1-arg
+                            (:- lslab lumi-nocache-slab) li t1s (if gu? 'gu 'dn) j)
+                          (list j (bitwise-ior +dev-buf-weight+ (s32vector-ref slot-wids t1s)))))
                       (let ((t2s (if (s32vector? stage-e2s) (s32vector-ref (:- stage-e2s :s32vector) eid) -1)))
                         (when (fx< t2s 0)
                           (error "pre-wired-transient-build-8args: expert absent from Tier-1 & Tier-2" li eid))
@@ -982,6 +992,7 @@
       (handoff-fills       . ,(pre-wired-transient-staging-handoff-fills stg))
       (handoff-swaps       . ,(pre-wired-transient-staging-handoff-swaps stg))
       (handoff-advises     . ,(pre-wired-transient-staging-handoff-advises stg))
+      ,@(lumi-nocache-slab-stats (pre-wired-transient-staging-lumi-slab stg))
       ,@(expert-slab-ind-stats (pre-wired-transient-staging-ind-table stg)))))
 (def (pre-wired-transient-attach-ind! (stg : pre-wired-transient-staging) prog nl E K H cap lays rop mlo (gtf #f) (dtf #f)) => :void
   (let ((ind (expert-slab-ind-create! prog nl E K H cap lays rop mlo gtf dtf))) (when ind (set! (pre-wired-transient-staging-ind-table stg) ind))) (void))
@@ -989,6 +1000,8 @@
   (let ((ind (pre-wired-transient-staging-ind-table stg))) (when ind (expert-slab-ind-sync-unbind! ind prog li slot))) (void))
 (def (pre-wired-transient-sync-ind-bind! (stg : pre-wired-transient-staging) prog (li : :fixnum) (slot : :fixnum) (eid : :fixnum) (gwid : :fixnum) (dwid : :fixnum)) => :void
   (let ((ind (pre-wired-transient-staging-ind-table stg))) (when ind (expert-slab-ind-sync-bind! ind prog li slot eid gwid dwid))) (void))
+(def (pre-wired-transient-sync-ind-bind-u64! (stg : pre-wired-transient-staging) prog (li : :fixnum) (slot : :fixnum) (eid : :fixnum) (ga : :integer) (da : :integer)) => :void
+  (let ((ind (pre-wired-transient-staging-ind-table stg))) (when ind (expert-slab-ind-sync-bind-u64! ind prog li slot eid ga da))) (void))
 (def (pre-wired-transient-try-ind! (stg : pre-wired-transient-staging) prog enc pool all-lays lvec B os oe p0 lm? akb aq rfq sub! . fns)
   (let ((ind (pre-wired-transient-staging-ind-table stg))) (and (expert-slab-ind-table? ind) (ect-moe-b1-single-cb-live-hot-ok? B (pre-wired-transient-layer-live-hot stg 0) (pre-wired-pool-state-cap-per-layer pool) (pre-wired-pool-state-n-experts pool) rfq) (apply expert-slab-ind-try-submit! ind prog enc pool #f all-lays lvec B os oe p0 lm? akb aq rfq sub! fns))))
 (def (pre-wired-transient-try-ind-b1! stg prog enc pool all-lays lvec . rest) (apply pre-wired-transient-try-ind! stg prog enc pool all-lays lvec 1 rest))

@@ -57,7 +57,7 @@
   expert-slab-compute-adaptive-pool-config expert-slab-hot-reload-begin-wave!
   expert-slab-hot-reload-step! expert-slab-trigger-context-hot-reload!
   expert-slab-hot-reload-stats expert-slab-ind-create! expert-slab-ind-preseed-pool!
-  expert-slab-ind-sync-unbind! expert-slab-ind-sync-bind! expert-slab-ind-run-superblock!
+  expert-slab-ind-sync-unbind! expert-slab-ind-sync-bind! expert-slab-ind-sync-bind-u64! expert-slab-ind-run-superblock!
   expert-slab-ind-try-submit! expert-slab-ind-try-submit-b1! expert-slab-b1-safe-floor-q16
   expert-slab-ind-close! expert-slab-ind-stats)
 
@@ -431,6 +431,23 @@
            (sev (:- (vector-ref (expert-slab-ind-table-slot-eids-by-layer t) li) :s32vector)))
       (gpu-prog-write-handle-gpu-addr! prog (s32vector-ref (expert-slab-ind-table-e2addr-gu-bufs t) li) eid (bitwise-ior +dev-buf-weight+ gwid))
       (gpu-prog-write-handle-gpu-addr! prog (s32vector-ref (expert-slab-ind-table-e2addr-dn-bufs t) li) eid (bitwise-ior +dev-buf-weight+ dwid))
+      (when (and (fx>= slot 0) (fx< slot (s32vector-length sev)))
+        (s32vector-set! sev slot eid))))
+  (void))
+
+;; Direct 64-bit GPU virtual address Tier-1 bind for LUMI `F_NOCACHE` fixed GPU slabs (`0` `mmap` handles).
+(def (expert-slab-ind-sync-bind-u64! tbl prog (li : :fixnum) (slot : :fixnum) (eid : :fixnum)
+                                     (ga : :integer) (da : :integer)) => :void
+  (when (and (expert-slab-ind-table? tbl) (not (expert-slab-ind-table-closed? tbl)))
+    (let* ((t   (:- tbl expert-slab-ind-table))
+           (sev (:- (vector-ref (expert-slab-ind-table-slot-eids-by-layer t) li) :s32vector))
+           (tmp (make-u32vector 2 0))
+           (w64! (lambda (bid addr)
+                   (u32vector-set! tmp 0 (bitwise-and addr #xFFFFFFFF))
+                   (u32vector-set! tmp 1 (bitwise-and (arithmetic-shift addr -32) #xFFFFFFFF))
+                   (gpu-prog-write-u32! prog bid (fx* eid 8) tmp 2))))
+      (w64! (s32vector-ref (expert-slab-ind-table-e2addr-gu-bufs t) li) ga)
+      (w64! (s32vector-ref (expert-slab-ind-table-e2addr-dn-bufs t) li) da)
       (when (and (fx>= slot 0) (fx< slot (s32vector-length sev)))
         (s32vector-set! sev slot eid))))
   (void))

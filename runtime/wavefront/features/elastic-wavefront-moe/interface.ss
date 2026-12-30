@@ -7,10 +7,12 @@
 (import (only-in :clan/poo/object .def)
         "./types.ss"
         "./objects.ss"
-        "./coexistent-spacetime-policy.ss")
+        "./coexistent-spacetime-policy.ss"
+        "./lumi-bounded-residency-policy.ss")
 
 (export Feature
-        (import: "./types.ss" "./objects.ss" "./coexistent-spacetime-policy.ss"))
+        (import: "./types.ss" "./objects.ss" "./coexistent-spacetime-policy.ss"
+                 "./lumi-bounded-residency-policy.ss"))
 
 (.def Feature
   requires: '(wavefront/expert-planner wavefront/wavefront-runtime wavefront/spine-lda-wavefront)

@@ -37,6 +37,10 @@
                  overram-shortlist-cold-cap
                  wavefront-over-ram-ssd-read-mib
                  wavefront-over-ram-ssd-wall-ms)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/lumi-bounded-residency-policy
+                 resolve-active-lumi-rss-budget-mib
+                 lumi-bounded-rss-plan
+                 lumi-residency-plan-allow-inram?)
         "gguf-mmap-store.ss"
         "device-program.ss"
         "expert-slab-hot-reload.ss"
@@ -190,12 +194,19 @@
              (eav-mib  (host-memory-telemetry-effective-avail-mib tel))
              (press    (host-memory-telemetry-kernel-pressure-level tel))
              (swp      (host-memory-telemetry-swapout-pages-per-s tel))
+             (lumi-bud (resolve-active-lumi-rss-budget-mib ram-mib))
+             (lplan    (lumi-bounded-rss-plan
+                         ram-mib eav-mib lumi-bud sp-mib 450
+                         nl E 8 (:- (quotient (+ sbyte 1023) 1024) :fixnum) press swp))
+             (lumi-allow-inram? (lumi-residency-plan-allow-inram? lplan))
              (clean-inram?
-                       (wavefront-inram-clean-mmap-admissible?
-                         comp-mib ovl-mib 450 (fxmax 0 dkvmib) smib ram-mib gcap-mib eav-mib press swp))
-             (over?    (and (not clean-inram?)
-                            (wavefront-thermodynamic-stratum-over-ram-regime?
-                              fmib ram-mib gcap-mib eav-mib (fx+ (fxmax 0 dkvmib) smib) press swp)))
+                       (and lumi-allow-inram?
+                            (wavefront-inram-clean-mmap-admissible?
+                              comp-mib ovl-mib 450 (fxmax 0 dkvmib) smib ram-mib gcap-mib eav-mib press swp)))
+             (over?    (or (not lumi-allow-inram?)
+                           (and (not clean-inram?)
+                                (wavefront-thermodynamic-stratum-over-ram-regime?
+                                  fmib ram-mib gcap-mib eav-mib (fx+ (fxmax 0 dkvmib) smib) press swp))))
              (sc       (pre-wired-transient-staging-stage-cap stg))
              (pf-cap   (wavefront-over-ram-prefill-cold-cap
                          over? sc 0 E

@@ -532,6 +532,29 @@
               (s32vector-set! sev2 s -1)))))))
   (void))
 
+;; Direct 64-bit GPU virtual address Tier-1 bind for LUMI `F_NOCACHE` fixed GPU slabs (`0` `mmap` handles).
+(def (expert-slab-split-ind-sync-bind-u64!
+       tbl prog (li : :fixnum) (slot : :fixnum) (eid : :fixnum)
+       (ga : :integer) (ua : :integer) (da : :integer)) => :void
+  (when (and (expert-slab-split-ind-table? tbl) (not (expert-slab-split-ind-table-closed? tbl)))
+    (let* ((t    (:- tbl expert-slab-split-ind-table))
+           (sev  (:- (vector-ref (expert-slab-split-ind-table-slot-eids-by-layer t) li) :s32vector))
+           (tmp2 (expert-slab-split-ind-table-t2-tmp2 t)))
+      (%write-u64-e2addr! prog (s32vector-ref (expert-slab-split-ind-table-e2addr-g-bufs t) li) eid ga tmp2)
+      (%write-u64-e2addr! prog (s32vector-ref (expert-slab-split-ind-table-e2addr-u-bufs t) li) eid ua tmp2)
+      (%write-u64-e2addr! prog (s32vector-ref (expert-slab-split-ind-table-e2addr-d-bufs t) li) eid da tmp2)
+      (when (and (fx>= slot 0) (fx< slot (s32vector-length sev)))
+        (s32vector-set! sev slot eid))
+      (when (expert-slab-split-ind-table-t2-ready? t)
+        (let ((slv  (expert-slab-split-ind-table-t2-slot-layer t))
+              (sev2 (expert-slab-split-ind-table-t2-slot-eid t))
+              (sc   (expert-slab-split-ind-table-t2-sc t)))
+          (do ((s 0 (fx+ s 1))) ((fx>= s sc))
+            (when (and (fx= (s32vector-ref slv s) li) (fx= (s32vector-ref sev2 s) eid))
+              (s32vector-set! slv s -1)
+              (s32vector-set! sev2 s -1)))))))
+  (void))
+
 (def (%find-seg-tpl (enc : graph-tape-encoder) tu8)
   (let ((found #f))
     (hash-for-each

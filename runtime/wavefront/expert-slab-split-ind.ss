@@ -62,6 +62,7 @@
   expert-slab-split-ind-t2-bind-slot!
   expert-slab-split-ind-sync-unbind!
   expert-slab-split-ind-sync-bind!
+  expert-slab-split-ind-sync-bind-u64!
   expert-slab-split-ind-try-submit!
   expert-slab-split-ind-try-submit-b1!
   expert-slab-split-ind-batch-ready?

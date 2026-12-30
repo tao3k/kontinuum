@@ -42,6 +42,7 @@
         "device-program.ss"
         "wavefront-residency-algebra.ss"
         "pre-wired-transient-staging.ss"
+        "lumi-nocache-slab.ss"
         "expert-slab-split-ind.ss")
 
 (export
@@ -78,6 +79,7 @@
   pre-wired-split-sync-ind-t2-bind-slot!
   pre-wired-split-sync-ind-unbind!
   pre-wired-split-sync-ind-bind!
+  pre-wired-split-sync-ind-bind-u64!
   pre-wired-split-try-ind!
   pre-wired-split-try-ind-b1!
   pre-wired-split-ind-batch-ready?
@@ -684,10 +686,14 @@
 (def (%resolve-split-arg
        (pool : pre-wired-pool-state) (li : :fixnum) (slot-wids : :s32vector)
        (stage-e2s : :t) (hdev : :fixnum) (str : :integer)
-       (arg-slot : :fixnum) (eid : :fixnum))
+       (arg-slot : :fixnum) (eid : :fixnum)
+       (lumi-slab #f) (slab-kind : :symbol := 'gu))
   (let ((t1s (pre-wired-pool-lookup-slot pool li eid)))
     (if (fx>= t1s 0)
-      (list arg-slot (bitwise-ior +dev-buf-weight+ (s32vector-ref slot-wids t1s)))
+      (if (lumi-nocache-slab? lumi-slab)
+        (lumi-nocache-slab-tier1-arg
+          (:- lumi-slab lumi-nocache-slab) li t1s slab-kind arg-slot)
+        (list arg-slot (bitwise-ior +dev-buf-weight+ (s32vector-ref slot-wids t1s))))
       (let ((t2s (if (s32vector? stage-e2s) (s32vector-ref (:- stage-e2s :s32vector) eid) -1)))
         (when (fx< t2s 0)
           (error "pre-wired-split-build-4args: expert absent from Tier-1 & Tier-2" li eid))
@@ -706,7 +712,8 @@
        (k-lo : :fixnum)
        (n-act : :fixnum)
        (tail-args : :list)) => :list
-  (let* ((hdev-g (bitwise-ior +dev-buf-device+ (pre-wired-transient-staging-stage-gu-buf stg)))
+  (let* ((lslab  (pre-wired-transient-staging-lumi-slab stg))
+         (hdev-g (bitwise-ior +dev-buf-device+ (pre-wired-transient-staging-stage-gu-buf stg)))
          (str-g  (pre-wired-transient-staging-gu-stride stg))
          (hdev-u (bitwise-ior +dev-buf-device+ (pre-wired-split-up-staging-stage-up-buf stg-up)))
          (str-u  (pre-wired-split-up-staging-up-stride stg-up))
@@ -718,10 +725,10 @@
             acc2
             (let ((eid (if (fx< i n-act) (vector-ref evec (fx+ k-lo i)) e0)))
               (g-lp (fx- i 1)
-                    (cons (%resolve-split-arg pool li slot-g-wids stage-e2s hdev-g str-g i eid) acc2)))))
+                    (cons (%resolve-split-arg pool li slot-g-wids stage-e2s hdev-g str-g i eid lslab 'gu) acc2)))))
         (let ((eid (if (fx< j n-act) (vector-ref evec (fx+ k-lo j)) e0)))
           (u-lp (fx- j 1)
-                (cons (%resolve-split-arg pool li slot-u-wids stage-e2s hdev-u str-u (fx+ 4 j) eid) acc)))))))
+                (cons (%resolve-split-arg pool li slot-u-wids stage-e2s hdev-u str-u (fx+ 4 j) eid lslab 'up) acc)))))))
 
 ;; Pack B=1 split Gate+Up (`ceil(K/4)` 4-slice dispatches) + 1 Down 8-slice dispatch.
 ;; Returns total MoE dispatch records packed (`2` or `3`).
@@ -917,6 +924,11 @@
 (def (pre-wired-split-sync-ind-bind! stg-up prog (li : :fixnum) (slot : :fixnum) (eid : :fixnum) (gwid : :fixnum) (uwid : :fixnum) (dwid : :fixnum)) => :void
   (when (pre-wired-split-up-staging? stg-up)
     (expert-slab-split-ind-sync-bind! (pre-wired-split-up-staging-ind-table (:- stg-up pre-wired-split-up-staging)) prog li slot eid gwid uwid dwid))
+  (void))
+
+(def (pre-wired-split-sync-ind-bind-u64! stg-up prog (li : :fixnum) (slot : :fixnum) (eid : :fixnum) (ga : :integer) (ua : :integer) (da : :integer)) => :void
+  (when (pre-wired-split-up-staging? stg-up)
+    (expert-slab-split-ind-sync-bind-u64! (pre-wired-split-up-staging-ind-table (:- stg-up pre-wired-split-up-staging)) prog li slot eid ga ua da))
   (void))
 
 (def (pre-wired-split-try-ind! stg-up prog enc lvec B os oe pos0 lm? akb rfq live-hot live-h-mbits sub! . fns)

@@ -26,5 +26,6 @@ roots = [
   "BeyondTransformerEdvm.ColdExpertTrimAndDaemonFederationLaw",
   "BeyondTransformerEdvm.AsyncColdTrimAndGatewayFederationLaw",
   "BeyondTransformerEdvm.WorkerTier1TrimAndCadenceLaw",
+  "BeyondTransformerEdvm.LumiBoundedRssAndNocacheSlabLaw",
   "BeyondTransformerEdvm.DomainEquivalenceOracle"
 ]

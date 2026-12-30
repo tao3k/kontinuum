@@ -41,6 +41,7 @@
         (gxc: "features/elastic-wavefront-moe/inram-strided-policy"
               (extra-inputs: ("runtime/wavefront/features/elastic-wavefront-moe/specs/inram-strided-shannon-default.json")))
         "features/elastic-wavefront-moe/coexistent-spacetime-policy"
+        "features/elastic-wavefront-moe/lumi-bounded-residency-policy"
         "features/epistemic-wave-governor/types"
         "features/expert-planner/types"
         "features/expert-planner/planner"
@@ -124,6 +125,7 @@
         "device-cps-annihilation-driver"
         "persistent-megakernel-rewriter"
         "actor-staging-overlap"
+        "lumi-nocache-slab"
         "pre-wired-transient-staging"
         "expert-slab-split-ind-core"
         "expert-slab-split-ind-assemble"

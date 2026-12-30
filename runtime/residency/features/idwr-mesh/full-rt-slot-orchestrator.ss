@@ -79,6 +79,7 @@
                  layer-prefetch-actor layer-prefetch-actor? layer-prefetch-actor-publish!)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy
                  wavefront-inram-dflash-asymmetric-floor-rank)
+        (prefix-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/interface ewm.)
         (only-in :tao3k/kontinuum/runtime/wavefront/wavefront-residency-algebra
                  ect-moe-quiescent-free-fill-cap ect-moe-premount-target-fill-cap
                  ect-moe-premount-deficit-slots)
@@ -303,7 +304,9 @@
          (dfdir  (and mprof (model-profile-dflash-dir mprof)))
          (mroot  (and (string? gguf)
                       (path-directory (path-strip-trailing-directory-separator (path-directory gguf)))))
+         (lbud0  (ewm.resolve-active-lumi-rss-budget-mib))
          (dfp    (and dfdir mroot
+                      (or (fx<= lbud0 0) (fx>= lbud0 6144))
                       (host-storage-path-expand "model.safetensors" (host-storage-path-expand dfdir mroot))))
          (plan   (let-values (((swp0 prs0) (full-rt-live-swap-pressure)))
                    (let* ((dswp0 (%live-delta-swapouts swp0))
@@ -695,8 +698,12 @@
                                                                          ;; strictly bounded by live free-RAM headroom (`0` evictions, `ΔSwapouts = 0`),
                                                                          ;; without the stale `16`-slot bottleneck that left Turn 1 cold!
                                                                          (tgt  (ect-moe-premount-deficit-slots hot0 cap0 E0 40 16))
-                                                                         (rq   (ect-moe-quiescent-free-fill-cap (fxmax 1 tgt) nl sb (if (fx= prs 0) 2 4))))
-                                                                    (fxmin tgt rq))
+                                                                         (rq   (ect-moe-quiescent-free-fill-cap (fxmax 1 tgt) nl sb (if (fx= prs 0) 2 4)))
+                                                                         (lbw  (ewm.resolve-active-lumi-rss-budget-mib)))
+                                                                    (cond
+                                                                      ((and (fx> lbw 0) (fx<= lbw 4608)) 0)
+                                                                      ((fx> lbw 0) (fxmin (fxmin tgt rq) (fxmax 1 (fxquotient cap0 4))))
+                                                                      (else (fxmin tgt rq))))
                                                                   0))
                                                           (qtel   (host-os-detailed-memory-telemetry))
                                                           (qprs   (host-memory-telemetry-kernel-pressure-level qtel))

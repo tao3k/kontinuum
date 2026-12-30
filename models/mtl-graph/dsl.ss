@@ -30,6 +30,10 @@
                  active-graph-pipeline-profile)
         :tao3k/kontinuum/runtime/wavefront/gguf-mmap-store
         :tao3k/kontinuum/runtime/wavefront/device-program
+        (prefix-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/interface ewm.)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
+                 host-os-detailed-memory-telemetry
+                 host-memory-telemetry-total-ram-mib)
         :tao3k/kontinuum/runtime/wavefront/device-program-waves
         :tao3k/kontinuum/runtime/wavefront/gdn-lineage-pool
         :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
@@ -177,7 +181,15 @@
                    (tok-th   (spawn (lambda ()
                                       (with-catch (lambda (e) (cons 'err e))
                                                   (lambda () (cons 'ok (tok-load tok-path)))))))
-                   (g        (gpu-prog-create store max-seq-len)))
+                   (lean-bcap (and req-sliced?
+                                   (let* ((tram (host-memory-telemetry-total-ram-mib (host-os-detailed-memory-telemetry)))
+                                          (lbud (ewm.resolve-active-lumi-rss-budget-mib tram))
+                                          (cmib (quotient (+ (gguf-mmap-store-compute-bytes store) 1048575) 1048576)))
+                                     (and (or (fx> lbud 0)
+                                              (and (fx> tram 0) (> cmib (quotient (* tram 65) 100))))
+                                          256))))
+                   (g        (parameterize ((current-gpu-prog-initial-batch-cap lean-bcap))
+                               (gpu-prog-create store max-seq-len))))
               (unless g
                 (let ((tr (thread-join! tok-th)))
                   (when (and (pair? tr) (eq? (car tr) 'ok) (cdr tr))

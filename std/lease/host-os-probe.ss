@@ -42,11 +42,13 @@
                  active-capability-slice)
         :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-input-file host-storage-file-exists?)
-        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-current)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability
+                 host-thread-current host-thread-spawn)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-ps-executable host-default-shell-executable))
 
 (export (import: :tao3k/kontinuum/std/contracts/host-os-probe-port-capability)
         DefaultHostOsProbePortCap.
+        host-os-probe-cache-action
         dock-host-os-probe-port-capability! host-os-probe-fault-count reset-host-os-probe-fault-count!)
 (def *host-os-probe-fault-count* (make-atomic-fxbox 0)) (def (host-os-probe-fault-count) => :fixnum (atomic-fxbox-ref *host-os-probe-fault-count* (memory-order acquire))) (def (reset-host-os-probe-fault-count!) => :void (atomic-fxbox-set! *host-os-probe-fault-count* 0 (memory-order release)) (void)) (def (%host-os-probe-record-fault-empty-str! _e) => :string (atomic-fxbox-fetch-add! *host-os-probe-fault-count* 1 (memory-order relaxed)) "")
 
@@ -189,8 +191,28 @@
    prev-sample-ts prev-swapouts prev-pageouts prev-decomp prev-avail-mib)
   final: #t)
 
-(def %dyn-mu        (make-completion-fifo-gate 'host-os-dyn))
-(def %dyn-state-box (make-atomic-box (make-%host-os-dyn-state 0.0 #f #f 0 0.0 -1 -1 -1 -1)))
+(def %dyn-mu          (make-completion-fifo-gate 'host-os-dyn))
+(def %dyn-state-box   (make-atomic-box (make-%host-os-dyn-state 0.0 #f #f 0 0.0 -1 -1 -1 -1)))
+(def %dyn-inflight-af (make-atomic-fxbox 0))
+
+;; Pure Lean-bound single-flight non-blocking cache action (`LBR-4` in
+;; `LumiBoundedRssAndNocacheSlabLaw.lean`):
+;;   0 = return fresh cached snapshot (`age-ms <= ttl-ms`)
+;;   1 = return cached snapshot immediately + spawn single-flight bg refresh
+;;   2 = return cached snapshot immediately (bg refresh already in flight)
+;;   3 = fail-closed synchronous refresh (`!has-snapshot?` or `age-ms > stale-hard-ms`).
+(def (host-os-probe-cache-action
+       (has-snapshot? : :boolean)
+       (refresh-inflight? : :boolean)
+       (age-ms : :fixnum)
+       (ttl-ms : :fixnum)
+       (stale-hard-ms : :fixnum)) => :fixnum
+  (cond
+    ((not has-snapshot?) 3)
+    ((fx< stale-hard-ms age-ms) 3)
+    ((fx<= age-ms ttl-ms) 0)
+    (refresh-inflight? 2)
+    (else 1)))
 
 (def (%parse-swap-field-mib s key)
   (let ((idx (str-find-sub s key)))
@@ -375,40 +397,65 @@
       now-ts dyn-vec det-rec next-peak
       now-ts pswpout pgmaj (%host-os-dyn-state-prev-decomp prev) eff-mib)))
 
+(def (%refresh-dyn-telemetry-sync! st page-b mem-b)
+  (with-completion-fifo-gate %dyn-mu
+    (let* ((now    (host-clock-now-s))
+           (latest (:- (atomic-box-ref %dyn-state-box (memory-order acquire)) %host-os-dyn-state)))
+      (if (and (%host-os-dyn-state-dyn-cache latest)
+               (%host-os-dyn-state-det-cache latest)
+               (<= (- now (%host-os-dyn-state-ts latest)) 0.2))
+        (values (%host-os-dyn-state-dyn-cache latest) (%host-os-dyn-state-det-cache latest))
+        (let ((nxt
+               (cond ((%macos-host?) (%probe-dyn-macos st page-b mem-b now latest))
+                     ((%linux-host?) (%probe-dyn-linux st page-b mem-b now latest))
+                     ;; Fail-closed unknown-OS fallback: 0 avail, critical=2.
+                     (else
+                      (let ((pk (max 32768 (%host-os-dyn-state-peak-kb latest))))
+                        (make-%host-os-dyn-state
+                          now
+                          (vector 0 2 32768 pk 0)
+                          (make-host-memory-telemetry
+                            0 0 0 0 0 0 0 0 0 2 0 0 0 0 0 0
+                            (vector-ref st 1) (vector-ref st 3) (vector-ref st 4) #f)
+                          pk
+                          now
+                          (%host-os-dyn-state-prev-swapouts latest)
+                          (%host-os-dyn-state-prev-pageouts latest)
+                          (%host-os-dyn-state-prev-decomp latest)
+                          (%host-os-dyn-state-prev-avail-mib latest)))))))
+          (atomic-box-set! %dyn-state-box nxt (memory-order release))
+          (values (%host-os-dyn-state-dyn-cache nxt) (%host-os-dyn-state-det-cache nxt)))))))
+
 (def (%get-dyn-telemetry-pair st page-b mem-b)
-  (let* ((now (host-clock-now-s))
-         (cur (:- (atomic-box-ref %dyn-state-box (memory-order acquire)) %host-os-dyn-state)))
-    ;; Wait-free direct path on warm 200ms TTL cache hits (zero gate acquisition).
-    (if (and (%host-os-dyn-state-dyn-cache cur)
-             (%host-os-dyn-state-det-cache cur)
-             (<= (- now (%host-os-dyn-state-ts cur)) 0.2))
-      (values (%host-os-dyn-state-dyn-cache cur) (%host-os-dyn-state-det-cache cur))
-      (with-completion-fifo-gate %dyn-mu
-        (let ((latest (:- (atomic-box-ref %dyn-state-box (memory-order acquire)) %host-os-dyn-state)))
-          (if (and (%host-os-dyn-state-dyn-cache latest)
-                   (%host-os-dyn-state-det-cache latest)
-                   (<= (- now (%host-os-dyn-state-ts latest)) 0.2))
-            (values (%host-os-dyn-state-dyn-cache latest) (%host-os-dyn-state-det-cache latest))
-            (let ((nxt
-                   (cond ((%macos-host?) (%probe-dyn-macos st page-b mem-b now latest))
-                         ((%linux-host?) (%probe-dyn-linux st page-b mem-b now latest))
-                         ;; Fail-closed unknown-OS fallback: 0 avail, critical=2.
-                         (else
-                          (let ((pk (max 32768 (%host-os-dyn-state-peak-kb latest))))
-                            (make-%host-os-dyn-state
-                              now
-                              (vector 0 2 32768 pk 0)
-                              (make-host-memory-telemetry
-                                0 0 0 0 0 0 0 0 0 2 0 0 0 0 0 0
-                                (vector-ref st 1) (vector-ref st 3) (vector-ref st 4) #f)
-                              pk
-                              now
-                              (%host-os-dyn-state-prev-swapouts latest)
-                              (%host-os-dyn-state-prev-pageouts latest)
-                              (%host-os-dyn-state-prev-decomp latest)
-                              (%host-os-dyn-state-prev-avail-mib latest)))))))
-              (atomic-box-set! %dyn-state-box nxt (memory-order release))
-              (values (%host-os-dyn-state-dyn-cache nxt) (%host-os-dyn-state-det-cache nxt)))))))))
+  (let* ((now       (host-clock-now-s))
+         (cur       (:- (atomic-box-ref %dyn-state-box (memory-order acquire)) %host-os-dyn-state))
+         (has-snap? (and (%host-os-dyn-state-dyn-cache cur)
+                         (%host-os-dyn-state-det-cache cur) #t))
+         (age-ms    (if has-snap?
+                      (inexact->exact (floor (* (max 0.0 (- now (%host-os-dyn-state-ts cur))) 1000.0)))
+                      0))
+         (inflight? (not (fx= (atomic-fxbox-ref %dyn-inflight-af (memory-order acquire)) 0)))
+         (act       (host-os-probe-cache-action has-snap? inflight? age-ms 200 2000)))
+    (cond
+      ((or (fx= act 0) (fx= act 2))
+       (values (%host-os-dyn-state-dyn-cache cur) (%host-os-dyn-state-det-cache cur)))
+      ((fx= act 1)
+       (when (fx= (atomic-fxbox-compare-and-swap! %dyn-inflight-af 0 1 (memory-order acquire-release)) 0)
+         (with-catch
+           (lambda (e)
+             (atomic-fxbox-set! %dyn-inflight-af 0 (memory-order release))
+             (%host-os-probe-record-fault-empty-str! e)
+             (void))
+           (lambda ()
+             (host-thread-spawn
+               (lambda ()
+                 (unwind-protect
+                   (with-catch %host-os-probe-record-fault-empty-str!
+                     (lambda () (%refresh-dyn-telemetry-sync! st page-b mem-b)))
+                   (atomic-fxbox-set! %dyn-inflight-af 0 (memory-order release))))))))
+       (values (%host-os-dyn-state-dyn-cache cur) (%host-os-dyn-state-det-cache cur)))
+      (else
+       (%refresh-dyn-telemetry-sync! st page-b mem-b)))))
 
 ;; Optional deterministic probe overrides for multi-machine & swap-cliff tests:
 ;;   - `%mem-probe-override-box`: `(fn) -> (values total-ram-mib avail-ram-mib pressure-sym)`

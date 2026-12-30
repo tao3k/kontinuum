@@ -11,6 +11,7 @@ import BeyondTransformerEdvm.BidirectionalFederationAndFailoverCadenceLaw
 import BeyondTransformerEdvm.ColdExpertTrimAndDaemonFederationLaw
 import BeyondTransformerEdvm.AsyncColdTrimAndGatewayFederationLaw
 import BeyondTransformerEdvm.WorkerTier1TrimAndCadenceLaw
+import BeyondTransformerEdvm.LumiBoundedRssAndNocacheSlabLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -41,6 +42,7 @@ open BeyondTransformerEdvm.BidirectionalFederationAndFailoverCadenceLaw
 open BeyondTransformerEdvm.ColdExpertTrimAndDaemonFederationLaw
 open BeyondTransformerEdvm.AsyncColdTrimAndGatewayFederationLaw
 open BeyondTransformerEdvm.WorkerTier1TrimAndCadenceLaw
+open BeyondTransformerEdvm.LumiBoundedRssAndNocacheSlabLaw
 
 /-- Canonical 2-bit C-ABI encoding of `ResyncAction`:
     `0 = noop`, `1 = syncPrefill`, `2 = rollbackPrefix`, `3 = purgeReset`. -/
@@ -360,6 +362,44 @@ def kontEqGatewayBucket3CadenceStep
   UInt64.ofNat
     (gatewayBucket3CadenceStep
       tokensBefore.toNat cutInterval.toNat tailLimit.toNat emittedTokens.toNat)
+
+@[export kont_eq_lumi_bounded_rss_plan_pack]
+def kontEqLumiBoundedRssPlanPack
+    (totalRamMib availMib budgetCapMib denseMib kvBaseMib
+     nLayers nExperts topK sliceKib pressureLevel swapoutPps : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (lumiBoundedRssPlanPack
+      totalRamMib.toNat availMib.toNat budgetCapMib.toNat denseMib.toNat kvBaseMib.toNat
+      nLayers.toNat nExperts.toNat topK.toNat sliceKib.toNat
+      pressureLevel.toNat swapoutPps.toNat)
+
+@[export kont_eq_lumi_slab_replace_action]
+def kontEqLumiSlabReplaceAction
+    (slotPinned isPrefill victimDecodeTouched : UInt8)
+    (slotGpuEpoch completedEpoch victimUtility candUtility hysteresis : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (lumiSlabReplaceAction
+      (slotPinned != 0) (isPrefill != 0) (victimDecodeTouched != 0)
+      slotGpuEpoch.toNat completedEpoch.toNat victimUtility.toNat
+      candUtility.toNat hysteresis.toNat)
+
+@[export kont_eq_lumi_shannon_expert_utility]
+def kontEqLumiShannonExpertUtility
+    (baseCoreMember reasoningPhaseMatch : UInt8)
+    (routingMassQ16 distinctWaveHits entropyMbits : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (lumiShannonExpertUtility
+      (baseCoreMember != 0) (reasoningPhaseMatch != 0)
+      routingMassQ16.toNat distinctWaveHits.toNat entropyMbits.toNat)
+
+@[export kont_eq_host_os_probe_cache_action]
+def kontEqHostOsProbeCacheAction
+    (hasSnapshot refreshInflight : UInt8)
+    (ageMs ttlMs staleHardMs : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (hostOsProbeCacheAction
+      (hasSnapshot != 0) (refreshInflight != 0)
+      ageMs.toNat ttlMs.toNat staleHardMs.toNat)
 
 /-- `encodeResyncAction` is injective across all 4 `ResyncAction` constructors. -/
 theorem encode_resync_action_injective (a b : ResyncAction)
