@@ -66,6 +66,7 @@ import QuintProjection.BeyondTransformerCudaPagedEmmuMultisessSpec
 import QuintProjection.BeyondTransformerCudaSTileM16HttpSpec
 import QuintProjection.BeyondTransformerCudaSTileNoCEscapeTcOoppSpec
 import QuintProjection.BeyondTransformerCudaSTileTcMoeQ6kSpec
+import QuintProjection.BeyondTransformerCudaSTileShackleExcision
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -353,6 +354,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/beyond_transformer_cuda_stile_tc_moe_q6k_spec.qnt"
       "beyond_transformer_cuda_stile_tc_moe_q6k_spec_positive"
-      (fun _ => BeyondTransformerCudaSTileTcMoeQ6kSpec.artifact) ]
+      (fun _ => BeyondTransformerCudaSTileTcMoeQ6kSpec.artifact),
+    mkTarget
+      "dev/proofs/quint/beyond_transformer_cuda_stile_shackle_excision.qnt"
+      "beyond_transformer_cuda_stile_shackle_excision_positive"
+      (fun _ => BeyondTransformerCudaSTileShackleExcision.artifact) ]
 
 end Kontinuum.QuintProjection.EmmuAndSecurityRegistry

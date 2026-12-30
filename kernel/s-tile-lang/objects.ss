@@ -29,6 +29,8 @@
         "portable-simt-tiles.ss"
         "portable-moe-tc-tiles.ss"
         "portable-lmhead-gdn-tiles.ss"
+        "portable-tc-fast-tiles.ss"
+        "portable-emmu-hetero-tiles.ss"
         "pipe-loop.ss"
         "target-physics.ss"
         "pipe-gantt.ss"
@@ -76,6 +78,8 @@
   (import: "portable-simt-tiles.ss")
   (import: "portable-moe-tc-tiles.ss")
   (import: "portable-lmhead-gdn-tiles.ss")
+  (import: "portable-tc-fast-tiles.ss")
+  (import: "portable-emmu-hetero-tiles.ss")
   (import: "pipe-loop.ss")
   (import: "target-physics.ss")
   (import: "pipe-gantt.ss")

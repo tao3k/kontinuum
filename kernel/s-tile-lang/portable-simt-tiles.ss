@@ -55,12 +55,13 @@
       (list (cons 'scope body))
       (tile-ir-stmts L (when (> rows (u ,mbase)) ,@body)))))
 
-;; Register-direct 2-block (`K = 64`) `Q8_0` load + 2x `m16n8k32` MMA step:
+;; Register-direct 2-block (`K = 64`) `Q8_0` load + 2x `m16n8k32` MMA step (`M = 1..32`):
 ;; ZERO weight SMEM, ZERO CTA barriers inside the entire K-loop!
 (def (%emit-reg-q80-2blk-step L wptr-sym max-r-sym accs) => :list
   (let ((c00 (list-ref accs 0)) (c01 (list-ref accs 1)) (c02 (list-ref accs 2)) (c03 (list-ref accs 3))
         (c10 (list-ref accs 4)) (c11 (list-ref accs 5)) (c12 (list-ref accs 6)) (c13 (list-ref accs 7))
-        (c20 (list-ref accs 8)) (c21 (list-ref accs 9)) (c22 (list-ref accs 10)) (c23 (list-ref accs 11)))
+        (c20 (list-ref accs 8)) (c21 (list-ref accs 9)) (c22 (list-ref accs 10)) (c23 (list-ref accs 11))
+        (m32? (fx= (length accs) 16)))
     (tile-ir-stmts L
       (scope
         (decl uint gbase (shl gid4 (u 2)))
@@ -98,6 +99,7 @@
         ,@(%emit-tc-s8-slice L 'blk_cur 0 c00 c01 c02 c03)
         ,@(%emit-tc-s8-slice L 'blk_cur 1 c10 c11 c12 c13)
         ,@(%emit-tc-s8-slice L 'blk_cur 2 c20 c21 c22 c23)
+        ,@(if m32? (%emit-tc-s8-slice L 'blk_cur 3 (list-ref accs 12) (list-ref accs 13) (list-ref accs 14) (list-ref accs 15)) '())
         (when (> rem (u 1))
           (set! dw0 (f16-bits->f32 (cast ushort (shr u8_0 (u 16)))))
           (set! dw1 (f16-bits->f32 (cast ushort (shr u8_1 (u 16)))))
@@ -108,24 +110,26 @@
           (set! blk_cur (+ b0 (u 1)))
           ,@(%emit-tc-s8-slice L 'blk_cur 0 c00 c01 c02 c03)
           ,@(%emit-tc-s8-slice L 'blk_cur 1 c10 c11 c12 c13)
-          ,@(%emit-tc-s8-slice L 'blk_cur 2 c20 c21 c22 c23))))))
+          ,@(%emit-tc-s8-slice L 'blk_cur 2 c20 c21 c22 c23)
+          ,@(if m32? (%emit-tc-s8-slice L 'blk_cur 3 (list-ref accs 12) (list-ref accs 13) (list-ref accs 14) (list-ref accs 15)) '()))))))
 
-;; 4-Warp 1-Barrier Epilogue Reduction (`6 KiB` SMEM, ONE single barrier per kernel!).
+;; 4-Warp 1-Barrier Peer-Only Epilogue Reduction (`M = 1..32` in EXACT `6 KiB` = `4 * 3 * 128` floats!):
+;; Warp 0 (`sg == 0`) keeps its own accumulators in registers; only peer warps `sg = 1..3` spill to `sh_red`!
 (def (%emit-epilogue-write-slice L m-slice c0 c1 c2 c3) => :list
   (let* ((mbase (fx* m-slice 8))
-         (soff  (fx* m-slice 512))
+         (soff  (fx* m-slice 384))
          (body
            (tile-ir-stmts L
-             (decl uint sb_o (+ (+ (u ,soff) (* sg (u 128))) (shl lane (u 2))))
+             (decl uint sb_o (+ (+ (u ,soff) (* (- sg (u 1)) (u 128))) (shl lane (u 2))))
              (set! (ref sh_red sb_o) ,c0)
              (set! (ref sh_red (+ sb_o (u 1))) ,c1)
              (set! (ref sh_red (+ sb_o (u 2))) ,c2)
              (set! (ref sh_red (+ sb_o (u 3))) ,c3))))
-    (if (fx= m-slice 0) body (tile-ir-stmts L (when (> rows (u ,mbase)) ,@body)))))
+    (if (fx= m-slice 0) (list (cons 'scope body)) (tile-ir-stmts L (when (> rows (u ,mbase)) ,@body)))))
 
-(def (%emit-epilogue-read-slice L m-slice dst-sym stride-sym max-r-sym mode) => :list
+(def (%emit-epilogue-read-slice L m-slice c0 c1 c2 c3 dst-sym stride-sym max-r-sym mode) => :list
   (let* ((mbase (fx* m-slice 8))
-         (soff  (fx* m-slice 512))
+         (soff  (fx* m-slice 384))
          (wr (lambda (rsym msym vsym)
                (case mode
                  ((write)
@@ -141,14 +145,14 @@
          (body
            (tile-ir-stmts L
              (decl uint lb (+ (u ,soff) (shl lane (u 2))))
-             (decl float s0 (fadd-rn-op (fadd-rn-op (ref sh_red lb) (ref sh_red (+ lb (u 128))))
-                                        (fadd-rn-op (ref sh_red (+ lb (u 256))) (ref sh_red (+ lb (u 384))))))
-             (decl float s1 (fadd-rn-op (fadd-rn-op (ref sh_red (+ lb (u 1))) (ref sh_red (+ lb (u 129))))
-                                        (fadd-rn-op (ref sh_red (+ lb (u 257))) (ref sh_red (+ lb (u 385))))))
-             (decl float s2 (fadd-rn-op (fadd-rn-op (ref sh_red (+ lb (u 2))) (ref sh_red (+ lb (u 130))))
-                                        (fadd-rn-op (ref sh_red (+ lb (u 258))) (ref sh_red (+ lb (u 386))))))
-             (decl float s3 (fadd-rn-op (fadd-rn-op (ref sh_red (+ lb (u 3))) (ref sh_red (+ lb (u 131))))
-                                        (fadd-rn-op (ref sh_red (+ lb (u 259))) (ref sh_red (+ lb (u 387))))))
+             (decl float s0 (fadd-rn-op (fadd-rn-op ,c0 (ref sh_red lb))
+                                        (fadd-rn-op (ref sh_red (+ lb (u 128))) (ref sh_red (+ lb (u 256))))))
+             (decl float s1 (fadd-rn-op (fadd-rn-op ,c1 (ref sh_red (+ lb (u 1))))
+                                        (fadd-rn-op (ref sh_red (+ lb (u 129))) (ref sh_red (+ lb (u 257))))))
+             (decl float s2 (fadd-rn-op (fadd-rn-op ,c2 (ref sh_red (+ lb (u 2))))
+                                        (fadd-rn-op (ref sh_red (+ lb (u 130))) (ref sh_red (+ lb (u 258))))))
+             (decl float s3 (fadd-rn-op (fadd-rn-op ,c3 (ref sh_red (+ lb (u 3))))
+                                        (fadd-rn-op (ref sh_red (+ lb (u 131))) (ref sh_red (+ lb (u 259))))))
              (decl uint m0 (+ (u ,mbase) (shl tid4 (u 1))))
              (decl uint m1 (+ m0 (u 1)))
              (when (< r0 ,max-r-sym)
@@ -160,22 +164,25 @@
     (if (fx= m-slice 0) (list (cons 'scope body)) (tile-ir-stmts L (when (> rows (u ,mbase)) ,@body)))))
 
 (def (%emit-1bar-epilogue L dst-sym stride-sym max-r-sym mode) => :list
-  (append
-    (%emit-epilogue-write-slice L 0 'a00 'a01 'a02 'a03)
-    (%emit-epilogue-write-slice L 1 'a10 'a11 'a12 'a13)
-    (%emit-epilogue-write-slice L 2 'a20 'a21 'a22 'a23)
-    (tile-ir-stmts L
-      (barrier)
-      (when (== sg (u 0))
-        ,@(%emit-epilogue-read-slice L 0 dst-sym stride-sym max-r-sym mode)
-        ,@(%emit-epilogue-read-slice L 1 dst-sym stride-sym max-r-sym mode)
-        ,@(%emit-epilogue-read-slice L 2 dst-sym stride-sym max-r-sym mode)))))
+  (tile-ir-stmts L
+    (when (!= sg (u 0))
+      ,@(%emit-epilogue-write-slice L 0 'a00 'a01 'a02 'a03)
+      ,@(%emit-epilogue-write-slice L 1 'a10 'a11 'a12 'a13)
+      ,@(%emit-epilogue-write-slice L 2 'a20 'a21 'a22 'a23)
+      ,@(%emit-epilogue-write-slice L 3 'a30 'a31 'a32 'a33))
+    (barrier)
+    (when (== sg (u 0))
+      ,@(%emit-epilogue-read-slice L 0 'a00 'a01 'a02 'a03 dst-sym stride-sym max-r-sym mode)
+      ,@(%emit-epilogue-read-slice L 1 'a10 'a11 'a12 'a13 dst-sym stride-sym max-r-sym mode)
+      ,@(%emit-epilogue-read-slice L 2 'a20 'a21 'a22 'a23 dst-sym stride-sym max-r-sym mode)
+      ,@(%emit-epilogue-read-slice L 3 'a30 'a31 'a32 'a33 dst-sym stride-sym max-r-sym mode))))
 
 (def (%decl-12 L syms) => :list
   (map (lambda (s) (tile-ir L (decl float ,s (f 0.0)))) syms))
 
-(def %tc-accs-a '(a00 a01 a02 a03 a10 a11 a12 a13 a20 a21 a22 a23))
-(def %tc-accs-u '(u00 u01 u02 u03 u10 u11 u12 u13 u20 u21 u22 u23))
+(def %tc-accs-a   '(a00 a01 a02 a03 a10 a11 a12 a13 a20 a21 a22 a23))
+(def %tc-accs-a16 '(a00 a01 a02 a03 a10 a11 a12 a13 a20 a21 a22 a23 a30 a31 a32 a33))
+(def %tc-accs-u   '(u00 u01 u02 u03 u10 u11 u12 u13 u20 u21 u22 u23))
 
 ;; 1. Portable `s-tile-lang` INT8 Tensor Core `m16n8k32` `Q8_0 x Q8_1` Unit (`M = 1..24`)
 (def (emit-portable-q80-tc-int8-unit L) => :list
@@ -184,15 +191,15 @@
     '(struct Tc8GemmP   (uint N) (uint K) (uint M) (uint add_out))
     '(struct Tc8ShP     (uint N) (uint K) (uint M) (uint _pad))
 
-    ;; 1a. Fused 4-Projection `Q8_0 x Q8_1` INT8 MMA (`grid=(ceil(Ntot/16), ceil(M/24))`, `block=(128,1)`)
+    ;; 1a. Fused 4-Projection `Q8_0 x Q8_1` INT8 MMA (`grid=(ceil(Ntot/16), ceil(M/32))`, `block=(128,1)`)
     (tile-kernel-2d-tid L 'kont_stile_tc_int8_q8_0_fused4_f32
       ((ro uchar W0 0) (ro uchar W1 1) (ro uchar W2 2) (ro uchar W3 3) (ro int Q8 4)
        (rw float Y0 5) (rw float Y1 6) (rw float Y2 7) (rw float Y3 8) (const Tc8Fused4P p 9))
       (local-array float sh_red 1536)
-      (decl uint p0 (* (gid-y) (u 24)))
+      (decl uint p0 (* (gid-y) (u 32)))
       (when (>= p0 (field p M)) (return))
       (decl uint gid4 (shr lane (u 2))) (decl uint tid4 (bit-and lane (u 3)))
-      (decl uint rows (min2 (u 24) (- (field p M) p0)))
+      (decl uint rows (min2 (u 32) (- (field p M) p0)))
       (decl uint nblk (shr (field p K) (u 5)))
       (decl uint N0 (field p N0)) (decl uint N1 (field p N1)) (decl uint N2 (field p N2)) (decl uint N3 (field p N3))
       (decl uint N01 (+ N0 N1)) (decl uint N012 (+ N01 N2)) (decl uint Ntot (+ N012 N3))
@@ -207,29 +214,29 @@
            ((when (< gr_base N012)
               (set! mat (u 2)) (set! r_base (- gr_base N01)) (set! max_r N2) (set! Wp W2))))))
       (decl uint r0 (+ r_base gid4)) (decl uint r1 (+ r0 (u 8)))
-      ,@(%decl-12 L %tc-accs-a)
+      ,@(%decl-12 L %tc-accs-a16)
       (for (decl uint b0 (shl sg (u 1))) (< b0 nblk) (+= b0 (u 8))
         (decl uint rem (min2 (u 2) (- nblk b0)))
-        ,@(%emit-reg-q80-2blk-step L 'Wp 'max_r %tc-accs-a))
+        ,@(%emit-reg-q80-2blk-step L 'Wp 'max_r %tc-accs-a16))
       (decl (gptr-rw float) Yp (?: (== mat (u 0)) Y0 (?: (== mat (u 1)) Y1 (?: (== mat (u 2)) Y2 Y3))))
       ,@(%emit-1bar-epilogue L 'Yp 'max_r 'max_r 'write))
 
-    ;; 1b. Single `Q8_0 x Q8_1` INT8 MMA GEMM + Optional Residual Add (`grid=(ceil(N/16), ceil(M/24))`, `block=(128,1)`)
+    ;; 1b. Single `Q8_0 x Q8_1` INT8 MMA GEMM + Optional Residual Add (`grid=(ceil(N/16), ceil(M/32))`, `block=(128,1)`)
     (tile-kernel-2d-tid L 'kont_stile_tc_int8_q8_0_gemm_f32
       ((ro uchar Wq 0) (ro int Q8 1) (rw float Y 2) (const Tc8GemmP p 3))
       (local-array float sh_red 1536)
-      (decl uint p0 (* (gid-y) (u 24)))
+      (decl uint p0 (* (gid-y) (u 32)))
       (when (>= p0 (field p M)) (return))
       (decl uint gid4 (shr lane (u 2))) (decl uint tid4 (bit-and lane (u 3)))
-      (decl uint rows (min2 (u 24) (- (field p M) p0)))
+      (decl uint rows (min2 (u 32) (- (field p M) p0)))
       (decl uint nblk (shr (field p K) (u 5))) (decl uint N (field p N))
       (decl uint r_base (shl (gid-x) (u 4)))
       (when (>= r_base N) (return))
       (decl uint r0 (+ r_base gid4)) (decl uint r1 (+ r0 (u 8)))
-      ,@(%decl-12 L %tc-accs-a)
+      ,@(%decl-12 L %tc-accs-a16)
       (for (decl uint b0 (shl sg (u 1))) (< b0 nblk) (+= b0 (u 8))
         (decl uint rem (min2 (u 2) (- nblk b0)))
-        ,@(%emit-reg-q80-2blk-step L 'Wq 'N %tc-accs-a))
+        ,@(%emit-reg-q80-2blk-step L 'Wq 'N %tc-accs-a16))
       (decl uint ao (field p add_out))
       ,@(%emit-1bar-epilogue L 'Y 'N 'N 'add-opt))
 
@@ -285,22 +292,22 @@
                '(0 1 2) '(a00 a10 a20) '(a01 a11 a21) '(a02 a12 a22) '(a03 a13 a23)
                         '(u00 u10 u20) '(u01 u11 u21) '(u02 u12 u22) '(u03 u13 u23))))
 
-    ;; 1d. Shared-Expert Down + `ShGate` Scaled Residual Add INT8 MMA (`grid=(ceil(N/16), ceil(M/24))`, `block=(128,1)`)
+    ;; 1d. Shared-Expert Down + `ShGate` Scaled Residual Add INT8 MMA (`grid=(ceil(N/16), ceil(M/32))`, `block=(128,1)`)
     (tile-kernel-2d-tid L 'kont_stile_tc_int8_shexp_down_f32
       ((ro uchar Wd 0) (ro int Q8 1) (ro float ShGate 2) (rw float Y 3) (const Tc8ShP p 4))
       (local-array float sh_red 1536)
-      (decl uint p0 (* (gid-y) (u 24)))
+      (decl uint p0 (* (gid-y) (u 32)))
       (when (>= p0 (field p M)) (return))
       (decl uint gid4 (shr lane (u 2))) (decl uint tid4 (bit-and lane (u 3)))
-      (decl uint rows (min2 (u 24) (- (field p M) p0)))
+      (decl uint rows (min2 (u 32) (- (field p M) p0)))
       (decl uint nblk (shr (field p K) (u 5))) (decl uint N (field p N))
       (decl uint r_base (shl (gid-x) (u 4)))
       (when (>= r_base N) (return))
       (decl uint r0 (+ r_base gid4)) (decl uint r1 (+ r0 (u 8)))
-      ,@(%decl-12 L %tc-accs-a)
+      ,@(%decl-12 L %tc-accs-a16)
       (for (decl uint b0 (shl sg (u 1))) (< b0 nblk) (+= b0 (u 8))
         (decl uint rem (min2 (u 2) (- nblk b0)))
-        ,@(%emit-reg-q80-2blk-step L 'Wd 'N %tc-accs-a))
+        ,@(%emit-reg-q80-2blk-step L 'Wd 'N %tc-accs-a16))
       ,@(%emit-1bar-epilogue L 'Y 'N 'N 'scaled-add))))
 
 ;; 2. Portable `s-tile-lang` `EMMU` FP16-Store / FP32-Acc Paged Multi-Session GDN Unit

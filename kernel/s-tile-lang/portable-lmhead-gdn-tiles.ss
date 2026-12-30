@@ -34,7 +34,7 @@
 (def (%decl-12 L syms) => :list
   (map (lambda (s) (tile-ir L (decl float ,s (f 0.0)))) syms))
 
-(def %lm-accs '(a00 a01 a02 a03 a10 a11 a12 a13 a20 a21 a22 a23))
+(def %lm-accs '(a00 a01 a02 a03 a10 a11 a12 a13 a20 a21 a22 a23 a30 a31 a32 a33))
 
 ;; Exact 16-element-scale `Q6_K` INT8 MMA slice:
 ;; `k=0..15` via `(a0, a1, 0, 0)` scaled by `s0_lo / s1_lo`,
@@ -80,19 +80,20 @@
       (decl uint blk_q ,blk-expr)
       ,@(%emit-q6k-tc-slice L 'blk_q 0 'a00 'a01 'a02 'a03)
       ,@(%emit-q6k-tc-slice L 'blk_q 1 'a10 'a11 'a12 'a13)
-      ,@(%emit-q6k-tc-slice L 'blk_q 2 'a20 'a21 'a22 'a23))))
+      ,@(%emit-q6k-tc-slice L 'blk_q 2 'a20 'a21 'a22 'a23)
+      ,@(%emit-q6k-tc-slice L 'blk_q 3 'a30 'a31 'a32 'a33))))
 
 ;; Warp-0 fused 16-row max reduction over `gid4 in 0..7` (deltas 16, 8, 4; ITS-safe!)
-;; Keeps running best `(bv0, bi0)` & `(bv1, bi1)` directly in registers on `sg==0 && gid4==0` (ZERO `sh_bv/sh_bi` SMEM!).
-(def (%emit-argmax-epilogue-slice L ms bv0 bi0 bv1 bi1) => :list
-  (let* ((mb (fx* ms 8)) (soff (fx* ms 512))
+;; Peer-only `sh_red` (`4 * 384 = 1,536` floats = `6 KiB` for `M = 1..32`, ZERO extra barriers!).
+(def (%emit-argmax-epilogue-slice L ms c0 c1 c2 c3 bv0 bi0 bv1 bi1) => :list
+  (let* ((mb (fx* ms 8)) (soff (fx* ms 384))
          (body
            (tile-ir-stmts L
              (decl uint lb (+ (u ,soff) (shl lane (u 2))))
-             (decl float s0 (?: (< r0 V) (fadd-rn-op (fadd-rn-op (ref sh_red lb) (ref sh_red (+ lb (u 128)))) (fadd-rn-op (ref sh_red (+ lb (u 256))) (ref sh_red (+ lb (u 384))))) (f -1.0e30)))
-             (decl float s1 (?: (< r0 V) (fadd-rn-op (fadd-rn-op (ref sh_red (+ lb (u 1))) (ref sh_red (+ lb (u 129)))) (fadd-rn-op (ref sh_red (+ lb (u 257))) (ref sh_red (+ lb (u 385))))) (f -1.0e30)))
-             (decl float s2 (?: (< r1 V) (fadd-rn-op (fadd-rn-op (ref sh_red (+ lb (u 2))) (ref sh_red (+ lb (u 130)))) (fadd-rn-op (ref sh_red (+ lb (u 258))) (ref sh_red (+ lb (u 386))))) (f -1.0e30)))
-             (decl float s3 (?: (< r1 V) (fadd-rn-op (fadd-rn-op (ref sh_red (+ lb (u 3))) (ref sh_red (+ lb (u 131)))) (fadd-rn-op (ref sh_red (+ lb (u 259))) (ref sh_red (+ lb (u 387))))) (f -1.0e30)))
+             (decl float s0 (?: (< r0 V) (fadd-rn-op (fadd-rn-op ,c0 (ref sh_red lb)) (fadd-rn-op (ref sh_red (+ lb (u 128))) (ref sh_red (+ lb (u 256))))) (f -1.0e30)))
+             (decl float s1 (?: (< r0 V) (fadd-rn-op (fadd-rn-op ,c1 (ref sh_red (+ lb (u 1)))) (fadd-rn-op (ref sh_red (+ lb (u 129))) (ref sh_red (+ lb (u 257))))) (f -1.0e30)))
+             (decl float s2 (?: (< r1 V) (fadd-rn-op (fadd-rn-op ,c2 (ref sh_red (+ lb (u 2)))) (fadd-rn-op (ref sh_red (+ lb (u 130))) (ref sh_red (+ lb (u 258))))) (f -1.0e30)))
+             (decl float s3 (?: (< r1 V) (fadd-rn-op (fadd-rn-op ,c3 (ref sh_red (+ lb (u 3)))) (fadd-rn-op (ref sh_red (+ lb (u 131))) (ref sh_red (+ lb (u 259))))) (f -1.0e30)))
              (decl float bm0 (?: (or (> s2 s0) (and (== s2 s0) (< r1 r0))) s2 s0))
              (decl uint  im0 (?: (or (> s2 s0) (and (== s2 s0) (< r1 r0))) r1 r0))
              (decl float bm1 (?: (or (> s3 s1) (and (== s3 s1) (< r1 r0))) s3 s1))
@@ -134,19 +135,20 @@
           (car (tile-ir-stmts L
                  (return (bit-or (shr (ldg wp) (u 16)) (shl (ldg (+ wp (u 1))) (u 16)))))))
 
-    ;; 1. Single-Pass `M=5..24` INT8 TC `Q6_K` LM-Head + Fused 256-Block Argmax
-    ;;    `grid = (256, ceil(M/24))`, `block = (128, 1)` — ZERO `23.8 MB` logits DRAM traffic!
+    ;; 1. Single-Pass `M=5..32` INT8 TC `Q6_K` LM-Head + Fused 256-Block Argmax
+    ;;    `grid = (256, ceil(M/32))`, `block = (128, 1)` — ZERO logits DRAM traffic (`6 KiB` SMEM)!
     (tile-kernel-2d-tid L 'kont_stile_tc_int8_lmhead_q6k_argmax_f32
       ((ro uchar Wq 0) (ro int Q8 1) (rw float Bval 2) (rw uint Bidx 3) (const StLmQ6P p 4))
       (local-array float sh_red 1536)
-      (decl uint p0 (* (gid-y) (u 24)))
+      (decl uint p0 (* (gid-y) (u 32)))
       (when (>= p0 (field p M)) (return))
-      (decl uint rows (min2 (u 24) (- (field p M) p0)))
+      (decl uint rows (min2 (u 32) (- (field p M) p0)))
       (decl uint V (field p V)) (decl uint nblk (shr (field p H) (u 8))) (decl uint nq8 (shr (field p H) (u 5)))
       (decl uint gid4 (shr lane (u 2))) (decl uint tid4 (bit-and lane (u 3)))
       (decl float bv00 (f -1.0e30)) (decl uint bi00 (u 0)) (decl float bv01 (f -1.0e30)) (decl uint bi01 (u 0))
       (decl float bv10 (f -1.0e30)) (decl uint bi10 (u 0)) (decl float bv11 (f -1.0e30)) (decl uint bi11 (u 0))
       (decl float bv20 (f -1.0e30)) (decl uint bi20 (u 0)) (decl float bv21 (f -1.0e30)) (decl uint bi21 (u 0))
+      (decl float bv30 (f -1.0e30)) (decl uint bi30 (u 0)) (decl float bv31 (f -1.0e30)) (decl uint bi31 (u 0))
       (decl uint r_stride (shl (field p n_blks) (u 4)))
       (for (decl uint r_base (shl (gid-x) (u 4))) (< r_base V) (+= r_base r_stride)
         (decl uint r0 (+ r_base gid4)) (decl uint r1 (+ r0 (u 8)))
@@ -201,20 +203,22 @@
                   '(bit-or (bit-and (shr ql1_2 (u 4)) (u 252645135)) (shl (bit-and (shr qh1_0 (u 6)) (u 50529027)) (u 4)))
                   '(bit-or (bit-and (shr ql0_3 (u 4)) (u 252645135)) (shl (bit-and (shr qh0_1 (u 6)) (u 50529027)) (u 4)))
                   '(bit-or (bit-and (shr ql1_3 (u 4)) (u 252645135)) (shl (bit-and (shr qh1_1 (u 6)) (u 50529027)) (u 4))) 6 7 '(+ bh (u 3))))))
-        ,@(apply append
-            (map (lambda (ms c0 c1 c2 c3)
-                   (let* ((mb (fx* ms 8)) (soff (fx* ms 512))
-                          (body (tile-ir-stmts L
-                                  (decl uint sb_o (+ (+ (u ,soff) (* sg (u 128))) (shl lane (u 2))))
-                                  (set! (ref sh_red sb_o) ,c0) (set! (ref sh_red (+ sb_o (u 1))) ,c1)
-                                  (set! (ref sh_red (+ sb_o (u 2))) ,c2) (set! (ref sh_red (+ sb_o (u 3))) ,c3))))
-                     (if (fx= ms 0) body (tile-ir-stmts L (when (> rows (u ,mb)) ,@body)))))
-                 '(0 1 2) '(a00 a10 a20) '(a01 a11 a21) '(a02 a12 a22) '(a03 a13 a23)))
+        (when (!= sg (u 0))
+          ,@(apply append
+              (map (lambda (ms c0 c1 c2 c3)
+                     (let* ((mb (fx* ms 8)) (soff (fx* ms 384))
+                            (body (tile-ir-stmts L
+                                    (decl uint sb_o (+ (+ (u ,soff) (* (- sg (u 1)) (u 128))) (shl lane (u 2))))
+                                    (set! (ref sh_red sb_o) ,c0) (set! (ref sh_red (+ sb_o (u 1))) ,c1)
+                                    (set! (ref sh_red (+ sb_o (u 2))) ,c2) (set! (ref sh_red (+ sb_o (u 3))) ,c3))))
+                       (if (fx= ms 0) (list (cons 'scope body)) (tile-ir-stmts L (when (> rows (u ,mb)) ,@body)))))
+                   '(0 1 2 3) '(a00 a10 a20 a30) '(a01 a11 a21 a31) '(a02 a12 a22 a32) '(a03 a13 a23 a33))))
         (barrier)
         (when (== sg (u 0))
-          ,@(%emit-argmax-epilogue-slice L 0 'bv00 'bi00 'bv01 'bi01)
-          ,@(%emit-argmax-epilogue-slice L 1 'bv10 'bi10 'bv11 'bi11)
-          ,@(%emit-argmax-epilogue-slice L 2 'bv20 'bi20 'bv21 'bi21))
+          ,@(%emit-argmax-epilogue-slice L 0 'a00 'a01 'a02 'a03 'bv00 'bi00 'bv01 'bi01)
+          ,@(%emit-argmax-epilogue-slice L 1 'a10 'a11 'a12 'a13 'bv10 'bi10 'bv11 'bi11)
+          ,@(%emit-argmax-epilogue-slice L 2 'a20 'a21 'a22 'a23 'bv20 'bi20 'bv21 'bi21)
+          ,@(%emit-argmax-epilogue-slice L 3 'a30 'a31 'a32 'a33 'bv30 'bi30 'bv31 'bi31))
         (barrier))
       (when (and (== sg (u 0)) (== gid4 (u 0)))
         (decl uint nb (field p n_blks))
@@ -231,48 +235,62 @@
                          (when (< m1 rows)
                            (decl ulong bo1 (+ (* (call ulong (+ p0 m1)) (call ulong nb)) (call ulong gx)))
                            (set! (ref Bval bo1) ,bvb) (set! (ref Bidx bo1) ,bib))))))
-                 '(0 1 2) '(bv00 bv10 bv20) '(bi00 bi10 bi20) '(bv01 bv11 bv21) '(bi01 bi11 bi21)))))
+                 '(0 1 2 3) '(bv00 bv10 bv20 bv30) '(bi00 bi10 bi20 bi30) '(bv01 bv11 bv21 bv31) '(bi01 bi11 bi21 bi31)))))
 
-    ;; 2. Single-Pass `M=1..24` Fused Router + Shared-Expert Gate (`grid=(ceil((n_exp+1)/4), ceil(M/24))`, `block=(128,1)`)
+    ;; 2. Single-Pass `257`-CTA 4-Warp Register-Weight Fused Router + ShExp Gate (`M = 1..32`!)
+    ;;    `grid=(n_exp + 1, 1)`, `block=(128, 1)` — loads each `Wrtr` weight ONCE into 4 `float4`
+    ;;    registers (`512 float4 / 128 threads = 4`), streaming L2-resident `Hin[0..M-1]` in 4-row chunks!
     (tile-kernel-2d-tid L 'kont_stile_router_logits_m24_f32
       ((ro float Hin 0) (ro float Wrtr 1) (ro float Wsh 2)
        (rw float Rlog 3) (rw float ShGate 4) (const StRtr24P p 5))
-      (decl uint p0 (* (gid-y) (u 24)))
-      (when (>= p0 (field p M)) (return))
-      (decl uint rows (min2 (u 24) (- (field p M) p0)))
-      (decl uint r (+ (* (gid-x) (u 4)) sg))
-      (decl uint nexp (field p n_exp)) (decl uint H (field p H)) (decl uint h4 (shr H (u 2)))
+      (local-array float sh_r 16)
+      (decl uint r (gid-x)) (decl uint nexp (field p n_exp)) (decl uint M (field p M))
+      (decl uint H (field p H)) (decl uint h4 (shr H (u 2)))
       (when (> r nexp) (return))
       (decl (gptr-ro float4) wp (cast-ro float4 (?: (< r nexp) (+ Wrtr (* (call ulong r) (call ulong H))) Wsh)))
       (decl (gptr-ro float4) hp (cast-ro float4 Hin))
-      (for (decl uint m0 (u 0)) (< m0 rows) (+= m0 (u 12))
-        (decl uint rm (min2 (u 12) (- rows m0)))
+      (decl float4 w0 (?: (< tid h4) (ldg (+ wp (call ulong tid))) (call make_float4 (f 0.0) (f 0.0) (f 0.0) (f 0.0))))
+      (decl float4 w1 (?: (< (+ tid (u 128)) h4) (ldg (+ wp (call ulong (+ tid (u 128))))) (call make_float4 (f 0.0) (f 0.0) (f 0.0) (f 0.0))))
+      (decl float4 w2 (?: (< (+ tid (u 256)) h4) (ldg (+ wp (call ulong (+ tid (u 256))))) (call make_float4 (f 0.0) (f 0.0) (f 0.0) (f 0.0))))
+      (decl float4 w3 (?: (< (+ tid (u 384)) h4) (ldg (+ wp (call ulong (+ tid (u 384))))) (call make_float4 (f 0.0) (f 0.0) (f 0.0) (f 0.0))))
+      (for (decl uint m0 (u 0)) (< m0 M) (+= m0 (u 4))
+        (decl uint rm (min2 (u 4) (- M m0)))
         (decl float a0 (f 0.0)) (decl float a1 (f 0.0)) (decl float a2 (f 0.0)) (decl float a3 (f 0.0))
-        (decl float a4 (f 0.0)) (decl float a5 (f 0.0)) (decl float a6 (f 0.0)) (decl float a7 (f 0.0))
-        (decl float a8 (f 0.0)) (decl float a9 (f 0.0)) (decl float a10 (f 0.0)) (decl float a11 (f 0.0))
-        (for (decl uint i lane) (< i h4) (+= i (u 32))
-          (decl float4 wv (ldg (+ wp (call ulong i))))
-          ,@(apply append
-              (map (lambda (k asym)
-                     (let ((body
-                             (tile-ir-stmts L
-                               (decl float4 xv (ldg (+ hp (+ (* (call ulong (+ (+ p0 m0) (u ,k))) (call ulong h4)) (call ulong i)))))
-                               (set! ,asym (fma (field wv x) (field xv x) (fma (field wv y) (field xv y) (fma (field wv z) (field xv z) (fma (field wv w) (field xv w) ,asym))))))))
-                       (if (fx= k 0) (list (cons 'scope body)) (tile-ir-stmts L (when (> rm (u ,k)) ,@body)))))
-                   '(0 1 2 3 4 5 6 7 8 9 10 11) '(a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11))))
         ,@(apply append
             (map (lambda (k asym)
                    (let ((body
-                           (append
-                             (%emit-warp-sum L asym)
-                             (tile-ir-stmts L
-                               (when (== lane (u 0))
-                                 (decl uint mm (+ (+ p0 m0) (u ,k)))
-                                 (if (< r nexp)
-                                   ((set! (ref Rlog (+ (* (call ulong mm) (call ulong nexp)) (call ulong r))) ,asym))
-                                   ((set! (ref ShGate mm) (/ (f 1.0) (fadd-rn-op (f 1.0) (expf (neg ,asym))))))))))))
+                           (tile-ir-stmts L
+                             (decl ulong hb (* (call ulong (+ m0 (u ,k))) (call ulong h4)))
+                             (when (< tid h4)
+                               (decl float4 x0 (ldg (+ hp (+ hb (call ulong tid)))))
+                               (set! ,asym (fma (field w0 x) (field x0 x) (fma (field w0 y) (field x0 y) (fma (field w0 z) (field x0 z) (fma (field w0 w) (field x0 w) ,asym))))))
+                             (when (< (+ tid (u 128)) h4)
+                               (decl float4 x1 (ldg (+ hp (+ hb (call ulong (+ tid (u 128)))))))
+                               (set! ,asym (fma (field w1 x) (field x1 x) (fma (field w1 y) (field x1 y) (fma (field w1 z) (field x1 z) (fma (field w1 w) (field x1 w) ,asym))))))
+                             (when (< (+ tid (u 256)) h4)
+                               (decl float4 x2 (ldg (+ hp (+ hb (call ulong (+ tid (u 256)))))))
+                               (set! ,asym (fma (field w2 x) (field x2 x) (fma (field w2 y) (field x2 y) (fma (field w2 z) (field x2 z) (fma (field w2 w) (field x2 w) ,asym))))))
+                             (when (< (+ tid (u 384)) h4)
+                               (decl float4 x3 (ldg (+ hp (+ hb (call ulong (+ tid (u 384)))))))
+                               (set! ,asym (fma (field w3 x) (field x3 x) (fma (field w3 y) (field x3 y) (fma (field w3 z) (field x3 z) (fma (field w3 w) (field x3 w) ,asym))))))
+                             (for (decl uint i (+ tid (u 512))) (< i h4) (+= i (u 128))
+                               (decl float4 ww (ldg (+ wp (call ulong i))))
+                               (decl float4 xx (ldg (+ hp (+ hb (call ulong i)))))
+                               (set! ,asym (fma (field ww x) (field xx x) (fma (field ww y) (field xx y) (fma (field ww z) (field xx z) (fma (field ww w) (field xx w) ,asym))))))
+                             ,@(%emit-warp-sum L asym)
+                             (when (== lane (u 0)) (set! (ref sh_r (+ (shl (u ,k) (u 2)) sg)) ,asym)))))
                      (if (fx= k 0) (list (cons 'scope body)) (tile-ir-stmts L (when (> rm (u ,k)) ,@body)))))
-                 '(0 1 2 3 4 5 6 7 8 9 10 11) '(a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11)))))))
+                 '(0 1 2 3) '(a0 a1 a2 a3)))
+        (barrier)
+        (when (and (== sg (u 0)) (< lane rm))
+          (decl uint lb (shl lane (u 2)))
+          (decl float tot (fadd-rn-op (fadd-rn-op (ref sh_r lb) (ref sh_r (+ lb (u 1))))
+                                      (fadd-rn-op (ref sh_r (+ lb (u 2))) (ref sh_r (+ lb (u 3))))))
+          (decl uint mm (+ m0 lane))
+          (if (< r nexp)
+            ((set! (ref Rlog (+ (* (call ulong mm) (call ulong nexp)) (call ulong r))) tot))
+            ((set! (ref ShGate mm) (/ (f 1.0) (fadd-rn-op (f 1.0) (expf (neg tot))))))))
+        (barrier)))))
 
 ;; 3. Portable `EMMU` FP16-Store / FP32-Acc `K`-Fold Speculative Multi-Session GDN
 ;;    Unlocks `B=6xK=4=24` and `B=8xK=3=24` on 24 GiB silicon with `0` extra VRAM!

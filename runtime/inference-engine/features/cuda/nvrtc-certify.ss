@@ -89,8 +89,10 @@
          (cst-tc   (sexpr->c-tree (stl.emit-portable-q80-tc-int8-unit L) #t))
          (cst-moe  (sexpr->c-tree (stl.emit-portable-moe-tc-int8-unit L) #t))
          (cst-lm   (sexpr->c-tree (stl.emit-portable-lmhead-q6k-tc-unit L) #t))
+         (cst-fast (sexpr->c-tree (stl.emit-portable-tc-fast-m8-and-q4k-unit L) #t))
          (cst-gdn  (sexpr->c-tree (stl.emit-portable-emmu-fp16-gdn-unit L) #t))
          (cst-gsp  (sexpr->c-tree (stl.emit-portable-emmu-fp16-gdn-spec-unit L) #t))
+         (cst-het  (sexpr->c-tree (stl.emit-portable-emmu-q8-and-hetero-gdn-unit L) #t))
          (cst-holo (sexpr->c-tree
                      (cons 'cuda-unit
                            (append (stl-cuda.emit-cuda-portable-compat-prelude)
@@ -115,10 +117,12 @@
                      (if tc?
                        (list (list 'stile-tc-int8     'high-occ-cta 10 cst-tc)
                              (list 'stile-moe-tc-int8 'high-occ-cta 14 cst-moe)
-                             (list 'stile-lm-q6k-tc   'high-occ-cta 10 cst-lm))
+                             (list 'stile-lm-q6k-tc   'high-occ-cta 10 cst-lm)
+                             (list 'stile-tc-fast-m8  'high-occ-cta 14 cst-fast))
                        '())
                      (list (list 'stile-emmu-gdn      'high-occ-cta 4  cst-gdn)
                            (list 'stile-emmu-gdn-spec 'high-occ-cta 4  cst-gsp)
+                           (list 'stile-emmu-q8-het   'high-occ-cta 8  cst-het)
                            (list 'stile-holo-moe      'high-occ-cta 10 cst-holo)
                            (list 'stile-logit-ent     'high-occ-cta 8  cst-ent)
                            (list 'stile-oopp-s32      'high-occ-cta 20 cst-s32)))))

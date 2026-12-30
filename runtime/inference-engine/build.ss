@@ -54,6 +54,7 @@
         "features/cuda/multisess-ffn-emit"
         "features/cuda/multisess-batch-serve"
         "features/cuda/multisess-spec-serve"
+        "features/cuda/emmu-unified-serve"
         "features/cuda/openai-serve-adapter"
         "features/cuda/http-gateway"
         "execution-engine-protos"

@@ -55,6 +55,8 @@
         "portable-simt-tiles"
         "portable-moe-tc-tiles"
         "portable-lmhead-gdn-tiles"
+        "portable-tc-fast-tiles"
+        "portable-emmu-hetero-tiles"
         "pipe-loop"
         "pipe-dag"
         "pipe-gantt"

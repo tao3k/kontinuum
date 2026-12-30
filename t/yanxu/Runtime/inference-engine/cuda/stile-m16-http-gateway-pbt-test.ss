@@ -93,14 +93,14 @@
         (check (stl-cuda.cuda-multisess-spec-shannon-admit? 2 4 3) => #f)
         (check (stl-cuda.cuda-multisess-spec-shannon-admit? 3 4 3) => #t)
         (check (stl-cuda.cuda-multisess-spec-shannon-admit? 2 3 4) => #t)
-        ;; Dynamic graph slot keeps 1..11 disjoint [4..14] and maps 12..24 to slot 14 (leaving 15 for spec!)
+        ;; Dynamic graph slot keeps 1..11 disjoint [4..14] and maps 12..32 to slot 14 (leaving 15 for spec!)
         (let lp ((b 1))
-          (when (fx<= b 24)
+          (when (fx<= b 32)
             (let ((sl (msess.cuda-multisess-dynamic-graph-slot b)))
               (check (and (fx>= sl 4) (fx<= sl 14)) => #t))
             (lp (fx+ b 1))))
         (check-exception (msess.cuda-multisess-dynamic-graph-slot 0) error?)
-        (check-exception (msess.cuda-multisess-dynamic-graph-slot 25) error?)))
+        (check-exception (msess.cuda-multisess-dynamic-graph-slot 33) error?)))
 
     (test-case "HostHttpServerCap. OpenAI Gateway serves /health, /v1/models, JSON, SSE & DRed 409"
       (dock-formal-proof-kernel-capability!)
