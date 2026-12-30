@@ -22,12 +22,14 @@
         "./features/ascend/memory.ss"
         "lowering.ss"
         "syntax.ss"
+        "amx-attn-primitives.ss"
         "geometry.ss"
         "contract.ss"
         "pipe-loop.ss"
         "target-physics.ss"
         "pipe-gantt.ss"
         "./features/ascend/shadow-firewall.ss"
+        "./features/metal/firewall.ss"
         "pipe-session.ss"
         "sram-lifetime.ss"
         "tail-split.ss"
@@ -60,12 +62,14 @@
   (import: "./features/ascend/memory.ss")
   (import: "lowering.ss")
   (import: "syntax.ss")
+  (import: "amx-attn-primitives.ss")
   (import: "geometry.ss")
   (import: "contract.ss")
   (import: "pipe-loop.ss")
   (import: "target-physics.ss")
   (import: "pipe-gantt.ss")
   (import: "./features/ascend/shadow-firewall.ss")
+  (import: "./features/metal/firewall.ss")
   (import: "pipe-session.ss")
   (import: "sram-lifetime.ss")
   (import: "tail-split.ss")
@@ -236,6 +240,14 @@
   .evaluate-abba-gate: evaluate-npu-abba-gate
   .resolve-knowledge-ledger: resolve-npu-knowledge-ledger
   .admit-npu-shadow-candidate: admit-npu-shadow-candidate
+  .resolve-metal-knowledge-ledger: resolve-metal-knowledge-ledger
+  .metal-knowledge-ledger-blocked?: metal-knowledge-ledger-blocked?
+  .metal-splitk-wks-admissible?: metal-splitk-wks-admissible?
+  .certify-metal-cst:        certify-metal-kernel-cst
+  .certify-metal-kernel:     certify-metal-kernel-ast
+  .emit-amx-diag-rescale:    emit-simt-amx-diag-rescale-stmts
+  .emit-rope-freq-init:      emit-simt-rope-freq-table-init-stmts
+  .emit-amx-warp-epilogue:   emit-simt-amx-warp-private-store-stmts
   .stagger-ub-offset:        npu-stagger-ub-offset
   .allocate-staggered-ub:    allocate-staggered-ub-layout
   .make-l1-nz-zn-alias:      make-l1-nz-zn-alias

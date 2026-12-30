@@ -26,6 +26,7 @@
 (import (only-in :clan/poo/object .def)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  u32s->u8v-le pack-gpu-dispatch-256b!)
+        (only-in :tao3k/kontinuum/kernel/s-tile-lang/objects metal-splitk-wks-admissible?)
         :tao3k/kontinuum/std/contracts/objects
         "device-program.ss"
         "unified-wave-compiler.ss"
@@ -500,7 +501,8 @@
            (sk-pso  (cond ((fx= sk-s 0) -1)
                           ((fx<= eff-b 8) a.p-sk-m8)
                           (else a.p-sk-m16)))
-           (use-wks? (and (fixnum? wks-sk?)
+           (use-wks? (and (metal-splitk-wks-admissible? eff-b)
+                          (fixnum? wks-sk?)
                           (not (fx= (fxand wks-sk? (if (fx<= eff-b 8) 1 2)) 0))))
            (sk-gx   (if use-wks? (%cdiv N 32) gx64))
            (sk-bx   (if (and use-wks? (fx<= eff-b 8)) 128 256)))

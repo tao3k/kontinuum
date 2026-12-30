@@ -65,11 +65,12 @@
       (mma-mulacc ,o-b fp fv1))
     (barrier)))
 
-;; Compact straight-line epilogue tile store (ZERO nested loops -> zero register spill on o0..o7).
+;; Compact straight-line warp-private epilogue tile store (`my_buf = sS + sg * 64` is
+;; disjoint per warp -> `(warp-barrier)` eliminates 8..16 redundant full-TG 256t barriers!).
 (def (%amx-gqa-emit-store-tile L o-sym base-expr D is-first?)
   (tile-ir-stmts L
     (mma-store ,o-sym my_buf 8 (u 0) (u 0))
-    (barrier)
+    (warp-barrier)
     (for (decl uint i lane) (< i (u 64)) (+= i (u 32))
       (decl uint r (shr i (int 3)))
       (decl uint lc (bit-and i (u 7)))
@@ -97,7 +98,7 @@
                   (if (and (== sg (u 0)) (== lc (u 0)))
                     ((set! (ref part_ml ps) (call float2 (ref sRowM r) (ref sRowL r))))))
                 '()))))))
-    (barrier)))
+    (warp-barrier)))
 
 ;; Single post-epilogue warp-parallel continuous-batching private suffix pass (runs ONLY when
 ;; `cb_mode && pid == P - 1`, after all AMX accumulators `o0..o_{n-acc-1}` are dead!).
@@ -217,7 +218,18 @@
              (set! (ref sRowBmask tid)
                    (?: (and (< tid n_rows) (== is_tree (u 1)))
                        (ref (ptr-field tm ancestor_mask) b) (ul 0)))))
-          ;; Load Q[8 x D] once as half4
+          ;; Load Q[8 x D] once as half4; warp 0 folds sCtrl[0..2] before the single barrier!
+          (if (== sg (u 0))
+            ((warp-barrier)
+             (if (== lane (u 0))
+               ((decl uint lo (ref sRowTmin (u 0)))
+                (decl uint hi (?: cb_mode cb_p (ref sRowTlim (u 0))))
+                (for (decl uint r (u 1)) (< r n_rows) (++ r)
+                  (set! lo (call min lo (ref sRowTmin r)))
+                  (if (not cb_mode) ((set! hi (call max hi (ref sRowTlim r))))))
+                (set! (ref sCtrl (u 0)) lo)
+                (set! (ref sCtrl (u 1)) hi)
+                (set! (ref sCtrl (u 2)) (u 0))))))
           (for (decl uint idx tid) (< idx (u ,(* 8 q-f4))) (+= idx (u 256))
             (decl uint r (shr idx (int ,q-shift)))
             (decl uint c4 (shl (bit-and idx (u ,q-mask)) (int 2)))
@@ -230,16 +242,6 @@
                                  (call ulong c4)))
                (st-local half4 (+ sQ (+ (* r (u ,st-q)) c4)) (f32x4->f16x4 (ld-ro float4 (+ Q qb)))))
               ((st-local half4 (+ sQ (+ (* r (u ,st-q)) c4)) (call half4 (f16-lit 0.0))))))
-          (barrier)
-          (if (== tid (u 0))
-            ((decl uint lo (ref sRowTmin (u 0)))
-             (decl uint hi (?: cb_mode cb_p (ref sRowTlim (u 0))))
-             (for (decl uint r (u 1)) (< r n_rows) (++ r)
-               (set! lo (call min lo (ref sRowTmin r)))
-               (if (not cb_mode) ((set! hi (call max hi (ref sRowTlim r))))))
-             (set! (ref sCtrl (u 0)) lo)
-             (set! (ref sCtrl (u 1)) hi)
-             (set! (ref sCtrl (u 2)) (u 0))))
           (barrier)
           (decl uint t_lo_all (ref sCtrl (u 0)))
           (decl uint t_hi_all (ref sCtrl (u 1)))
@@ -302,11 +304,8 @@
                  (set! (ref sDiag (* r (u 9))) alpha)
                  (if need_rs ((set! (ref sCtrl (u 2)) (u 1)))))))
             (barrier)
-            ;; 1-cycle zero-barrier diagonal AMX rescale whenever any row raised m_new
-            (if (!= (ref sCtrl (u 2)) (u 0))
-              ((mma-acc fdiag)
-               (mma-load fdiag sDiag 8 (u 0) (u 0) #f)
-               (splice (map (lambda (osym) (tile-ir L (mma-mul ,osym fdiag ,osym))) os))))
+            ;; 1-cycle zero-barrier diagonal AMX rescale via shared `s-tile-lang` primitive
+            (splice (emit-simt-amx-diag-rescale-stmts L '(ref sCtrl (u 2)) 'sDiag os))
             ;; P @ V chunk 0 (already staged in sKV)
             (splice (%amx-gqa-emit-pv-chunk L 'o0 'o1 st-kv))
             ;; Remaining P @ V chunks (1 for D=256, 3 for D=512)

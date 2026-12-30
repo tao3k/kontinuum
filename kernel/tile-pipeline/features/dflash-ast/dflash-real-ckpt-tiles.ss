@@ -29,6 +29,7 @@
   DFlashCtxKvWriteF16Op.
   DFlashBidirAttnSwF16Op.
   DFlashBidirAttnSwAmxF16Op.
+  DFlashBidirAttnSwAmxHd128F16Op.
   DFlashBidirAttnSwAmxSkF16Op.
   DFlashBidirAttnSwSkReduceF16Op.
   DFlashCbnReduceTop2Op.
@@ -401,6 +402,7 @@
     DFlashCtxKvWriteF16Op.
     DFlashBidirAttnSwF16Op.
     DFlashBidirAttnSwAmxF16Op.
+    DFlashBidirAttnSwAmxHd128F16Op.
     DFlashBidirAttnSwAmxSkF16Op.
     DFlashBidirAttnSwSkReduceF16Op.
     DFlashCbnReduceTop2Op.))

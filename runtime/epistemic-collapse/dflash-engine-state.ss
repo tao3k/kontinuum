@@ -8,6 +8,7 @@
 
 (import (only-in :clan/poo/object .@)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops pack-gpu-dispatch-256b!)
+        (only-in :tao3k/kontinuum/kernel/s-tile-lang/objects metal-splitk-wks-admissible?)
         :tao3k/kontinuum/std/algorithms/entropy-tree-governor
         (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp current-epistemic-collapse-think-oopp-spec)
         :tao3k/kontinuum/runtime/wavefront/device-program
@@ -140,7 +141,8 @@
    (p-q4-top2-m16 : :fixnum)
    (p-q4-top2-mg : :fixnum)
    (wks-sk-m8? : :boolean)
-   (wks-sk-m16? : :boolean))
+   (wks-sk-m16? : :boolean)
+   (p-bidir-sw-amx-hd128 : :fixnum))
   transparent: #t final: #t)
 
 (def (%dflash-drain-prefetch! (e : dflash-block-engine)) => :void
@@ -215,16 +217,18 @@
                (p-gth (%pso1 prog "mg_dflash_gather_f16_to_f32_b")) (p-ck16 (%pso1 prog "mg_dflash_ctx_kv_write_f16_b"))
                (p-asw (%pso1 prog "mg_dflash_bidir_attn_sw_f16_b"))
                (p-aswa (%pso1 prog "mg_dflash_bidir_attn_sw_amx_f16_b"))
+               (p-aswa128 (%pso1 prog "mg_dflash_bidir_attn_sw_amx_hd128_f16_b"))
                (p-aswsk (%pso1 prog "mg_dflash_bidir_attn_sw_amx_sk_f16_b"))
                (p-aswred (%pso1 prog "mg_dflash_bidir_attn_sw_sk_reduce_f16_b"))
                (p-cb8 (%cbn-pso-for-dtype prog tp.lm-dtype #f))
                (p-cb16 (%cbn-pso-for-dtype prog tp.lm-dtype #t)) (p-cbr (%pso1 prog "mg_dflash_cbn_reduce_top2_b")) (nblks (%cdiv V 32))
                (p-wks8 (%pso1 prog "mg_qmm_q4gpu_wks_sk_m8"))
-               (p-sk8 (if (fx>= p-wks8 0) p-wks8 (%pso1 prog "mg_qmm_q4gpu_sk_m8")))
-               ;; Keep `Q4_0_GPU` `wks_sk_m8` strictly on `B <= 8` and `128t` `sk_m16` on `B = 9..16`
-               ;; (`256t` `wks_sk_m16` reduces TG/core occupancy on `M=16`: `12.09 -> 7.58 ms`, `-37.3%`).
+               (p-sk8 (if (and (metal-splitk-wks-admissible? 8) (fx>= p-wks8 0)) p-wks8 (%pso1 prog "mg_qmm_q4gpu_sk_m8")))
+               ;; Single-source-of-truth Law F via `STileLang.metal-splitk-wks-admissible?`:
+               ;; `wks_sk` strictly `B <= 8`; `B = 9..16` MUST use `mg_qmm_q4gpu_sk_m16`.
                (p-sk16 (%pso1 prog "mg_qmm_q4gpu_sk_m16"))
-               (wks8? (fx>= p-wks8 0)) (wks16? #f)
+               (wks8? (and (metal-splitk-wks-admissible? 8) (fx>= p-wks8 0)))
+               (wks16? (metal-splitk-wks-admissible? 16))
                (p-top2-m8 (%pso1 prog "mg_dflash_lmhead_q4gpu_top2_m8"))
                (p-top2-m16 (%pso1 prog "mg_dflash_lmhead_q4gpu_top2_m16"))
                (p-top2-mg (%pso1 prog "mg_dflash_lmhead_top2_merge_b"))
@@ -298,7 +302,7 @@
                 bd 0 0 #f
                 p-bf16v4-1 p-bf16v4-2 p-bf16v4-4 p-bf16v4-8
                 0 1.2 0 (make-hash-table-eqv) '() 8 (make-hash-table) kfr-draft 0
-                p-top2-m8 p-top2-m16 p-top2-mg wks8? wks16?))))))))
+                p-top2-m8 p-top2-m16 p-top2-mg wks8? wks16? p-aswa128))))))))
 
 
 ;; Coordinate-aligned rollback (`ADS-DF-2` + `SB-20`) preserving `base-pos + ctx-len + pending-stash <= target-pos`.

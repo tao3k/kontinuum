@@ -263,6 +263,7 @@
     "mg_lmhead_shortlist_r1_pk_v16_f16_q6_k"
     "mg_lmhead_shortlist_r1_pk_v16_f16_q4_0"
     "mg_dflash_bidir_attn_sw_amx_f16_b"
+    "mg_dflash_bidir_attn_sw_amx_hd128_f16_b"
     "mg_dflash_bidir_attn_sw_amx_sk_f16_b"
     "mg_dflash_bidir_attn_sw_sk_reduce_f16_b"
     "mg_dflash_qk_rmsnorm_dual_b"

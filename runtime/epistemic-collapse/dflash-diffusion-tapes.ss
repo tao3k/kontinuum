@@ -533,10 +533,13 @@
                          (make-dag-node (list (make-dag-access h-so 'all) (make-dag-access h-sm 'all))
                                         (list (make-dag-access h-attn 'all)) #f))))
                     ((bidir-sw-amx)
-                     (%pack2d! tape ci e.p-bidir-sw-amx ap.gx ap.gy ap.threads-tg
-                               `((0 ,h-qkv) (1 ,(%h-dev lb.ctx-k)) (2 ,(%h-dev lb.ctx-v)) (3 ,h-attn))
-                               `((4 ,(u32s->u8v-le (list e.n-q))) (5 ,(u32s->u8v-le (list e.n-kv))) (6 ,(u32s->u8v-le (list e.hd)))
-                                 (7 ,(u32s->u8v-le (list e.ctx-len))) (8 ,(u32s->u8v-le (list bd))) (9 ,(u32s->u8v-le (list lb.win-len))) (10 ,(f32->u8v-le e.rope-theta))))
+                     (let ((p-exec (if (and (fx= e.hd 128) (fx>= e.p-bidir-sw-amx-hd128 0))
+                                     e.p-bidir-sw-amx-hd128
+                                     e.p-bidir-sw-amx)))
+                       (%pack2d! tape ci p-exec ap.gx ap.gy ap.threads-tg
+                                 `((0 ,h-qkv) (1 ,(%h-dev lb.ctx-k)) (2 ,(%h-dev lb.ctx-v)) (3 ,h-attn))
+                                 `((4 ,(u32s->u8v-le (list e.n-q))) (5 ,(u32s->u8v-le (list e.n-kv))) (6 ,(u32s->u8v-le (list e.hd)))
+                                   (7 ,(u32s->u8v-le (list e.ctx-len))) (8 ,(u32s->u8v-le (list bd))) (9 ,(u32s->u8v-le (list lb.win-len))) (10 ,(f32->u8v-le e.rope-theta)))))
                      (vector-set! dnodes ci
                        (make-dag-node (list (make-dag-access h-qkv 'all)
                                             (make-dag-access (%h-dev lb.ctx-k) 'all)
