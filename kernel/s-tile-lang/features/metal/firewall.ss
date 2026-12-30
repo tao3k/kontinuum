@@ -87,7 +87,11 @@
     (pk-verify-small-bm-bk32-barrier-regression
      . ((scope . paired-k-verify-small-bm)
         (severity . block)
-        (reason . "Shrinking small-batch verify MMA tiles (BM <= 16, PK-V8/PK-V16) from BK=64 to BK=32 regresses +10% to +41% by doubling threadgroup barriers and superblock header loads on small grids; use BK=64 K-major non-transposed sB[64][68] (-5.2% to -30.8%)")))))
+        (reason . "Shrinking small-batch verify MMA tiles (BM <= 16, PK-V8/PK-V16) from BK=64 to BK=32 regresses +10% to +41% by doubling threadgroup barriers and superblock header loads on small grids; use BK=64 K-major non-transposed sB[64][68] (-5.2% to -30.8%)")))
+    (q4-0-gemv-packed-u16x4-unaligned-replay
+     . ((scope . q4-0-gemv-decode)
+        (severity . block)
+        (reason . "Issuing 8-byte packed_ushort4 (uint2) loads across 18-byte (2B-aligned) Q4_0 blocks in memory-bound B=1 GEMV regresses +25.1% on Apple Silicon via unaligned LSU replay and uint->ushort shifts; keep four 2B ushort loads in mg_q4_0_zshift_blk8")))))
 
 (def (resolve-metal-knowledge-ledger (physics MetalAppleSiliconPhysics.))
   +metal-knowledge-ledger+)

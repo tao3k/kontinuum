@@ -31,9 +31,14 @@
 - SETTLEMENT_GATE :: [[file:../../../t/yanxu/Docs/org-contract-adversarial-test.ss::org-contract-adversarial-test][org-contract-adversarial-test]]
 :END:
 
-Primary-source style record distilled strictly from direct inspection of Vyzo's
-Gerbil Scheme compiler code in the =mighty-gerbils= organization:
-- Primary Source: =https://git.cons.io/mighty-gerbils/gernel/src/branch/compiler/first-ir/compiler/lower.ss=
+Primary-source style record distilled strictly from direct inspection (via =gt=
+CLI against =https://git.cons.io/mighty-gerbils/gernel=, branch
+=compiler/first-ir=) of Vyzo's Gerbil Scheme compiler, ABI, and test modules:
+- =abi/heap.ss= & =abi/providers.ss= (packed binary/heap ABI and extern maps)
+- =compiler/ast.ss=, =compiler/ir.ss=, =compiler/lower.ss= (AST/IR structs and lowering)
+- =compiler/verify.ss=, =compiler/live.ss=, =compiler/prune.ss=, =compiler/link.ss= (SSA passes)
+- =compiler/emit/asm.ss=, =compiler/x86-64/asm.ss=, =compiler/x86-64/emit.ss= (DSL macros and emitter)
+- =test/eval.ss= (graph oracle evaluator)
 - Scope: Pure Gerbil Scheme compiler, runtime, and AST-lowering modules.
 
 ** 26.02.10 Abstraction Boundary & Observed Idiom Contract
@@ -42,27 +47,51 @@ Gerbil Scheme compiler code in the =mighty-gerbils= organization:
 :END:
 
 #+begin_invariant
-Every idiom recorded in =26.02= is directly observed in =mighty-gerbils/gernel=
-(=compiler/lower.ss=). Contributors writing or refactoring Gerbil Scheme modules
-under this style record SHALL obey five structural disciplines:
-1. *Flat Internal =def= Over Nested =let*= Pyramids*: Bind sequential locals
-   and cohesive helper closures via flat internal =(def name expr)= and
+Every idiom recorded in =26.02= is directly observed in =mighty-gerbils/gernel=.
+Contributors authoring or refactoring Gerbil Scheme modules under this style
+record SHALL obey ten structural disciplines:
+1. *Concise Module Contract Header & Tightly Scoped Exports*: Begin each file
+   with a 1--5 line =;;;= invariant summary, selective =(import (only-in ...))=,
+   and explicit =(export (struct-out ...) fn1 fn2 ...)= (reserving =(export #t)=
+   strictly for pure DSL vocabulary files such as =compiler/x86-64/asm.ss=).
+2. *Typed Transparent =defstruct= Hierarchies & Explicit Return Contracts*:
+   Model core IR/state records with =(defstruct (sub base) ((f : T)) transparent: #t)=;
+   annotate pass boundaries with typed parameters =(x : T)=, optional defaults
+   =(captures : :fixnum := 0)=, nullable parameters =(arg :? :fixnum := #f)=,
+   union returns ===> (U :pair :boolean)=, multi-value returns ===> (Values A B)=,
+   and ===> :void=.
+3. *Flat Internal =def= Over Nested =let*= Pyramids*: Bind sequential locals
+   and cohesive local helpers via flat internal =(def name expr)= and
    =(def (helper ...) ...)= rather than deeply nested =(let* (...) (let (...) ...))=
    staircases.
-2. *Declarative =match= / =with= & Bracket Literals*: Destructure AST and IR
-   records via =(match x (['tag a b] ...) ...)= and =(with (['unit a . body] u) ...)=;
-   construct lists/IR nodes with bracket literals =[]= , =[a b]=, and ellipsis
-   splicing =['make-closure child (reverse captures) ...]=.
-3. *Concise Gerbil/Racket Shorthands*: Prefer single-binding =(let (v expr) ...)=,
-   =(when ...)= / =(unless ...)= early guard clauses, =(begin0 val (set! ...))=,
-   =(agetq k env)=, =(cut fn arg <>)=, dot-accessors (=ast.id=, =ast.units=),
-   and typed signatures =(def (f (x : T)) => R ...)=.
-4. *Small Single-Responsibility Procedures (=15--45= lines)*: Decompose complex
+4. *Declarative =match= / =with= & Bracket Literals*: Destructure records and
+   tagged lists via =(match x ([(? fixnum? n) (? symbol? kind) . fields] ...) ...)=,
+   alternation =[(and kind (or 'store-global 'assign-import)) desc _]=, predicate
+   guards =[(? (cut memq <> '(extern global))) ...]=, and =(with ([a b] x) ...)=;
+   build lists with bracket literals =[]= , =[a b]=, and ellipsis splicing
+   =['make-closure child (reverse captures) ...]=.
+5. *Anaphoric & Concise Gerbil/Racket Shorthands*: Prefer single-binding
+   =(let (v expr) ...)=, =(alet (x maybe) ...)= for non-false guards,
+   =(cond ((lookup ...) => (lambda (x) ...)))= arrow clauses, =(when ...)= /
+   =(unless ...)= early guards, =(begin0 val (set! ...))=, =(agetq k env)=,
+   =(cut fn arg <>)=, =andmap= / =ormap= / =let-values=, =1+= / =fx1+=,
+   dot-accessors (=g.blocks=, =g.origins=, =b.label=, =ast.id=).
+6. *Pass-Scoped Diagnostic & Validation Helpers*: Inside compiler/runtime passes,
+   define tiny local helpers such as =(def (fail msg arg) (error msg g.binding arg))=,
+   =(def (use! id) ...)=, and =(def (live? id) ...)= so every check attaches the
+   enclosing context with zero boilerplate; validate invariants at pass entry/exit.
+7. *Declarative =defrule= Vocabulary Macros*: Factor repetitive emitter or AST
+   syntax into minimal =defrule= definitions (as in =compiler/x86-64/asm.ss=)
+   rather than hand-assembling nested list templates at each call site.
+8. *Small Single-Responsibility Procedures (=15--45= lines)*: Decompose complex
    passes into sharp named local procedures (=fresh-label=, =start!=, =finish!=,
-   =extend=, =location=, =reference=, =bind-local=, =capture!=) instead of
-   monolithic 200-line bodies.
-5. *Invariant-Only Comments (2--3 lines max)*: Document *why* an invariant holds
-   or what edge case it guards; never narrate literal syntax or restate names.
+   =visit=, =edge!=, =retain=, =field=) instead of monolithic 200-line bodies.
+9. *Single-Topic Module Cohesion*: Split multi-concern files into compact
+   sibling modules (=ast.ss=, =ir.ss=, =lower.ss=, =verify.ss=, =live.ss=,
+   =prune.ss=, =link.ss=), keeping every Kontinuum module strictly =< 800= lines.
+10. *Invariant-Only Comments (2--3 lines max)*: Document *why* an invariant
+    holds or what edge case it guards; never narrate literal syntax or restate
+    identifiers.
 #+end_invariant
 
 ** 26.02.20 Verified Before/After Authoring Patterns
@@ -71,7 +100,8 @@ under this style record SHALL obey five structural disciplines:
 :END:
 
 The following patterns contrast verbose nested Scheme against the idiomatic
-=mighty-gerbils/gernel= style directly audited in =compiler/lower.ss=:
+=mighty-gerbils/gernel= style directly audited across =compiler/{ast,ir,lower,verify,prune,link}.ss=
+and =compiler/x86-64/asm.ss=:
 
 #+name: jd-26-02-src-1
 #+begin_src scheme
@@ -85,7 +115,15 @@ The following patterns contrast verbose nested Scheme against the idiomatic
 ;;         binding))
 ;;     (error "expected global" binding)))
 
-;; PREFER (mighty-gerbils/gernel lower.ss style):
+;; PREFER (mighty-gerbils/gernel ir.ss + lower.ss + verify.ss style):
+;; Transparent typed structs and explicit return contracts at pass boundaries.
+(defstruct graph (binding (blocks : (List block)) (origins : HashTable))
+  transparent: #t)
+(defstruct (case-graph graph) ((entries : List)) transparent: #t)
+
+(def (graph-entry? (g : graph) (label : :fixnum)) => (U :pair :boolean)
+  (if (case-graph? g) (assq label (case-graph-entries g)) (zero? label)))
+
 ;; Validate ownership before any form leaves its packet. Numeric IDs in
 ;; an imported definition have no meaning in the importing packet.
 (def (runtime-definition-binding (ast : packet) (id : :fixnum)) => List
@@ -97,15 +135,24 @@ The following patterns contrast verbose nested Scheme against the idiomatic
      binding)
     (else (error "expected a runtime global" binding))))
 
-;; PREFER: flat internal defs, begin0, agetq, cut, and bracket splicing.
-(def (build-closure-ir node env captures-fn)
+;; PREFER (prune.ss + link.ss style): flat internal defs, pass-scoped fail/use!/retain,
+;; alet, begin0, agetq, cut, let-values, and bracket splicing.
+(def (rewrite-pass (g : graph) (env : List)) => (Values graph (List :fixnum))
+  (def origins (make-hash-table-eq))
   (def next-id 0)
-  (def (fresh-id)
-    (begin0 next-id (set! next-id (fx1+ next-id))))
+  (def (fail msg arg) (error msg g.binding arg))
+  (def (fresh-id) (begin0 next-id (set! next-id (fx1+ next-id))))
+  (def (retain old new)
+    (alet (span (hash-get g.origins old))
+      (hash-put! origins new span))
+    new)
   (def (lookup id)
-    (or (agetq id env) (error "unbound local" id)))
-  (let (caps (map (cut lookup <>) (captures-fn node)))
-    ['make-closure (fresh-id) caps ...]))
+    (or (agetq id env) (fail "unbound local" id)))
+  (let (caps (map (cut lookup <>) '(0 1)))
+    (values g [(fresh-id) caps ...])))
+
+;; PREFER (x86-64/asm.ss style): minimal defrule vocabulary for repetitive forms.
+(defrule (cmov cc src dst) (asm-parts ("  cmov" cc " ") src ", " dst))
 #+end_src
 
 ** 26.02.30 Settlement Gate & Verification

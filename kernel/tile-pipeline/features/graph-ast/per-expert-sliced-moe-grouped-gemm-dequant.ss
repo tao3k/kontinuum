@@ -496,6 +496,8 @@
            ((for (decl uint zi (u 0)) (< zi (u 8)) (++ zi)
               (set! (ref sb_lo (* zi (u 68))) (f16-lit 0.0))
               (set! (ref sb_hi (* zi (u 68))) (f16-lit 0.0)))))))
+      ((string=? qname "iq4xs")
+       (emit-cmoe-w32-km-2t "iq4xs" L 'Wd 'row 'H 'nb 'k0 'b_h 'sB 'b_r 68))
       (else ;; q6_k
        (tile-ir-stmts L
          (if (< row H)

@@ -126,6 +126,7 @@
         "persistent-megakernel-rewriter"
         "actor-staging-overlap"
         "lumi-nocache-slab"
+        "pre-wired-transient-staging-core"
         "pre-wired-transient-staging"
         "expert-slab-split-ind-core"
         "expert-slab-split-ind-assemble"
