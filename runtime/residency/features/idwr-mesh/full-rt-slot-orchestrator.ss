@@ -626,8 +626,12 @@
                  (em0 (vector-ref v0 0)) (w0 (vector-ref v0 1)) (dp0 (vector-ref v0 2)) (da0 (vector-ref v0 3)) (ms0 (vector-ref v0 4))
                  (tel2 (if (and (%feat think-oopp force-close-ready? tg) (not (broken?-fn)) (fx> (fx- max-toks em0) 2))
                          (let* ((was-cl? (not (%feat think-oopp in-think-phase? tg)))
-                                (fc-auth (force-close-cert-authority (and cb #t) (and pdrv-cb #t))))
-                           (full-rt-wave-session-rollback-dflash! prog (:- (gpu-prog-pos prog) :fixnum))
+                                (fc-auth (force-close-cert-authority (and cb #t) (and pdrv-cb #t)))
+                                (fc-pos0 (:- (gpu-prog-pos prog) :fixnum))
+                                (fc-ctks (%feat think-oopp close-toks tg))
+                                (fc-mtp  (full-rt-wave-session-sync-mtp-forced-span-pre!
+                                           prog rt (%feat think-oopp last-tok tg))))
+                           (full-rt-wave-session-rollback-dflash! prog fc-pos0)
                            (let-values (((cl-tok cl-n)
                                          (%feat think-oopp force-close! tg tenc emit-token!
                                                 skip-pdrv-sync?: (eq? fc-auth 'bridge))))
@@ -642,6 +646,8 @@
                                (when cb
                                  (entropy-certificate-bridge-drain-deferred! cb)))
                              (when (fx> cl-n 0)
+                               (full-rt-wave-session-sync-mtp-forced-span-post!
+                                 rt fc-mtp fc-ctks cl-n fc-pos0)
                                (full-rt-wave-session-sync-dflash-forced-span! prog))
                              (flush-wave!)
                              (if (and (fx>= cl-tok 0) (fx> cl-n 0))
@@ -762,14 +768,20 @@
                                   (let ((exact-p1 (fx+ pos-before em1)))
                                     (when (fx> (:- (gpu-prog-pos prog) :fixnum) exact-p1)
                                       (gpu-prog-set-pos! prog exact-p1))))
-                                (full-rt-wave-session-rollback-dflash! prog (:- (gpu-prog-pos prog) :fixnum))
-                                (let-values (((ctok cn) (%feat think-oopp force-close! tg tenc emit-token!)))
-                                  (when (and (fx> cn 0) (procedure? on-think-close!-opt))
-                                    (on-think-close!-opt))
-                                  (when (fx> cn 0)
-                                    (full-rt-wave-session-sync-dflash-forced-span! prog))
-                                  (flush-wave!)
-                                  (values (if (fx>= ctok 0) ctok first-in-tok) cn)))
+                                (let* ((fc-pos0 (:- (gpu-prog-pos prog) :fixnum))
+                                       (fc-ctks (%feat think-oopp close-toks tg))
+                                       (fc-mtp  (full-rt-wave-session-sync-mtp-forced-span-pre!
+                                                  prog rt (%feat think-oopp last-tok tg))))
+                                  (full-rt-wave-session-rollback-dflash! prog fc-pos0)
+                                  (let-values (((ctok cn) (%feat think-oopp force-close! tg tenc emit-token!)))
+                                    (when (and (fx> cn 0) (procedure? on-think-close!-opt))
+                                      (on-think-close!-opt))
+                                    (when (fx> cn 0)
+                                      (full-rt-wave-session-sync-mtp-forced-span-post!
+                                        rt fc-mtp fc-ctks cn fc-pos0)
+                                      (full-rt-wave-session-sync-dflash-forced-span! prog))
+                                    (flush-wave!)
+                                    (values (if (fx>= ctok 0) ctok first-in-tok) cn))))
                               (begin
                                 ;; Natural `</think>` closed Phase 1: align speculative KV overshoot if any.
                                 (when (not (gpu-prog-has-recurrent? prog))

@@ -52,7 +52,8 @@ def splitSurgeSingleCbAdmissible
   decide (0 < nExperts) &&
   decide (0 < topK) &&
   decide (topK ≤ effLive) &&
-  decide (nExperts * 15 ≤ effLive * 100)
+  (decide (nExperts * 15 ≤ effLive * 100) ||
+   (decide (topK ≤ surgeLive) && decide (topK * 2 ≤ effLive)))
 
 theorem split_surge_closed_denied
     (splitIndReady t2Ready indGateReady compactPlanReady hasSaveRes : Bool)
@@ -104,11 +105,13 @@ theorem split_surge_monotone_in_eff_live
       hasSaveRes hasRecurrent gatedRecReady gatedBatchRecReady
       batch maxIndB gdnRo cooldownLeft surgeLive eff2 nExperts topK = true := by
   unfold splitSurgeSingleCbAdmissible at hAdmit ⊢
-  simp only [Bool.and_eq_true, decide_eq_true_eq] at hAdmit ⊢
+  simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at hAdmit ⊢
   rcases hAdmit with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩, h10⟩, h11⟩, h12⟩, h13⟩, h14⟩, h15⟩, h16⟩
   refine ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩, h10⟩, h11⟩, h12⟩, h13⟩, h14⟩, ?_⟩, ?_⟩
   · exact Nat.le_trans h15 hLe
-  · exact Nat.le_trans h16 (Nat.mul_le_mul_right 100 hLe)
+  · rcases h16 with hPct | ⟨hSg, h2K⟩
+    · left; exact Nat.le_trans hPct (Nat.mul_le_mul_right 100 hLe)
+    · right; exact ⟨hSg, Nat.le_trans h2K hLe⟩
 
 /-! ## Law 2: Zero Mid-Decode Eviction Deferral on Fixed-Buffer LUMI Slabs -/
 

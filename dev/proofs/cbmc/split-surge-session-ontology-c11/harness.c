@@ -48,7 +48,8 @@ static bool sso_split_surge_single_cb_admissible(
            (batch >= 1U) && (batch <= b_cap) && batch_rec_ok &&
            (cooldown_left == 0U) && surge_ok &&
            (n_experts > 0U) && (top_k > 0U) && (eff_live >= top_k) &&
-           ((uint64_t)eff_live * 100ULL >= (uint64_t)n_experts * 15ULL);
+           (((uint64_t)eff_live * 100ULL >= (uint64_t)n_experts * 15ULL) ||
+            ((surge_live >= top_k) && ((uint64_t)eff_live >= (uint64_t)top_k * 2ULL)));
 }
 
 static bool sso_lumi_mid_decode_defer_evict(
@@ -158,7 +159,8 @@ int main(void)
     if (cd > 0U) assert(!admit);
     if (admit) {
         assert(eff_live >= top_k);
-        assert((uint64_t)eff_live * 100ULL >= (uint64_t)n_exp * 15ULL);
+        assert(((uint64_t)eff_live * 100ULL >= (uint64_t)n_exp * 15ULL) ||
+               ((sg_live >= top_k) && ((uint64_t)eff_live >= (uint64_t)top_k * 2ULL)));
         assert(batch >= 1U && batch <= 8U);
     }
 

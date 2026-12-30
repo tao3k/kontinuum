@@ -22,6 +22,7 @@
                  context-ontology-contract-custom-label-count)
         (only-in :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
                  pre-wired-pool-state pre-wired-pool-state?
+                 pre-wired-pool-state-completed-epoch
                  pre-wired-pool-lookup-slot pre-wired-pool-complete-epoch!)
         (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
                  host-os-detailed-memory-telemetry
@@ -43,6 +44,7 @@
   ontology-intent-seed-concept-affinity!
   ontology-intent-has-learned-affinity?
   ontology-intent-set-focals!
+  ontology-intent-decay-concept-affinity!
   ontology-intent-refresh-surge!
   ontology-intent-activate!
   ontology-intent-retract-or-close!
@@ -175,32 +177,103 @@
             es)))))
   (void))
 
+(def (%layer-concept-affinity-vec
+       (bk : ontology-intent-residency-bank) (li : :fixnum) (concepts : :list)) => :s32vector
+  (let* ((E   (ontology-intent-residency-bank-n-experts bk))
+         (ht  (ontology-intent-residency-bank-concept-aff-ht bk))
+         (acc (make-s32vector E 0)))
+    (for-each
+      (lambda (cid)
+        (let ((vecs (hash-ref ht cid #f)))
+          (when (vector? vecs)
+            (let ((scv (:- (vector-ref (:- vecs :vector) li) :s32vector)))
+              (do ((e 0 (fx+ e 1))) ((fx>= e E))
+                (let ((v (s32vector-ref scv e)))
+                  (when (fx> v 0)
+                    (s32vector-set! acc e (fxmin 1000000 (fx+ (s32vector-ref acc e) v))))))))))
+      concepts)
+    acc))
+
 (def (%top-concept-experts-for-layer
        (bk : ontology-intent-residency-bank) (pool : pre-wired-pool-state)
        (li : :fixnum) (concepts : :list) (k-max : :fixnum)) => :list
   (if (or (null? concepts) (fx<= k-max 0))
     '()
     (let* ((E   (ontology-intent-residency-bank-n-experts bk))
-           (ht  (ontology-intent-residency-bank-concept-aff-ht bk))
-           (acc (make-s32vector E 0)))
+           (acc (%layer-concept-affinity-vec bk li concepts))
+           (pairs '()))
+      (do ((e 0 (fx+ e 1))) ((fx>= e E))
+        (let ((sc (s32vector-ref acc e)))
+          (when (and (fx> sc 0) (fx< (pre-wired-pool-lookup-slot pool li e) 0))
+            (set! pairs (cons (cons e sc) pairs)))))
+      (let lp ((xs (pre-wired-transient-sort-freq-desc pairs)) (k 0) (out '()))
+        (if (or (null? xs) (fx>= k k-max)) (reverse out)
+          (lp (cdr xs) (fx+ k 1) (cons (car xs) out)))))))
+
+;; Execute `plans = ((eid . surge-slot) ...)` using `0-NVMe` GPU-to-GPU Tier-2 -> Surge
+;; blits (`Law SRM-4`, `~5 us`) for experts already quiesced in Tier-2 ring, and batching
+;; all remaining plans into ONE parallel striped `F_NOCACHE` async DMA (`0` mmap binds).
+(def (%load-or-blit-surge-plans!
+       (drv : pre-wired-expert-slab-driver) (ls : lumi-nocache-slab)
+       (l : :fixnum) (lay : pre-wired-slab-layer) (plans : :list)
+       owner-tag ufn bfn) => :fixnum
+  (if (null? plans)
+    0
+    (let* ((stg     (:- (pre-wired-expert-slab-driver-staging drv) pre-wired-transient-staging))
+           (pool    (:- (pre-wired-expert-slab-driver-pool drv) pre-wired-pool-state))
+           (sup     (pre-wired-expert-slab-driver-split-up drv))
+           (sp?     (pre-wired-slab-layer-split-gu? lay))
+           (scap    (lumi-nocache-slab-surge-cap ls))
+           (sc      (pre-wired-transient-staging-stage-cap stg))
+           (rlayer  (pre-wired-transient-staging-ring-slot-layer stg))
+           (reid    (pre-wired-transient-staging-ring-slot-eid stg))
+           (rep     (pre-wired-transient-staging-ring-slot-gpu-ep stg))
+           (rinf    (pre-wired-transient-staging-ring-slot-inflight stg))
+           (rle2s   (pre-wired-transient-staging-ring-le2s stg))
+           (rle2-l  (and (fx>= l 0) (fx< l (vector-length rle2s))
+                         (:- (vector-ref rle2s l) :s32vector)))
+           (comp-ep (pre-wired-pool-state-completed-epoch pool))
+           (t2-gu   (pre-wired-transient-staging-stage-gu-buf stg))
+           (t2-dn   (pre-wired-transient-staging-stage-dn-buf stg))
+           (t2-up   (if (and sp? (pre-wired-split-up-staging? sup))
+                      (pre-wired-split-up-staging-stage-up-buf (:- sup pre-wired-split-up-staging))
+                      -1))
+           (t2-gs   (pre-wired-transient-staging-gu-stride stg))
+           (t2-ds   (pre-wired-transient-staging-dn-stride stg))
+           (t2-us   (if (and sp? (pre-wired-split-up-staging? sup))
+                      (pre-wired-split-up-staging-up-stride (:- sup pre-wired-split-up-staging))
+                      0))
+           (nvme-ps '())
+           (blitted 0))
       (for-each
-        (lambda (cid)
-          (let ((vecs (hash-ref ht cid #f)))
-            (when (vector? vecs)
-              (let ((scv (:- (vector-ref (:- vecs :vector) li) :s32vector)))
-                (do ((e 0 (fx+ e 1))) ((fx>= e E))
-                  (let ((v (s32vector-ref scv e)))
-                    (when (fx> v 0)
-                      (s32vector-set! acc e (fxmin 1000000 (fx+ (s32vector-ref acc e) v))))))))))
-        concepts)
-      (let ((pairs '()))
-        (do ((e 0 (fx+ e 1))) ((fx>= e E))
-          (let ((sc (s32vector-ref acc e)))
-            (when (and (fx> sc 0) (fx< (pre-wired-pool-lookup-slot pool li e) 0))
-              (set! pairs (cons (cons e sc) pairs)))))
-        (let lp ((xs (pre-wired-transient-sort-freq-desc pairs)) (k 0) (out '()))
-          (if (or (null? xs) (fx>= k k-max)) (reverse out)
-            (lp (cdr xs) (fx+ k 1) (cons (car xs) out))))))))
+        (lambda (mp)
+          (let* ((eid  (:- (car mp) :fixnum))
+                 (slot (:- (cdr mp) :fixnum))
+                 (t2s  (if (and rle2-l (fx>= eid 0) (fx< eid (s32vector-length rle2-l)))
+                         (s32vector-ref rle2-l eid)
+                         -1)))
+            (if (and (fx>= t2s 0) (fx< t2s sc)
+                     (or (not sp?) (fx>= t2-up 0))
+                     (ewm.srm-t2-to-surge-blit-admissible?
+                       (lumi-nocache-slab-closed? ls)
+                       (not (fx= (u8vector-ref rinf t2s) 0))
+                       scap t2s sc
+                       (s32vector-ref rlayer t2s) l
+                       (s32vector-ref reid t2s) eid
+                       (s32vector-ref rep t2s) comp-ep)
+                     (lumi-nocache-slab-blit-t2-to-surge!
+                       ls l eid slot owner-tag
+                       t2-gu t2-up t2-dn t2s t2-gs t2-us t2-ds ufn bfn))
+              (set! blitted (fx+ blitted 1))
+              (set! nvme-ps (cons mp nvme-ps)))))
+        plans)
+      (fx+ blitted
+           (if (pair? nvme-ps)
+             (lumi-nocache-slab-load-surge-plans!
+               ls l (pre-wired-slab-layer-gu-base-off lay)
+               (pre-wired-slab-layer-up-base-off lay) (pre-wired-slab-layer-dn-base-off lay)
+               (reverse nvme-ps) owner-tag ufn bfn)
+             0)))))
 
 (def (%sync-driver-surge-extra! (drv : pre-wired-expert-slab-driver) (extra : :fixnum)) => :void
   (let ((stg (pre-wired-expert-slab-driver-staging drv))
@@ -277,6 +350,10 @@
                             (lp (cdr xs) (if (fx= act 4) (cons (caar xs) a) a)))))))
       (set! (ontology-intent-residency-bank-last-envelope bk) env)
       (pre-wired-pool-complete-epoch! pool (pre-wired-expert-slab-driver-wave-epoch drv))
+      (let ((sup0 (pre-wired-expert-slab-driver-split-up drv)))
+        (if (pre-wired-split-up-staging? sup0)
+          (pre-wired-split-reap-pending-lookahead! stg sup0 (pre-wired-expert-slab-driver-prog drv) pool -1)
+          (pre-wired-transient-reap-async-lookahead! stg pool -1)))
       (when (lumi-nocache-slab? lslab)
         (let-values (((bfn ufn) (%driver-surge-bind/unbind drv)))
           (let* ((ls       (:- lslab lumi-nocache-slab))
@@ -320,10 +397,8 @@
                        (when (pair? plans)
                          (set! loaded
                            (fx+ loaded
-                                (lumi-nocache-slab-load-surge-plans!
-                                  ls l (pre-wired-slab-layer-gu-base-off lay)
-                                  (pre-wired-slab-layer-up-base-off lay) (pre-wired-slab-layer-dn-base-off lay)
-                                  (reverse plans) owner-tag ufn bfn))))))
+                                (%load-or-blit-surge-plans!
+                                  drv ls l lay (reverse plans) owner-tag ufn bfn))))))
                    (%sync-driver-surge-extra! drv (lumi-nocache-slab-surge-cap ls))
                    (set! (ontology-intent-residency-bank-hot-loaded-exps bk)
                      (fx+ (ontology-intent-residency-bank-hot-loaded-exps bk) loaded)))))))))
@@ -395,52 +470,111 @@
   (set! (ontology-intent-residency-bank-active-focals bk) focal-concepts)
   (void))
 
-;; Incrementally load newly-learned high-affinity experts into open Surge slots
-;; without tearing down or reloading already-resident Surge experts (`0` redundant NVMe!).
+;; Gentle turn-boundary recency decay (`3/4`) so newly routed Think/Answer experts
+;; cleanly outrank stale earlier-turn occupants under `1.25x` hysteresis without
+;; discarding persistent core concept experts.
+(def (ontology-intent-decay-concept-affinity!
+       (bk : ontology-intent-residency-bank) (concepts : :list)) => :void
+  (let ((ht (ontology-intent-residency-bank-concept-aff-ht bk))
+        (nl (ontology-intent-residency-bank-n-layers bk))
+        (E  (ontology-intent-residency-bank-n-experts bk)))
+    (for-each
+      (lambda (cid)
+        (let ((vecs (and (string? cid) (hash-ref ht cid #f))))
+          (when (vector? vecs)
+            (do ((l 0 (fx+ l 1))) ((fx>= l nl))
+              (let ((scv (:- (vector-ref (:- vecs :vector) l) :s32vector)))
+                (do ((e 0 (fx+ e 1))) ((fx>= e E))
+                  (let ((v (s32vector-ref scv e)))
+                    (when (fx> v 0)
+                      (s32vector-set! scv e (fxquotient (fx* v 3) 4))))))))))
+      concepts))
+  (void))
+
+;; Incrementally load newly-learned high-affinity experts into open Surge slots OR
+;; perform bounded hysteresis in-place cold-Surge replacement (`Law SRM-3`, `0 B`
+;; extra allocation) using `0-NVMe` Tier-2 -> Surge GPU blits (`Law SRM-4`) whenever
+;; candidates are already resident in Tier-2 ring!
 (def (ontology-intent-refresh-surge!
        (bk : ontology-intent-residency-bank) (focal-concepts : :list)) => :fixnum
   (let* ((drv   (ontology-intent-residency-bank-drv bk))
          (pool  (:- (pre-wired-expert-slab-driver-pool drv) pre-wired-pool-state))
          (stg   (:- (pre-wired-expert-slab-driver-staging drv) pre-wired-transient-staging))
-         (lslab (pre-wired-transient-staging-lumi-slab stg)))
+         (lslab (pre-wired-transient-staging-lumi-slab stg))
+         (tel   (host-os-detailed-memory-telemetry))
+         (prs   (host-memory-telemetry-kernel-pressure-level tel))
+         (swp   (host-memory-telemetry-swapout-pages-per-s tel)))
     (set! (ontology-intent-residency-bank-active-focals bk) focal-concepts)
-    (if (not (and (lumi-nocache-slab? lslab)
-                  (fx> (lumi-nocache-slab-surge-cap (:- lslab lumi-nocache-slab)) 0)))
+    (if (or (fx> prs 0) (fx> swp 0)
+            (not (and (lumi-nocache-slab? lslab)
+                      (fx> (lumi-nocache-slab-surge-cap (:- lslab lumi-nocache-slab)) 0))))
       0
       (let* ((ls     (:- lslab lumi-nocache-slab))
              (cur-c  (lumi-nocache-slab-surge-cap ls))
              (lays   (pre-wired-expert-slab-driver-layers drv))
              (nl     (ontology-intent-residency-bank-n-layers bk))
              (owner  (if (pair? focal-concepts) (car focal-concepts) "intent"))
+             (hyst   25)
+             (sup0   (pre-wired-expert-slab-driver-split-up drv))
+             (preds-v (make-vector nl '()))
              (loaded 0))
         (pre-wired-pool-complete-epoch! pool (pre-wired-expert-slab-driver-wave-epoch drv))
+        (if (pre-wired-split-up-staging? sup0)
+          (pre-wired-split-reap-pending-lookahead! stg sup0 (pre-wired-expert-slab-driver-prog drv) pool -1)
+          (pre-wired-transient-reap-async-lookahead! stg pool -1))
         (let-values (((bfn ufn) (%driver-surge-bind/unbind drv)))
           (do ((l 0 (fx+ l 1))) ((fx>= l nl))
-            (let* ((lay   (:- (vector-ref lays l) pre-wired-slab-layer))
-                   (seid  (:- (vector-ref (:- (lumi-nocache-slab-surge-slot-eids ls) :vector) l) :s32vector))
-                   (cands (%top-concept-experts-for-layer bk pool l focal-concepts cur-c))
-                   (plans '())
-                   (s-cur 0))
+            (let* ((lay     (:- (vector-ref lays l) pre-wired-slab-layer))
+                   (seid    (:- (vector-ref (:- (lumi-nocache-slab-surge-slot-eids ls) :vector) l) :s32vector))
+                   (acc     (%layer-concept-affinity-vec bk l focal-concepts))
+                   (cands   (%top-concept-experts-for-layer bk pool l focal-concepts (fx+ cur-c 8)))
+                   (pinned  (make-u8vector cur-c 0))
+                   (plans   '())
+                   (rep-cnt 0))
               (for-each
                 (lambda (pr)
-                  (let ((eid (:- (car pr) :fixnum)))
+                  (let ((eid   (:- (car pr) :fixnum))
+                        (c-aff (:- (cdr pr) :fixnum)))
                     (when (fx< (lumi-nocache-slab-lookup-surge-slot ls l eid) 0)
-                      (let flp ((s s-cur))
-                        (when (fx< s cur-c)
-                          (if (fx< (s32vector-ref seid s) 0)
-                            (begin
-                              (set! plans (cons (cons eid s) plans))
-                              (set! s-cur (fx+ s 1)))
-                            (flp (fx+ s 1))))))))
+                      ;; Prefer empty Surge slot first; otherwise bounded hysteresis in-place replacement.
+                      (let ((free-s (let flp ((s 0))
+                                      (cond ((fx>= s cur-c) -1)
+                                            ((and (fx= (u8vector-ref pinned s) 0)
+                                                  (fx< (s32vector-ref seid s) 0))
+                                             s)
+                                            (else (flp (fx+ s 1)))))))
+                        (if (fx>= free-s 0)
+                          (begin
+                            (u8vector-set! pinned free-s 1)
+                            (set! plans (cons (cons eid free-s) plans)))
+                          (let-values (((vic-s vic-aff)
+                                        (let vlp ((s 0) (bs -1) (ba 2000000000))
+                                          (if (fx>= s cur-c)
+                                            (values bs ba)
+                                            (let ((oe (s32vector-ref seid s)))
+                                              (if (and (fx= (u8vector-ref pinned s) 0) (fx>= oe 0))
+                                                (let ((va (s32vector-ref acc oe)))
+                                                  (if (fx< va ba)
+                                                    (vlp (fx+ s 1) s va)
+                                                    (vlp (fx+ s 1) bs ba)))
+                                                (vlp (fx+ s 1) bs ba)))))))
+                            (when (and (fx>= vic-s 0)
+                                       (ewm.srm-surge-replace-admissible?
+                                         #f #f #f prs swp rep-cnt cur-c c-aff vic-aff hyst))
+                              (u8vector-set! pinned vic-s 1)
+                              (set! plans (cons (cons eid vic-s) plans))
+                              (set! rep-cnt (fx+ rep-cnt 1)))))))))
                 cands)
               (when (pair? plans)
                 (set! loaded
                   (fx+ loaded
-                       (lumi-nocache-slab-load-surge-plans!
-                         ls l (pre-wired-slab-layer-gu-base-off lay)
-                         (pre-wired-slab-layer-up-base-off lay)
-                         (pre-wired-slab-layer-dn-base-off lay)
-                         (reverse plans) owner ufn bfn)))))))
+                       (%load-or-blit-surge-plans!
+                         drv ls l lay (reverse plans) owner ufn bfn))))
+              (vector-set! preds-v l
+                (let plp ((xs cands) (k 0) (out '()))
+                  (if (or (null? xs) (fx>= k 6)) (reverse out)
+                    (plp (cdr xs) (fx+ k 1) (cons (car (car xs)) out))))))))
+        (pre-wired-transient-set-ontology-preds! stg preds-v)
         (set! (ontology-intent-residency-bank-hot-loaded-exps bk)
           (fx+ (ontology-intent-residency-bank-hot-loaded-exps bk) loaded))
         loaded))))

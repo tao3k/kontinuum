@@ -58,8 +58,13 @@
       (check (ewm.sso-split-surge-single-cb-admissible?
                #f #t #t #t #t #t #t #t #t 9 16 1 0 53 66 256 8)
              => #f)
+      ;; Moderate-RAM 35B witness (13 Base + 23 Surge = 36 / 256 = 4.5x K >= 2K) admits cleanly!
       (check (ewm.sso-split-surge-single-cb-admissible?
-               #f #t #t #t #t #t #t #t #t 1 8 0 0 20 30 256 8)
+               #f #t #t #t #t #t #t #t #t 1 8 0 0 23 36 256 8)
+             => #t)
+      ;; Sub-K surge (< top-k) and sub-15% stays denied
+      (check (ewm.sso-split-surge-single-cb-admissible?
+               #f #t #t #t #t #t #t #t #t 1 8 0 0 4 15 256 8)
              => #f))
 
     (test-case "LUMI fixed-buffer slab never defers mid-decode eviction while preserving legacy mmap deferral"

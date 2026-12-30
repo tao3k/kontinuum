@@ -35,10 +35,22 @@
                  pre-wired-pool-state
                  pre-wired-pool-state?
                  pre-wired-pool-state-cap-per-layer
-                 pre-wired-pool-state-n-experts)
+                 pre-wired-pool-state-n-experts
+                 pre-wired-pool-state-top-k)
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-transient-staging
                  pre-wired-transient-staging?
-                 pre-wired-transient-layer-live-hot)
+                 pre-wired-transient-layer-live-hot
+                 pre-wired-transient-staging-lumi-slab)
+        (only-in :tao3k/kontinuum/runtime/wavefront/lumi-nocache-slab
+                 lumi-nocache-slab
+                 lumi-nocache-slab?
+                 lumi-nocache-slab-surge-cap
+                 lumi-nocache-slab-surge-live-at)
+        (prefix-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/interface ewm.)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
+                 host-os-detailed-memory-telemetry
+                 host-memory-telemetry-kernel-pressure-level
+                 host-memory-telemetry-swapout-pages-per-s)
         (only-in :tao3k/kontinuum/runtime/wavefront/wavefront-residency-algebra ect-moe-cold-probe-batch-cap)
         "../../cegar-early-exit-driver.ss"
         :tao3k/kontinuum/runtime/wavefront/moe-certified-sparse-driver
@@ -113,9 +125,14 @@
          (when (and slot (SubMsDraftSlotIface? slot) (not (epistemic-wave-session-mtp-midturn-wake-used? s)))
            (let* ((pl (pre-wired-expert-slab-driver-pool pdrv))
                   (st (pre-wired-expert-slab-driver-staging pdrv))
-                  (cap (if (pre-wired-pool-state? pl) (pre-wired-pool-state-cap-per-layer (:- pl pre-wired-pool-state)) 0))
+                  (ls (and (pre-wired-transient-staging? st) (pre-wired-transient-staging-lumi-slab st)))
+                  (cap0 (if (pre-wired-pool-state? pl) (pre-wired-pool-state-cap-per-layer (:- pl pre-wired-pool-state)) 0))
                   (ne  (if (pre-wired-pool-state? pl) (pre-wired-pool-state-n-experts (:- pl pre-wired-pool-state)) 0))
-                  (h0  (if (pre-wired-transient-staging? st) (pre-wired-transient-layer-live-hot st 0) 0)))
+                  (bh0 (if (pre-wired-transient-staging? st) (pre-wired-transient-layer-live-hot st 0) 0))
+                  (sgc (if (lumi-nocache-slab? ls) (lumi-nocache-slab-surge-cap (:- ls lumi-nocache-slab)) 0))
+                  (sgl (lumi-nocache-slab-surge-live-at ls 0))
+                  (cap (ewm.srm-effective-residency cap0 sgc ne))
+                  (h0  (ewm.srm-effective-residency bh0 sgl ne)))
              (when (overram-midturn-residency-canary-wake?
                      (not (pre-wired-expert-slab-driver-inram-strided? pdrv))
                      (pre-wired-expert-slab-driver-split-ind-batch-ready? pdrv)
@@ -528,24 +545,38 @@
            (n-exp (if (pre-wired-pool-state? pool)
                     (pre-wired-pool-state-n-experts (:- pool pre-wired-pool-state))
                     0))
+           (top-k (if (pre-wired-pool-state? pool)
+                    (pre-wired-pool-state-top-k (:- pool pre-wired-pool-state))
+                    8))
            (cap0  (if (pre-wired-pool-state? pool)
                     (pre-wired-pool-state-cap-per-layer (:- pool pre-wired-pool-state))
                     0))
            (stg   (and (pre-wired-expert-slab-driver? pdrv)
                        (pre-wired-expert-slab-driver-staging pdrv)))
+           (lslab (and (pre-wired-transient-staging? stg)
+                       (pre-wired-transient-staging-lumi-slab stg)))
            (hot0  (if (pre-wired-transient-staging? stg)
                     (pre-wired-transient-layer-live-hot stg 0)
                     0))
-           (imp?  (speculative-roi-overram-residency-improved? hot0 n-exp 75))
+           (sg-cap (if (lumi-nocache-slab? lslab)
+                     (lumi-nocache-slab-surge-cap (:- lslab lumi-nocache-slab))
+                     0))
+           (sg-liv (lumi-nocache-slab-surge-live-at lslab 0))
+           (eff-h0 (ewm.srm-effective-residency hot0 sg-liv n-exp))
+           (tel   (host-os-detailed-memory-telemetry))
+           (prs   (host-memory-telemetry-kernel-pressure-level tel))
+           (swp   (host-memory-telemetry-swapout-pages-per-s tel))
+           (imp?  (speculative-roi-overram-residency-improved? eff-h0 n-exp 75))
            (spl?  (and (pre-wired-expert-slab-driver? pdrv)
                        (pre-wired-expert-slab-driver-split-ind-batch-ready? pdrv)))
            (mwrm? (gpu-prog-mtp-warm? prog))
            (mimp? (or imp?
                       (and (SubMsDraftSlotIface? (jacobi-lookahead-planner-sub-ms-slot-opt (jacobi-device-driver-planner d)))
-                           (overram-split-ind-mtp-turn-admissible? over? spl? mwrm? #t hot0 cap0 n-exp))))
+                           (ewm.srm-surge-mtp-turn-admissible?
+                             over? spl? mwrm? #t prs swp hot0 sg-liv cap0 sg-cap n-exp top-k))))
            (sx-sk (speculative-roi-gate-skip-rem s.sx-roi-gate))
            (mt-sk (speculative-roi-gate-skip-rem (jacobi-device-driver-mtp-roi-gate d))))
-      (set! s.turn-start-hot0 hot0)
+      (set! s.turn-start-hot0 eff-h0)
       (set! s.mtp-midturn-wake-used? #f)
       (speculative-roi-gate-begin-turn-with-peer! s.sx-roi-gate over? imp? mt-sk)
       (jacobi-device-begin-turn-mtp-roi-gate!

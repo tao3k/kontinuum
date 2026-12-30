@@ -43,6 +43,7 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/lumi-nocache-slab
                  lumi-nocache-slab lumi-nocache-slab?
                  lumi-nocache-slab-surge-cap lumi-nocache-slab-surge-live-at)
+        (prefix-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/interface ewm.)
         (only-in :tao3k/kontinuum/runtime/wavefront/expert-overlay-loader
                  expert-extract-top-candidates expert-fill-free-dynamic-layers!)
         (only-in :tao3k/kontinuum/runtime/wavefront/topic-expert-lifecycle
@@ -58,7 +59,7 @@
         (only-in :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
                  pre-wired-pool-state pre-wired-pool-state? pre-wired-pool-complete-epoch!
                  pre-wired-pool-state-cap-per-layer pre-wired-pool-state-n-experts
-                 pre-wired-pool-state-e2s-vec)
+                 pre-wired-pool-state-top-k pre-wired-pool-state-e2s-vec)
         (only-in :tao3k/kontinuum/runtime/wavefront/lineage-expert-hot-reloader
                  lineage-expert-reloader? lineage-expert-reloader-for-prog
                  lineage-expert-reloader-base-core-cap
@@ -257,16 +258,21 @@
            #t
            (let* ((cap    (pre-wired-pool-state-cap-per-layer (:- pool pre-wired-pool-state)))
                   (E      (pre-wired-pool-state-n-experts     (:- pool pre-wired-pool-state)))
+                  (top-k  (fxmax 1 (pre-wired-pool-state-top-k (:- pool pre-wired-pool-state))))
                   (stg    (pre-wired-expert-slab-driver-staging pdrv))
                   (lslab  (and (pre-wired-transient-staging? stg)
                                (pre-wired-transient-staging-lumi-slab (:- stg pre-wired-transient-staging))))
                   (sg-cap (if (lumi-nocache-slab? lslab) (lumi-nocache-slab-surge-cap (:- lslab lumi-nocache-slab)) 0))
                   (sg-liv (lumi-nocache-slab-surge-live-at lslab 0))
-                  (eff-c  (fxmin E (fx+ cap sg-cap)))
+                  (eff-c  (ewm.srm-effective-residency cap sg-cap E))
                   (sp-b?  (pre-wired-expert-slab-driver-split-ind-batch-ready? pdrv))
-                  (bkl-p  (fxmax 25 (fxmin 75 (active-headroom-bkl-single-cb-min-cap-pct)))))
-             (or (and sp-b? (fx> sg-liv 0) (fx> E 0) (fx>= (fx* eff-c 100) (fx* E 15)))
-                 (epistemic-mtp-roi-admissible-with-split-ind? #f sp-b? eff-c E bkl-p min-pct)))))))))
+                  (bkl-p  (fxmax 25 (fxmin 75 (active-headroom-bkl-single-cb-min-cap-pct))))
+                  (tel    (host-os-detailed-memory-telemetry))
+                  (prs    (host-memory-telemetry-kernel-pressure-level tel))
+                  (swp    (host-memory-telemetry-swapout-pages-per-s tel)))
+             (and (fx= prs 0) (fx= swp 0)
+                  (or (and sp-b? (fx>= sg-liv top-k) (fx>= eff-c (fx* top-k 2)))
+                      (epistemic-mtp-roi-admissible-with-split-ind? #f sp-b? eff-c E bkl-p min-pct))))))))))
 
 ;; Quiescent turn-boundary Hot-Core promotion (`MGS-5`: runs ONLY after turn
 ;; completion under calm UMA headroom with `0 ms` active-decode IOMMU stall).

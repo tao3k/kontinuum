@@ -81,7 +81,9 @@
        (fx> n-experts 0)
        (fx> top-k 0)
        (fx>= eff-live top-k)
-       (>= (* (max 0 eff-live) 100) (* (max 0 n-experts) 15))))
+       (or (>= (* (max 0 eff-live) 100) (* (max 0 n-experts) 15))
+           (and (fx>= surge-live top-k)
+                (>= (max 0 eff-live) (* (max 0 top-k) 2))))))
 
 ;; ── Zero Mid-Decode Eviction Deferral on Fixed-Buffer LUMI Slabs ────────────
 

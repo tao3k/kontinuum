@@ -123,6 +123,8 @@
   full-rt-wave-session-dflash-post-chunk-window
   full-rt-wave-session-sync-dflash-prefill!
   full-rt-wave-session-sync-dflash-forced-span!
+  full-rt-wave-session-sync-mtp-forced-span-pre!
+  full-rt-wave-session-sync-mtp-forced-span-post!
   full-rt-wave-session-release!
   full-rt-wave-session-stats
   full-rt-wave-session-dflash-stats

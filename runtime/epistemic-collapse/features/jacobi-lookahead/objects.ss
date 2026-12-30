@@ -163,6 +163,21 @@
       (pb-mtp-in-cooldown? :=
         (lambda (ws)
           (jacobi-device-mtp-in-cooldown? (epistemic-wave-session-jdrv ws))))
+      (pb-has-sub-ms-slot? :=
+        (lambda (ws)
+          (and (jacobi-lookahead-planner-sub-ms-slot-opt
+                 (jacobi-device-driver-planner (epistemic-wave-session-jdrv ws)))
+               #t)))
+      (pb-sync-sub-ms-slot! :=
+        (lambda (ws slot-opt (b1-pre #f) (b1-stash #f) (non-post #f) (non-stash #f))
+          (let* ((d (epistemic-wave-session-jdrv ws))
+                 (p (jacobi-device-driver-planner d)))
+            (jacobi-planner-attach-sub-ms-slot! p slot-opt)
+            (jacobi-device-set-b1-presync-fn! d b1-pre)
+            (jacobi-device-set-b1-cooldown-stash-fn! d b1-stash)
+            (jacobi-device-set-non-mtp-postsync-fn! d non-post)
+            (jacobi-device-set-non-mtp-post-cooldown-stash-fn! d non-stash)
+            #t)))
       (greedy-sensor-poll-rows := shannon-bpat-greedy-sensor-poll-rows)
       (dual-sensor-poll-outcome := jacobi-dual-sensor-poll-outcome)
       (pb-pruner-wave-nonce :=

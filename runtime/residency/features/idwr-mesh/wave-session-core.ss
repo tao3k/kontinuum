@@ -17,7 +17,10 @@
         (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
                  host-os-detailed-memory-telemetry
                  host-memory-telemetry-total-ram-mib
-                 host-memory-telemetry-gpu-working-set-cap-mib)
+                 host-memory-telemetry-gpu-working-set-cap-mib
+                 host-memory-telemetry-kernel-pressure-level
+                 host-memory-telemetry-swapout-pages-per-s)
+        (prefix-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/interface ewm.)
         (only-in :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
                  pre-wired-pool-state? pre-wired-pool-state-cap-per-layer)
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
@@ -184,6 +187,45 @@
     ((.@ (.@ FullRtWorkerFeatures. jacobi-lookahead) unregister-pruner!) prog))
   (void))
 
+;; Zero-hole `blk.N` MTP KV sync across bounded-thinking forced `</think>` spans
+;; (`base-pos' + 1 == main-pos'`), keeping Elastic-Surge MTP aligned into Answer phase!
+(def (full-rt-wave-session-sync-mtp-forced-span-pre! prog rt (last-tok : :fixnum)) => :symbol
+  (let ((ws (and prog rt (model-session-mtp-draft-fn rt)
+                 (concurrent-table-ref +full-rt-wave-session-cache+ prog #f))))
+    (if (or (not ws) (fx< last-tok 0))
+      'none
+      (let* ((jl  (.@ FullRtWorkerFeatures. jacobi-lookahead))
+             (at? ((.@ jl pb-has-sub-ms-slot?) ws)))
+        (if (not at?)
+          'none
+          (let ((cd? (and ((.@ jl pb-mtp-in-cooldown?) ws) #t)))
+            (if (.call RateDistortionContractMixin. mtp-b1-presync-admissible? #t cd?)
+              (begin (model-session-mtp-sync-b1-pre! rt last-tok) 'sync)
+              (begin (model-session-mtp-stash-b1-cooldown! rt last-tok) 'stash))))))))
+
+(def (full-rt-wave-session-sync-mtp-forced-span-post!
+       rt (mode : :symbol) (close-toks : :list) (cl-n : :fixnum) (pos0 : :fixnum)) => :void
+  (when (and rt (fx> cl-n 0) (not (eq? mode 'none)))
+    (let ((mc (fx- cl-n 1)))
+      (cond
+        ((eq? mode 'sync)
+         (if (fx> mc 0)
+           (let ((min2 (make-s32vector mc 0)))
+             (let lp ((xs close-toks) (j 0))
+               (when (and (pair? xs) (fx< j mc))
+                 (s32vector-set! min2 j (:- (car xs) :fixnum))
+                 (lp (cdr xs) (fx+ j 1))))
+             (model-session-mtp-prefill-chunk! rt min2 mc pos0 (fx- cl-n 1)))
+           (model-session-mtp-prefill-chunk! rt '#s32() 0 pos0 0)))
+        ((and (eq? mode 'stash) (fx> mc 0))
+         (let ((min2 (make-s32vector mc 0)))
+           (let lp ((xs close-toks) (j 0))
+             (when (and (pair? xs) (fx< j mc))
+               (s32vector-set! min2 j (:- (car xs) :fixnum))
+               (lp (cdr xs) (fx+ j 1))))
+           (model-session-mtp-stash-non-mtp-post-cooldown! rt min2 cl-n pos0))))))
+  (void))
+
 (def (%ast-prefix-sig (hist-ids : :list))
   (let lp ((xs hist-ids) (k 0) (acc '()))
     (if (or (null? xs) (fx>= k 8))
@@ -312,6 +354,34 @@
           ((.@ jl pb-attach-trace-jit!) hit tjb-opt)
           ((.@ jl trace-jit-set-eos-ids!) tjb-opt eos-ids)
           (when rt-opt ((.@ jl trace-jit-set-cjk-flags-fn!) tjb-opt (%make-rt-cjk-tok-flags-fn rt-opt))))
+        ;; Dynamic Elastic-Surge-Coupled MTP Slot Sync (`Law SRM-2`):
+        ;; attaches live `blk.N` MTP slot the instant Surge lifts effective residency above
+        ;; ROI floor (Turn 2+), and detaches cleanly on Surge contraction or OS pressure!
+        (when rt-opt
+          (let* ((has-df? (and (model-session-mtp-draft-fn rt-opt) #t))
+                 (pdrv    (and prog (pre-wired-expert-slab-driver-for-prog prog)))
+                 (over?   (and (pre-wired-expert-slab-driver? pdrv)
+                               (not (pre-wired-expert-slab-driver-inram-strided? pdrv))))
+                 (cur-at? ((.@ jl pb-has-sub-ms-slot?) hit))
+                 (roi-ok? (and has-df? (epistemic-session-mtp-roi-admissible? prog)))
+                 (tel     (host-os-detailed-memory-telemetry))
+                 (prs     (host-memory-telemetry-kernel-pressure-level tel))
+                 (swp     (host-memory-telemetry-swapout-pages-per-s tel))
+                 (act     (ewm.srm-dynamic-mtp-slot-action has-df? over? cur-at? roi-ok? prs swp)))
+            (cond
+              ((fx= act 1)
+               (let ((mtp (%make-live-mtp-slot rt-opt prog)))
+                 (when mtp
+                   ((.@ jl pb-sync-sub-ms-slot!)
+                    hit mtp
+                    (lambda (tk) (model-session-mtp-sync-b1-pre! rt-opt tk))
+                    (lambda (tk) (model-session-mtp-stash-b1-cooldown! rt-opt tk))
+                    (lambda (out-acc n-acc pos0)
+                      (model-session-mtp-prefill-chunk! rt-opt out-acc (fx- n-acc 1) pos0 (fx- n-acc 1)))
+                    (lambda (out-acc n-acc pos0)
+                      (model-session-mtp-stash-non-mtp-post-cooldown! rt-opt out-acc n-acc pos0))))))
+              ((fx= act 2)
+               ((.@ jl pb-sync-sub-ms-slot!) hit #f #f #f #f #f)))))
         hit)
       (let* ((prn  ((.@ jl ensure-q6k-pruner!) prog))
              (mtp  (%make-live-mtp-slot rt-opt prog))

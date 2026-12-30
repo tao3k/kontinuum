@@ -79,7 +79,11 @@
         %lean-sso-split-surge
         %lean-sso-lumi-defer
         %lean-sso-session-lease
-        %lean-sso-wave-union)
+        %lean-sso-wave-union
+        %lean-srm-surge-mtp-turn
+        %lean-srm-dynamic-mtp-slot
+        %lean-srm-surge-replace
+        %lean-srm-t2-surge-blit)
 
 (begin-foreign
   (namespace ("tao3k/kontinuum/dev/verify-lean-scheme-equivalence#"
@@ -132,7 +136,11 @@
               %lean-sso-split-surge
               %lean-sso-lumi-defer
               %lean-sso-session-lease
-              %lean-sso-wave-union))
+              %lean-sso-wave-union
+              %lean-srm-surge-mtp-turn
+              %lean-srm-dynamic-mtp-slot
+              %lean-srm-surge-replace
+              %lean-srm-t2-surge-blit))
   (c-declare #<<END-C
 #include <dlfcn.h>
 #include <stdint.h>
@@ -190,6 +198,10 @@ static uint64_t (*g_fn_sso_split)(uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, u
 static uint64_t (*g_fn_sso_defer)(uint8_t, uint8_t, uint8_t) = NULL;
 static uint64_t (*g_fn_sso_lease)(uint8_t, uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
 static uint64_t (*g_fn_sso_wu)(uint8_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint8_t  (*g_fn_srm_mtp_turn)(uint8_t, uint8_t, uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_srm_dyn_slot)(uint8_t, uint8_t, uint8_t, uint8_t, uint64_t, uint64_t) = NULL;
+static uint8_t  (*g_fn_srm_repl)(uint8_t, uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint8_t  (*g_fn_srm_t2_blit)(uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
 
 static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     if (g_fn_resync != NULL) return 1;
@@ -266,6 +278,10 @@ static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     g_fn_sso_defer   = dlsym(h, "kont_eq_sso_lumi_defer_evict");
     g_fn_sso_lease   = dlsym(h, "kont_eq_sso_session_lease_pack");
     g_fn_sso_wu      = dlsym(h, "kont_eq_sso_wave_union_kib_per_tok");
+    g_fn_srm_mtp_turn = dlsym(h, "kont_eq_srm_surge_mtp_turn_admissible");
+    g_fn_srm_dyn_slot = dlsym(h, "kont_eq_srm_dynamic_mtp_slot_action");
+    g_fn_srm_repl     = dlsym(h, "kont_eq_srm_surge_replace_admissible");
+    g_fn_srm_t2_blit  = dlsym(h, "kont_eq_srm_t2_to_surge_blit_admissible");
     return (g_fn_resync && g_fn_root_w && g_fn_horizon &&
             g_fn_scratch && g_fn_ewma && g_fn_regime &&
             g_fn_sc3_ucap && g_fn_quot_acc && g_fn_coexist && g_fn_latent &&
@@ -278,7 +294,8 @@ static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
             g_fn_wtc_probe && g_fn_wtc_trim_acc && g_fn_wtc_b3_step &&
             g_fn_lumi_plan && g_fn_lumi_repl && g_fn_lumi_util && g_fn_probe_act &&
             g_fn_oeh_env && g_fn_oeh_ont && g_fn_oeh_hot && g_fn_oeh_ovl &&
-            g_fn_sso_split && g_fn_sso_defer && g_fn_sso_lease && g_fn_sso_wu) ? 1 : 0;
+            g_fn_sso_split && g_fn_sso_defer && g_fn_sso_lease && g_fn_sso_wu &&
+            g_fn_srm_mtp_turn && g_fn_srm_dyn_slot && g_fn_srm_repl && g_fn_srm_t2_blit) ? 1 : 0;
 }
 
 static int64_t kont_call_resync(int so, int es, int cg, int64_t db, int64_t da, int64_t tp) {
@@ -456,6 +473,31 @@ static int64_t kont_call_sso_lease(int sc, int sa, int hl, int64_t ev, int64_t a
 static int64_t kont_call_sso_wu(int ar, int64_t bw, int64_t uc, int64_t sk) {
     return (int64_t)g_fn_sso_wu((uint8_t)ar, (uint64_t)bw, (uint64_t)uc, (uint64_t)sk);
 }
+static int64_t kont_call_srm_mtp_turn(int ov, int sp, int mw, int mk,
+                                      int64_t pr, int64_t sw, int64_t bh, int64_t sl,
+                                      int64_t bc, int64_t sc, int64_t ne, int64_t tk) {
+    return (int64_t)g_fn_srm_mtp_turn((uint8_t)ov, (uint8_t)sp, (uint8_t)mw, (uint8_t)mk,
+                                      (uint64_t)pr, (uint64_t)sw, (uint64_t)bh, (uint64_t)sl,
+                                      (uint64_t)bc, (uint64_t)sc, (uint64_t)ne, (uint64_t)tk);
+}
+static int64_t kont_call_srm_dyn_slot(int hd, int ov, int ca, int ro, int64_t pr, int64_t sw) {
+    return (int64_t)g_fn_srm_dyn_slot((uint8_t)hd, (uint8_t)ov, (uint8_t)ca, (uint8_t)ro,
+                                      (uint64_t)pr, (uint64_t)sw);
+}
+static int64_t kont_call_srm_repl(int t1, int sg, int vp, int64_t pr, int64_t sw,
+                                  int64_t rl, int64_t sc, int64_t ca, int64_t va, int64_t hy) {
+    return (int64_t)g_fn_srm_repl((uint8_t)t1, (uint8_t)sg, (uint8_t)vp,
+                                  (uint64_t)pr, (uint64_t)sw, (uint64_t)rl, (uint64_t)sc,
+                                  (uint64_t)ca, (uint64_t)va, (uint64_t)hy);
+}
+static int64_t kont_call_srm_t2_blit(int cls, int inf, int64_t sc, int64_t t2s, int64_t stc,
+                                     int64_t t2l, int64_t tgl, int64_t t2e, int64_t tge,
+                                     int64_t t2ep, int64_t cep) {
+    return (int64_t)g_fn_srm_t2_blit((uint8_t)cls, (uint8_t)inf,
+                                     (uint64_t)sc, (uint64_t)t2s, (uint64_t)stc,
+                                     (uint64_t)t2l, (uint64_t)tgl, (uint64_t)t2e, (uint64_t)tge,
+                                     (uint64_t)t2ep, (uint64_t)cep);
+}
 END-C
 )
   (define %oracle-load! (c-lambda (UTF-8-string UTF-8-string) int "kont_oracle_load"))
@@ -507,7 +549,11 @@ END-C
   (define %lean-sso-split-surge (c-lambda (int int int int int int int int int int64 int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_sso_split"))
   (define %lean-sso-lumi-defer (c-lambda (int int int) int64 "kont_call_sso_defer"))
   (define %lean-sso-session-lease (c-lambda (int int int int64 int64 int64 int64 int64 int64) int64 "kont_call_sso_lease"))
-  (define %lean-sso-wave-union (c-lambda (int int64 int64 int64) int64 "kont_call_sso_wu")))
+  (define %lean-sso-wave-union (c-lambda (int int64 int64 int64) int64 "kont_call_sso_wu"))
+  (define %lean-srm-surge-mtp-turn (c-lambda (int int int int int64 int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_srm_mtp_turn"))
+  (define %lean-srm-dynamic-mtp-slot (c-lambda (int int int int int64 int64) int64 "kont_call_srm_dyn_slot"))
+  (define %lean-srm-surge-replace (c-lambda (int int int int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_srm_repl"))
+  (define %lean-srm-t2-surge-blit (c-lambda (int int int64 int64 int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_srm_t2_blit")))
 
 (def (%lcg-next (s : :fixnum)) => :fixnum
   (fxand (fx+ (fx* (fxand s #x7fffff) 1103515245) 12345) #x3fffffff))
@@ -1064,8 +1110,72 @@ END-C
                   (ewm.sso-wave-union-cold-kib-per-tok bw uc sk ar?)
                   (%lean-sso-wave-union (if ar? 1 0) bw uc sk)
                   (list ar? bw uc sk)))
+          ;; 50. `srmSurgeMtpTurnAdmissible` (`SRM-1`)
+          (let* ((ov? (fx= (next-r! 4) 0))
+                 (sp? (fx> (next-r! 5) 0))
+                 (mw? (fx> (next-r! 5) 0))
+                 (mk? (fx> (next-r! 5) 0))
+                 (pr  (if (fx= (next-r! 6) 0) (fx+ 1 (next-r! 2)) 0))
+                 (sw  (if (fx= (next-r! 6) 0) (fx+ 1 (next-r! 3)) 0))
+                 (bh  (next-r! 160))
+                 (sl  (if (fx= (next-r! 3) 0) 0 (next-r! 96)))
+                 (bc  (next-r! 160))
+                 (sc  (if (fx= (next-r! 3) 0) 0 (next-r! 96)))
+                 (ne  (if (fx= (next-r! 16) 0) 0 (fx+ 1 (next-r! 256))))
+                 (tk  (next-r! 12)))
+            (chk! "srm-surge-mtp-turn"
+                  (if (ewm.srm-surge-mtp-turn-admissible? ov? sp? mw? mk? pr sw bh sl bc sc ne tk) 1 0)
+                  (%lean-srm-surge-mtp-turn
+                    (if ov? 1 0) (if sp? 1 0) (if mw? 1 0) (if mk? 1 0)
+                    pr sw bh sl bc sc ne tk)
+                  (list ov? sp? mw? mk? pr sw bh sl bc sc ne tk)))
+          ;; 51. `srmDynamicMtpSlotAction` (`SRM-2`)
+          (let* ((hd? (fx= (next-r! 3) 0))
+                 (ov? (fx= (next-r! 2) 1))
+                 (ca? (fx= (next-r! 2) 1))
+                 (ro? (fx= (next-r! 2) 1))
+                 (pr  (if (fx= (next-r! 5) 0) (fx+ 1 (next-r! 2)) 0))
+                 (sw  (if (fx= (next-r! 5) 0) (fx+ 1 (next-r! 3)) 0)))
+            (chk! "srm-dynamic-mtp-slot"
+                  (ewm.srm-dynamic-mtp-slot-action hd? ov? ca? ro? pr sw)
+                  (%lean-srm-dynamic-mtp-slot
+                    (if hd? 1 0) (if ov? 1 0) (if ca? 1 0) (if ro? 1 0) pr sw)
+                  (list hd? ov? ca? ro? pr sw)))
+          ;; 52. `srmSurgeReplaceAdmissible` (`SRM-3`)
+          (let* ((t1? (fx= (next-r! 6) 0))
+                 (sg? (fx= (next-r! 6) 0))
+                 (vp? (fx= (next-r! 6) 0))
+                 (pr  (if (fx= (next-r! 6) 0) 1 0))
+                 (sw  (if (fx= (next-r! 6) 0) 1 0))
+                 (rl  (next-r! 12))
+                 (sc  (if (fx= (next-r! 10) 0) 0 (fx+ 1 (next-r! 96))))
+                 (ca  (next-r! 20000))
+                 (va  (next-r! 20000))
+                 (hy  (next-r! 60)))
+            (chk! "srm-surge-replace"
+                  (if (ewm.srm-surge-replace-admissible? t1? sg? vp? pr sw rl sc ca va hy) 1 0)
+                  (%lean-srm-surge-replace
+                    (if t1? 1 0) (if sg? 1 0) (if vp? 1 0) pr sw rl sc ca va hy)
+                  (list t1? sg? vp? pr sw rl sc ca va hy)))
+          ;; 53. `srmT2ToSurgeBlitAdmissible` (`SRM-4`)
+          (let* ((cl? (fx= (next-r! 8) 0))
+                 (in? (fx= (next-r! 6) 0))
+                 (sc  (if (fx= (next-r! 10) 0) 0 (fx+ 1 (next-r! 64))))
+                 (stc (fx+ 1 (next-r! 64)))
+                 (t2s (next-r! (fx+ stc 4)))
+                 (tgl (next-r! 40))
+                 (t2l (if (fx= (next-r! 5) 0) (next-r! 40) tgl))
+                 (tge (next-r! 256))
+                 (t2e (if (fx= (next-r! 5) 0) (next-r! 256) tge))
+                 (cep (next-r! 200))
+                 (t2ep (next-r! 220)))
+            (chk! "srm-t2-to-surge-blit"
+                  (if (ewm.srm-t2-to-surge-blit-admissible? cl? in? sc t2s stc t2l tgl t2e tge t2ep cep) 1 0)
+                  (%lean-srm-t2-surge-blit
+                    (if cl? 1 0) (if in? 1 0) sc t2s stc t2l tgl t2e tge t2ep cep)
+                  (list cl? in? sc t2s stc t2l tgl t2e tge t2ep cep)))
           (lp (fx+ i 1))))
-      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=49 samples_per_law=" samples
+      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=53 samples_per_law=" samples
                  " total_checks=" total " mismatches=" mismatches)
       total)))
 

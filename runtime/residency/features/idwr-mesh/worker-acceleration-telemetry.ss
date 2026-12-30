@@ -317,6 +317,8 @@
                            ("oeh_surge_unloads" (%alist-ref st 'oeh-surge-unloads 0))
                            ("oeh_surge_hot_loads" (%alist-ref st 'oeh-surge-hot-loads 0))
                            ("oeh_surge_causal_unloads" (%alist-ref st 'oeh-surge-causal-unloads 0))
+                           ("oeh_surge_replacements" (%alist-ref st 'oeh-surge-replacements 0))
+                           ("oeh_t2_to_surge_blits" (%alist-ref st 'oeh-t2-to-surge-blits 0))
                            ("oeh_lease_retains" (%alist-ref lst 'oeh-lease-retains 0))
                            ("oeh_lease_mounts" (%alist-ref lst 'oeh-lease-mounts 0))
                            ("oeh_lease_contracts" (%alist-ref lst 'oeh-lease-contracts 0))

@@ -14,6 +14,7 @@ import BeyondTransformerEdvm.WorkerTier1TrimAndCadenceLaw
 import BeyondTransformerEdvm.LumiBoundedRssAndNocacheSlabLaw
 import BeyondTransformerEdvm.OntologyIntentElasticHotloadLaw
 import BeyondTransformerEdvm.SplitSurgeAndSessionOntologyLaw
+import BeyondTransformerEdvm.SurgeRefreshAndMtpWaveLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -47,6 +48,7 @@ open BeyondTransformerEdvm.WorkerTier1TrimAndCadenceLaw
 open BeyondTransformerEdvm.LumiBoundedRssAndNocacheSlabLaw
 open BeyondTransformerEdvm.OntologyIntentElasticHotloadLaw
 open BeyondTransformerEdvm.SplitSurgeAndSessionOntologyLaw
+open BeyondTransformerEdvm.SurgeRefreshAndMtpWaveLaw
 
 /-- Canonical 2-bit C-ABI encoding of `ResyncAction`:
     `0 = noop`, `1 = syncPrefill`, `2 = rollbackPrefix`, `3 = purgeReset`. -/
@@ -482,6 +484,42 @@ def kontEqSsoWaveUnionKibPerTok
   UInt64.ofNat
     (waveUnionAmortizedColdKibPerTok
       batchWidth.toNat uniqueColdExperts.toNat sliceKib.toNat (allResident != 0))
+
+@[export kont_eq_srm_surge_mtp_turn_admissible]
+def kontEqSrmSurgeMtpTurnAdmissible
+    (overRam splitIndReady mtpWarm mtpKvSynced : UInt8)
+    (pressureLevel swapoutPps baseHot surgeLive baseCap surgeCap nExperts topK : UInt64) : UInt8 :=
+  if srmSurgeMtpTurnAdmissible
+       (overRam != 0) (splitIndReady != 0) (mtpWarm != 0) (mtpKvSynced != 0)
+       pressureLevel.toNat swapoutPps.toNat baseHot.toNat surgeLive.toNat
+       baseCap.toNat surgeCap.toNat nExperts.toNat topK.toNat then 1 else 0
+
+@[export kont_eq_srm_dynamic_mtp_slot_action]
+def kontEqSrmDynamicMtpSlotAction
+    (hasDraftFn overRam currentlyAttached roiAdmissible : UInt8)
+    (pressureLevel swapoutPps : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (srmDynamicMtpSlotAction
+      (hasDraftFn != 0) (overRam != 0) (currentlyAttached != 0) (roiAdmissible != 0)
+      pressureLevel.toNat swapoutPps.toNat)
+
+@[export kont_eq_srm_surge_replace_admissible]
+def kontEqSrmSurgeReplaceAdmissible
+    (inTier1 inSurge victimPinned : UInt8)
+    (pressureLevel swapoutPps replacedInLayer surgeCap candAffinity victimAffinity hystPct : UInt64) : UInt8 :=
+  if srmSurgeReplaceAdmissible
+       (inTier1 != 0) (inSurge != 0) (victimPinned != 0)
+       pressureLevel.toNat swapoutPps.toNat replacedInLayer.toNat surgeCap.toNat
+       candAffinity.toNat victimAffinity.toNat hystPct.toNat then 1 else 0
+
+@[export kont_eq_srm_t2_to_surge_blit_admissible]
+def kontEqSrmT2ToSurgeBlitAdmissible
+    (slabClosed t2Inflight : UInt8)
+    (surgeCap t2Slot stageCap t2Layer targetLayer t2Eid targetEid t2GpuEp completedEp : UInt64) : UInt8 :=
+  if srmT2ToSurgeBlitAdmissible
+       (slabClosed != 0) (t2Inflight != 0)
+       surgeCap.toNat t2Slot.toNat stageCap.toNat t2Layer.toNat targetLayer.toNat
+       t2Eid.toNat targetEid.toNat t2GpuEp.toNat completedEp.toNat then 1 else 0
 
 /-- `encodeResyncAction` is injective across all 4 `ResyncAction` constructors. -/
 theorem encode_resync_action_injective (a b : ResyncAction)

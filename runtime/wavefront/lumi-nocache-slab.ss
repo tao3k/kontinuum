@@ -35,6 +35,7 @@
   lumi-nocache-slab-mount-surge!
   lumi-nocache-slab-unload-surge!
   lumi-nocache-slab-load-surge-plans!
+  lumi-nocache-slab-blit-t2-to-surge!
   lumi-nocache-slab-causal-unload-owner!
   lumi-nocache-slab-lookup-surge-slot
   lumi-nocache-slab-surge-arg
@@ -90,6 +91,8 @@
    (surge-unloads   : :fixnum)
    (surge-hot-loads : :fixnum)
    (surge-causal-u  : :fixnum)
+   (surge-replacements : :fixnum)
+   (t2-to-surge-blits  : :fixnum)
    (closed?         : :boolean))
   transparent: #t
   final: #t
@@ -219,7 +222,7 @@
                   lcaps gbufs ubufs dbufs gbases ubases dbases gstrs ustrs dstrs
                   tbuf tmp2
                   0 0 0 #f #f #f #f #f #f #f #f #f #f
-                  0 0 0 0 0 0 0 0 0 #f)))))))))
+                  0 0 0 0 0 0 0 0 0 0 0 #f)))))))))
 
 (def (lumi-nocache-slab-tier1-arg
        (slab : lumi-nocache-slab) (li : :fixnum) (slot : :fixnum)
@@ -474,7 +477,9 @@
               (s32vector-set! e2s old -1)
               (s32vector-set! seid slot -1)
               (vector-set! sown slot #f)
-              (s32vector-set! lv li (fxmax 0 (fx- (s32vector-ref lv li) 1))))))
+              (s32vector-set! lv li (fxmax 0 (fx- (s32vector-ref lv li) 1)))
+              (set! (lumi-nocache-slab-surge-replacements slab)
+                (fx+ (lumi-nocache-slab-surge-replacements slab) 1)))))
         plans)
       ;; Pass 2: Parallel async `F_NOCACHE` direct NVMe DMA into surge slab.
       (for-each
@@ -517,6 +522,64 @@
       (set! (lumi-nocache-slab-surge-hot-loads slab)
         (fx+ (lumi-nocache-slab-surge-hot-loads slab) cnt))
       cnt)))
+
+;; Zero-NVMe GPU-to-GPU Blit Promotion into Elastic Surge (`Law SRM-4`):
+;; unbinds any displaced Surge occupant first (`S4`), blits `Tier-2 -> Surge`
+;; via `gpu-prog-copy-buf!` (`~5 us`, `0 B` NVMe, `0 B` extra `MTLBuffer`), and
+;; binds the new 64-bit Surge `gpuAddress` into `e2addr` strictly after the blit!
+(def (lumi-nocache-slab-blit-t2-to-surge!
+       (slab : lumi-nocache-slab) (li : :fixnum)
+       (eid : :fixnum) (surge-slot : :fixnum) owner-tag
+       (t2-gu-buf : :fixnum) (t2-up-buf : :fixnum) (t2-dn-buf : :fixnum)
+       (t2-slot : :fixnum) (t2-gs : :integer) (t2-us : :integer) (t2-ds : :integer)
+       unbind-ind-fn bind-ind-fn) => :boolean
+  (if (or (lumi-nocache-slab-closed? slab)
+          (fx<= (lumi-nocache-slab-surge-cap slab) 0)
+          (fx< surge-slot 0)
+          (fx>= surge-slot (lumi-nocache-slab-surge-cap slab)))
+    #f
+    (let* ((prog (lumi-nocache-slab-prog slab))
+           (sp?  (lumi-nocache-slab-split-gu? slab))
+           (gbuf (s32vector-ref (:- (lumi-nocache-slab-surge-gu-bufs slab) :s32vector) li))
+           (ubuf (if sp? (s32vector-ref (:- (lumi-nocache-slab-surge-up-bufs slab) :s32vector) li) -1))
+           (dbuf (s32vector-ref (:- (lumi-nocache-slab-surge-dn-bufs slab) :s32vector) li))
+           (gs   (vector-ref (lumi-nocache-slab-gu-strides slab) li))
+           (us   (if sp? (vector-ref (lumi-nocache-slab-up-strides slab) li) 0))
+           (ds   (vector-ref (lumi-nocache-slab-dn-strides slab) li))
+           (e2s  (:- (vector-ref (:- (lumi-nocache-slab-surge-e2s-vec slab) :vector) li) :s32vector))
+           (seid (:- (vector-ref (:- (lumi-nocache-slab-surge-slot-eids slab) :vector) li) :s32vector))
+           (sown (:- (vector-ref (:- (lumi-nocache-slab-surge-slot-own slab) :vector) li) :vector))
+           (lv   (:- (lumi-nocache-slab-surge-live-v slab) :s32vector))
+           (old  (s32vector-ref seid surge-slot)))
+      ;; Pass 1: Strict S4 unbind of any overwritten surge slot before GPU blit!
+      (when (fx>= old 0)
+        (when (procedure? unbind-ind-fn) (unbind-ind-fn li old))
+        (s32vector-set! e2s old -1)
+        (s32vector-set! seid surge-slot -1)
+        (vector-set! sown surge-slot #f)
+        (s32vector-set! lv li (fxmax 0 (fx- (s32vector-ref lv li) 1)))
+        (set! (lumi-nocache-slab-surge-replacements slab)
+          (fx+ (lumi-nocache-slab-surge-replacements slab) 1)))
+      ;; Pass 2: Zero-NVMe GPU-to-GPU blit (`~5 us`).
+      (gpu-prog-copy-buf! prog t2-gu-buf (* t2-slot t2-gs) prog gbuf (* surge-slot gs) gs)
+      (when (and sp? (fx>= t2-up-buf 0) (fx>= ubuf 0) (> us 0))
+        (gpu-prog-copy-buf! prog t2-up-buf (* t2-slot t2-us) prog ubuf (* surge-slot us) us))
+      (gpu-prog-copy-buf! prog t2-dn-buf (* t2-slot t2-ds) prog dbuf (* surge-slot ds) ds)
+      ;; Pass 3: Publish surge metadata + 64-bit `e2addr` strictly AFTER GPU blit!
+      (s32vector-set! e2s eid surge-slot)
+      (s32vector-set! seid surge-slot eid)
+      (vector-set! sown surge-slot owner-tag)
+      (s32vector-set! lv li (fx+ (s32vector-ref lv li) 1))
+      (when (procedure? bind-ind-fn)
+        (let-values (((ga ua da) (lumi-nocache-slab-surge-slot-gpu-addrs slab li surge-slot)))
+          (bind-ind-fn li eid ga ua da)))
+      (set! (lumi-nocache-slab-t2-to-surge-blits slab)
+        (fx+ (lumi-nocache-slab-t2-to-surge-blits slab) 1))
+      (set! (lumi-nocache-slab-t2-blit-bytes slab)
+        (+ (lumi-nocache-slab-t2-blit-bytes slab) gs us ds))
+      (set! (lumi-nocache-slab-surge-hot-loads slab)
+        (fx+ (lumi-nocache-slab-surge-hot-loads slab) 1))
+      #t)))
 
 ;; Zero-Zombie Causal Unload of a single Ontology Concept owner (`OEH-2`):
 ;; leaves Base-Core and surviving active intents bitwise untouched; if all surge
@@ -654,4 +717,6 @@
         (oeh-surge-mounts       . ,(lumi-nocache-slab-surge-mounts s))
         (oeh-surge-unloads      . ,(lumi-nocache-slab-surge-unloads s))
         (oeh-surge-hot-loads    . ,(lumi-nocache-slab-surge-hot-loads s))
-        (oeh-surge-causal-unloads . ,(lumi-nocache-slab-surge-causal-u s))))))
+        (oeh-surge-causal-unloads . ,(lumi-nocache-slab-surge-causal-u s))
+        (oeh-surge-replacements . ,(lumi-nocache-slab-surge-replacements s))
+        (oeh-t2-to-surge-blits  . ,(lumi-nocache-slab-t2-to-surge-blits s))))))
