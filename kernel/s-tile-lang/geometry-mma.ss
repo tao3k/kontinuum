@@ -226,13 +226,20 @@
   (if (fx= ni 0) base-expr `(+ ,base-expr (u ,(fx* ni mma-n)))))
 
 ;; General 2D `(tiles-m x tiles-n)` single-stream K-MAC loop (zero spill: reuses at most 2 A/B frags!).
-(def (%emit-stream-k-mac-loop L (g : mma-warp-grid) sa-sym sb-sym sk accs row-expr (unroll? #t))
-  (let* ((bk    (mma-warp-grid-bk g))
-         (mma-m (mma-warp-grid-mma-m g))
-         (mma-n (mma-warp-grid-mma-n g))
-         (mma-k (mma-warp-grid-mma-k g))
-         (tm    (mma-warp-grid-tiles-m g))
-         (tn    (mma-warp-grid-tiles-n g))
+(def (%emit-stream-k-mac-loop L (g : mma-warp-grid) sa-sym sb-sym sk accs row-expr (unroll? #t)
+                              (sb-kmajor? #f) (sb-stride #f))
+  (let* ((bk     (mma-warp-grid-bk g))
+         (mma-m  (mma-warp-grid-mma-m g))
+         (mma-n  (mma-warp-grid-mma-n g))
+         (mma-k  (mma-warp-grid-mma-k g))
+         (tm     (mma-warp-grid-tiles-m g))
+         (tn     (mma-warp-grid-tiles-n g))
+         (sb-str (or sb-stride sk))
+         (ld-b   (lambda (bsym ni)
+                   (let ((ncol (%mma-col-off 'sg_n ni mma-n)))
+                     (if sb-kmajor?
+                       (tile-ir-stmts L (mma-load ,bsym ,sb-sym sb-str ,ncol kk #f))
+                       (tile-ir-stmts L (mma-load ,bsym ,sb-sym sb-str kk ,ncol #t))))))
          (a-decls
            (if (fx<= tm 2)
              (apply append (map (lambda (mi) (tile-ir-stmts L (mma-frag ,(%sym "a" mi)))) (%iota-step tm 1)))
@@ -255,9 +262,7 @@
                                (nis    (map (lambda (k) (fx+ ni-base k)) (%iota-step pair-n 1))))
                           (append
                             (apply append
-                              (map (lambda (k ni)
-                                     (tile-ir-stmts L
-                                       (mma-load ,(%sym "b" k) ,sb-sym sk kk ,(%mma-col-off 'sg_n ni mma-n) #t)))
+                              (map (lambda (k ni) (ld-b (%sym "b" k) ni))
                                    (%iota-step pair-n 1) nis))
                             (apply append
                               (map (lambda (mi)
@@ -276,9 +281,7 @@
                              (nis    (map (lambda (k) (fx+ ni-base k)) (%iota-step pair-n 1))))
                         (append
                           (apply append
-                            (map (lambda (k ni)
-                                   (tile-ir-stmts L
-                                     (mma-load ,(%sym "b" k) ,sb-sym sk kk ,(%mma-col-off 'sg_n ni mma-n) #t)))
+                            (map (lambda (k ni) (ld-b (%sym "b" k) ni))
                                  (%iota-step pair-n 1) nis))
                           (apply append
                             (map (lambda (mi)
@@ -305,15 +308,17 @@
       loop-s)))
 
 ;; General 2D `(tiles-m x tiles-n)` dual-stream (gate + up) K-MAC loop
-(def (%emit-dual-stream-k-mac-loop L (g : mma-warp-grid) sa-sym sbg-sym sbu-sym sk row-expr (unroll? #t))
-  (let* ((bk    (mma-warp-grid-bk g))
-         (mma-m (mma-warp-grid-mma-m g))
-         (mma-n (mma-warp-grid-mma-n g))
-         (mma-k (mma-warp-grid-mma-k g))
-         (tm    (mma-warp-grid-tiles-m g))
-         (tn    (mma-warp-grid-tiles-n g))
-         (gaccs (mma-warp-grid-gate-accs g))
-         (uaccs (mma-warp-grid-up-accs g))
+(def (%emit-dual-stream-k-mac-loop L (g : mma-warp-grid) sa-sym sbg-sym sbu-sym sk row-expr (unroll? #t)
+                                   (sb-kmajor? #f) (sb-stride #f))
+  (let* ((bk     (mma-warp-grid-bk g))
+         (mma-m  (mma-warp-grid-mma-m g))
+         (mma-n  (mma-warp-grid-mma-n g))
+         (mma-k  (mma-warp-grid-mma-k g))
+         (tm     (mma-warp-grid-tiles-m g))
+         (tn     (mma-warp-grid-tiles-n g))
+         (sb-str (or sb-stride sk))
+         (gaccs  (mma-warp-grid-gate-accs g))
+         (uaccs  (mma-warp-grid-up-accs g))
          (a-decls
            (if (fx<= tm 2)
              (apply append (map (lambda (mi) (tile-ir-stmts L (mma-frag ,(%sym "a" mi)))) (%iota-step tm 1)))
@@ -327,9 +332,13 @@
              (apply append
                (map (lambda (ni)
                       (let ((ncol (%mma-col-off 'sg_n ni mma-n)))
-                        (tile-ir-stmts L
-                          (mma-load ,(%sym "bg" ni) ,sbg-sym sk kk ,ncol #t)
-                          (mma-load ,(%sym "bu" ni) ,sbu-sym sk kk ,ncol #t))))
+                        (if sb-kmajor?
+                          (tile-ir-stmts L
+                            (mma-load ,(%sym "bg" ni) ,sbg-sym sb-str ,ncol kk #f)
+                            (mma-load ,(%sym "bu" ni) ,sbu-sym sb-str ,ncol kk #f))
+                          (tile-ir-stmts L
+                            (mma-load ,(%sym "bg" ni) ,sbg-sym sb-str kk ,ncol #t)
+                            (mma-load ,(%sym "bu" ni) ,sbu-sym sb-str kk ,ncol #t)))))
                     (%iota-step tn 1)))
              (apply append
                (map (lambda (mi)
@@ -358,7 +367,8 @@
 
 ;; Emit K-dimension MMA multiply-accumulate loop for ANY `(BM, BN, BK, warps, streams)`!
 (def (emit-mma-grid-k-mac! L (g : mma-warp-grid) sa-sym sb-or-g-sym (sb-u-sym #f) (sk : :fixnum := 68)
-                           row-guard: (row-guard 'bm) unroll?: (unroll? #t))
+                           row-guard: (row-guard 'bm) unroll?: (unroll? #t)
+                           sb-kmajor?: (sb-kmajor? #f) sb-stride: (sb-stride #f))
   (let* ((wm     (mma-warp-grid-warps-m g))
          (split? (mma-warp-grid-split-warps? g))
          (row-e  (if (fx= wm 1) '(u 0) 'sg_m))
@@ -368,16 +378,16 @@
                      stmts))))
     (cond
       (split?
-       (let ((g-loop (%emit-stream-k-mac-loop L g sa-sym sb-or-g-sym sk (mma-warp-grid-gate-accs g) row-e unroll?))
-             (u-loop (%emit-stream-k-mac-loop L g sa-sym sb-u-sym    sk (mma-warp-grid-gate-accs g) row-e unroll?)))
+       (let ((g-loop (%emit-stream-k-mac-loop L g sa-sym sb-or-g-sym sk (mma-warp-grid-gate-accs g) row-e unroll? sb-kmajor? sb-stride))
+             (u-loop (%emit-stream-k-mac-loop L g sa-sym sb-u-sym    sk (mma-warp-grid-gate-accs g) row-e unroll? sb-kmajor? sb-stride)))
          (tile-ir-stmts L
            (if (== is_u_sg (u 0))
              ((splice g-loop))
              ((splice u-loop))))))
       ((fx= (mma-warp-grid-streams g) 2)
-       (wrap (%emit-dual-stream-k-mac-loop L g sa-sym sb-or-g-sym sb-u-sym sk row-e unroll?)))
+       (wrap (%emit-dual-stream-k-mac-loop L g sa-sym sb-or-g-sym sb-u-sym sk row-e unroll? sb-kmajor? sb-stride)))
       (else
-       (wrap (%emit-stream-k-mac-loop L g sa-sym sb-or-g-sym sk (mma-warp-grid-gate-accs g) row-e unroll?))))))
+       (wrap (%emit-stream-k-mac-loop L g sa-sym sb-or-g-sym sk (mma-warp-grid-gate-accs g) row-e unroll? sb-kmajor? sb-stride))))))
 
 ;; Emit single-stream MMA accumulator -> SRAM storeback for ANY `(tiles-m x tiles-n)`!
 (def (emit-mma-grid-store-sram! L (g : mma-warp-grid) dst-sram (dst-stride : :fixnum)

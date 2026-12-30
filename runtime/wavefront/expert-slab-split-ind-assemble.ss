@@ -255,7 +255,7 @@
                         (pack-gpu-dispatch-256b! tape (fx+ cur 1) +dev-disp-tg+ p-ag 1 1 1 256 1 1
                           (list (list 0 h-mf) (list 1 h-alive))
                           (list (list 2 0) (list 3 0))))
-                      (pack-gpu-dispatch-256b! tape (fx+ cur (fx+ 1 ag-d)) +dev-disp-indirect+ (s32vector-ref (expert-slab-split-ind-table-pso-gu-gg-v tbl) li) 0 0 0 128 1 1
+                      (pack-gpu-dispatch-256b! tape (fx+ cur (fx+ 1 ag-d)) +dev-disp-indirect+ (s32vector-ref (expert-slab-split-ind-table-pso-gu-gg-v tbl) li) 0 0 0 (s32vector-ref (expert-slab-split-ind-table-gu-gg-tg-v tbl) li) 1 1
                         (list (list 0 h-e2g) (list 1 h-e2u) (list 2 +dev-buf-dummy+) (list 3 +dev-buf-dummy+)
                               (list 4 h-ws) (list 5 h-hm) (list 6 h-bkt) (list 7 h-ma))
                         (list (list 8 H) (list 9 ff-e) (list 10 K) (list 11 act) (list 12 0) (list 13 0))

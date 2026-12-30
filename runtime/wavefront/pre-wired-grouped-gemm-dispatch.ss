@@ -84,6 +84,7 @@
   ((n-layers     : :fixnum)
    (pso-coal     : :fixnum)
    (pso-gu-v     : :s32vector)
+   (gu-tg-v      : :s32vector)
    (pso-dn-v     : :s32vector)
    (wave-src-buf : :fixnum)
    (tmp-wsrc-u32 : :u32vector)
@@ -99,17 +100,20 @@
   (let ((p-coal (gpu-prog-resolve-pso! prog 1 "mg_moe_coalesce_wave_buckets" -1 0 0 0 0)))
     (if (or (fx<= nl 0) (fx< p-coal 0))
       #f
-      (let* ((gu-v (make-s32vector nl -1))
-             (dn-v (make-s32vector nl -1))
-             (any? #f))
+      (let* ((gu-v  (make-s32vector nl -1))
+             (gtg-v (make-s32vector nl 128))
+             (dn-v  (make-s32vector nl -1))
+             (any?  #f))
         (do ((l 0 (fx+ l 1))) ((fx>= l nl))
           (let* ((lay  (vector-ref lays l))
                  (sp?  (and (lay-split?-fn lay) #t))
-                 (gnm  (%gu-camx-wave-name sp? (:- (lay-gu-type-fn lay) :fixnum)))
+                 (gt   (:- (lay-gu-type-fn lay) :fixnum))
+                 (gnm  (%gu-camx-wave-name sp? gt))
                  (dnm  (%dn-camx-wave-name (:- (lay-dn-type-fn lay) :fixnum)))
                  (p-gu (if gnm (gpu-prog-resolve-pso! prog 1 gnm -1 0 0 0 0) -1))
                  (p-dn (if dnm (gpu-prog-resolve-pso! prog 1 dnm -1 0 0 0 0) -1)))
             (s32vector-set! gu-v l p-gu)
+            (s32vector-set! gtg-v l (if (fx= gt +split-ggml-q4-k+) 256 128))
             (s32vector-set! dn-v l p-dn)
             (when (and (fx>= p-gu 0) (fx>= p-dn 0)) (set! any? #t))))
         (if (not any?)
@@ -118,7 +122,7 @@
             (if (fx< wsb 0)
               #f
               (make-pre-wired-grouped-gemm-ctx
-                nl p-coal gu-v dn-v wsb
+                nl p-coal gu-v gtg-v dn-v wsb
                 (make-u32vector +wgg-max-exp+ +wgg-src-absent+)
                 0 #f))))))))
 
@@ -152,6 +156,7 @@
     (let* ((c      (:- ctx pre-wired-grouped-gemm-ctx))
            (p-coal (pre-wired-grouped-gemm-ctx-pso-coal c))
            (p-gu   (s32vector-ref (pre-wired-grouped-gemm-ctx-pso-gu-v c) li))
+           (gu-tg  (s32vector-ref (pre-wired-grouped-gemm-ctx-gu-tg-v c) li))
            (p-dn   (s32vector-ref (pre-wired-grouped-gemm-ctx-pso-dn-v c) li))
            (bkt-id (gpu-program-moe-buckets-buf prog))
            (ind-f  (and (not sp?) (pre-wired-transient-staging-ind-table stg)))
@@ -209,7 +214,7 @@
                          (h-stg-u  (%h-dev (pre-wired-split-up-staging-stage-up-buf su)))
                          (stg-u-s  (:- (pre-wired-split-up-staging-up-stride su) :fixnum)))
                     (pack-gpu-dispatch-256b!
-                      tape 2 +dev-disp-indirect+ p-gu 0 0 0 128 1 1
+                      tape 2 +dev-disp-indirect+ p-gu 0 0 0 gu-tg 1 1
                       (list (list 0 h-e2g) (list 1 h-e2u)
                             (list 2 h-stg-gu) (list 3 h-stg-u)
                             (list 4 h-wsrc wsrc-off) (list 5 h-hm)
@@ -220,7 +225,7 @@
                   (let* ((tf     (:- ind-f expert-slab-ind-table))
                          (h-e2gu (%h-dev (s32vector-ref (expert-slab-ind-table-e2addr-gu-bufs tf) li))))
                     (pack-gpu-dispatch-256b!
-                      tape 2 +dev-disp-indirect+ p-gu 0 0 0 128 1 1
+                      tape 2 +dev-disp-indirect+ p-gu 0 0 0 gu-tg 1 1
                       (list (list 0 h-e2gu) (list 1 h-stg-gu)
                             (list 2 h-wsrc wsrc-off) (list 3 h-hm)
                             (list 4 h-bkt) (list 5 h-ma))

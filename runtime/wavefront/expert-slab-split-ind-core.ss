@@ -86,7 +86,7 @@
    (t2-binds : :fixnum) (t2-evicts : :fixnum) (t2-tmp2 : :u32vector)
    ;; 1-CB AMX Grouped-GEMM for `9 <= B <= 64`
    (gg-1cb-ready? : :boolean) (pso-coal-1cb : :fixnum) (pso-redk-renorm : :fixnum)
-   (pso-gu-gg-v : :s32vector) (pso-dn-gg-v : :s32vector)
+   (pso-gu-gg-v : :s32vector) (gu-gg-tg-v : :s32vector) (pso-dn-gg-v : :s32vector)
    (gg-bk-valid-buf : :fixnum) (gg-wsrc-t1-buf : :fixnum)
    ;; Read-only entropy stratum counters for live silicon telemetry
    (ultra-calm-waves : :fixnum) (calm-waves : :fixnum) (active-waves : :fixnum)
@@ -242,12 +242,13 @@
     (values any-ok? gv dv)))
 
 (def (%resolve-split-gg-1cb-psos prog (nl : :fixnum) (lays : :vector) gu-type-fn dn-type-fn)
-  (let ((pc (gpu-prog-resolve-pso! prog 1 "mg_moe_coalesce_res_1cb" -1 0 0 0 0))
-        (pr (gpu-prog-resolve-pso! prog 1 "mg_moe_reduce_k_renorm_f32" -1 0 0 0 0))
-        (gv (make-s32vector nl -1))
-        (dv (make-s32vector nl -1)))
+  (let ((pc  (gpu-prog-resolve-pso! prog 1 "mg_moe_coalesce_res_1cb" -1 0 0 0 0))
+        (pr  (gpu-prog-resolve-pso! prog 1 "mg_moe_reduce_k_renorm_f32" -1 0 0 0 0))
+        (gv  (make-s32vector nl -1))
+        (gtv (make-s32vector nl 128))
+        (dv  (make-s32vector nl -1)))
     (if (or (fx< pc 0) (fx< pr 0))
-      (values #f -1 -1 gv dv)
+      (values #f -1 -1 gv gtv dv)
       (let ((ok? #t))
         (do ((l 0 (fx+ l 1))) ((or (not ok?) (fx>= l nl)))
           (let* ((ly (vector-ref lays l))
@@ -266,9 +267,12 @@
                  (pg (if gn (gpu-prog-resolve-pso! prog 1 gn -1 0 0 0 0) -1))
                  (pd (if dn (gpu-prog-resolve-pso! prog 1 dn -1 0 0 0 0) -1)))
             (if (and (fx>= pg 0) (fx>= pd 0))
-              (begin (s32vector-set! gv l pg) (s32vector-set! dv l pd))
+              (begin
+                (s32vector-set! gv l pg)
+                (s32vector-set! gtv l (if (fx= gt 12) 256 128))
+                (s32vector-set! dv l pd))
               (set! ok? #f))))
-        (values ok? pc pr gv dv)))))
+        (values ok? pc pr gv gtv dv)))))
 
 (def (expert-slab-split-ind-create!
        prog (nl : :fixnum) (E : :fixnum) (K : :fixnum) (cap : :fixnum)
@@ -278,10 +282,10 @@
                 (if (and (fx> nl 0) (fx> E 0) (fx> K 0))
                   (%resolve-split-ind-psos prog nl lays lay-gu-type-fn lay-dn-type-fn)
                   (values #f (make-s32vector 0) (make-s32vector 0))))
-               ((gg-pso-ok? p-coal1 p-redr p-gug-v p-dng-v)
+               ((gg-pso-ok? p-coal1 p-redr p-gug-v p-gug-tg-v p-dng-v)
                 (if (and (fx> nl 0) (fx> E 0) (fx> K 0))
                   (%resolve-split-gg-1cb-psos prog nl lays lay-gu-type-fn lay-dn-type-fn)
-                  (values #f -1 -1 (make-s32vector 0) (make-s32vector 0))))
+                  (values #f -1 -1 (make-s32vector 0) (make-s32vector 0) (make-s32vector 0))))
                ((lay-ok? b-res res-bytes entries ends)
                 (%discover-layout prog lays lay-router-fn lay-merge-fn)))
     (let* ((has-rec? (and (gpu-prog-has-recurrent? prog) #t))
@@ -389,7 +393,7 @@
                   (make-u8vector (fx* 1024 +dev-disp-bytes+) 0) 1024
                   (make-hash-table) #f -1 0 0 0 0 0 0 0 8 0 -1
                   #f 0 0 0 0 0 0 0 (make-s32vector 0 -1) (make-s32vector 0 -1) 0 0 (make-u32vector 2 0)
-                  gg-ok? p-coal1 p-redr p-gug-v p-dng-v gg-bkv gg-ws
+                  gg-ok? p-coal1 p-redr p-gug-v p-gug-tg-v p-dng-v gg-bkv gg-ws
                   0 0 0
                   ig-ok? p-ai p-ag asrc alive 0
                   cmp-ok? p-plan p-guc-v p-dnc-v (and cmp-ok? mrow-pso-ok?) p-gum-v p-dnm-v kbk rkr 0 0 0 0

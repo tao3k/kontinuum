@@ -349,6 +349,7 @@
                                       (fx+ (graph-tape-encoder-cache-misses enc) 1)))
                            (p-coal (pre-wired-grouped-gemm-ctx-pso-coal gg))
                            (p-gu-v (pre-wired-grouped-gemm-ctx-pso-gu-v gg))
+                           (gu-tg-v (pre-wired-grouped-gemm-ctx-gu-tg-v gg))
                            (p-dn-v (pre-wired-grouped-gemm-ctx-pso-dn-v gg))
                            (su     (and sp? (:- (pre-wired-inram-strided-ctx-stg-up ctx) pre-wired-split-up-staging)))
                            (ts     (and sp? (:- (pre-wired-split-up-staging-ind-table su) expert-slab-split-ind-table)))
@@ -406,12 +407,12 @@
                                   (list (list 0 h-ids) (list 1 h-tw) (list 2 h-wsrc wsrc-off) (list 3 h-bkt) (list 4 h-bks 0))
                                   (list (list 5 B) (list 6 K) (list 7 E) (list 8 ff-e) (list 9 H) (list 10 1)))
                                 (if sp?
-                                  (pack-gpu-dispatch-256b! u (fx+ c 1) +dev-disp-indirect+ (s32vector-ref p-gu-v li) 0 0 0 128 1 1
+                                  (pack-gpu-dispatch-256b! u (fx+ c 1) +dev-disp-indirect+ (s32vector-ref p-gu-v li) 0 0 0 (s32vector-ref gu-tg-v li) 1 1
                                     (list (list 0 h-e2g) (list 1 (%h-dev (s32vector-ref ubufs li))) (list 2 h-sgu) (list 3 h-sup)
                                           (list 4 h-wsrc wsrc-off) (list 5 h-hm) (list 6 h-bkt) (list 7 h-ma))
                                     (list (list 8 H) (list 9 ff-e) (list 10 K) (list 11 act) (list 12 sgu-s) (list 13 sup-s))
                                     h-bkt +ir-indir-gu-a-off+)
-                                  (pack-gpu-dispatch-256b! u (fx+ c 1) +dev-disp-indirect+ (s32vector-ref p-gu-v li) 0 0 0 128 1 1
+                                  (pack-gpu-dispatch-256b! u (fx+ c 1) +dev-disp-indirect+ (s32vector-ref p-gu-v li) 0 0 0 (s32vector-ref gu-tg-v li) 1 1
                                     (list (list 0 h-e2g) (list 1 h-sgu) (list 2 h-wsrc wsrc-off) (list 3 h-hm) (list 4 h-bkt) (list 5 h-ma))
                                     (list (list 6 H) (list 7 ff-e) (list 8 K) (list 9 act) (list 10 sgu-s))
                                     h-bkt +ir-indir-gu-a-off+))
@@ -929,11 +930,11 @@
                    (list (list 0 h-ids) (list 1 h-tw) (list 2 h-wsrc wsrc-o) (list 3 h-bkt) (list 4 h-bks 0))
                    (list (list 5 B) (list 6 K) (list 7 E) (list 8 ff-e) (list 9 H) (list 10 1)))
                  (if sp?
-                   (pack-gpu-dispatch-256b! tmp (fx+ cur 1) +dev-disp-indirect+ (s32vector-ref (pre-wired-grouped-gemm-ctx-pso-gu-v gg) l) 0 0 0 128 1 1
+                   (pack-gpu-dispatch-256b! tmp (fx+ cur 1) +dev-disp-indirect+ (s32vector-ref (pre-wired-grouped-gemm-ctx-pso-gu-v gg) l) 0 0 0 (s32vector-ref (pre-wired-grouped-gemm-ctx-gu-tg-v gg) l) 1 1
                      (list (list 0 h-e2g) (list 1 h-e2u) (list 2 h-sgu) (list 3 h-sup) (list 4 h-wsrc wsrc-o) (list 5 h-hm) (list 6 h-bkt) (list 7 h-ma))
                      (list (list 8 H) (list 9 ff-e) (list 10 K) (list 11 act) (list 12 sgu-s) (list 13 sup-s))
                      h-bkt +ir-indir-gu-a-off+)
-                   (pack-gpu-dispatch-256b! tmp (fx+ cur 1) +dev-disp-indirect+ (s32vector-ref (pre-wired-grouped-gemm-ctx-pso-gu-v gg) l) 0 0 0 128 1 1
+                   (pack-gpu-dispatch-256b! tmp (fx+ cur 1) +dev-disp-indirect+ (s32vector-ref (pre-wired-grouped-gemm-ctx-pso-gu-v gg) l) 0 0 0 (s32vector-ref (pre-wired-grouped-gemm-ctx-gu-tg-v gg) l) 1 1
                      (list (list 0 h-e2g) (list 1 h-sgu) (list 2 h-wsrc wsrc-o) (list 3 h-hm) (list 4 h-bkt) (list 5 h-ma))
                      (list (list 6 H) (list 7 ff-e) (list 8 K) (list 9 act) (list 10 sgu-s))
                      h-bkt +ir-indir-gu-a-off+))

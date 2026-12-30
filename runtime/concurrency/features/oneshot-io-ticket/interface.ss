@@ -5,10 +5,12 @@
 ;;; Yuanxu Feature declaration for `(concurrency +oneshot-io-ticket)`.
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" OneshotIoTicketFeatureContract)
-        (only-in "./objects.ss" EnableOneshotIoTicket))
+        "./types.ss"
+        "./objects.ss")
 
-(export Feature)
+(export Feature
+        (import: "./types.ss")
+        (import: "./objects.ss"))
 
 (.def Feature
   requires: '()

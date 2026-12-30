@@ -8,7 +8,9 @@
         "./types.ss"
         "./objects.ss")
 
-(export Feature)
+(export Feature
+        (import: "./types.ss")
+        (import: "./objects.ss"))
 
 (.def Feature
   requires: '(concurrency/actor-worker-pool concurrency/worker-io-lane concurrency/actor-continuation-lane)

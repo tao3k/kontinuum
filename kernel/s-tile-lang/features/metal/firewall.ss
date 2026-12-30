@@ -71,7 +71,15 @@
     (q4k-v16-cntgt8-qv-prefetch-reg-spill
      . ((scope . moe-hot-v16-q4k)
         (severity . block)
-        (reason . "Keeping prefetched Q4_K hd/d/dm/qv live across dual-accumulator c0+c1 MMA loop in cnt>8 Hot-MoE Down regresses +4.7% via register spill; use sb-outer register-lean loop (-18.7%)")))))
+        (reason . "Keeping prefetched Q4_K hd/d/dm/qv live across dual-accumulator c0+c1 MMA loop in cnt>8 Hot-MoE Down regresses +4.7% via register spill; use sb-outer register-lean loop (-18.7%)")))
+    (pk-m64-q6k-half-sb-reg-hoist-cliff
+     . ((scope . paired-k-q6k-prefill)
+        (severity . block)
+        (reason . "Hoisting 6 live uint ql/qh registers across 8-accumulator BM=64 BN=64 BK=64 Q6_K prefill regresses +12.3% via register-file occupancy cliff; use BK=32 3-TG/core K-major (-11.9%)")))
+    (wgg-q6k-bm16-sub4-reorder-reg-spill
+     . ((scope . wgg-q6k-down)
+        (severity . block)
+        (reason . "Reordering Q6_K sub4=0,2,1,3 with live ql+qh across MMA in BM=16 Wave Grouped GEMM Down regresses +15.0% via register pressure and introduces K-reorder FP32 drift")))))
 
 (def (resolve-metal-knowledge-ledger (physics MetalAppleSiliconPhysics.))
   +metal-knowledge-ledger+)

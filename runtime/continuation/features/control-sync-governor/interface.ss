@@ -5,10 +5,12 @@
 ;;; Yuanxu Feature Interface for `+control-sync-governor`.
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" ControlSyncGovernorFeatureScopeType)
-        (only-in "./objects.ss" EnableControlSyncGovernor))
+        "./types.ss"
+        "./objects.ss")
 
-(export Feature)
+(export Feature
+        (import: "./types.ss")
+        (import: "./objects.ss"))
 
 (.def Feature
   requires: '()

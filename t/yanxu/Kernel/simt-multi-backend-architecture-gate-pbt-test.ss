@@ -573,6 +573,12 @@
              (wave-compiler-ifaces
                (filter (lambda (p) (%string-suffix? "/interface.ss" p))
                        (%list-ss-files "runtime/wave-compiler")))
+             (continuation-ifaces
+               (filter (lambda (p) (%string-suffix? "/interface.ss" p))
+                       (%list-ss-files "runtime/continuation")))
+             (concurrency-ifaces
+               (filter (lambda (p) (%string-suffix? "/interface.ss" p))
+                       (%list-ss-files "runtime/concurrency")))
              (missing-kernel-reexport
                (filter (lambda (p) (not (has-import-reexport? p))) kernel-ifaces))
              (missing-compiler-reexport
@@ -591,6 +597,10 @@
                (filter (lambda (p) (not (has-import-reexport? p))) wavefront-ifaces))
              (missing-wave-compiler-reexport
                (filter (lambda (p) (not (has-import-reexport? p))) wave-compiler-ifaces))
+             (missing-continuation-reexport
+               (filter (lambda (p) (not (has-import-reexport? p))) continuation-ifaces))
+             (missing-concurrency-reexport
+               (filter (lambda (p) (not (has-import-reexport? p))) concurrency-ifaces))
              (all-feature-ifaces
                (apply append
                  (map (lambda (root)
@@ -619,5 +629,9 @@
         (check missing-wavefront-reexport => '())
         (check (fx>= (length wave-compiler-ifaces) 7) => #t)
         (check missing-wave-compiler-reexport => '())
+        (check (fx>= (length continuation-ifaces) 7) => #t)
+        (check missing-continuation-reexport => '())
+        (check (fx>= (length concurrency-ifaces) 12) => #t)
+        (check missing-concurrency-reexport => '())
         (check (fx>= (length all-feature-ifaces) 100) => #t)
         (check bad-feature-ifaces => '())))))
