@@ -83,6 +83,7 @@
         "features/jacobi-lookahead/suffix-tree-drafter"
         "features/structural-grammar/grammar-compiler-frontend"
         "features/structural-grammar/streaming-ast-drafter"
+        "features/structural-grammar/core-ir-adaptive-kv"
         "features/structural-grammar/core-ir"
         "features/structural-grammar/core-interface"
         "features/structural-grammar/grammar-frontends"

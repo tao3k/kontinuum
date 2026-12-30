@@ -83,7 +83,8 @@
           q4-0-gemv-packed-u16x4-unaligned-replay iq4xs-gemv-16lane-sb2-lut-reg-spill
           q8-0-gemv-2lane-reg-spill glu-b1-fused-nr4-dual-stream-spill
           amx-bn16-kmajor-scalar-store-penalty mv-b4-sb2-wide-x-reg-spill
-          mv-b4-inner-branch-predication-cliff q80-grouped-cnt2-uncond-4slot-lsu-cliff dflash-q6k-16ptr-reg-spill))
+          mv-b4-inner-branch-predication-cliff q80-grouped-cnt2-uncond-4slot-lsu-cliff dflash-q6k-16ptr-reg-spill
+          grouped-4float4-4slot-x-reg-spill q40-zshift-alu-overhead-vs-half2-bias))
       ;; Dynamic solver promotes Q4_K Shared-MLP B=16, Q4_K K>=4096 O-proj/SSMOut, and Q4_0 Dense B=16
       (let ((glu16  (spec-glu-plan 'q4_k 16 #t 2112 2816))
             (op-swa (spec-qmm-plan 'q4_k 16 #t 2816 4096))

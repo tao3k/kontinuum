@@ -123,7 +123,15 @@
     (dflash-q6k-16ptr-reg-spill
      . ((scope . dflash-frspec-blk-q6-k)
         (severity . block)
-        (reason . "Hoisting 16 64-bit device const float* row pointers into registers in mg_dflash_frspec_blk_q6_k_b consumes 32 GPRs and regresses +3.55% at Bd=16 on Apple Silicon; index from a single base pointer xbp + ulong(min(r, bdm1)) * H inside Bd <= 8 vs Bd > 8 branchless loops (-7.0% Bd=8, -8.3% Bd=16, 0-ULP)")))))
+        (reason . "Hoisting 16 64-bit device const float* row pointers into registers in mg_dflash_frspec_blk_q6_k_b consumes 32 GPRs and regresses +3.55% at Bd=16 on Apple Silicon; index from a single base pointer xbp + ulong(min(r, bdm1)) * H inside Bd <= 8 vs Bd > 8 branchless loops (-7.0% Bd=8, -8.3% Bd=16, 0-ULP)")))
+    (grouped-4float4-4slot-x-reg-spill
+     . ((scope . moe-grouped-32t-quant)
+        (severity . block)
+        (reason . "Preloading 4 simultaneous activation slots (4 x 18 = 72 FP32 X regs) in 32-thread Q4_K/Q5_K/Q4_0 grouped MoE kernels triggers an Apple Silicon register spill cliff (+28.55% chunk2 cnt=4, +514.35% fused32); iterate in spill-free 2-slot pairs (ti += 2, 36 X regs: -30.1% dn_q4k, -30.0% gu_q4k, -24.3% dn_q5k/gu_q40) while reserving 4-slot preload for 2-float4 quants (Q6_K -62.2%, IQ4_XS -56.9%, Q8_0 -54.8%)")))
+    (q40-zshift-alu-overhead-vs-half2-bias
+     . ((scope . q4-0-gemv-decode)
+        (severity . block)
+        (reason . "The 20-ALU-op xs horizontal sum plus y0..y3 reciprocal scaling in mg_q4_0_zshift_blk8 underperforms native dual-issue FP16 half2 magic-bias -8 (h1032, mg_q4_0_h2_blk8) on Apple Silicon by +9.46% on NR=4 GEMV (-8.64% win) and +13.88% on NR=2 dual-stream Gate+Up (-12.19% win); use mg_q4_0_h2_blk8 across all 2-lane Q4_0 decode kernels")))))
 
 (def (resolve-metal-knowledge-ledger (physics MetalAppleSiliconPhysics.))
   +metal-knowledge-ledger+)

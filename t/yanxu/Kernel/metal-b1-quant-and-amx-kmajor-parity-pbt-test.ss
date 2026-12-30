@@ -106,6 +106,16 @@
                    (p-grp-dn40   (res-bat "mg_moe_down_8slice_grouped_q4_0"))
                    (p-grp-dn50   (res-bat "mg_moe_down_8slice_grouped_q5_0"))
                    (p-grp-dn80   (res-bat "mg_moe_down_8slice_grouped_q8_0"))
+                   (p-grp-dn4k   (res-bat "mg_moe_down_8slice_grouped_q4_k"))
+                   (p-grp-dn5k   (res-bat "mg_moe_down_8slice_grouped_q5_k"))
+                   (p-grp-dn6k   (res-bat "mg_moe_down_8slice_grouped_q6_k"))
+                   (p-sgu-iq4    (res-bat "mg_moe_gu_split_4slice_grouped_iq4xs"))
+                   (p-sgu-q4k    (res-bat "mg_moe_gu_split_4slice_grouped_q4_k"))
+                   (p-sgu-q5k    (res-bat "mg_moe_gu_split_4slice_grouped_q5_k"))
+                   (p-sgu-q80    (res-bat "mg_moe_gu_split_4slice_grouped_q8_0"))
+                   (p-sgu-q40    (res-bat "mg_moe_gu_split_4slice_grouped_q4_0"))
+                   (p-emb-g      (res-base "mg_embed_gather"))
+                   (p-emb-gb     (res-bat "mg_embed_gather_b"))
                    (p-cold-q40   (res-bat "mg_moe_gu_ind_coal_q4_0"))
                    (p-df-q40     (res-bat "mg_dflash_frspec_blk_q4_0_b"))
                    (p-df-q80     (res-bat "mg_dflash_frspec_blk_q8_0_b"))
@@ -135,6 +145,9 @@
                               p-mrow-gu4k p-mrow-dn6k p-c1-guq40 p-c1-guiq4 p-c1-dn4k p-c1-dn40
                               p-hc-up p-hc-dn-q80 p-hc-dn-tt
                               p-grp-gu4k p-grp-gu40 p-grp-dn40 p-grp-dn50 p-grp-dn80
+                              p-grp-dn4k p-grp-dn5k p-grp-dn6k
+                              p-sgu-iq4 p-sgu-q4k p-sgu-q5k p-sgu-q80 p-sgu-q40
+                              p-emb-g p-emb-gb
                               p-cold-q40 p-df-q40 p-df-q80 p-df-q6k
                               p-amx-guiq p-amx-guq40 p-lmh-q6k
                               p-qmm-q4k p-qmm-q5k p-qmm-q6k p-qmm-q40 p-qmm-q50 p-qmm-q80 p-qmm-iq4
@@ -561,7 +574,115 @@
                                 '(3 10))))
                           (list (list p-df-q40 p-qmm-q40 (%make-quant-bytes (* N 16 18) 18 0 -1 157 #x24))
                                 (list p-df-q80 p-qmm-q80 (%make-quant-bytes (* N 16 34) 34 0 -1 163 #x24))
-                                (list p-df-q6k p-qmm-q6k (%make-quant-bytes (* N 2 210) 210 208 -1 167 #x24)))))))
+                                (list p-df-q6k p-qmm-q6k (%make-quant-bytes (* N 2 210) 210 208 -1 167 #x24)))))
+
+                      ;; Section 10: Upgraded 256b Grouped Down (`Q4_K`/`Q5_K` pair2, `Q6_K` 4-slot),
+                      ;; Split 4-Slice Grouped Gate+Up (`IQ4_XS`/`Q8_0` 4-slot, `Q4_K`/`Q5_K`/`Q4_0` pair2),
+                      ;; and Branchless `uint4` `mg_embed_gather` / `mg_embed_gather_b` (`Q4_K` & `Q5_K`).
+                      (let ((meta-u (make-u32vector 64 0)))
+                        (u32vector-set! meta-u 16 0) (u32vector-set! meta-u 17 1)
+                        (u32vector-set! meta-u 18 2) (u32vector-set! meta-u 19 3)
+                        ;; 10a. Superblock Down 8-Slice Grouped (`32t`) at `cnt=2` & `cnt=4` vs `mg_qmm_amx`
+                        (for-each
+                          (lambda (spec)
+                            (let ((pso (list-ref spec 0)) (pqmm (list-ref spec 1)) (wbuf (list-ref spec 2)))
+                              (gpu-prog-write-u8! prog wg-b 0 wbuf (u8vector-length wbuf))
+                              (for-each
+                                (lambda (cnt)
+                                  (u32vector-set! meta-u 0 (arithmetic-shift (- cnt 1) 3))
+                                  (gpu-prog-write-u32! prog u32-b 0 meta-u 64)
+                                  (%pack2d! t0 0 pqmm (%cdiv N 64) 1 128
+                                            `((0 ,(%h-dev wg-b)) (1 ,(%h-dev x-b)) (2 ,(%h-dev y0-b)))
+                                            `((3 ,(u32s->u8v-le [N])) (4 ,(u32s->u8v-le [K])) (5 ,(u32s->u8v-le [cnt])) (6 ,(u32s->u8v-le '(0)))))
+                                  (%pack2d! t1 0 pso (%cdiv N 4) 1 32
+                                            `((0 ,(%h-dev wg-b)) (1 ,(%h-dev wg-b)) (2 ,(%h-dev wg-b)) (3 ,(%h-dev wg-b))
+                                              (4 ,(%h-dev wg-b)) (5 ,(%h-dev wg-b)) (6 ,(%h-dev wg-b)) (7 ,(%h-dev wg-b))
+                                              (8 ,(%h-dev x-b)) (9 ,(%h-dev y1-b)) (10 ,(%h-dev u32-b)) (11 ,(%h-dev u32-b) 64))
+                                            `((12 ,(u32s->u8v-le [N])) (13 ,(u32s->u8v-le [K]))))
+                                  (run1! t0) (run1! t1)
+                                  (gpu-prog-read-f32! prog y0-b 0 r0 (* cnt N))
+                                  (gpu-prog-read-f32! prog y1-b 0 r1 (* cnt N))
+                                  (check (< (%max-rel-diff r0 r1 (* cnt N)) 1e-3) => #t))
+                                '(2 4))))
+                          (list (list p-grp-dn4k p-qmm-q4k (%make-quant-bytes (* N 2 144) 144 0 2 173 #x24))
+                                (list p-grp-dn5k p-qmm-q5k (%make-quant-bytes (* N 2 176) 176 0 2 179 #x24))
+                                (list p-grp-dn6k p-qmm-q6k (%make-quant-bytes (* N 2 210) 210 208 -1 181 #x24))))
+
+                        ;; 10b. Split Gate+Up 4-Slice Grouped (`32t`) at `cnt=2` & `cnt=4` vs `mg_glu_amx`
+                        (for-each
+                          (lambda (spec)
+                            (let ((pso (list-ref spec 0)) (pglu (list-ref spec 1))
+                                  (wg (list-ref spec 2)) (wu (list-ref spec 3)))
+                              (gpu-prog-write-u8! prog wg-b 0 wg (u8vector-length wg))
+                              (gpu-prog-write-u8! prog wu-b 0 wu (u8vector-length wu))
+                              (for-each
+                                (lambda (cnt)
+                                  (u32vector-set! meta-u 0 (arithmetic-shift (- cnt 1) 3))
+                                  (gpu-prog-write-u32! prog u32-b 0 meta-u 64)
+                                  (%pack2d! t0 0 pglu (%cdiv N 64) 1 128
+                                            `((0 ,(%h-dev wg-b)) (1 ,(%h-dev wu-b)) (2 ,(%h-dev x-b)) (3 ,(%h-dev y0-b)))
+                                            `((4 ,(u32s->u8v-le [N])) (5 ,(u32s->u8v-le [K])) (6 ,(u32s->u8v-le [cnt])) (7 ,(u32s->u8v-le '(0)))))
+                                  (%pack2d! t1 0 pso (%cdiv N 4) 1 32
+                                            `((0 ,(%h-dev wg-b)) (1 ,(%h-dev wg-b)) (2 ,(%h-dev wg-b)) (3 ,(%h-dev wg-b))
+                                              (4 ,(%h-dev wu-b)) (5 ,(%h-dev wu-b)) (6 ,(%h-dev wu-b)) (7 ,(%h-dev wu-b))
+                                              (8 ,(%h-dev x-b)) (9 ,(%h-dev y1-b)) (10 ,(%h-dev u32-b)) (11 ,(%h-dev u32-b) 64))
+                                            `((12 ,(u32s->u8v-le [K])) (13 ,(u32s->u8v-le [N]))
+                                              (14 ,(u32s->u8v-le '(1))) (15 ,(u32s->u8v-le '(0)))))
+                                  (run1! t0) (run1! t1)
+                                  (gpu-prog-read-f32! prog y0-b 0 r0 (* cnt N))
+                                  (gpu-prog-read-f32! prog y1-b 0 r1 (* cnt N))
+                                  (check (< (%max-rel-diff r0 r1 (* cnt N)) 1e-3) => #t))
+                                '(2 4))))
+                          (list (list p-sgu-iq4 p-glu-iq4
+                                      (%make-quant-bytes (* N 2 136) 136 0 -1 191 #x1c)
+                                      (%make-quant-bytes (* N 2 136) 136 0 -1 193 #x1c))
+                                (list p-sgu-q4k p-glu-q4k
+                                      (%make-quant-bytes (* N 2 144) 144 0 2 197 #x24)
+                                      (%make-quant-bytes (* N 2 144) 144 0 2 199 #x24))
+                                (list p-sgu-q5k p-glu-q5k
+                                      (%make-quant-bytes (* N 2 176) 176 0 2 211 #x24)
+                                      (%make-quant-bytes (* N 2 176) 176 0 2 223 #x24))
+                                (list p-sgu-q80 p-glu-q80
+                                      (%make-quant-bytes (* N 16 34) 34 0 -1 227 #x24)
+                                      (%make-quant-bytes (* N 16 34) 34 0 -1 229 #x24))
+                                (list p-sgu-q40 p-glu-q40
+                                      (%make-quant-bytes (* N 16 18) 18 0 -1 233 #x24)
+                                      (%make-quant-bytes (* N 16 18) 18 0 -1 239 #x24))))
+
+                        ;; 10c. Branchless `uint4` `mg_embed_gather` & `mg_embed_gather_b` (`Q4_K` & `Q5_K`)
+                        ;; vs exact `mg_qmm_amx(W, ones)` sum check across all `K=512` elements (`ib=0..7`).
+                        (let ((ones (make-f32vector K 1.0))
+                              (toks (make-u32vector 4 0))
+                              (e0   (make-f32vector K 0.0))
+                              (e1   (make-f32vector K 0.0)))
+                          (gpu-prog-write-f32! prog x-b 0 ones K)
+                          (gpu-prog-write-u32! prog u32-b 0 toks 4)
+                          (for-each
+                            (lambda (spec)
+                              (let ((ggml-t (list-ref spec 0)) (pqmm (list-ref spec 1)) (wbuf (list-ref spec 2)))
+                                (gpu-prog-write-u8! prog wg-b 0 wbuf (u8vector-length wbuf))
+                                (%pack2d! t0 0 pqmm (%cdiv N 64) 1 128
+                                          `((0 ,(%h-dev wg-b)) (1 ,(%h-dev x-b)) (2 ,(%h-dev y0-b)))
+                                          `((3 ,(u32s->u8v-le [N])) (4 ,(u32s->u8v-le [K])) (5 ,(u32s->u8v-le '(1))) (6 ,(u32s->u8v-le '(0)))))
+                                (run1! t0) (gpu-prog-read-f32! prog y0-b 0 r0 N)
+                                (let ((ref-sum (f32vector-ref r0 0)))
+                                  (%pack2d! t0 0 p-emb-g (%cdiv K 256) 1 256
+                                    `((0 ,(%h-dev wg-b)) (1 ,(%h-dev y0-b)))
+                                    `((2 ,(u32s->u8v-le '(0))) (3 ,(u32s->u8v-le [K])) (4 ,(u32s->u8v-le [ggml-t]))
+                                      (5 ,(u32s->u8v-le '(1))) (6 ,(f32->u8v 1.0))))
+                                  (%pack2d! t1 0 p-emb-gb (%cdiv K 256) 1 256
+                                    `((0 ,(%h-dev wg-b)) (1 ,(%h-dev y1-b)) (2 ,(%h-dev u32-b)))
+                                    `((3 ,(u32s->u8v-le '(1))) (4 ,(u32s->u8v-le [K])) (5 ,(u32s->u8v-le [ggml-t]))
+                                      (6 ,(u32s->u8v-le '(1))) (7 ,(f32->u8v 1.0))))
+                                  (run1! t0) (run1! t1)
+                                  (gpu-prog-read-f32! prog y0-b 0 e0 K)
+                                  (gpu-prog-read-f32! prog y1-b 0 e1 K)
+                                  (check (< (%max-diff e0 e1 K) 1e-6) => #t)
+                                  (let ((s (let lp ((i 0) (acc 0.0))
+                                             (if (>= i K) acc (lp (+ i 1) (+ acc (f32vector-ref e0 i)))))))
+                                    (check (< (/ (abs (- s ref-sum)) (max 1e-6 (abs ref-sum))) 1e-3) => #t)))))
+                            (list (list 12 p-qmm-q4k (%make-quant-bytes (* N 2 144) 144 0 2 241 #x24))
+                                  (list 13 p-qmm-q5k (%make-quant-bytes (* N 2 176) 176 0 2 251 #x24))))))))
                 (finally
                   (for-each (lambda (b) (gpu-prog-free-buf! prog b))
                             (list wg-b wu-b x-b y0-b y1-b e2g-b e2u-b u32-b miss-b)))))))

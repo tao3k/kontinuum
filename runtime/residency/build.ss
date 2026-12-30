@@ -430,6 +430,7 @@
         "features/idwr-mesh/worker-acceleration-telemetry"
         "features/idwr-mesh/full-rt-rpc-client"
         "features/idwr-mesh/thermodynamic-residency-policy"
+        "features/idwr-mesh/runtime-module-graph-specs"
         "features/idwr-mesh/runtime-module-graph"
         "features/idwr-mesh/full-rt-feature-assembly"
         "features/idwr-mesh/turn-stability-stepper"
