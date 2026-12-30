@@ -15,7 +15,9 @@
 ;;; `0-ULP` token-for-token equivalence with sequential `M=1` decoding.
 ;;; (`runtime/inference-engine/features/cuda/spec-drafter.ss`).
 
-(import (only-in "./resident-graph.ss"
+(import (prefix-in :tao3k/kontinuum/models/mtl-graph/features/mcone/draft mcone.)
+        (prefix-in :tao3k/kontinuum/std/algorithms/margin-certified-depth-exit mcde.)
+        (only-in "./resident-graph.ss"
                  cuda-whole-model-engine cuda-whole-model-step!)
         (only-in "./spec-prefill.ss"
                  cuda-whole-model-spec-ctx cuda-whole-model-spec-ctx-base
@@ -31,6 +33,7 @@
         cuda-autonomous-drafter-ingest-list!
         cuda-autonomous-drafter-propose
         cuda-autonomous-drafter-record-outcome!
+        cuda-autonomous-mcde-probe-layer
         cuda-autonomous-generate!)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -39,7 +42,8 @@
   (hist len cap idx4 idx3 idx2 trans
    ema-acc max-m allow-m8? zero-replay?
    waves-m1 waves-m4 waves-m8
-   total-drafted total-accepted rollbacks)
+   total-drafted total-accepted rollbacks
+   mcone-state mcde-store)
   transparent: #t final: #t)
 
 (defstruct cuda-autonomous-gen-stats
@@ -60,7 +64,9 @@
       (make-vector cap 0) 0 cap
       (make-hash-table) (make-hash-table) (make-hash-table) (make-hash-table)
       2.0 (min 8 (max 1 max-m)) allow-m8? zr?
-      0 0 0 0 0 0)))
+      0 0 0 0 0 0
+      (mcone.new-mcone-draft-state)
+      (mcde.mcde-store-create 40 30))))
 
 (def (cuda-autonomous-drafter-reset! (d : cuda-autonomous-drafter))
   (cuda-autonomous-drafter-len-set! d 0)
@@ -74,7 +80,8 @@
   (cuda-autonomous-drafter-waves-m8-set! d 0)
   (cuda-autonomous-drafter-total-drafted-set! d 0)
   (cuda-autonomous-drafter-total-accepted-set! d 0)
-  (cuda-autonomous-drafter-rollbacks-set! d 0))
+  (cuda-autonomous-drafter-rollbacks-set! d 0)
+  (cuda-autonomous-drafter-mcone-state-set! d (mcone.new-mcone-draft-state)))
 
 (def (%push-pos! tbl key pos)
   (let ((cur (hash-get tbl key)))
@@ -126,7 +133,10 @@
       (vector-set! h n tok)
       (cuda-autonomous-drafter-len-set! d (fx+ n 1))
       (when (fx>= n 1)
-        (let ((t1 (vector-ref h (fx- n 1))))
+        (let ((t1 (vector-ref h (fx- n 1)))
+              (t2 (if (fx>= n 2) (vector-ref h (fx- n 2)) -1))
+              (t3 (if (fx>= n 3) (vector-ref h (fx- n 3)) -1)))
+          (mcone.mcone-draft-learn-transition! (cuda-autonomous-drafter-mcone-state d) t3 t2 t1 tok)
           (%record-trans! (cuda-autonomous-drafter-trans d) t1 tok)
           (%push-pos! (cuda-autonomous-drafter-idx2 d) (cons t1 tok) n)))
       (when (fx>= n 2)
@@ -200,9 +210,23 @@
           ((and mpos (fx>= mlen 2) (fx>= avail 3) (fx>= max-m 4)
                 (>= ema (if (cuda-autonomous-drafter-zero-replay? d) 1.75 3.2)))
            (values (%extract-continuation d cur-tok mpos 4) 4 mlen))
-          ;; High-entropy novel segment: stay on fast `M=1 CUgraph` (zero wasted rollback!)
+          ;; High-entropy fallback: query existing POO `MtlGraph.Mcone` hierarchical predictor
+          ;; (`4-gram -> 3-gram -> bigram chain`) ONLY when EMA clears the exact renewal breakeven!
           (else
-           (values (list cur-tok) 1 0)))))))
+           (let* ((mc (cuda-autonomous-drafter-mcone-state d))
+                  (th (if (cuda-autonomous-drafter-zero-replay? d) 2.2 3.2))
+                  (ch (if (and (fx>= max-m 4) (>= ema th))
+                        (mcone.mcone-draft-propose-chain mc t-2 t-1 cur-tok 3)
+                        '())))
+             (if (fx= (length ch) 3)
+               (values (cons cur-tok ch) 4 1)
+               (values (list cur-tok) 1 0)))))))))
+
+;; Zero-allocation Margin-Certified Depth Exit (`Std.MCDE`, `prefix-in mcde.`) layer probe.
+(def (cuda-autonomous-mcde-probe-layer (d : cuda-autonomous-drafter) (layer : :fixnum)
+                                       (top1-q1000 : :fixnum) (top2-q1000 : :fixnum)
+                                       (check-us : :fixnum := 10) (slice-us : :fixnum := 100)) => :fixnum
+  (mcde.mcde-probe-layer-fast (cuda-autonomous-drafter-mcde-store d) layer top1-q1000 top2-q1000 check-us slice-us))
 
 (def (cuda-autonomous-drafter-record-outcome! (d : cuda-autonomous-drafter)
                                               (M : :fixnum) (nacc : :fixnum) (rollback? : :boolean))

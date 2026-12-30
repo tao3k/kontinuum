@@ -64,6 +64,7 @@ import QuintProjection.BeyondTransformerCudaShannonFeatureLatticeSpec
 import QuintProjection.BeyondTransformerCudaPciePinnedCoopOoppSpec
 import QuintProjection.BeyondTransformerCudaPagedEmmuMultisessSpec
 import QuintProjection.BeyondTransformerCudaSTileM16HttpSpec
+import QuintProjection.BeyondTransformerCudaSTileNoCEscapeTcOoppSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -343,6 +344,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/beyond_transformer_cuda_stile_m16_http_spec.qnt"
       "beyond_transformer_cuda_stile_m16_http_positive"
-      (fun _ => BeyondTransformerCudaSTileM16Http.artifact) ]
+      (fun _ => BeyondTransformerCudaSTileM16Http.artifact),
+    mkTarget
+      "dev/proofs/quint/beyond_transformer_cuda_stile_no_cescape_tc_oopp_spec.qnt"
+      "beyond_transformer_cuda_stile_no_cescape_tc_oopp_positive"
+      (fun _ => BeyondTransformerCudaSTileNoCEscapeTcOopp.artifact) ]
 
 end Kontinuum.QuintProjection.EmmuAndSecurityRegistry

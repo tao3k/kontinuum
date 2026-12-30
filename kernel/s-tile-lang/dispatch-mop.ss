@@ -25,12 +25,14 @@
   TileWeightFormatBase.
   Q4_0PackedWeightFormat.
   Q4_0RawWeightFormat.
+  Q8_0WeightFormat.
   Bf16NativeWeightFormat.
   resolve-tile-weight-format
   ;; Batch Regime Prototypes
   TileBatchRegimeBase.
   BatchSmallM8Regime.
   BatchMediumM16Regime.
+  BatchWideM24Regime.
   BatchPrefillRegime.
   resolve-tile-batch-regime
   ;; Attention Topology & Split-Regime Prototypes
@@ -153,10 +155,20 @@
   requires-packed?: #f
   zero-ulp-safe?:   #t)
 
+(.def (Q8_0WeightFormat. self [TileWeightFormatBase.])
+  format-id:        'q8_0
+  bits-per-weight:  8
+  tile-n:           16
+  tile-k:           32
+  stripe-m:         24
+  requires-packed?: #f
+  zero-ulp-safe?:   #t)
+
 (def (resolve-tile-weight-format (fmt : :symbol))
   (case fmt
     ((q4_0-packed q4gpu) Q4_0PackedWeightFormat.)
     ((q4_0-raw q4_0)     Q4_0RawWeightFormat.)
+    ((q8_0)              Q8_0WeightFormat.)
     ((bf16-native bf16)  Bf16NativeWeightFormat.)
     (else (error "resolve-tile-weight-format: unknown weight format" fmt))))
 
@@ -177,6 +189,12 @@
   bm:        16
   min-g:     9
   max-g:     16)
+
+(.def (BatchWideM24Regime. self [TileBatchRegimeBase.])
+  regime-id: 'batch-m17-24
+  bm:        24
+  min-g:     17
+  max-g:     24)
 
 (.def (BatchPrefillRegime. self [TileBatchRegimeBase.])
   regime-id: 'batch-prefill
@@ -313,6 +331,22 @@
           (make-tile-linear-dispatch-plan
             bsym fsym rsym 'bf16-m8-striped 'mg_qmm_spec_bf16_m8 'none
             8 4 1 (%cdiv N 4) 1 128 8 #t))))
+
+    ;; SIMT `Q8_0 x Q8_1` INT8 Tensor Core `m16n8k32` (`M = 5..24`, 1:1 32-elem block match!)
+    (.defmethod (resolve-linear-dispatch-planner (backend (prototype CudaTileLowering.))
+                                                 (wfmt    (prototype Q8_0WeightFormat.))
+                                                 (regime  (prototype TileBatchRegimeBase.)))
+      (let ((bsym (.@ backend backend-sym))
+            (fsym (.@ wfmt format-id))
+            (rsym (.@ regime regime-id)))
+        (lambda (N K g splitk-ready? scratch-bytes)
+          (if (fx>= g 5)
+            (make-tile-linear-dispatch-plan
+              bsym fsym rsym 'tc-int8-m16n8k32 'kont_stile_tc_int8_q8_0_gemm_f32 'none
+              24 16 4 (%cdiv N 16) (%cdiv g 24) 128 0 #t)
+            (make-tile-linear-dispatch-plan
+              bsym fsym rsym 'dp4a-q80-m4 'kont_cuda_dp4a_gemm_q8_0_f32 'none
+              4 4 1 (%cdiv N 4) (%cdiv g 4) 128 0 #t)))))
 
     ;; Bulk-Pipe NPU (Ascend DaVinci 910B/910C): 16x16x16 Fractal Cube MMAD into FP32 L0C!
     (.defmethod (resolve-linear-dispatch-planner (backend (prototype BulkPipeTileLoweringBase.))

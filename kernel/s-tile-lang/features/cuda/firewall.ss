@@ -21,10 +21,14 @@
   resolve-cuda-knowledge-ledger
   cuda-knowledge-ledger-blocked?
   cuda-tensorcore-mma-admissible?
+  cuda-int8-tc-mma-admissible?
   cuda-adaptive-prefill-crossover
   cuda-select-adaptive-prefill-path-by-hw
   cuda-select-multisess-q80-tile
+  cuda-select-multisess-q80-kernel-mode
   cuda-select-moe-down-grouping
+  cuda-gdn-state-storage-mode
+  cuda-oopp-super32-admit?
   cuda-multisess-spec-shannon-admit?
   cuda-sram-tier-cap-bytes
   certify-cuda-kernel-cst
@@ -85,7 +89,15 @@
     (cuda-grouped-q5k-nonassociative-ulp
      . ((scope . cuda-moe-grouped-down)
         (severity . block)
-        (reason . "Grouped Q5_K down + reduce_topk_add alters (lane, top_k) IEEE-754 summation order (1-ULP drift); under zero-ulp-strict? keep inline-l2-q5k")))))
+        (reason . "Grouped Q5_K down + reduce_topk_add alters (lane, top_k) IEEE-754 summation order (1-ULP drift); under zero-ulp-strict? keep inline-l2-q5k or associativity-exact 0-ULP grouped reduction")))
+    (cuda-m16-dp4a-alu-cliff
+     . ((scope . cuda-multisess-q80-linear)
+        (severity . block)
+        (reason . "At M >= 8, scalar __dp4a Q8_0 throttles under 72W TDP from 293 GB/s to 41-164 GB/s; use mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32 INT8 Tensor Core matching 32-elem Q8_0/Q8_1 blocks 1:1")))
+    (cuda-fp16-gdn-and-oopp-super32
+     . ((scope . cuda-emmu-gdn-oopp)
+        (severity . block)
+        (reason . "FP32 GDN pools cap 24 GiB cards at B<=12 and waste 2x HBM; FP16-store/FP32-acc EMMU GDN halves VRAM to unlock B=16..24 while native OOPP Super32 skips certified-annihilated KV pages without FlashAttention")))))
 
 (def (resolve-cuda-knowledge-ledger (physics CudaHopperPhysics.))
   +cuda-knowledge-ledger+)
@@ -110,6 +122,13 @@
                                       (physics CudaHopperPhysics.)) => :boolean
   (and (fx>= cc-major (.@ physics min-tensorcore-cc-major))
        (fx= warp-size (.@ physics warp-width))))
+
+;; Dynamic hardware capability gate for PTX `mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32`
+;; (`cc_major >= min-tensorcore-cc-major` and `warp_size == 32`; exact 1:1 match to `Q8_0`/`Q8_1`).
+(def (cuda-int8-tc-mma-admissible? (cc-major : :fixnum)
+                                   (warp-size : :fixnum)
+                                   (physics CudaHopperPhysics.)) => :boolean
+  (cuda-tensorcore-mma-admissible? cc-major warp-size physics))
 
 ;; Authoritative dynamic crossover chunk size `M_cross` between `dp4a-oopp` and
 ;; `tc-mma-oopp`, derived strictly from probed SM count and model hidden dim `H`.
@@ -153,20 +172,58 @@
       ((fx>= cap 4096) 'm8)
       (else 'm4))))
 
+;; Authoritative multi-session `Q8_0` / `ShExp` kernel execution mode:
+;; selects `'tc-int8-m24` (`mma.sync.aligned.m16n8k32`, `484 TOPS` Ada / Hopper)
+;; whenever `M >= 5`, hardware supports INT8 TC MMA (`cc_major >= 8`), and SMEM
+;; budget admits the `6.38 KiB` `wsh + q8sh` CTA; otherwise falls back cleanly to
+;; `dp4a` `'m4`/`'m8`/`'m16` (ZERO GPU SKU hardcoding).
+(def (cuda-select-multisess-q80-kernel-mode (m-rows : :fixnum)
+                                            (physics CudaHopperPhysics.)
+                                            allow-tc-int8?: (allow-tc? : :boolean := #t)) => :symbol
+  (let ((cap  (.@ physics high-occ-cta-sram-cap-bytes))
+        (cmaj (.@ physics cc-major))
+        (ww   (.@ physics warp-width)))
+    (if (and allow-tc?
+             (fx>= m-rows 5)
+             (fx>= cap 8192)
+             (cuda-int8-tc-mma-admissible? cmaj ww physics))
+      'tc-int8-m24
+      (cuda-select-multisess-q80-tile m-rows physics))))
+
 ;; Authoritative L2-physics + 0-ULP spillover expert-grouped `Q5_K` MoE Down selector:
-;; preserves `inline-l2-q5k` under `zero-ulp-strict?` (matching exact `(lane, top_k)`
-;; IEEE-754 reduction order) OR whenever effective unique-expert working set
-;; (`(nslots / 2) * exp-down-bytes` under routing concentration) fits inside `l2-cache-bytes`.
+;; admits `'grouped-q5k-0ulp` whenever associativity-exact 0-ULP grouped reduction is
+;; wired and `nslots >= 32`; preserves backward-compatible `'inline-l2-q5k` vs
+;; `'grouped-q5k-spillover` behavior when `grouped-0ulp-ready?` is `#f`.
 (def (cuda-select-moe-down-grouping (nslots : :fixnum)
                                     (exp-down-bytes : :fixnum)
                                     (physics CudaHopperPhysics.)
-                                    zero-ulp-strict?: (zero-ulp-strict? : :boolean := #t)) => :symbol
+                                    zero-ulp-strict?: (zero-ulp-strict? : :boolean := #t)
+                                    grouped-0ulp-ready?: (g0? : :boolean := #f)) => :symbol
   (let ((l2-cap (.@ physics l2-cache-bytes)))
-    (if (and (not zero-ulp-strict?)
-             (fx>= nslots 64)
-             (> (* (fxquotient nslots 2) exp-down-bytes) l2-cap))
-      'grouped-q5k-spillover
-      'inline-l2-q5k)))
+    (cond
+      ((and g0? (fx>= nslots 32)) 'grouped-q5k-0ulp)
+      ((and (not zero-ulp-strict?)
+            (fx>= nslots 64)
+            (> (* (fxquotient nslots 2) exp-down-bytes) l2-cap))
+       'grouped-q5k-spillover)
+      (else 'inline-l2-q5k))))
+
+;; Dynamic `EMMU` GDN state storage tier selector (ZERO GPU SKU hardcoding):
+;; chooses `'fp16-emmu-store` (FP16 storage / FP32 register accumulation, halving VRAM
+;; and GDN HBM bandwidth) whenever `n-sessions > 8` or FP32 slots exceed 60% of free VRAM.
+(def (cuda-gdn-state-storage-mode (vram-free-bytes : :integer)
+                                  (n-sessions : :fixnum)
+                                  (gdn-slot-f32-bytes : :integer)) => :symbol
+  (let ((fp32-total (* (fx+ n-sessions 1) gdn-slot-f32-bytes)))
+    (if (or (fx> n-sessions 8)
+            (> (* fp32-total 10) (* (max 1 vram-free-bytes) 6)))
+      'fp16-emmu-store
+      'fp32-store)))
+
+;; Native `OOPP x EMMU-KV` Super32 outward-interval screening admission gate
+;; (ZERO FlashAttention: admits whenever sequence spans >= 4 pages and cutoff > 0).
+(def (cuda-oopp-super32-admit? (seq-len : :fixnum) (cert-cutoff : :flonum)) => :boolean
+  (and (fx>= seq-len 64) (flfinite? cert-cutoff) (fl> cert-cutoff 0.0)))
 
 ;; Exact Shannon multi-session x speculative breakeven gate:
 ;; admits `K > 1` wave iff expected draft hits yield net extra tokens over `B` (`hits * (K - 1) > B`).

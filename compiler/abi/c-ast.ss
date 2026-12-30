@@ -267,9 +267,16 @@
        builtin-specs))
 
 (def (c-lower-call callee (args : :list) (cuda? : :boolean)) => c-node
-  (if (and cuda? (symbol? callee) (hash-ref +cuda-type-sym-lut+ callee #f) (pair? args) (null? (cdr args)))
-    (c-cast (c-lower-type-spec callee #t) (car args))
-    (c-call callee args)))
+  (cond
+    ((and cuda? (eq? callee 'half) (pair? args) (null? (cdr args)))
+     (c-call '__float2half args))
+    ((and cuda? (eq? callee 'float4) (fx= (length args) 4))
+     (c-call 'make_float4 args))
+    ((and cuda? (eq? callee 'float4) (pair? args) (null? (cdr args)))
+     (c-call 'kont_cuda_f4 args))
+    ((and cuda? (symbol? callee) (hash-ref +cuda-type-sym-lut+ callee #f) (pair? args) (null? (cdr args)))
+     (c-cast (c-lower-type-spec callee #t) (car args)))
+    (else (c-call callee args))))
 
 (def (c-lower-call-t callee (targs : :list) (args : :list) (cuda? : :boolean)) => c-node
   (let ((ts (map (lambda (t)
@@ -277,7 +284,13 @@
                      t
                      (c-target-type-sym (if (pair? t) (car t) t) cuda?)))
                  targs)))
-    (c-template-call callee ts args)))
+    (cond
+      ((and cuda? (eq? callee 'as_type) (pair? ts) (null? (cdr ts)) (pair? args) (null? (cdr args)))
+       (case (car ts)
+         ((uint32_t uint) (c-call '__float_as_uint args))
+         ((float)         (c-call '__uint_as_float args))
+         (else            (c-template-call callee ts args))))
+      (else (c-template-call callee ts args)))))
 
 (def (c-lower-cast ty (e : c-node) (deref? : :boolean) (cuda? : :boolean)) => c-node
   (let ((ce (c-cast (c-lower-type-spec ty cuda?) e)))
@@ -726,6 +739,12 @@
                                       (if (pair? (cdddr form))
                                         (c-flatten-stmts (map (lambda (s) (%sexpr->stmts s cuda?)) (cadddr form)))
                                         '()))))
+                 ((when)  (list (c-if (%sexpr->expr (cadr form) cuda?)
+                                      (c-flatten-stmts (map (lambda (s) (%sexpr->stmts s cuda?)) (cddr form)))
+                                      '())))
+                 ((tc-mma-m16n8k32-s8)
+                  (list (apply c-ptx-mma-m16n8k32-s8
+                               (map (lambda (a) (%sexpr->expr a cuda?)) (cdr form)))))
                  ((unroll-for)
                   (c-lower-unroll-for (cadr form) (caddr form)
                                       (map (lambda (s) (%sexpr->stmts s cuda?)) (cdddr form)) cuda?))

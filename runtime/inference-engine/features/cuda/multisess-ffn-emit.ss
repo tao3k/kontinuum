@@ -3,16 +3,21 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Shared `s-tile-lang +cuda` Multi-Session / Multi-Session-Spec FFN, MoE,
-;;; Shared-Expert (`M16`), and Conformal `VCE-2` LM-Head Tape Emitter
+;;; Shared-Expert (`INT8 TC m16n8k32`), Holographic MoE Co-Router (`prefix-in cert.`),
+;;; Logit Entropy Sensor, and Conformal `VCE-2` LM-Head Tape Emitter
 ;;; (`runtime/inference-engine/features/cuda/multisess-ffn-emit.ss`).
 ;;;
-;;; Eliminates tape-emission duplication across `multisess-batch-serve.ss` and
-;;; `multisess-spec-serve.ss`, routing ALL `M4`/`M8`/`M16` dense/Router/ShExp
-;;; and L2-physics spillover `Q5_K` MoE decisions strictly through
-;;; `:tao3k/kontinuum/kernel/s-tile-lang/features/cuda/interface` SSOT.
+;;; ZERO raw C strings, ZERO duplicated POO control wrappers: consumes existing
+;;; `s-tile-lang` (`stl.`), `s-tile-lang +cuda` (`stl-cuda.`), `InformationCertificate.`
+;;; (`cert.`), and existing 5-backend portable ASTs (`holo-ast.`, `ent-ast.`, `s32-ast.`)
+;;; strictly via `prefix-in`.
 
 (import (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-f32-le! u8-ref-u32-le u32s->u8v-le)
+        (only-in :tao3k/kontinuum/std/contracts/blind-gpu-device-capability
+                 blind-gpu-dev-alloc-buf! blind-gpu-dev-write-buf! blind-gpu-dev-read-buf!)
+        (prefix-in :tao3k/kontinuum/kernel/s-tile-lang/interface stl.)
         (prefix-in :tao3k/kontinuum/kernel/s-tile-lang/features/cuda/interface stl-cuda.)
+        (prefix-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate cert.)
         (only-in "./gguf-reader.ss" cuda-gguf-tensor-dims cuda-gguf-index-meta cuda-gguf-index-tensors)
         (only-in "./resident-graph.ss"
                  cuda-whole-model-engine-out-w-buf cuda-whole-model-engine-out-norm-buf
@@ -24,7 +29,11 @@
 
 (export cuda-multisess-f32->u32
         cuda-multisess-model-cfg
+        cuda-multisess-alloc-holo-bufs!
+        cuda-multisess-write-holo-ctrl!
+        cuda-multisess-read-holo-stats
         cuda-multisess-select-q80-psos
+        cuda-multisess-select-q80-plan
         cuda-multisess-emit-layer-ffn!
         cuda-multisess-emit-lmhead!)
 
@@ -44,7 +53,54 @@
             (mp "expert_shared_feed_forward_length" 512) (mp "ssm.group_count" 16) (mp "ssm.time_step_rank" 32)
             (mp "ssm.state_size" 128) (cadr (cuda-gguf-tensor-dims (hash-ref tmap "output.weight"))))))
 
-;; Select `(values f4-pso q8-pso rt-pso gy-q row-per-cta)` strictly via `s-tile-lang +cuda` SSOT.
+;; Allocate lightweight in-silicon Holographic MoE Co-Router + Live Entropy buffers
+;; (`~10 KiB` total VRAM!). Vector: `#(b-masks b-plan b-stats b-ctrl nl b-ent b-mrg b-estats)`.
+(def (cuda-multisess-alloc-holo-bufs! dev (nl : :fixnum) (max-s : :fixnum))
+  (let* ((al (lambda (n) (let ((b (blind-gpu-dev-alloc-buf! dev n 0)))
+                           (unless (fx>= b 0) (error "cuda-multisess-alloc-holo-bufs!: alloc failed" n b)) b)))
+         (mask-b  (* 3 nl 8 8))
+         (plan-b  1120)
+         (stat-b  (* (+ 8 nl) 4))
+         (b-masks (al mask-b))
+         (b-plan  (al plan-b))
+         (b-stats (al stat-b))
+         (b-ctrl  (al 16))
+         (b-ent   (al (* (max 64 max-s) 4)))
+         (b-mrg   (al (* (max 64 max-s) 4)))
+         (b-estat (al 32)))
+    (blind-gpu-dev-write-buf! dev b-masks 0 (make-u8vector mask-b 0) mask-b)
+    (blind-gpu-dev-write-buf! dev b-plan  0 (make-u8vector plan-b 0) plan-b)
+    (blind-gpu-dev-write-buf! dev b-stats 0 (make-u8vector stat-b 0) stat-b)
+    (blind-gpu-dev-write-buf! dev b-ctrl  0 (make-u8vector 16 0) 16)
+    (blind-gpu-dev-write-buf! dev b-estat 0 (make-u8vector 32 0) 32)
+    (vector b-masks b-plan b-stats b-ctrl nl b-ent b-mrg b-estat)))
+
+;; Zero-recompile in-place GPU certificate morph (`16 B` write to `ctrl_buf`).
+;; Consumes existing POO `InformationCertificate.` strictly via `prefix-in cert.`.
+(def (cuda-multisess-write-holo-ctrl! dev hbufs cert-obj
+                                      spine-rows: (spine-r : :fixnum := 1)
+                                      allow-linear?: (allow-lin? : :boolean := #t)
+                                      slc-ring?: (slc-on? : :boolean := #t)
+                                      holo-org?: (holo-on? : :boolean := #f))
+  (let* ((nl      (vector-ref hbufs 4))
+         (a-q16   (cert.cert-moe-corouting-alpha-q16 cert-obj))
+         (min-q16 (cert.cert-moe-corouting-mass-floor-q16 cert-obj))
+         (flags   (bitwise-ior (if holo-on? 1 0)
+                               (if allow-lin? 2 0)
+                               (if slc-on? 4 0)
+                               (arithmetic-shift (bitwise-and nl 65535) 8)))
+         (u8      (u32s->u8v-le (list a-q16 (max 1 spine-r) flags min-q16))))
+    (blind-gpu-dev-write-buf! dev (vector-ref hbufs 3) 0 u8 16)
+    (values a-q16 min-q16)))
+
+;; Read GPU-side Holographic Co-Router atomic telemetry `[raw_uniq kept_uniq org_kept slc_kept rescues]`.
+(def (cuda-multisess-read-holo-stats dev hbufs)
+  (let ((u8 (make-u8vector 32 0)))
+    (blind-gpu-dev-read-buf! dev (vector-ref hbufs 2) 0 u8 32)
+    (vector (u8-ref-u32-le u8 0) (u8-ref-u32-le u8 4) (u8-ref-u32-le u8 8)
+            (u8-ref-u32-le u8 12) (u8-ref-u32-le u8 16))))
+
+;; Backward-compatible 5-value selector (`f4-pso q8-pso rt-pso gy-q rpc`).
 (def (cuda-multisess-select-q80-psos (M : :fixnum) phys psos pgps)
   (let* ((gy4  (fxquotient (fx+ M 3) 4))
          (gy8  (fxquotient (fx+ M 7) 8))
@@ -55,35 +111,79 @@
       ((m8)  (values (vector-ref pgps 8)  (vector-ref pgps 9)  (vector-ref pgps 10) gy8  4))
       (else  (values (vector-ref psos 4)  (vector-ref psos 2)  (vector-ref psos 14) gy4  4)))))
 
-;; Emit post-attention RMSNorm + Router/TopK + Zero-Spill Cooperative M16 Shared-Expert + Grouped MoE.
+;; Full CLOS-MOP Q8_0 dispatch selector (`Q8_0WeightFormat. x CudaTileLowering.`):
+;; returns `(values f4-p q8-p rt-p gy-q rpc bx-q by-q gy-rt)` selecting
+;; `kont_stile_tc_int8_*` (`rpc=16, bx=128, by=1, gy=ceil(M/24)`) for `M >= 5`!
+(def (cuda-multisess-select-q80-plan (M : :fixnum) phys psos pgps)
+  (let* ((reg  (cond ((fx<= M 8) stl.BatchSmallM8Regime.)
+                     ((fx<= M 16) stl.BatchMediumM16Regime.)
+                     (else stl.BatchWideM24Regime.)))
+         (plan (stl.resolve-linear-dispatch-plan/cached
+                 stl-cuda.CudaTileLowering. stl.Q8_0WeightFormat. reg 2048 2048 M #f 0))
+         (tc?  (and (eq? (stl.tile-linear-dispatch-plan-strategy plan) 'tc-int8-m16n8k32)
+                    (fx>= (vector-length pgps) 20)
+                    (fx>= (vector-ref pgps 16) 0)
+                    (fx>= (vector-ref pgps 17) 0)))
+         (gy4  (fxquotient (fx+ M 3) 4))
+         (gy8  (fxquotient (fx+ M 7) 8))
+         (gy16 (fxquotient (fx+ M 15) 16))
+         (gy24 (fxquotient (fx+ M 23) 24))
+         (tile (stl-cuda.cuda-select-multisess-q80-tile M phys))
+         (rt-p (case tile ((m16) (vector-ref pgps 13)) ((m8) (vector-ref pgps 10)) (else (vector-ref psos 14))))
+         (gy-r (case tile ((m16) gy16) ((m8) gy8) (else gy4))))
+    (if tc?
+      (values (vector-ref pgps 16) (vector-ref pgps 17) rt-p gy24 16 128 1 gy-r)
+      (let-values (((f4 q8 rt gy rpc) (cuda-multisess-select-q80-psos M phys psos pgps)))
+        (values f4 q8 rt gy rpc 32 4 gy)))))
+
+;; Emit post-attention RMSNorm + Router/TopK + In-Band Holographic MoE Co-Router +
+;; INT8 TC Shared-Expert + Grouped MoE (`B = 1..24`, skipping `TopW == 0` pruned cold slots!).
 (def (cuda-multisess-emit-layer-ffn! emit! emit-raw! wref pgps B G
-                                     rt-p gy-q (rpc : :fixnum) (M : :fixnum) (H : :fixnum) (nexp : :fixnum) (topk : :fixnum)
+                                     rt-p gy-rt (rpc : :fixnum) (M : :fixnum) (H : :fixnum) (nexp : :fixnum) (topk : :fixnum)
                                      (mffn : :fixnum) (sffn : :fixnum) (eps-u : :integer)
-                                     (mgu-str : :integer) (mdn-str : :integer) (grp-q5k? : :boolean)) => :void
+                                     (mgu-str : :integer) (mdn-str : :integer) (grp-q5k? : :boolean)
+                                     layer-idx: (lidx : :fixnum := 0)
+                                     holo-bufs: (hbufs : :t := #f)) => :void
   (let* ((b-x (vector-ref B 0)) (b-h (vector-ref B 1)) (b-q8 (vector-ref B 2))
          (b-rlog (vector-ref B 11)) (b-tids (vector-ref B 12)) (b-tw (vector-ref B 13))
          (b-shg (vector-ref B 14)) (b-mact (vector-ref B 15)) (b-sact (vector-ref B 16))
          (b-ucnt (vector-ref G 0)) (b-ueid (vector-ref G 1)) (b-uscnt (vector-ref G 2))
          (b-usl  (vector-ref G 3)) (b-mout (vector-ref G 4))
-         (gy4 (fxquotient (fx+ M 3) 4)) (gy16 (fxquotient (fx+ M 15) 16)) (nslots (* M topk)))
+         (gy4 (fxquotient (fx+ M 3) 4)) (gy16 (fxquotient (fx+ M 15) 16)) (gy24 (fxquotient (fx+ M 23) 24))
+         (nslots (* M topk))
+         (tc-sh? (and (fx>= M 5) (fx>= (vector-length pgps) 20)
+                      (fx>= (vector-ref pgps 18) 0) (fx>= (vector-ref pgps 19) 0)))
+         (holo?  (and hbufs (fx>= M 4) (fx>= (vector-length pgps) 23) (fx>= (vector-ref pgps 22) 0))))
     (emit! 3 M 1 256 1 (list (list 0 b-x) (cons 1 (wref "post_attention_norm.weight")) (list 2 b-h) (list 3 b-q8))
            (list (list 4 (u32s->u8v-le (list H 1 M eps-u)))))
-    (emit-raw! rt-p (fxquotient (fx+ nexp rpc) rpc) gy-q 32 4
+    (emit-raw! rt-p (fxquotient (fx+ nexp 4) 4) gy-rt 32 4
                (list (list 0 b-h) (cons 1 (wref "ffn_gate_inp.weight")) (cons 2 (wref "ffn_gate_inp_shexp.weight")) (list 3 b-rlog) (list 4 b-shg))
                (list (list 5 (u32s->u8v-le (list H nexp topk M)))))
     (emit! 15 M 1 32 1 (list (list 0 b-rlog) (list 1 b-tids) (list 2 b-tw)) (list (list 3 (u32s->u8v-le (list H nexp topk M)))))
-    (if (fx>= M 5)
-      (emit-raw! (vector-ref pgps 14) (fxquotient sffn 2) gy16 32 4
-                 (list (cons 0 (wref "ffn_gate_shexp.weight")) (cons 1 (wref "ffn_up_shexp.weight")) (list 2 b-q8) (list 3 b-sact))
-                 (list (list 4 (u32s->u8v-le (list sffn H M 0)))))
-      (emit! 5 (fxquotient sffn 4) gy4 32 4
-             (list (cons 0 (wref "ffn_gate_shexp.weight")) (cons 1 (wref "ffn_up_shexp.weight")) (list 2 b-q8) (list 3 b-sact))
-             (list (list 4 (u32s->u8v-le (list sffn H M 0))))))
+    (when holo?
+      ;; Existing 5-backend `kont_holo_moe_coroute_b`: 0-recompile in-band L2-hot co-router!
+      (emit-raw! (vector-ref pgps 22) 1 1 32 1
+                 (list (list 0 b-tids) (list 1 b-tw) (list 2 (vector-ref hbufs 0))
+                       (list 3 (vector-ref hbufs 1)) (list 4 (vector-ref hbufs 2)) (list 5 (vector-ref hbufs 3)))
+                 (list (list 6 (u32s->u8v-le (list M topk nexp lidx))))))
+    (cond
+      (tc-sh?
+       (emit-raw! (vector-ref pgps 18) (fxquotient (+ sffn 15) 16) gy24 128 1
+                  (list (cons 0 (wref "ffn_gate_shexp.weight")) (cons 1 (wref "ffn_up_shexp.weight")) (list 2 b-q8) (list 3 b-sact))
+                  (list (list 4 (u32s->u8v-le (list sffn H M 0))))))
+      ((fx>= M 5)
+       (emit-raw! (vector-ref pgps 14) (fxquotient sffn 2) gy16 32 4
+                  (list (cons 0 (wref "ffn_gate_shexp.weight")) (cons 1 (wref "ffn_up_shexp.weight")) (list 2 b-q8) (list 3 b-sact))
+                  (list (list 4 (u32s->u8v-le (list sffn H M 0))))))
+      (else
+       (emit! 5 (fxquotient sffn 4) gy4 32 4
+              (list (cons 0 (wref "ffn_gate_shexp.weight")) (cons 1 (wref "ffn_up_shexp.weight")) (list 2 b-q8) (list 3 b-sact))
+              (list (list 4 (u32s->u8v-le (list sffn H M 0)))))))
     (if (fx>= M 4)
       (begin
         (emit-raw! (vector-ref pgps 4) 1 1 256 1
-                   (list (list 0 b-tids) (list 1 b-ucnt) (list 2 b-ueid) (list 3 b-uscnt) (list 4 b-usl))
-                   (list (list 5 (u32s->u8v-le (list nslots nexp 8 0)))))
+                   (list (list 0 b-tids) (list 1 b-ucnt) (list 2 b-ueid) (list 3 b-uscnt) (list 4 b-usl) (list 5 b-tw))
+                   (list (list 6 (u32s->u8v-le (list nslots nexp 8 0)))))
         (emit-raw! (vector-ref pgps 5) (fxquotient mffn 4) nslots 32 4
                    (list (cons 0 (wref "ffn_gate_exps.weight")) (cons 1 (wref "ffn_up_exps.weight")) (list 2 b-q8)
                          (list 3 b-ucnt) (list 4 b-ueid) (list 5 b-uscnt) (list 6 b-usl) (list 7 b-mact))
@@ -104,21 +204,29 @@
       (emit! 17 (fxquotient H 4) M 32 4
              (list (cons 0 (wref "ffn_down_exps.weight")) (list 1 b-q8) (list 2 b-tids) (list 3 b-tw) (list 4 b-x))
              (list (list 5 (u32s->u8v-le (list H mffn topk M mdn-str))))))
-    (if (fx>= M 5)
-      (begin
-        ;; Quantize `b-sact` (`M x sffn`) ONCE into `b-q8` (`~1.5 us`) instead of 512x per-CTA redundant warp quantization!
-        (emit! 0 (fxquotient sffn 32) M 32 1 (list (list 0 b-sact) (list 1 b-q8)) (list (list 2 (u32s->u8v-le (list M sffn)))))
-        (emit-raw! (vector-ref pgps 15) (fxquotient H 4) gy16 32 4
-                   (list (cons 0 (wref "ffn_down_shexp.weight")) (list 1 b-q8) (list 2 b-shg) (list 3 b-x))
-                   (list (list 4 (u32s->u8v-le (list H sffn M 0))))))
-      (emit! 6 (fxquotient H 4) M 32 4
-             (list (cons 0 (wref "ffn_down_shexp.weight")) (list 1 b-sact) (list 2 b-shg) (list 3 b-x))
-             (list (list 4 (u32s->u8v-le (list H sffn M 0))))))
+    (cond
+      (tc-sh?
+       (emit! 0 (fxquotient sffn 32) M 32 1 (list (list 0 b-sact) (list 1 b-q8)) (list (list 2 (u32s->u8v-le (list M sffn)))))
+       (emit-raw! (vector-ref pgps 19) (fxquotient (+ H 15) 16) gy24 128 1
+                  (list (cons 0 (wref "ffn_down_shexp.weight")) (list 1 b-q8) (list 2 b-shg) (list 3 b-x))
+                  (list (list 4 (u32s->u8v-le (list H sffn M 0))))))
+      ((fx>= M 5)
+       (emit! 0 (fxquotient sffn 32) M 32 1 (list (list 0 b-sact) (list 1 b-q8)) (list (list 2 (u32s->u8v-le (list M sffn)))))
+       (emit-raw! (vector-ref pgps 15) (fxquotient H 4) gy16 32 4
+                  (list (cons 0 (wref "ffn_down_shexp.weight")) (list 1 b-q8) (list 2 b-shg) (list 3 b-x))
+                  (list (list 4 (u32s->u8v-le (list H sffn M 0))))))
+      (else
+       (emit! 6 (fxquotient H 4) M 32 4
+              (list (cons 0 (wref "ffn_down_shexp.weight")) (list 1 b-sact) (list 2 b-shg) (list 3 b-x))
+              (list (list 4 (u32s->u8v-le (list H sffn M 0)))))))
     (void)))
 
-;; Emit final RMSNorm + Conformal `VCE-2` (or dense `Q6_K`) LM-Head + 2-Stage Argmax.
+;; Emit final RMSNorm + Conformal `VCE-2` (or dense `Q6_K`) LM-Head + 2-Stage Argmax
+;; + optional 0-DRAM-overhead `kont_logit_entropy_b` live entropy/margin sensor!
 (def (cuda-multisess-emit-lmhead! emit! emit-raw! eng sctx B (b-dum : :fixnum)
-                                  (V : :fixnum) (H : :fixnum) (M : :fixnum) (eps-u : :integer)) => :void
+                                  (V : :fixnum) (H : :fixnum) (M : :fixnum) (eps-u : :integer)
+                                  ent-pso: (ent-pso : :fixnum := -1)
+                                  holo-bufs: (hbufs : :t := #f)) => :void
   (let* ((b-x (vector-ref B 0)) (b-h (vector-ref B 1)) (b-q8 (vector-ref B 2))
          (b-log (vector-ref B 17)) (b-bv (vector-ref B 18)) (b-bi (vector-ref B 19))
          (b-otok (vector-ref B 20)) (b-oval (vector-ref B 21))
@@ -138,4 +246,8 @@
                (list (list 4 (u32s->u8v-le (list V H M 0)))))
         (emit! 12 256 M 256 1 (list (list 0 b-log) (list 1 b-bv) (list 2 b-bi)) (list (list 3 (u32s->u8v-le (list V 256 M 0)))))))
     (emit! 13 1 M 256 1 (list (list 0 b-bv) (list 1 b-bi) (list 2 b-otok) (list 3 b-oval)) (list (list 4 (u32s->u8v-le (list V 256 M 0)))))
+    (when (and hbufs (fx>= ent-pso 0))
+      (emit-raw! ent-pso M 1 256 1
+                 (list (list 0 b-bv) (list 1 (vector-ref hbufs 5)) (list 2 (vector-ref hbufs 6)) (list 3 (vector-ref hbufs 7)))
+                 (list (list 4 (u32s->u8v-le (list 256 64 0 0))))))
     (void)))

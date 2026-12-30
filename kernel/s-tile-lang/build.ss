@@ -51,6 +51,8 @@
         "geometry-plans"
         "geometry"
         "contract"
+        "no-c-escape-contract"
+        "portable-simt-tiles"
         "pipe-loop"
         "pipe-dag"
         "pipe-gantt"

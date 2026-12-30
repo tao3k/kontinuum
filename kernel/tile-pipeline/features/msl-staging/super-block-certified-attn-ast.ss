@@ -40,6 +40,7 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/logit-entropy-sensor-ast)
 
 (export
+  emit-gqa-certified-super32-f16-items
   emit-gqa-certified-super32-f16-msl)
 
 (def (%cs32-idx-list n)
@@ -581,7 +582,9 @@
               (set! (ref oh d) (?: (!= gated_q (u 0)) (* v (call cs32_sig (ref gh d))) v)))))
          (if (< kend n_reg) ((tg-barrier)))))))
 
-(def (emit-gqa-certified-super32-f16-msl (L MetalTileLowering.)) => :string
+(def (emit-gqa-certified-super32-f16-items (L MetalTileLowering.)
+                                           include-mimo?: (inc-mimo? : :boolean := #t)
+                                           include-d512?: (inc-d512? : :boolean := #t)) => :list
   (let* ((sig-fn '(inline-fn float cs32_sig ((float x))
                     (return (/ (f 1.0) (+ (f 1.0) (call exp (neg x)))))))
          (anc-fn `(inline-fn bool cs32_is_org
@@ -597,16 +600,24 @@
          (k-env  (%emit-certified-env-range-kernel L))
          (k-d128 (%emit-certified-vec-kernel L 'kont_gqa_certified_super32_f16_d128 1))
          (k-d256 (%emit-certified-vec-kernel L 'kont_gqa_certified_super32_f16_d256 2))
-         (k-d512 (%emit-certified-vec-kernel L 'kont_gqa_certified_super32_f16_d512 4))
+         (k-d512 (if inc-d512? (list (%emit-certified-vec-kernel L 'kont_gqa_certified_super32_f16_d512 4)) '()))
          (k-gen  (%emit-certified-generic-kernel L))
          (p-str  (emit-gqa-certified-plan-struct))
          (kbats  (emit-gqa-certified-super32-batch-f16-kernels L))
-         (kmimos (emit-gqa-certified-mimo-splitk-f16-kernels L))
+         (kmimos (if inc-mimo? (emit-gqa-certified-mimo-splitk-f16-kernels L) '()))
          (khm    (emit-holographic-moe-corouter-kernels L))
          (kle    (emit-logit-entropy-sensor-kernels L)))
-    (emit-msl-sexpr (append (list 'msl-unit '(include <metal_stdlib>) '(using metal)
-                                  p-str sig-fn anc-fn exc-fn k-env k-d128 k-d256 k-d512 k-gen)
-                            kbats
-                            kmimos
-                            khm
-                            kle))))
+    (append (list p-str sig-fn anc-fn exc-fn k-env k-d128 k-d256)
+            k-d512
+            (list k-gen)
+            kbats
+            kmimos
+            khm
+            kle)))
+
+(def (emit-gqa-certified-super32-f16-msl (L MetalTileLowering.)) => :string
+  (emit-msl-sexpr
+    (cons 'msl-unit
+          (cons '(include <metal_stdlib>)
+                (cons '(using metal)
+                      (emit-gqa-certified-super32-f16-items L))))))

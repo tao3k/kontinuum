@@ -306,7 +306,7 @@
               ((or (c-node-of? st 'ExprStmt) (c-node-of? st 'ReturnStmt) (c-node-of? st 'ConstStaticArrayStmt))
                (audit-expr st fp16)
                (lp (cdr rem) fp16))
-              ((c-node-of? st 'PtxMmaM16N8K16Stmt)
+              ((or (c-node-of? st 'PtxMmaM16N8K16Stmt) (c-node-of? st 'PtxMmaM16N8K32S8Stmt))
                (let ((ds (c-find-field (c-node-children st) 'dst-regs))
                      (cs (c-find-field (c-node-children st) 'c-regs)))
                  (for-each (lambda (f)

@@ -25,6 +25,8 @@
         "amx-attn-primitives.ss"
         "geometry.ss"
         "contract.ss"
+        "no-c-escape-contract.ss"
+        "portable-simt-tiles.ss"
         "pipe-loop.ss"
         "target-physics.ss"
         "pipe-gantt.ss"
@@ -68,6 +70,8 @@
   (import: "amx-attn-primitives.ss")
   (import: "geometry.ss")
   (import: "contract.ss")
+  (import: "no-c-escape-contract.ss")
+  (import: "portable-simt-tiles.ss")
   (import: "pipe-loop.ss")
   (import: "target-physics.ss")
   (import: "pipe-gantt.ss")

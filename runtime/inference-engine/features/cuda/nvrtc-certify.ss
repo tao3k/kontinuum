@@ -14,15 +14,22 @@
 
 (import (only-in :clan/poo/object .@)
         (only-in :tao3k/kontinuum/compiler/abi/c/tree c-tree->string)
+        (only-in :tao3k/kontinuum/compiler/abi/c-ast sexpr->c-tree)
         (only-in :tao3k/kontinuum/std/contracts/blind-gpu-device-capability
                  blind-gpu-dev-load-library!)
+        (prefix-in :tao3k/kontinuum/kernel/s-tile-lang/interface stl.)
         (prefix-in :tao3k/kontinuum/kernel/s-tile-lang/features/cuda/interface stl-cuda.)
+        (prefix-in :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/holographic-moe-corouter-ast holo-ast.)
+        (prefix-in :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/logit-entropy-sensor-ast ent-ast.)
+        (prefix-in :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/super-block-certified-attn-batch-ast s32b-ast.)
+        (prefix-in :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/super-block-certified-attn-ast s32-ast.)
         (prefix-in "./silicon-probe.ss" probe.))
 
 (export cuda-silicon-caps->stile-physics
         cuda-probe-live-stile-physics
         cuda-certify-and-render-nvrtc-bundle!
-        cuda-certified-load-library!)
+        cuda-certified-load-library!
+        cuda-load-certified-stile-slot7!)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -72,3 +79,41 @@
       (unless (fx= rc 0)
         (error tag slot rc))
       recs)))
+
+;; Certify and load ONE unified Slot-7 NVRTC bundle containing optional FP16 TC
+;; prefill (`tensorcore-oopp`), portable `s-tile-lang` INT8 `m16n8k32` `Q8_0 x Q8_1`,
+;; `EMMU` FP16-Store/FP32-Acc GDN, and existing 5-backend `kont_holo_moe_coroute_b`,
+;; `kont_logit_entropy_b`, and `OOPP` Super32 attention kernels.
+(def (cuda-load-certified-stile-slot7! dev phys (tc? : :boolean) (tc-oopp-cst : :t := #f))
+  (let* ((L        stl-cuda.CudaTileLowering.)
+         (cst-tc   (sexpr->c-tree (stl.emit-portable-q80-tc-int8-unit L) #t))
+         (cst-gdn  (sexpr->c-tree (stl.emit-portable-emmu-fp16-gdn-unit L) #t))
+         (cst-holo (sexpr->c-tree
+                     (cons 'cuda-unit
+                           (append (stl-cuda.emit-cuda-portable-compat-prelude)
+                                   (list (s32b-ast.emit-gqa-certified-plan-struct))
+                                   (holo-ast.emit-holographic-moe-corouter-kernels L)))
+                     #t))
+         (cst-ent  (sexpr->c-tree (cons 'cuda-unit (ent-ast.emit-logit-entropy-sensor-kernels L)) #t))
+         (s32-all  (s32-ast.emit-gqa-certified-super32-f16-items L include-mimo?: #f include-d512?: #f))
+         (s32-sub  (filter (lambda (it)
+                             (or (and (pair? it) (eq? (car it) 'inline-fn)
+                                      (memq (caddr it) '(cs32_sig cs32_is_org cs32_is_excluded)))
+                                 (and (pair? it) (eq? (car it) 'kernel)
+                                      (memq (cadr it) '(kont_gqa_certified_env_range_f16
+                                                        kont_gqa_certified_super32_f16_d256
+                                                        kont_gqa_certified_super32_batch_f16_d256)))))
+                           s32-all))
+         (cst-s32  (sexpr->c-tree (cons 'cuda-unit s32-sub) #t))
+         (entries  (append
+                     (if (and tc? tc-oopp-cst)
+                       (list (list 'tensorcore-oopp 'tc-mma 8 tc-oopp-cst))
+                       '())
+                     (if tc?
+                       (list (list 'stile-tc-int8 'high-occ-cta 10 cst-tc))
+                       '())
+                     (list (list 'stile-emmu-gdn  'high-occ-cta 4  cst-gdn)
+                           (list 'stile-holo-moe  'high-occ-cta 10 cst-holo)
+                           (list 'stile-logit-ent 'high-occ-cta 8  cst-ent)
+                           (list 'stile-oopp-s32  'high-occ-cta 20 cst-s32)))))
+    (cuda-certified-load-library! dev 7 phys entries "cuda-spec-attach: certified s-tile-lang slot 7")))

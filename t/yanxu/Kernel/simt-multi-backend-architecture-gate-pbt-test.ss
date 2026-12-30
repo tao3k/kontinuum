@@ -29,6 +29,7 @@
         (only-in :clan/poo/object .@ .call .o object?)
         (only-in :clan/poo/type element?)
         :tao3k/kontinuum/compiler/abi/c/tree
+        :tao3k/kontinuum/compiler/abi/c-ast
         :tao3k/kontinuum/compiler/abi/gpu-dsl
         :tao3k/kontinuum/kernel/s-tile-lang/interface
         :tao3k/kontinuum/kernel/s-tile-lang/syntax
@@ -634,4 +635,40 @@
         (check (fx>= (length concurrency-ifaces) 12) => #t)
         (check missing-concurrency-reexport => '())
         (check (fx>= (length all-feature-ifaces) 100) => #t)
-        (check bad-feature-ifaces => '())))))
+        (check bad-feature-ifaces => '())))
+
+    (test-case "Gate 7: Hard s-tile-lang anti-C-escape contract, monotonic legacy AST ratchet, & INT8 TC CLOS-MOP"
+      ;; 7a. Monotonic ratchet: ZERO new raw `gpu-dsl` AST files permitted in `features/cuda/ast/` or `runtime/`
+      (let ((r-cuda (audit-cuda-ast-legacy-ratchet))
+            (r-rt   (audit-runtime-no-new-gpu-dsl-escape)))
+        (check (no-c-escape-receipt-admitted? r-cuda) => #t)
+        (check (no-c-escape-receipt-violations r-cuda) => '())
+        (check (no-c-escape-receipt-admitted? r-rt) => #t)
+        (check (no-c-escape-receipt-violations r-rt) => '()))
+      ;; 7b. Portable `s-tile-lang` units (`q80-tc-int8`, `emmu-fp16-gdn`) certify ZERO raw C/vendor tokens + CUDA CST
+      (let* ((src-ok (certify-source-no-c-escape "kernel/s-tile-lang/portable-simt-tiles.ss"))
+             (ir-ok  (certify-portable-tile-ir-no-c-escape
+                       '(tile-ir (mma-s8-m16n8k32 d0 d1 d2 d3 a0 a1 a2 a3 b0 b1 d0 d1 d2 d3))))
+             (ir-bad (certify-portable-tile-ir-no-c-escape
+                       '(tile-ir (cuda-global-kernel bad_esc ((const uint* x)) (call __dp4a a b c)))))
+             (c-q80  (certify-cuda-kernel-cst (sexpr->c-tree (emit-portable-q80-tc-int8-unit CudaTileLowering.) #t)))
+             (c-gdn  (certify-cuda-kernel-cst (sexpr->c-tree (emit-portable-emmu-fp16-gdn-unit CudaTileLowering.) #t))))
+        (check (no-c-escape-receipt-admitted? src-ok) => #t)
+        (check (no-c-escape-receipt-admitted? ir-ok) => #t)
+        (check (no-c-escape-receipt-admitted? ir-bad) => #f)
+        (check (pair? (no-c-escape-receipt-violations ir-bad)) => #t)
+        (check (.@ c-q80 admitted?) => #t)
+        (check (.@ c-q80 zero-ulp-ok?) => #t)
+        (check (fx<= (.@ c-q80 sram-bytes) 12288) => #t)
+        (check (.@ c-gdn admitted?) => #t)
+        (check (.@ c-gdn zero-ulp-ok?) => #t)
+        (check (fx<= (.@ c-gdn sram-bytes) 12288) => #t))
+      ;; 7c. CLOS-MOP Q8_0 dispatch selects `dp4a-q80-m4` for B<=4 and `tc-int8-m16n8k32` for B=5..24
+      (let ((p1  (resolve-linear-dispatch-plan/cached CudaTileLowering. Q8_0WeightFormat. BatchSmallM8Regime.  2048 2048 1  #f 0))
+            (p12 (resolve-linear-dispatch-plan/cached CudaTileLowering. Q8_0WeightFormat. BatchMediumM16Regime. 2048 2048 12 #f 0))
+            (p24 (resolve-linear-dispatch-plan/cached CudaTileLowering. Q8_0WeightFormat. BatchWideM24Regime.  2048 2048 24 #f 0)))
+        (check (tile-linear-dispatch-plan-strategy p1)  => 'dp4a-q80-m4)
+        (check (tile-linear-dispatch-plan-strategy p12) => 'tc-int8-m16n8k32)
+        (check (tile-linear-dispatch-plan-kernel-sym p12) => 'kont_stile_tc_int8_q8_0_gemm_f32)
+        (check (tile-linear-dispatch-plan-strategy p24) => 'tc-int8-m16n8k32)
+        (check (pair? (stl-cuda.emit-cuda-portable-compat-prelude)) => #t)))))

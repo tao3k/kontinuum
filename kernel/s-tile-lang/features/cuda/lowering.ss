@@ -7,7 +7,8 @@
 (import (only-in :clan/poo/object .def .@ .call)
         "../../lowering-base.ss")
 
-(export CudaTileLowering.)
+(export CudaTileLowering.
+        emit-cuda-portable-compat-prelude)
 
 (.def (CudaTileLowering. self [SimtTileLoweringBase.])
   backend-id:             "cuda"
@@ -19,6 +20,7 @@
   .atomic-u32-ptr: (lambda () '(uint *))
   .atomic-add-u32: (lambda (ptr val) `(call atomicAdd ,ptr ,val))
   .atomic-max-u32: (lambda (ptr val) `(call atomicMax ,ptr ,val))
+  .atomic-or-u32:  (lambda (ptr val) `(call-stmt atomicOr ,ptr ,val))
   .atomic-load-u32:(lambda (ptr) `(call atomicAdd ,ptr (u 0)))
   .atomic-store-u32:(lambda (ptr val) `(call-stmt atomicExch ,ptr ,val))
   .device-fence:   (lambda () '(call-stmt __threadfence))
@@ -33,6 +35,14 @@
                   `(,ty ,name))
   .ld-f16:      (lambda (ptr) `(call __half2float (deref-cast (const __half *) ,ptr)))
   .ld-f16-raw:  (lambda (ptr) `(deref-cast (const __half *) ,ptr))
+  .ldg:         (lambda (ptr) `(call __ldg ,ptr))
+  .ldg-u4:      (lambda (ptr) `(call __ldg (cast (const uint4 *) ,ptr)))
+  .s8-dp4a:     (lambda (a b acc) `(call __dp4a ,a ,b ,acc))
+  .f32->f16-bits:(lambda (expr) `(call __half_as_ushort (call __float2half_rn ,expr)))
+  .f16-bits->f32:(lambda (expr) `(f16-bits-to-f32 ,expr))
+  .int-bits->f32:(lambda (expr) `(call __int_as_float ,expr))
+  .f32->int-bits:(lambda (expr) `(call __float_as_int ,expr))
+  .fadd-rn-op:  (lambda (a b) `(fadd-rn ,a ,b))
   .f32x4->f16x4:(lambda (expr) `(call kont_cuda_f32x4_to_f16x4 ,expr))
   .f32x2->f16x2:(lambda (expr) `(call kont_cuda_f32x2_to_f16x2 ,expr))
   .f16x4->f32x4:(lambda (expr) `(call kont_cuda_f16x4_to_f32x4 ,expr))
@@ -49,6 +59,9 @@
   .mma-store:   (lambda (acc ptr stride col row)
                   (%check-lowering-stride! "CudaTileLowering.mma-store" stride)
                   `(call-stmt kont_cuda_wmma_store_8x8 ,acc ,ptr (int ,stride) ,col ,row))
+  .mma-s8-m16n8k32:
+                (lambda (d0 d1 d2 d3 a0 a1 a2 a3 b0 b1 c0 c1 c2 c3)
+                  `(tc-mma-m16n8k32-s8 ,d0 ,d1 ,d2 ,d3 ,a0 ,a1 ,a2 ,a3 ,b0 ,b1 ,c0 ,c1 ,c2 ,c3))
   .local-arr:   (lambda (ty name len)
                   (%check-lowering-len! "CudaTileLowering.local-arr" len)
                   `(cuda-shared-array ,ty ,name ,len))
@@ -58,6 +71,8 @@
   .warp-max:    (lambda (expr) `(call kont_cuda_warp_max ,expr))
   .warp-min:    (lambda (expr) `(call kont_cuda_warp_min ,expr))
   .warp-xor:    (lambda (expr mask) `(call kont_cuda_warp_xor ,expr ,mask))
+  .warp-down:   (lambda (expr delta) `(warp-shfl-down ,expr ,delta))
+  .warp-bcast-op:(lambda (expr lane) `(warp-bcast ,expr ,lane))
   .u16-as-f16:  (lambda (u16-expr) `(call __half2float (call __ushort_as_half ,u16-expr)))
   .u16-as-f16r: (lambda (u16-expr) `(call __ushort_as_half ,u16-expr))
   .u32-as-f16x2:(lambda (u32-expr) `(call __halves2half2 (call __ushort_as_half (bit-and ,u32-expr (u 65535))) (call __ushort_as_half (shr ,u32-expr (u 16)))))
@@ -65,6 +80,8 @@
   .gid-1d:      (lambda () '(field blockIdx x))
   .gid-x:       (lambda () '(field blockIdx x))
   .gid-y:       (lambda () '(field blockIdx y))
+  .tid-x:       (lambda () '(field threadIdx x))
+  .tid-y:       (lambda () '(field threadIdx y))
   .kernel-1d:
    (lambda (name args body)
      `(cuda-global-kernel ,name ,args
@@ -109,3 +126,72 @@
                     ((min) (.call self .warp-min `(ref ,sptr (u 0))))
                     (else  (.call self .warp-sum `(ref ,sptr (u 0)))))))
         `(set! (ref ,(%unwrap-tile-ptr dst-spec) (u 0)) ,red))))
+
+;; Pure S-expr CST compatibility prelude enabling NVRTC to compile existing
+;; 5-backend portable `s-tile-lang` kernels (`holographic-moe-corouter-ast.ss`,
+;; `logit-entropy-sensor-ast.ss`, `super-block-certified-attn-ast.ss`) directly
+;; via `CudaTileLowering.` with ZERO raw C strings and ZERO kernel duplication.
+(def (emit-cuda-portable-compat-prelude) => :list
+  (list
+    '(struct half4 (__half x) (__half y) (__half z) (__half w))
+    '(inline-fn float4 kont_cuda_f4 ((float v))
+       (return (call make_float4 v v v v)))
+    '(inline-fn float4 kont_cuda_f4 ((half4 h))
+       (return (call make_float4
+                 (call __half2float (field h x))
+                 (call __half2float (field h y))
+                 (call __half2float (field h z))
+                 (call __half2float (field h w)))))
+    '(inline-fn float4 operator+ ((float4 a) (float4 b))
+       (return (call make_float4
+                 (+ (field a x) (field b x)) (+ (field a y) (field b y))
+                 (+ (field a z) (field b z)) (+ (field a w) (field b w)))))
+    '(inline-fn float4 operator* ((float4 a) (float4 b))
+       (return (call make_float4
+                 (* (field a x) (field b x)) (* (field a y) (field b y))
+                 (* (field a z) (field b z)) (* (field a w) (field b w)))))
+    '(inline-fn float4 operator* ((float s) (float4 v))
+       (return (call make_float4
+                 (* s (field v x)) (* s (field v y))
+                 (* s (field v z)) (* s (field v w)))))
+    '(inline-fn float4 operator* ((float4 v) (float s))
+       (return (call make_float4
+                 (* (field v x) s) (* (field v y) s)
+                 (* (field v z) s) (* (field v w) s))))
+    '(inline-fn float dot ((float4 a) (float4 b))
+       (return (+ (+ (* (field a x) (field b x)) (* (field a y) (field b y)))
+                  (+ (* (field a z) (field b z)) (* (field a w) (field b w))))))
+    '(inline-fn float4 __fmaf_rn ((float4 a) (float4 b) (float4 c))
+       (return (call make_float4
+                 (fma (field a x) (field b x) (field c x))
+                 (fma (field a y) (field b y) (field c y))
+                 (fma (field a z) (field b z) (field c z))
+                 (fma (field a w) (field b w) (field c w)))))
+    '(inline-fn uint simd_sum ((uint v))
+       (+= v (warp-shfl-xor v (u 16)))
+       (+= v (warp-shfl-xor v (u 8)))
+       (+= v (warp-shfl-xor v (u 4)))
+       (+= v (warp-shfl-xor v (u 2)))
+       (+= v (warp-shfl-xor v (u 1)))
+       (return v))
+    '(inline-fn float simd_sum ((float v))
+       (+= v (warp-shfl-xor v (u 16)))
+       (+= v (warp-shfl-xor v (u 8)))
+       (+= v (warp-shfl-xor v (u 4)))
+       (+= v (warp-shfl-xor v (u 2)))
+       (+= v (warp-shfl-xor v (u 1)))
+       (return v))
+    '(inline-fn float simd_max ((float v))
+       (set! v (call fmaxf v (warp-shfl-xor v (u 16))))
+       (set! v (call fmaxf v (warp-shfl-xor v (u 8))))
+       (set! v (call fmaxf v (warp-shfl-xor v (u 4))))
+       (set! v (call fmaxf v (warp-shfl-xor v (u 2))))
+       (set! v (call fmaxf v (warp-shfl-xor v (u 1))))
+       (return v))
+    '(inline-fn uint simd_min ((uint v))
+       (decl uint p (warp-shfl-xor v (u 16))) (set! v (call min v p))
+       (set! p (warp-shfl-xor v (u 8)))       (set! v (call min v p))
+       (set! p (warp-shfl-xor v (u 4)))       (set! v (call min v p))
+       (set! p (warp-shfl-xor v (u 2)))       (set! v (call min v p))
+       (set! p (warp-shfl-xor v (u 1)))       (set! v (call min v p))
+       (return v))))

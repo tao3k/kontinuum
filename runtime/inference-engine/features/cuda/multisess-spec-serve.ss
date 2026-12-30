@@ -111,8 +111,9 @@
          (eps-u (ffn.cuda-multisess-f32->u32 eps)) (rb-u (ffn.cuda-multisess-f32->u32 rbase))
          (asc-u (ffn.cuda-multisess-f32->u32 (/ 1.0 (sqrt (exact->inexact hd)))))
          (mgu-str (* mffn (fxquotient H 256) 144)) (mdn-str (* H (fxquotient mffn 256) 176))
-         (grp-q5k? (eq? 'grouped-q5k-spillover (stl-cuda.cuda-select-moe-down-grouping (* M topk) mdn-str phys))))
-    (let-values (((f4-p q8-p rt-p gy-q rpc) (ffn.cuda-multisess-select-q80-psos M phys psos pgps)))
+         (grp-q5k? (let ((gm (stl-cuda.cuda-select-moe-down-grouping (* M topk) mdn-str phys grouped-0ulp-ready?: #t)))
+                     (or (eq? gm 'grouped-q5k-0ulp) (eq? gm 'grouped-q5k-spillover)))))
+    (let-values (((f4-p q8-p rt-p gy-q rpc bx-q by-q gy-rt) (ffn.cuda-multisess-select-q80-plan M phys psos pgps)))
       (emit! 22 (fxquotient H 32) M 32 1
              (list (list 0 (cuda-whole-model-engine-emb-buf eng)) (list 1 b-tin) (list 2 b-x))
              (list (list 3 (u32s->u8v-le (list H M)))))
@@ -126,7 +127,7 @@
                    (list (list 4 (u32s->u8v-le (list H 0 M eps-u)))))
             (if rec?
               (begin
-                (emit-raw! f4-p (fxquotient (+ conv-ch vdim nv nv) rpc) gy-q 32 4
+                (emit-raw! f4-p (fxquotient (+ (+ conv-ch vdim nv nv) (fx- rpc 1)) rpc) gy-q bx-q by-q
                        (list (cons 0 (wref "attn_qkv.weight")) (cons 1 (wref "attn_gate.weight"))
                              (cons 2 (wref "ssm_alpha.weight")) (cons 3 (wref "ssm_beta.weight"))
                              (list 4 b-q8) (list 5 b-qkv) (list 6 b-gate) (list 7 b-al) (list 8 b-bt))
@@ -140,10 +141,10 @@
                            (list (list 8 (u32s->u8v-le (list nk nv dk dk B-sz K eps-u 0)))))
                 (emit! 9 nv M 32 1 (list (list 0 b-yraw) (list 1 b-gate) (cons 2 (wref "ssm_norm.weight")) (list 3 b-q8))
                        (list (list 4 (u32s->u8v-le (list nk nv dk dk M 0 eps-u)))))
-                (emit-raw! q8-p (fxquotient H rpc) gy-q 32 4 (list (cons 0 (wref "ssm_out.weight")) (list 1 b-q8) (list 2 b-x))
+                (emit-raw! q8-p (fxquotient (+ H (fx- rpc 1)) rpc) gy-q bx-q by-q (list (cons 0 (wref "ssm_out.weight")) (list 1 b-q8) (list 2 b-x))
                        (list (list 3 (u32s->u8v-le (list H vdim M 1))))))
               (begin
-                (emit-raw! f4-p (fxquotient (+ (* 2 qdim) kvdim kvdim) rpc) gy-q 32 4
+                (emit-raw! f4-p (fxquotient (+ (+ (* 2 qdim) kvdim kvdim) (fx- rpc 1)) rpc) gy-q bx-q by-q
                        (list (cons 0 (wref "attn_q.weight")) (cons 1 (wref "attn_k.weight")) (cons 2 (wref "attn_v.weight"))
                              (list 3 b-dum) (list 4 b-q8) (list 5 b-qkv) (list 6 b-k) (list 7 b-v) (list 8 b-dum))
                        (list (list 9 (u32s->u8v-le (list (* 2 qdim) kvdim kvdim 0 H M)))))
@@ -156,9 +157,9 @@
                            (list (list 0 b-q) (list 1 b-gate) (list 2 (vector-ref kpls l)) (list 3 (vector-ref vpls l))
                                  (list 4 b-spos) (list 5 b-btbl) (list 6 b-bm) (list 7 b-q8))
                            (list (list 8 (u32s->u8v-le (list nh nkv hd M mblks 1 asc-u)))))
-                (emit-raw! q8-p (fxquotient H rpc) gy-q 32 4 (list (cons 0 (wref "attn_output.weight")) (list 1 b-q8) (list 2 b-x))
+                (emit-raw! q8-p (fxquotient (+ H (fx- rpc 1)) rpc) gy-q bx-q by-q (list (cons 0 (wref "attn_output.weight")) (list 1 b-q8) (list 2 b-x))
                        (list (list 3 (u32s->u8v-le (list H qdim M 1)))))))
-            (ffn.cuda-multisess-emit-layer-ffn! emit! emit-raw! wref pgps B gb rt-p gy-q rpc M H nexp topk mffn sffn eps-u mgu-str mdn-str grp-q5k?))
+            (ffn.cuda-multisess-emit-layer-ffn! emit! emit-raw! wref pgps B gb rt-p gy-rt rpc M H nexp topk mffn sffn eps-u mgu-str mdn-str grp-q5k?))
           (lp (fx+ l 1))))
       (ffn.cuda-multisess-emit-lmhead! emit! emit-raw! eng sctx B b-dum V H M eps-u))
     (cons tape rc)))

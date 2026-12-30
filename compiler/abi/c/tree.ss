@@ -81,6 +81,7 @@
   c-break
   c-expr-stmt
   c-ptx-mma-m16n8k16
+  c-ptx-mma-m16n8k32-s8
   c-translation-unit
   ;; Generic Unparser
   c-tree->string)
@@ -128,11 +129,12 @@
 
 (def (%valid-ident? (s : :string)) => :boolean
   (let ((n (string-length s)))
-    (if (and (fx> n 0) (%id-start? (string-ref s 0))
-             (let lp ((i 1))
-               (cond ((fx>= i n) #t)
-                     ((%id-body? (string-ref s i)) (lp (fx+ i 1)))
-                     (else #f))))
+    (if (or (member s '("operator+" "operator-" "operator*" "operator/"))
+            (and (fx> n 0) (%id-start? (string-ref s 0))
+                 (let lp ((i 1))
+                   (cond ((fx>= i n) #t)
+                         ((%id-body? (string-ref s i)) (lp (fx+ i 1)))
+                         (else #f)))))
       #t #f)))
 
 (def (%has-char? (s : :string) (ch : :char)) => :boolean
@@ -588,6 +590,15 @@
                (%fld 'a-regs   (list a0 a1 a2 a3))
                (%fld 'b-regs   (list b0 b1))
                (%fld 'c-regs   (list c0 c1 c2 c3)))))
+(def (c-ptx-mma-m16n8k32-s8 (d0 : c-node) (d1 : c-node) (d2 : c-node) (d3 : c-node)
+                            (a0 : c-node) (a1 : c-node) (a2 : c-node) (a3 : c-node)
+                            (b0 : c-node) (b1 : c-node)
+                            (c0 : c-node) (c1 : c-node) (c2 : c-node) (c3 : c-node)) => c-node
+  (%node 'PtxMmaM16N8K32S8Stmt
+         (list (%fld 'dst-regs (list d0 d1 d2 d3))
+               (%fld 'a-regs   (list a0 a1 a2 a3))
+               (%fld 'b-regs   (list b0 b1))
+               (%fld 'c-regs   (list c0 c1 c2 c3)))))
 (def (c-translation-unit (items : :list)) => c-node (%node 'TranslationUnit items))
 
 ;;; =========================================================================
@@ -737,6 +748,25 @@
            (when (pair? rs)
              (display ", \"f\"(" out) (%emit-inline (list (car rs)) out) (display ")" out)
              (lp (cdr rs))))
+         (display ");\n" out)))
+      ((PtxMmaM16N8K32S8Stmt)
+       (let ((ds (c-field-children (c-find-field cs 'dst-regs)))
+             (as (c-field-children (c-find-field cs 'a-regs)))
+             (bs (c-field-children (c-find-field cs 'b-regs)))
+             (xs (c-field-children (c-find-field cs 'c-regs))))
+         (display pad out)
+         (display "asm volatile(\"mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32 {%0,%1,%2,%3},{%4,%5,%6,%7},{%8,%9},{%10,%11,%12,%13};\" : " out)
+         (let lp ((rs ds) (first? #t))
+           (when (pair? rs)
+             (unless first? (display ", " out))
+             (display "\"=r\"(" out) (%emit-inline (list (car rs)) out) (display ")" out)
+             (lp (cdr rs) #f)))
+         (display " : " out)
+         (let lp ((rs (append as bs xs)) (first? #t))
+           (when (pair? rs)
+             (unless first? (display ", " out))
+             (display "\"r\"(" out) (%emit-inline (list (car rs)) out) (display ")" out)
+             (lp (cdr rs) #f)))
          (display ");\n" out)))
       (else (display pad out) (%emit-inline (list node) out)))))
 
