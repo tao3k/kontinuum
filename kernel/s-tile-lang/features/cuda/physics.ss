@@ -25,6 +25,7 @@
   matrix-tflops:                 989.0
   vec-tflops:                    67.0
   sram-bytes:                    232448
+  l2-cache-bytes:                52428800
   ;; Verified NVIDIA SM shared-memory occupancy cliffs:
   ;;   - `<= 12 KiB` (`12288 B`): high-occupancy decode / dp4a / MoE / VCE CTA tier
   ;;   - `<= 16 KiB` (`16384 B`): `64x64x32` TC-MMA & OOPP block-sparse prefill CTA tier
@@ -54,7 +55,8 @@
                                        (in-optin-smem : :fixnum)
                                        (in-sm-smem : :fixnum)
                                        (in-warp-size : :fixnum)
-                                       (in-peak-bw-gbps : :number))
+                                       (in-peak-bw-gbps : :number)
+                                       l2-cache-bytes: (in-l2-bytes : :fixnum := 50331648))
   (let* ((opt-smem   (if (fx> in-optin-smem 0)
                        in-optin-smem
                        (fxmax 49152 in-sm-smem)))
@@ -64,6 +66,7 @@
          ;; for TC-MMA/OOPP prefill tier while never exceeding verified caps.
          (high-occ   (fxmin 12288 (fxmax 4096 (fxquotient sm-smem 4))))
          (tc-cap     (fxmin 16384 (fxmax 8192 (fxquotient sm-smem 3))))
+         (l2-bytes   (fxmax 1048576 in-l2-bytes))
          (cmaj       in-cc-major)
          (cmin       in-cc-minor)
          (sm-cnt     (fxmax 1 in-sm-count))
@@ -80,6 +83,7 @@
                        warp-width:                    w-width
                        hbm-bw-gbps:                   bw
                        sram-bytes:                    sm-smem
+                       l2-cache-bytes:                l2-bytes
                        high-occ-cta-sram-cap-bytes:   high-occ
                        tc-mma-cta-sram-cap-bytes:     tc-cap
                        default-static-sram-cap-bytes: static-cap

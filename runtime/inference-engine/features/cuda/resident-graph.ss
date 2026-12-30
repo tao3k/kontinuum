@@ -18,15 +18,16 @@
                  cuda-gguf-index-meta cuda-gguf-index-tensors cuda-gguf-index-data-start
                  cuda-gguf-open-index cuda-gguf-dequant-embed-row!)
         (only-in "./ast/dp4a-quant-kernels.ss"
-                 render-cuda-dp4a-quant-kernels-source)
+                 build-cuda-dp4a-quant-kernels-cst)
         (only-in "./ast/dp4a-moe-ops.ss"
-                 render-cuda-dp4a-moe-and-ops-source)
+                 build-cuda-dp4a-moe-and-ops-cst)
         (only-in "./ast/whole-model-1cb-ops.ss"
-                 render-cuda-whole-model-1cb-ops-source)
+                 build-cuda-whole-model-1cb-ops-cst)
         (only-in "./ast/whole-model-fused-ops.ss"
-                 render-cuda-whole-model-fused-ops-source)
+                 build-cuda-whole-model-fused-ops-cst)
         (only-in "./ast/vce-exact-lmhead.ss"
-                 render-cuda-vce-exact-lmhead-source vce-conformal-z-from-tau)
+                 build-cuda-vce-exact-lmhead-cst vce-conformal-z-from-tau)
+        (prefix-in "./nvrtc-certify.ss" nvrtc.)
         (only-in :tao3k/kontinuum/std/contracts/blind-gpu-device-capability
                  blind-gpu-dev-alloc-buf! blind-gpu-dev-write-buf! blind-gpu-dev-read-buf!
                  blind-gpu-dev-copy-buf! blind-gpu-dev-bind-file-range!
@@ -107,13 +108,13 @@
          (V     (cadr (cuda-gguf-tensor-dims out-t))) (ds (cuda-gguf-index-data-start idx))
          (mi    (blind-gpu-dev-bind-file-range! dev path 0 #x1000000000000000)))
     (unless (fx>= mi 0) (error "cuda-whole-model: mmap bind failed" path mi))
-    (unless (and (fx= (blind-gpu-dev-load-library! dev 0 (render-cuda-dp4a-quant-kernels-source) 0) 0)
-                 (fx= (blind-gpu-dev-load-library! dev 1 (render-cuda-dp4a-moe-and-ops-source) 0) 0)
-                 (fx= (blind-gpu-dev-load-library! dev 2 (render-cuda-whole-model-1cb-ops-source) 0) 0)
-                 (fx= (blind-gpu-dev-load-library! dev 3 (render-cuda-whole-model-fused-ops-source) 0) 0)
-                 (or (not use-vce?)
-                     (fx= (blind-gpu-dev-load-library! dev 4 (render-cuda-vce-exact-lmhead-source) 0) 0)))
-      (error "cuda-whole-model: NVRTC library load failed"))
+    (let ((phys (nvrtc.cuda-probe-live-stile-physics dev)))
+      (nvrtc.cuda-certified-load-library! dev 0 phys (list (list 'dp4a-quant-kernels 'high-occ-cta 10 (build-cuda-dp4a-quant-kernels-cst))) "cuda-whole-model: NVRTC slot 0")
+      (nvrtc.cuda-certified-load-library! dev 1 phys (list (list 'dp4a-moe-ops 'high-occ-cta 12 (build-cuda-dp4a-moe-and-ops-cst))) "cuda-whole-model: NVRTC slot 1")
+      (nvrtc.cuda-certified-load-library! dev 2 phys (list (list 'whole-model-1cb-ops 'high-occ-cta 10 (build-cuda-whole-model-1cb-ops-cst))) "cuda-whole-model: NVRTC slot 2")
+      (nvrtc.cuda-certified-load-library! dev 3 phys (list (list 'whole-model-fused-ops 'high-occ-cta 12 (build-cuda-whole-model-fused-ops-cst))) "cuda-whole-model: NVRTC slot 3")
+      (when use-vce?
+        (nvrtc.cuda-certified-load-library! dev 4 phys (list (list 'vce-exact-lmhead 'high-occ-cta 8 (build-cuda-vce-exact-lmhead-cst))) "cuda-whole-model: NVRTC slot 4")))
     (let* ((p-q81    (blind-gpu-dev-resolve-pso! dev 0 "kont_cuda_quantize_q8_1_f32" 0 0 0 0))
            (p-q6k    (blind-gpu-dev-resolve-pso! dev 0 "kont_cuda_dp4a_gemm_q6_k_f32" 0 0 0 0))
            (p-q80    (blind-gpu-dev-resolve-pso! dev 1 "kont_cuda_dp4a_gemm_q8_0_f32" 0 0 0 0))

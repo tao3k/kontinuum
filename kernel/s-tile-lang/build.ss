@@ -25,6 +25,7 @@
         "features/cuda/lowering"
         "features/cuda/physics"
         "features/cuda/firewall"
+        "features/cuda/primitives"
         "features/cuda/types"
         "features/cuda/objects"
         "features/cuda/interface"

@@ -9,7 +9,10 @@
 ;;; with ZERO `dev/paper/` middleman!
 
 (import :std/test
+        (only-in :clan/poo/object .@)
+        :tao3k/kontinuum/compiler/abi/gpu-dsl
         :tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter
+        (prefix-in :tao3k/kontinuum/kernel/s-tile-lang/features/cuda/interface stl-cuda.)
         (prefix-in :tao3k/kontinuum/profiles/platforms/cuda-formal-policy cfp.))
 
 (export cuda-formal-policy-ffi-test)
@@ -58,4 +61,32 @@
       (check (cfp.cuda-profile-batch-kernel-route 13) => 3)
       (check (cfp.cuda-profile-multisess-spec-wave-admit? 4 3 12 13) => #t)
       (check (cfp.cuda-profile-multisess-spec-wave-admit? 3 4 12 13) => #t)
-      (check (cfp.cuda-profile-multisess-spec-wave-admit? 4 4 12 13) => #f))))
+      (check (cfp.cuda-profile-multisess-spec-wave-admit? 4 4 12 13) => #f)
+      (check (cfp.cuda-profile-dynamic-batch-admit? 16 16) => #t)
+      (check (cfp.cuda-profile-dynamic-batch-admit? 17 16) => #f)
+      ;; Combined LeanPoo.FFI + s-tile-lang +cuda dual certification & dynamic L2/M16 routing
+      (let* ((phys (stl-cuda.derive-cuda-physics-from-hw-caps 8 9 58 101376 102400 32 300 l2-cache-bytes: 50331648))
+             (r4   (cfp.cuda-profile-stile-tile-route 4 32 737280 phys))
+             (r8   (cfp.cuda-profile-stile-tile-route 8 64 737280 phys))
+             (r12  (cfp.cuda-profile-stile-tile-route 12 96 737280 phys))
+             (ok-cst (gpu-dsl-unit portable #t
+                       (kernel k_dual_ok (((device float*) Y (buffer 0)) (uint tid thread_index_in_threadgroup))
+                         (tg-array float s 256)
+                         (set! (ref s tid) (f 1.0))
+                         (tg-barrier)
+                         (set! (ref Y tid) (ref s tid)))))
+             (bad-cst (gpu-dsl-unit portable #t
+                        (kernel k_dual_bad (((device float*) Y (buffer 0)) (uint tid thread_index_in_threadgroup))
+                          (tg-array float s 4096)
+                          (set! (ref s tid) (f 1.0))
+                          (tg-barrier)
+                          (set! (ref Y tid) (ref s tid))))))
+        (check r4 => '(m4 . inline-l2-q5k))
+        (check r8 => '(m8 . inline-l2-q5k))
+        (check r12 => '(m16 . inline-l2-q5k))
+        (let-values (((ok1 _p1 s1) (cfp.cuda-profile-certify-with-stile! ok-cst physics: phys)))
+          (check ok1 => #t)
+          (check (.@ s1 admitted?) => #t))
+        (let-values (((ok2 _p2 s2) (cfp.cuda-profile-certify-with-stile! bad-cst physics: phys)))
+          (check ok2 => #f)
+          (check (.@ s2 admitted?) => #f))))))

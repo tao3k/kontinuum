@@ -36,6 +36,8 @@
         (prefix-in "./paged-emmu-kv.ss" pgkv.)
         (prefix-in "./multisess-batch-serve.ss" msess.)
         (prefix-in "./openai-serve-adapter.ss" oai.)
+        (prefix-in "./nvrtc-certify.ss" nvrtc.)
+        (prefix-in "./http-gateway.ss" gw.)
         "./types.ss")
 
 (export
@@ -94,7 +96,13 @@
   cuda-openai-format-sse-chunk
   cuda-openai-format-completion-json
   cuda-openai-serve-batch!
-  cuda-detach-multisess-ctx!)
+  cuda-detach-multisess-ctx!
+  cuda-probe-live-stile-physics
+  cuda-certify-and-render-nvrtc-bundle!
+  cuda-http-make-gateway-cfg
+  cuda-http-make-router
+  cuda-http-start-server!
+  cuda-http-stop-server!)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -342,3 +350,9 @@
 (def cuda-openai-format-completion-json    oai.cuda-openai-format-completion-json)
 (def cuda-openai-serve-batch!              oai.cuda-openai-serve-batch!)
 (def cuda-detach-multisess-ctx!            msess.cuda-multisess-detach!)
+(def cuda-probe-live-stile-physics         nvrtc.cuda-probe-live-stile-physics)
+(def cuda-certify-and-render-nvrtc-bundle! nvrtc.cuda-certify-and-render-nvrtc-bundle!)
+(def cuda-http-make-gateway-cfg            gw.make-cuda-http-gateway-cfg)
+(def cuda-http-make-router                 gw.cuda-http-make-router)
+(def cuda-http-start-server!               gw.cuda-http-start-server!)
+(def cuda-http-stop-server!                gw.cuda-http-stop-server!)

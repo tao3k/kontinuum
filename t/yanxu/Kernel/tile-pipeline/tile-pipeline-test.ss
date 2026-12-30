@@ -37,7 +37,7 @@
              (rep  (run-tile-pipeline-comparison 32 6)))
         (check (car amx) => 'amx.cblas-sgemm)
         (check (car metal) => 'metal.mps-matrix-mul)
-        (check (car cuda) => 'cuda.cutlass-wgmma-tma)
+        (check (car cuda) => 'cuda.s-tile-tc-mma-tma)
         (check ((.get mod tile-pipeline-analysis-acyclic?) ana) => #t)
         (check ((.get mod tile-pipeline-analysis-wave-count) ana) => 4)
         (check (>= (length ((.get mod tile-pipeline-analysis-overlap-pairs) ana)) 2) => #t)

@@ -6,7 +6,8 @@
         "../../target-backend-base.ss"
         (prefix-in "./lowering.ss" lo.)
         (prefix-in "./physics.ss" ph.)
-        (prefix-in "./firewall.ss" fw.))
+        (prefix-in "./firewall.ss" fw.)
+        (prefix-in "./primitives.ss" pr.))
 
 (export CudaBackend. s-tile-lang-cuda-feature EnableSTileLangCuda)
 
@@ -34,10 +35,20 @@
   (derive-physics-from-hw-caps := ph.derive-cuda-physics-from-hw-caps)
   (certify-kernel-ast := fw.certify-cuda-kernel-ast)
   (certify-kernel-cst := fw.certify-cuda-kernel-cst)
+  (assert-cst-for-nvrtc! := fw.assert-cuda-cst-admitted-for-nvrtc!)
   (tensorcore-mma-admissible? := fw.cuda-tensorcore-mma-admissible?)
   (adaptive-prefill-crossover := fw.cuda-adaptive-prefill-crossover)
   (select-adaptive-prefill-path := fw.cuda-select-adaptive-prefill-path-by-hw)
-  (resolve-knowledge-ledger := fw.resolve-cuda-knowledge-ledger))
+  (select-multisess-q80-tile := fw.cuda-select-multisess-q80-tile)
+  (select-moe-down-grouping := fw.cuda-select-moe-down-grouping)
+  (multisess-spec-shannon-admit? := fw.cuda-multisess-spec-shannon-admit?)
+  (resolve-knowledge-ledger := fw.resolve-cuda-knowledge-ledger)
+  (emit-warp-sum-rn := pr.emit-cuda-warp-sum-rn-stmts)
+  (emit-warp-sum-rows := pr.emit-cuda-warp-sum-rows-stmts)
+  (emit-u4-smem-stage := pr.emit-cuda-u4-smem-stage-stmts)
+  (emit-q8sh-load-rows := pr.emit-cuda-q8sh-load-rows-stmts)
+  (emit-q80-smem-row-acc := pr.emit-cuda-q80-smem-row-acc-stmts)
+  (emit-warp-quant-q8-1 := pr.emit-cuda-warp-quant-q8-1-stmts))
 
 (def (EnableSTileLangCuda (inherited :~ object?))
   (.o (:: self inherited)

@@ -51,7 +51,12 @@
         :tao3k/kontinuum/runtime/inference-engine/features/cuda/ast/vce2-batch-spec
         :tao3k/kontinuum/runtime/inference-engine/features/cuda/ast/spec-prefill-ops
         :tao3k/kontinuum/runtime/inference-engine/features/cuda/ast/hybrid-spec-tree-ops
+        :tao3k/kontinuum/runtime/inference-engine/features/cuda/ast/paged-emmu-batch-ops
+        :tao3k/kontinuum/runtime/inference-engine/features/cuda/ast/multisess-spec-ops
         :tao3k/kontinuum/runtime/inference-engine/features/cuda/ast/spec-moe-ops
+        :tao3k/kontinuum/runtime/inference-engine/features/cuda/ast/grouped-moe-ops
+        :tao3k/kontinuum/runtime/inference-engine/features/cuda/ast/q80-m8-batch-ops
+        :tao3k/kontinuum/runtime/inference-engine/features/cuda/ast/m16-fused-batch-ops
         :tao3k/kontinuum/runtime/inference-engine/features/cuda/ast/qwen2-dense-ops)
 
 (export simt-multi-backend-architecture-gate-pbt-test)
@@ -187,7 +192,7 @@
       (check (.call STileLang. .cuda-knowledge-ledger-blocked? 'cuda-tc-mma-below-cc8) => #t)
       (check (.call STileLang. .cuda-knowledge-ledger-blocked? 'benign-tag) => #f))
 
-    (test-case "Gate 2: All 12 production CUDA AST modules pass declarative CST physics catalog"
+    (test-case "Gate 2: All 17 production CUDA AST modules pass declarative CST physics catalog"
       (let* ((catalog
                (list
                  (cons (make-simt-kernel-contract-spec 'dp4a-quant-kernels      sram-tier: 'high-occ-cta max-barriers: 10)
@@ -210,8 +215,18 @@
                        (build-cuda-whole-model-spec-prefill-cst))
                  (cons (make-simt-kernel-contract-spec 'hybrid-spec-tree-ops    sram-tier: 'high-occ-cta max-barriers: 6)
                        (build-cuda-hybrid-spec-tree-cst))
+                 (cons (make-simt-kernel-contract-spec 'paged-emmu-batch-ops    sram-tier: 'high-occ-cta max-barriers: 8)
+                       (build-cuda-paged-emmu-batch-ops-cst))
+                 (cons (make-simt-kernel-contract-spec 'multisess-spec-ops      sram-tier: 'high-occ-cta max-barriers: 4)
+                       (build-cuda-multisess-spec-ops-cst))
                  (cons (make-simt-kernel-contract-spec 'spec-moe-ops            sram-tier: 'high-occ-cta max-barriers: 8)
                        (build-cuda-whole-model-spec-moe-cst))
+                 (cons (make-simt-kernel-contract-spec 'grouped-moe-ops         sram-tier: 'high-occ-cta max-barriers: 10)
+                       (build-cuda-grouped-moe-ops-cst))
+                 (cons (make-simt-kernel-contract-spec 'q80-m8-batch-ops        sram-tier: 'high-occ-cta max-barriers: 6)
+                       (build-cuda-q80-m8-batch-ops-cst))
+                 (cons (make-simt-kernel-contract-spec 'm16-fused-batch-ops     sram-tier: 'high-occ-cta max-barriers: 10)
+                       (build-cuda-m16-fused-batch-ops-cst))
                  (cons (make-simt-kernel-contract-spec 'qwen2-dense-ops         sram-tier: 'high-occ-cta max-barriers: 4)
                        (build-cuda-qwen2-dense-ops-cst))))
              (summary (.call STileLang. .assert-simt-cst-catalog-admitted!
@@ -219,7 +234,7 @@
                         certify-cuda-kernel-cst
                         CudaHopperPhysics.)))
         (check (.@ summary admitted?) => #t)
-        (check (.@ summary checked-count) => 12)
+        (check (.@ summary checked-count) => 17)
         (check (.@ summary failure-count) => 0)
         ;; Also verify unified backend-dispatched `.certify-simt-cst` on `'cuda`
         (let ((r-tc (.call STileLang. .certify-simt-cst 'cuda (build-cuda-tensorcore-oopp-cst)
@@ -398,7 +413,17 @@
             "reasoning"
             "std"
             "kernel/tile-schedule"
-            "kernel/tile-crucible"))))
+            "kernel/tile-crucible")))
+      ;; Zero legacy third-party FlashInfer / cuBLASLt placeholders in CUDA specs or tile-pipeline
+      (check (%file-contains-any-substring? "profiles/platforms/specs/cuda-ada.json"
+               '("flashinfer" "cublaslt" "cuda_flash_gqa"))
+             => #f)
+      (check (%file-contains-any-substring? "profiles/platforms/specs/cuda-hopper.json"
+               '("flashinfer" "cublaslt" "cuda_sm90_flash_gqa"))
+             => #f)
+      (check (%file-contains-any-substring? "kernel/tile-pipeline/objects.ss"
+               '("flashinfer"))
+             => #f))
 
     (test-case "Gate 6: Yuanxu 60ad102e sibling re-exports & Feature interface contract hygiene"
       ;; 1. Live POO contract validation strictly through `interface.ss` exports

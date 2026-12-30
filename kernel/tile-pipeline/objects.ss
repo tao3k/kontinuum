@@ -70,9 +70,9 @@
   backend-id: "cuda"
   lower-op: (lambda (op)
               (case op
-                ((qkv-tile swiglu-ffn-tile) 'cuda.cutlass-wgmma-tma)
+                ((qkv-tile swiglu-ffn-tile) 'cuda.s-tile-tc-mma-tma)
                 ((rms-norm-tile)            'cuda.warp-rmsnorm-0ulp)
-                ((cow-tree-gqa)             'cuda.flashinfer-tree-gqa)
+                ((cow-tree-gqa)             'cuda.oopp-emmu-tree-gqa)
                 ((nixl-rdma-copy)           'cuda.nixl-rdma-one-sided)
                 (else                       'cuda.mlir-gpu-launch))))
 

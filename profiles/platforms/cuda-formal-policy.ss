@@ -11,7 +11,9 @@
 ;;; `formal-proof-kernel-close-pending-mask`, `formal-proof-kernel-linearize-inheritance`,
 ;;; `formal-proof-kernel-attest-digest`) invoked directly on `profiles/platforms/`.
 
-(import (only-in :tao3k/kontinuum/std/contracts/formal-proof-kernel-capability
+(import (only-in :clan/poo/object .@)
+        (prefix-in :tao3k/kontinuum/kernel/s-tile-lang/features/cuda/interface stl-cuda.)
+        (only-in :tao3k/kontinuum/std/contracts/formal-proof-kernel-capability
                  active-formal-proof-kernel-capability
                  formal-proof-kernel-abi-version
                  formal-proof-kernel-pending-mask
@@ -25,8 +27,11 @@
         cuda-profile-dred-epoch-admit?
         cuda-profile-batch-kernel-route
         cuda-profile-multisess-spec-wave-admit?
+        cuda-profile-dynamic-batch-admit?
+        cuda-profile-stile-tile-route
         (struct-out cuda-profile-formal-cert)
-        cuda-profile-certify-policy!)
+        cuda-profile-certify-policy!
+        cuda-profile-certify-with-stile!)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -80,6 +85,16 @@
        (<= (* b k) max-tokens)
        (<= (* b k) max-gdn-slots)))
 
+;; 6b. Dynamic graph-slot continuous batching admission (`B = 1..16` across `slots 4..14` LRU + `slot 15` spec).
+(def (cuda-profile-dynamic-batch-admit? (b : :fixnum) (max-b : :fixnum := 16)) => :boolean
+  (and (fx>= b 1) (fx<= b max-b) (fx<= max-b 16)))
+
+;; 6c. `s-tile-lang +cuda` SSOT tile & L2 MoE down-grouping profile router (ZERO SKU hardcoding).
+(def (cuda-profile-stile-tile-route (m-rows : :fixnum) (nslots : :fixnum) (exp-down-bytes : :fixnum)
+                                    (physics stl-cuda.CudaHopperPhysics.))
+  (cons (stl-cuda.cuda-select-multisess-q80-tile m-rows physics)
+        (stl-cuda.cuda-select-moe-down-grouping nslots exp-down-bytes physics)))
+
 ;; 7. Live `LeanPoo.FFI` Profile Certification (`require-formal-proof?` native runtime/profile gate).
 ;;    Verifies POO platform hierarchy linearization (`C3`/`C4`), computes selective `1/5`
 ;;    obligation invalidation (`pending-mask` -> `close-pending-mask`), and attests policy digest.
@@ -132,3 +147,19 @@
          (dig    (if cap (formal-proof-kernel-attest-digest payload) "offline-no-cap"))
          (ok?    (and valid? lin-ok? (fx= closed full) (fx> (string-length dig) 0))))
     (make-cuda-profile-formal-cert ok? abi pend closed lin dig max-b max-k ps c-edits)))
+
+;; 8. Combined `LeanPoo.FFI` + `s-tile-lang +cuda` CST Hardware-Physics Firewall Dual Certification.
+(def (cuda-profile-certify-with-stile! cst-tree
+                                       physics: (physics stl-cuda.CudaHopperPhysics.)
+                                       sram-tier: (tier : :symbol := 'high-occ-cta)
+                                       max-barriers: (max-barriers #f)
+                                       max-batch: (max-b : :fixnum := 12)
+                                       max-spec-k: (max-k : :fixnum := 4)
+                                       csrc-cuda-edits: (c-edits : :fixnum := 0)
+                                       require-ffi?: (req-ffi? : :boolean := #t))
+  (let* ((pcert (cuda-profile-certify-policy!
+                  max-batch: max-b max-spec-k: max-k csrc-cuda-edits: c-edits require-ffi?: req-ffi?))
+         (scert (stl-cuda.certify-cuda-kernel-cst cst-tree
+                  physics: physics sram-tier: tier max-barriers: max-barriers))
+         (both? (and (cuda-profile-formal-cert-admitted? pcert) (.@ scert admitted?))))
+    (values both? pcert scert)))

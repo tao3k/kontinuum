@@ -7,11 +7,7 @@
 ;;; and `oopp/features/prefill/objects.ss`).
 
 (import (only-in :clan/poo/object .o object? force-object)
-        (only-in :tao3k/kontinuum/kernel/s-tile-lang/features/cuda/interface
-                 certify-cuda-kernel-cst
-                 certify-cuda-kernel-ast
-                 resolve-cuda-knowledge-ledger
-                 derive-cuda-physics-from-hw-caps)
+        (prefix-in :tao3k/kontinuum/kernel/s-tile-lang/features/cuda/interface stl-cuda.)
         "./types.ss"
         (prefix-in "./compound-serve.ss" impl.))
 
@@ -81,10 +77,14 @@
       (library := 'tao3k/kontinuum/runtime/inference-engine/features/cuda/interface)
       (cuda-iface := (CudaFeatureIface (make-cuda-feature-obj-adapter)))
       (CudaFeatureProto. := impl.CudaFeatureProto.)
-      (certify-kernel-cst := certify-cuda-kernel-cst)
-      (certify-kernel-ast := certify-cuda-kernel-ast)
-      (resolve-knowledge-ledger := resolve-cuda-knowledge-ledger)
-      (derive-physics-from-hw-caps := derive-cuda-physics-from-hw-caps)
+      (certify-kernel-cst := stl-cuda.certify-cuda-kernel-cst)
+      (certify-kernel-ast := stl-cuda.certify-cuda-kernel-ast)
+      (assert-cst-for-nvrtc! := stl-cuda.assert-cuda-cst-admitted-for-nvrtc!)
+      (resolve-knowledge-ledger := stl-cuda.resolve-cuda-knowledge-ledger)
+      (derive-physics-from-hw-caps := stl-cuda.derive-cuda-physics-from-hw-caps)
+      (select-multisess-q80-tile := stl-cuda.cuda-select-multisess-q80-tile)
+      (select-moe-down-grouping := stl-cuda.cuda-select-moe-down-grouping)
+      (multisess-spec-shannon-admit? := stl-cuda.cuda-multisess-spec-shannon-admit?)
       (telemetry := impl.cuda-feature-metrics)
       (reset-telemetry! := impl.reset-cuda-feature-metrics!)
       (probe-silicon := impl.cuda-probe-silicon)
@@ -138,7 +138,13 @@
       (openai-format-sse-chunk := impl.cuda-openai-format-sse-chunk)
       (openai-format-completion-json := impl.cuda-openai-format-completion-json)
       (openai-serve-batch! := impl.cuda-openai-serve-batch!)
-      (detach-multisess-ctx! := impl.cuda-detach-multisess-ctx!)))
+      (detach-multisess-ctx! := impl.cuda-detach-multisess-ctx!)
+      (probe-live-stile-physics := impl.cuda-probe-live-stile-physics)
+      (certify-and-render-nvrtc-bundle! := impl.cuda-certify-and-render-nvrtc-bundle!)
+      (http-make-gateway-cfg := impl.cuda-http-make-gateway-cfg)
+      (http-make-router := impl.cuda-http-make-router)
+      (http-start-server! := impl.cuda-http-start-server!)
+      (http-stop-server! := impl.cuda-http-stop-server!)))
 
 (force-object CudaFeatureExports)
 

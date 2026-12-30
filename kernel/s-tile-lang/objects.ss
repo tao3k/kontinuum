@@ -256,9 +256,13 @@
   .cuda-tensorcore-mma-admissible?: cuda-tensorcore-mma-admissible?
   .cuda-adaptive-prefill-crossover: cuda-adaptive-prefill-crossover
   .cuda-select-adaptive-prefill-path: cuda-select-adaptive-prefill-path-by-hw
+  .cuda-select-multisess-q80-tile: cuda-select-multisess-q80-tile
+  .cuda-select-moe-down-grouping: cuda-select-moe-down-grouping
+  .cuda-multisess-spec-shannon-admit?: cuda-multisess-spec-shannon-admit?
   .derive-cuda-physics-from-hw-caps: derive-cuda-physics-from-hw-caps
   .certify-cuda-cst:         certify-cuda-kernel-cst
   .certify-cuda-kernel:      certify-cuda-kernel-ast
+  .assert-cuda-cst-for-nvrtc!: assert-cuda-cst-admitted-for-nvrtc!
   .make-simt-kernel-contract: make-simt-kernel-contract-spec
   .certify-simt-cst-catalog: certify-simt-cst-catalog
   .assert-simt-cst-catalog-admitted!: assert-simt-cst-catalog-admitted!

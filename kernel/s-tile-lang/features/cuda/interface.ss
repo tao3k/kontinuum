@@ -7,14 +7,16 @@
         "./objects.ss"
         "./lowering.ss"
         "./physics.ss"
-        "./firewall.ss")
+        "./firewall.ss"
+        "./primitives.ss")
 
 (export Feature
         (import: "./types.ss"
                  "./objects.ss"
                  "./lowering.ss"
                  "./physics.ss"
-                 "./firewall.ss"))
+                 "./firewall.ss"
+                 "./primitives.ss"))
 
 (.def Feature
   requires: '()

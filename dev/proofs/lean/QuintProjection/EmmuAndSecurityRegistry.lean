@@ -63,6 +63,7 @@ import QuintProjection.BeyondTransformerCudaHybridTreeOverVramM16Spec
 import QuintProjection.BeyondTransformerCudaShannonFeatureLatticeSpec
 import QuintProjection.BeyondTransformerCudaPciePinnedCoopOoppSpec
 import QuintProjection.BeyondTransformerCudaPagedEmmuMultisessSpec
+import QuintProjection.BeyondTransformerCudaSTileM16HttpSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -338,6 +339,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/beyond_transformer_cuda_paged_emmu_multisess_spec.qnt"
       "beyond_transformer_cuda_paged_emmu_multisess_positive"
-      (fun _ => BeyondTransformerCudaPagedEmmuMultisess.artifact) ]
+      (fun _ => BeyondTransformerCudaPagedEmmuMultisess.artifact),
+    mkTarget
+      "dev/proofs/quint/beyond_transformer_cuda_stile_m16_http_spec.qnt"
+      "beyond_transformer_cuda_stile_m16_http_positive"
+      (fun _ => BeyondTransformerCudaSTileM16Http.artifact) ]
 
 end Kontinuum.QuintProjection.EmmuAndSecurityRegistry
