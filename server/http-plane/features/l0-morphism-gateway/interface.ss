@@ -8,13 +8,15 @@
         "./types.ss"
         "./func.ss"
         "./objects.ss"
-        "./federated-boot.ss")
+        "./federated-boot.ss"
+        "./delimited-integration.ss")
 
 (export Feature
         (import: "./types.ss")
         (import: "./func.ss")
         (import: "./objects.ss")
-        (import: "./federated-boot.ss"))
+        (import: "./federated-boot.ss")
+        (import: "./delimited-integration.ss"))
 
 (.def Feature
   name:      'l0-morphism-gateway

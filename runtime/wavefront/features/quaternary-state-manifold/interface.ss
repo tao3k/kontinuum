@@ -10,6 +10,7 @@
         "./objects.ss"
         "./cutset-codec.ss"
         "./targeted-margin-probe.ss"
+        "./async-trim-policy.ss"
         "./cold-expert-trim.ss")
 
 (export Feature
@@ -18,6 +19,7 @@
         (import: "./objects.ss")
         (import: "./cutset-codec.ss")
         (import: "./targeted-margin-probe.ss")
+        (import: "./async-trim-policy.ss")
         (import: "./cold-expert-trim.ss"))
 
 (.def Feature

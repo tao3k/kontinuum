@@ -76,14 +76,10 @@
 (def +pc-fnv64-offset+ #xCBF29CE484222325)
 (def +pc-fnv64-prime+  #x100000001B3)
 
-(def (%pc-fnv64-mix-u8 h b)
-  (bitwise-and (* (bitwise-xor h (bitwise-and b #xFF)) +pc-fnv64-prime+) +pc-u64-mask+))
-
+;; Canonical single-step 32-bit FNV-1a mixer matching `csrc/core/dag_desc.c::dag_fnv64_mix_u32`
+;; and `compiler/graph-ir/dag-lowerer.ss::scheme-dag-digest-fnv64` (`AFG-4`).
 (def (%pc-fnv64-mix-u32 h v)
-  (let* ((h0 (%pc-fnv64-mix-u8 h  (bitwise-and v #xFF)))
-         (h1 (%pc-fnv64-mix-u8 h0 (bitwise-and (arithmetic-shift v -8) #xFF)))
-         (h2 (%pc-fnv64-mix-u8 h1 (bitwise-and (arithmetic-shift v -16) #xFF))))
-    (%pc-fnv64-mix-u8 h2 (bitwise-and (arithmetic-shift v -24) #xFF))))
+  (bitwise-and (* (bitwise-xor h (bitwise-and v #xFFFFFFFF)) +pc-fnv64-prime+) +pc-u64-mask+))
 
 ;; Backend IDs
 (def +backend-auto+   -1)

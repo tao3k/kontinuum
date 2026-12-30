@@ -46,6 +46,7 @@
                  delimited-gateway-resolve-model-slot)
         (only-in :tao3k/kontinuum/server/http-plane/features/delimited-gateway/chat-session-orchestrator
                  chat-session-warm-model!)
+        (prefix-in :tao3k/kontinuum/server/http-plane/features/l0-morphism-gateway/interface l0gw.)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
                  host-os-port-processor-count host-process-command-line host-process-spawn host-env-get host-env-set!)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
@@ -252,6 +253,8 @@
   (when (and (string? model-root) (fx> (string-length model-root) 0))
     (host-env-set! "KONTINUUM_MODELS_ROOT" model-root))
   (delimited-serve-bootstrap-dynamic-config! config-dir)
+  ;; Enforce `BFL-4` fail-closed live federation preflight & attach optional `MAP_SHARED` peer.
+  (l0gw.boot-and-attach-live-federation-peer!)
   (let* ((wport       (fx+ hport 1))
          (worker-proc (%spawn-worker-proc! wport))
          (worker-rdy  (make-completion 'delimited-serve-worker-ready))
@@ -335,6 +338,7 @@
                       (chat-session-warm-model! gw slot mid %record-serve-fault! async?: #t)))))))))
       (completion-wait! done-cmp)
       (finally
+        (with-catch %record-serve-fault! (lambda () (l0gw.detach-and-close-live-federation-peer!)))
         (with-catch %record-serve-fault! (lambda () (host-http-server-stop! httpd)))
         (let ((full (atomic-box-ref gw-box (memory-order acquire))))
           (if full

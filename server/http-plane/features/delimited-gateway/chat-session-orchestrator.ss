@@ -29,6 +29,7 @@
         :tao3k/kontinuum/server/http-plane/features/delimited-gateway/gateway-dynamic-config
         :tao3k/kontinuum/server/http-plane/features/delimited-gateway/stratum-graph-wire
         :tao3k/kontinuum/server/http-plane/features/delimited-gateway/epistemic-collapse-gateway
+        (prefix-in :tao3k/kontinuum/server/http-plane/features/l0-morphism-gateway/interface l0gw.)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-close!)
         (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops
                  atomic-box-update! atomic-box-update/old! atomic-box-take!)
@@ -146,7 +147,9 @@
 (def (chat-session-prepare-chat-request! gw req body m-str strategy temp)
   (let-values (((sg-ok? turns-wire dred-ids sg-err sg-detail)
                 (idwr-compile-request-turns-wire-with-defeats! req body)))
-    (when (pair? dred-ids) (idwr-ecc-revoke-fact-ids! dred-ids))
+    (when (pair? dred-ids)
+      (idwr-ecc-revoke-fact-ids! dred-ids)
+      (l0gw.delimited-gateway-l0-revoke-dred!))
     (if (not sg-ok?)
       (values #f sg-err sg-detail #f)
       (let-values (((_is-compact? slot model-id)
@@ -186,22 +189,29 @@
 (def (chat-session-try-l0-short-circuit! conn req (plan : chat-session-plan)
                                          temp think? stream?
                                          send-json! send-sse-json! send-sse-done! send-sse-delta!)
-  (idwr-ecc-try-l0-short-circuit!
-    conn req
-    (chat-session-plan-turns-wire plan)
-    (chat-session-plan-slot plan)
-    (chat-session-plan-model-id plan)
-    temp think? stream?
-    (chat-session-plan-ecc-mode plan)
-    send-json! send-sse-json! send-sse-done! send-sse-delta!))
+  (or (l0gw.try-delimited-gateway-l0-short-circuit!
+        conn req
+        (chat-session-plan-model-id plan)
+        temp stream?
+        send-json! send-sse-json! send-sse-done! send-sse-delta!)
+      (idwr-ecc-try-l0-short-circuit!
+        conn req
+        (chat-session-plan-turns-wire plan)
+        (chat-session-plan-slot plan)
+        (chat-session-plan-model-id plan)
+        temp think? stream?
+        (chat-session-plan-ecc-mode plan)
+        send-json! send-sse-json! send-sse-done! send-sse-delta!)))
 
 (def (chat-session-revoke-world-epoch!) => :void
   (idwr-ecc-revoke-world-epoch!)
+  (l0gw.delimited-gateway-l0-revoke-dred!)
   (void))
 
 ;; Execute a non-streaming chat completion and return the OpenAI response payload hash.
 (def (chat-session-execute-nonstream! gw req (plan : chat-session-plan)
                                       max-toks temp think? effort-w on-fault!)
+  (l0gw.delimited-gateway-l0-record-gpu-dispatch!)
   (chat-session-ensure-worker-alive! gw on-fault!)
   (let* ((plane     (.@ gw plane))
          (strm      (.@ gw streamer))
@@ -294,6 +304,7 @@
 (def (chat-session-execute-stream! gw req (plan : chat-session-plan)
                                    max-toks temp think? effort-w
                                    on-reasoning! on-content! is-disconnected? on-error! on-fault!)
+  (l0gw.delimited-gateway-l0-record-gpu-dispatch!)
   (chat-session-ensure-worker-alive! gw on-fault!)
   (let* ((plane      (.@ gw plane))
          (strm       (.@ gw streamer))

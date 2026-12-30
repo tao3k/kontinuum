@@ -112,6 +112,7 @@ import BeyondTransformerEdvm.ColdExpertTrimAndDaemonFederationLaw
 import BeyondTransformerEdvm.CudaShannonFeatureLatticeAndCompoundServingLaw
 import BeyondTransformerEdvm.CudaPciePinnedSaturationAndCoopOoppLaw
 import BeyondTransformerEdvm.CudaPagedEmmuCowAndMultisessBatchLaw
+import BeyondTransformerEdvm.AsyncColdTrimAndGatewayFederationLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors

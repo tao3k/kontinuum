@@ -9,6 +9,7 @@ import BeyondTransformerEdvm.Bucket3GpuFailoverAndHeterogeneousFederationLaw
 import BeyondTransformerEdvm.CrossVocabTargetedMarginAndFederatedL0Law
 import BeyondTransformerEdvm.BidirectionalFederationAndFailoverCadenceLaw
 import BeyondTransformerEdvm.ColdExpertTrimAndDaemonFederationLaw
+import BeyondTransformerEdvm.AsyncColdTrimAndGatewayFederationLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -37,6 +38,7 @@ open BeyondTransformerEdvm.Bucket3GpuFailoverAndHeterogeneousFederationLaw
 open BeyondTransformerEdvm.CrossVocabTargetedMarginAndFederatedL0Law
 open BeyondTransformerEdvm.BidirectionalFederationAndFailoverCadenceLaw
 open BeyondTransformerEdvm.ColdExpertTrimAndDaemonFederationLaw
+open BeyondTransformerEdvm.AsyncColdTrimAndGatewayFederationLaw
 
 /-- Canonical 2-bit C-ABI encoding of `ResyncAction`:
     `0 = noop`, `1 = syncPrefill`, `2 = rollbackPrefix`, `3 = purgeReset`. -/
@@ -295,6 +297,40 @@ def kontEqContentionBackoffTotalBudgetMs
     (maxAttempts baseMs capMs : UInt64) : UInt64 :=
   UInt64.ofNat
     (contentionBackoffTotalBudgetMs maxAttempts.toNat baseMs.toNat capMs.toNat)
+
+@[export kont_eq_cold_expert_trim_dispatch_mode]
+def kontEqColdExpertTrimDispatchMode
+    (hasAsyncActor : UInt8)
+    (baseAction vmPressureLevel rssMib rssSoftCapMib : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (coldExpertTrimDispatchMode
+      baseAction.toNat (hasAsyncActor != 0)
+      vmPressureLevel.toNat rssMib.toNat rssSoftCapMib.toNat)
+
+@[export kont_eq_cold_expert_stride_selected_count]
+def kontEqColdExpertStrideSelectedCount
+    (isUrgent : UInt8)
+    (totalSpans strideK epochIdx : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (coldExpertStrideSelectedCount
+      totalSpans.toNat strideK.toNat epochIdx.toNat (isUrgent != 0))
+
+@[export kont_eq_delimited_gateway_pre_gpu_route]
+def kontEqDelimitedGatewayPreGpuRoute
+    (optOut hasTools isWaterfill hasDefeaters detReq noStopBan l0MorphismHit eccL0Hit : UInt8) : UInt64 :=
+  UInt64.ofNat
+    (delimitedGatewayPreGpuRoute
+      (optOut != 0) (hasTools != 0) (isWaterfill != 0) (hasDefeaters != 0)
+      (detReq != 0) (noStopBan != 0) (l0MorphismHit != 0) (eccL0Hit != 0))
+
+@[export kont_eq_dag_desc_digest_match_admitted]
+def kontEqDagDescDigestMatchAdmitted
+    (req0 : UInt8)
+    (loweredDigest computedDigest flags knownMask require0ulpBit fastOnlyMask : UInt64) : UInt64 :=
+  if dagDescDigestMatchAdmitted
+       loweredDigest.toNat computedDigest.toNat flags.toNat
+       knownMask.toNat require0ulpBit.toNat fastOnlyMask.toNat (req0 != 0)
+  then 1 else 0
 
 /-- `encodeResyncAction` is injective across all 4 `ResyncAction` constructors. -/
 theorem encode_resync_action_injective (a b : ResyncAction)

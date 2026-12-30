@@ -46,7 +46,8 @@
         :tao3k/kontinuum/server/http-plane/features/delimited-gateway/gateway-dynamic-config
         (only-in :tao3k/kontinuum/server/http-plane/features/delimited-gateway/stratum-graph-wire idwr-stratum-graph-telemetry)
         (only-in :tao3k/kontinuum/server/http-plane/features/delimited-gateway/epistemic-collapse-gateway
-                 idwr-ecc-telemetry-hash idwr-ecc-revoke-world-epoch!))
+                 idwr-ecc-telemetry-hash idwr-ecc-revoke-world-epoch!)
+        (prefix-in :tao3k/kontinuum/server/http-plane/features/l0-morphism-gateway/interface l0gw.))
 
 (export
   (struct-out http-response-sink)
@@ -234,6 +235,7 @@
                                 (hash)))
             ("stratum_graph" (idwr-stratum-graph-telemetry))
             ("epistemic_collapse_continuum" (idwr-ecc-telemetry-hash))
+            ("l0_morphism_gateway" (l0gw.l0-morphism-gateway-metrics-hash))
             ("dynamic_config" (delimited-gateway-health-config-summary gw))))))
 
 (def (handle-http-fork! gw conn body with-admission!)
@@ -300,6 +302,7 @@
                          (next-port (if (= cand-port (.@ gw http-port)) (+ cand-port 1) cand-port)))
                     (%gw-write-hibernated! gw (list path old-pid next-port))
                     (idwr-ecc-revoke-world-epoch!)
+                    (l0gw.delimited-gateway-l0-revoke-dred!)
                     (http-send-json! conn "200 OK"
                       (hash ("hibernated" #t)
                             ("worker_rss_mb" 0)

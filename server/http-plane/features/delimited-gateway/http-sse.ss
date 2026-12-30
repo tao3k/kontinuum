@@ -38,6 +38,7 @@
         :tao3k/kontinuum/server/http-plane/features/delimited-gateway/http-agent-routes
         :tao3k/kontinuum/server/http-plane/features/delimited-gateway/http-session-routes
         :tao3k/kontinuum/server/http-plane/features/delimited-gateway/http-proof-routes
+        (prefix-in :tao3k/kontinuum/server/http-plane/features/l0-morphism-gateway/interface l0gw.)
         (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops
                  atomic-box-try-set-once! atomic-box-take!))
 
@@ -379,6 +380,7 @@
                           ("macOS_avail_mb" avail)
                           ("dynamic_config" (delimited-gateway-health-config-summary gw))
                           ("adaptive_actor_pool" (delimited-gateway-adaptive-pool-summary gw))
+                          ("l0_morphism_gateway" (l0gw.l0-morphism-gateway-metrics-hash))
                           ("http_framework" (http-framework-telemetry fw)))))))
             (make-http-route "GET" "/v1/models"
               (lambda (ctx)

@@ -54,6 +54,7 @@
         "features/l0-morphism-gateway/func"
         "features/l0-morphism-gateway/objects"
         "features/l0-morphism-gateway/federated-boot"
+        "features/l0-morphism-gateway/delimited-integration"
         "features/l0-morphism-gateway/interface"
         "metrics-routes"
         "emmu-resumable-silicon-serving"

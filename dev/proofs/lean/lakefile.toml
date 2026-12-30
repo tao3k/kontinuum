@@ -24,5 +24,6 @@ roots = [
   "BeyondTransformerEdvm.CrossVocabTargetedMarginAndFederatedL0Law",
   "BeyondTransformerEdvm.BidirectionalFederationAndFailoverCadenceLaw",
   "BeyondTransformerEdvm.ColdExpertTrimAndDaemonFederationLaw",
+  "BeyondTransformerEdvm.AsyncColdTrimAndGatewayFederationLaw",
   "BeyondTransformerEdvm.DomainEquivalenceOracle"
 ]

@@ -17,6 +17,11 @@
         (prefix-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/coexistent-spacetime-policy csp.)
         (prefix-in :tao3k/kontinuum/runtime/wavefront/features/latent-depth-loop/interface ldl.)
         (prefix-in :tao3k/kontinuum/runtime/wavefront/features/quaternary-state-manifold/interface qsm.)
+        (only-in :tao3k/kontinuum/std/contracts/platform-catalog-port-capability
+                 dag-desc-compute-digest-fields)
+        (only-in :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
+                 scheme-dag-digest-fnv64
+                 +dag-known-flags-mask+ +dag-require-0ulp+ +dag-fast-only-flags-mask+)
         (prefix-in :tao3k/kontinuum/models/mtl-graph/features/mcone/interface mc.))
 
 (export main verify-all-lean-scheme-equivalences!)
@@ -53,7 +58,11 @@
         %lean-cold-expert-trim
         %lean-daemon-tier1-admit
         %lean-b3-cadence-healthy
-        %lean-contention-backoff-budget)
+        %lean-contention-backoff-budget
+        %lean-cold-trim-dispatch-mode
+        %lean-cold-stride-selected-count
+        %lean-delimited-gw-pre-gpu-route
+        %lean-dag-desc-digest-admitted)
 
 (begin-foreign
   (namespace ("tao3k/kontinuum/dev/verify-lean-scheme-equivalence#"
@@ -87,7 +96,11 @@
               %lean-cold-expert-trim
               %lean-daemon-tier1-admit
               %lean-b3-cadence-healthy
-              %lean-contention-backoff-budget))
+              %lean-contention-backoff-budget
+              %lean-cold-trim-dispatch-mode
+              %lean-cold-stride-selected-count
+              %lean-delimited-gw-pre-gpu-route
+              %lean-dag-desc-digest-admitted))
   (c-declare #<<END-C
 #include <dlfcn.h>
 #include <stdint.h>
@@ -126,6 +139,10 @@ static uint64_t (*g_fn_cold_trim)(uint8_t, uint8_t, uint64_t, uint64_t, uint64_t
 static uint64_t (*g_fn_daemon_t1)(uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
 static uint64_t (*g_fn_b3_health)(uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
 static uint64_t (*g_fn_backoff_bud)(uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_trim_mode)(uint8_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_stride_cnt)(uint8_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_dg_route)(uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t) = NULL;
+static uint64_t (*g_fn_dag_dig)(uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
 
 static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     if (g_fn_resync != NULL) return 1;
@@ -181,8 +198,12 @@ static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     g_fn_fed_boot   = dlsym(h, "kont_eq_live_federation_boot_admitted");
     g_fn_cold_trim  = dlsym(h, "kont_eq_cold_expert_trim_action");
     g_fn_daemon_t1  = dlsym(h, "kont_eq_daemon_tier1_verify_admission");
-    g_fn_b3_health  = dlsym(h, "kont_eq_bucket3_cadence_telemetry_healthy");
+    g_fn_b3_health   = dlsym(h, "kont_eq_bucket3_cadence_telemetry_healthy");
     g_fn_backoff_bud = dlsym(h, "kont_eq_contention_backoff_total_budget_ms");
+    g_fn_trim_mode   = dlsym(h, "kont_eq_cold_expert_trim_dispatch_mode");
+    g_fn_stride_cnt  = dlsym(h, "kont_eq_cold_expert_stride_selected_count");
+    g_fn_dg_route    = dlsym(h, "kont_eq_delimited_gateway_pre_gpu_route");
+    g_fn_dag_dig     = dlsym(h, "kont_eq_dag_desc_digest_match_admitted");
     return (g_fn_resync && g_fn_root_w && g_fn_horizon &&
             g_fn_scratch && g_fn_ewma && g_fn_regime &&
             g_fn_sc3_ucap && g_fn_quot_acc && g_fn_coexist && g_fn_latent &&
@@ -190,7 +211,8 @@ static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
             g_fn_b3_slab && g_fn_b3_sel && g_fn_b3_rep && g_fn_b1_verd &&
             g_fn_tmode && g_fn_xv_step && g_fn_xv_verd && g_fn_fed_l0 &&
             g_fn_tpl_align && g_fn_b3_cad && g_fn_b3_retry && g_fn_fed_boot &&
-            g_fn_cold_trim && g_fn_daemon_t1 && g_fn_b3_health && g_fn_backoff_bud) ? 1 : 0;
+            g_fn_cold_trim && g_fn_daemon_t1 && g_fn_b3_health && g_fn_backoff_bud &&
+            g_fn_trim_mode && g_fn_stride_cnt && g_fn_dg_route && g_fn_dag_dig) ? 1 : 0;
 }
 
 static int64_t kont_call_resync(int so, int es, int cg, int64_t db, int64_t da, int64_t tp) {
@@ -292,6 +314,19 @@ static int64_t kont_call_b3_health(int64_t ci, int64_t tl, int64_t ts, int64_t m
 static int64_t kont_call_backoff_bud(int64_t ma, int64_t bm, int64_t cm) {
     return (int64_t)g_fn_backoff_bud((uint64_t)ma, (uint64_t)bm, (uint64_t)cm);
 }
+static int64_t kont_call_trim_mode(int ha, int64_t ba, int64_t pr, int64_t rss, int64_t cap) {
+    return (int64_t)g_fn_trim_mode((uint8_t)ha, (uint64_t)ba, (uint64_t)pr, (uint64_t)rss, (uint64_t)cap);
+}
+static int64_t kont_call_stride_cnt(int urg, int64_t ns, int64_t sk, int64_t ep) {
+    return (int64_t)g_fn_stride_cnt((uint8_t)urg, (uint64_t)ns, (uint64_t)sk, (uint64_t)ep);
+}
+static int64_t kont_call_dg_route(int oo, int ht, int wf, int hd, int dt, int ns, int l0, int ec) {
+    return (int64_t)g_fn_dg_route((uint8_t)oo, (uint8_t)ht, (uint8_t)wf, (uint8_t)hd,
+                                  (uint8_t)dt, (uint8_t)ns, (uint8_t)l0, (uint8_t)ec);
+}
+static int64_t kont_call_dag_dig(int r0, uint64_t ld, uint64_t cd, uint64_t fl, uint64_t km, uint64_t r0b, uint64_t fm) {
+    return (int64_t)g_fn_dag_dig((uint8_t)r0, ld, cd, fl, km, r0b, fm);
+}
 END-C
 )
   (define %oracle-load! (c-lambda (UTF-8-string UTF-8-string) int "kont_oracle_load"))
@@ -324,7 +359,11 @@ END-C
   (define %lean-cold-expert-trim (c-lambda (int int int64 int64 int64 int64 int64) int64 "kont_call_cold_trim"))
   (define %lean-daemon-tier1-admit (c-lambda (int int int64 int64 int64 int64) int64 "kont_call_daemon_t1"))
   (define %lean-b3-cadence-healthy (c-lambda (int64 int64 int64 int64) int64 "kont_call_b3_health"))
-  (define %lean-contention-backoff-budget (c-lambda (int64 int64 int64) int64 "kont_call_backoff_bud")))
+  (define %lean-contention-backoff-budget (c-lambda (int64 int64 int64) int64 "kont_call_backoff_bud"))
+  (define %lean-cold-trim-dispatch-mode (c-lambda (int int64 int64 int64 int64) int64 "kont_call_trim_mode"))
+  (define %lean-cold-stride-selected-count (c-lambda (int int64 int64 int64) int64 "kont_call_stride_cnt"))
+  (define %lean-delimited-gw-pre-gpu-route (c-lambda (int int int int int int int int) int64 "kont_call_dg_route"))
+  (define %lean-dag-desc-digest-admitted (c-lambda (int unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int64) int64 "kont_call_dag_dig")))
 
 (def (%lcg-next (s : :fixnum)) => :fixnum
   (fxand (fx+ (fx* (fxand s #x7fffff) 1103515245) 12345) #x3fffffff))
@@ -613,8 +652,70 @@ END-C
                   (qsm.contention-backoff-total-budget-ms ma bm cm)
                   (%lean-contention-backoff-budget ma bm cm)
                   (list ma bm cm)))
+          ;; 31. `coldExpertTrimDispatchMode`
+          (let* ((ba  (next-r! 4))
+                 (ha? (fx= (next-r! 2) 1))
+                 (pr  (next-r! 3))
+                 (rss (fx* 128 (next-r! 64)))
+                 (cap (fx* 256 (next-r! 24))))
+            (chk! "cold-expert-trim-dispatch-mode"
+                  (qsm.cold-expert-trim-dispatch-mode ba ha? pr rss cap)
+                  (%lean-cold-trim-dispatch-mode (if ha? 1 0) ba pr rss cap)
+                  (list ba ha? pr rss cap)))
+          ;; 32. `coldExpertStrideSelectedCount`
+          (let* ((ns   (next-r! 96))
+                 (sk   (next-r! 12))
+                 (ep   (next-r! 64))
+                 (urg? (fx= (next-r! 2) 1)))
+            (chk! "cold-expert-stride-selected-count"
+                  (qsm.cold-expert-stride-selected-count ns sk ep urg?)
+                  (%lean-cold-stride-selected-count (if urg? 1 0) ns sk ep)
+                  (list ns sk ep urg?)))
+          ;; 33. `delimitedGatewayPreGpuRoute`
+          (let* ((oo? (fx= (next-r! 2) 1)) (ht? (fx= (next-r! 2) 1))
+                 (wf? (fx= (next-r! 2) 1)) (hd? (fx= (next-r! 2) 1))
+                 (dt? (fx= (next-r! 2) 1)) (ns? (fx= (next-r! 2) 1))
+                 (l0? (fx= (next-r! 2) 1)) (ec? (fx= (next-r! 2) 1)))
+            (chk! "delimited-gateway-pre-gpu-route"
+                  (qsm.delimited-gateway-pre-gpu-route oo? ht? wf? hd? dt? ns? l0? ec?)
+                  (%lean-delimited-gw-pre-gpu-route
+                    (if oo? 1 0) (if ht? 1 0) (if wf? 1 0) (if hd? 1 0)
+                    (if dt? 1 0) (if ns? 1 0) (if l0? 1 0) (if ec? 1 0))
+                  (list oo? ht? wf? hd? dt? ns? l0? ec?)))
+          ;; 34. `dagDescDigestMatchAdmitted` + live 10-field `dag-lowerer` == `platform-catalog` FNV-64 parity
+          (let* ((r0?  (fx= (next-r! 2) 1))
+                 (rawf (bitwise-and (bitwise-ior (next-r! #x1000000)
+                                                 (if (fx= (next-r! 2) 1) +dag-require-0ulp+ 0)
+                                                 (if (fx= (next-r! 3) 0) #x40000000 0))
+                                    #xFFFFFFFF))
+                 (fl   (if (fx= (next-r! 3) 0)
+                         rawf
+                         (bitwise-and rawf (bitwise-not +dag-fast-only-flags-mask+))))
+                 (cg   (fx* 1024 (next-r! 1024)))
+                 (cm   (fx* 1024 (next-r! 1024)))
+                 (cs   (fx* 1024 (next-r! 1024)))
+                 (m4b  (fx+ 1 (next-r! 64)))
+                 (m4d  (fx* 64 (next-r! 32)))
+                 (mrb  (fx+ 1 (next-r! 32)))
+                 (swb  (next-r! 64))
+                 (mpb  (next-r! 64))
+                 (cgb  (next-r! 32))
+                 (ld0  (scheme-dag-digest-fnv64 fl cg cm cs m4b m4d mrb swb mpb cgb))
+                 (cd   (dag-desc-compute-digest-fields fl cg cm cs m4b m4d mrb swb mpb cgb))
+                 (_par (unless (= ld0 cd)
+                         (error "FNV-64 DAG digest drift between dag-lowerer and platform-catalog" ld0 cd fl)))
+                 (ld   (cond ((fx= (next-r! 8) 0) 0)
+                             ((fx= (next-r! 8) 0) (bitwise-xor ld0 1))
+                             (else ld0))))
+            (chk! "dag-desc-digest-match-admitted"
+                  (if (qsm.dag-desc-digest-match-admitted?
+                        ld cd fl +dag-known-flags-mask+ +dag-require-0ulp+ +dag-fast-only-flags-mask+ r0?)
+                    1 0)
+                  (%lean-dag-desc-digest-admitted
+                    (if r0? 1 0) ld cd fl +dag-known-flags-mask+ +dag-require-0ulp+ +dag-fast-only-flags-mask+)
+                  (list r0? ld cd fl)))
           (lp (fx+ i 1))))
-      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=30 samples_per_law=" samples
+      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=34 samples_per_law=" samples
                  " total_checks=" total " mismatches=" mismatches)
       total)))
 
