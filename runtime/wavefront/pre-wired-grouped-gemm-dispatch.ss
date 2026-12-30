@@ -25,6 +25,7 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/grouped-gemm-policy
                  WavefrontGroupedGemmPolicy. wavefront-grouped-gemm-admissible?)
         "device-program.ss"
+        "lumi-nocache-slab.ss"
         "expert-slab-hot-reload.ss"
         "expert-slab-split-ind.ss"
         "pre-wired-transient-staging.ss"
@@ -183,7 +184,8 @@
                  (:- (.@ pol max-wave-experts) :fixnum)
                  (:- (.@ pol max-abi-buffers) :fixnum)))
         #f
-        (let ((wsrc (pre-wired-grouped-gemm-ctx-tmp-wsrc-u32 c)))
+        (let ((wsrc  (pre-wired-grouped-gemm-ctx-tmp-wsrc-u32 c))
+              (lslab (pre-wired-transient-staging-lumi-slab stg)))
           (do ((e 0 (fx+ e 1))) ((fx>= e E))
             (u32vector-set! wsrc e +wgg-src-absent+))
           (let fill ((es w-eids))
@@ -261,7 +263,9 @@
                             (pre-wired-pool-lookup-slot pool li eid)
                             -1)))
                 (cond
-                  ((fx>= t1s 0)
+                  ((or (fx>= t1s 0)
+                       (and (fx>= eid 0) (fx< eid E)
+                            (fx>= (lumi-nocache-slab-lookup-surge-slot lslab li eid) 0)))
                    (u32vector-set! wsrc eid +wgg-src-tier1+)
                    (fill (cdr es)))
                   ((and (s32vector? stage-e2s)

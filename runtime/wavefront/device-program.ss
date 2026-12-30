@@ -458,7 +458,7 @@
 (def (gpu-prog-bind-file-slice! prog file-path byte-off byte-len) (if (and prog (string? file-path) (> byte-len 0)) (blind-gpu-dev-bind-file-range! (gpu-program-dev prog) file-path byte-off (bitwise-ior #x4000000000000000 byte-len)) -1))
 (def (gpu-prog-bind-file-shared-slice! prog file-path byte-off byte-len) (if (and prog (string? file-path) (> byte-len 0)) (blind-gpu-dev-bind-file-range! (gpu-program-dev prog) file-path byte-off byte-len) -1))
 (def (gpu-prog-unbind-weight-slice! prog wid) (if (and prog (>= wid 0)) (blind-gpu-dev-bind-file-range! (gpu-program-dev prog) "" wid (bitwise-ior #x2000000000000000 1)) -1))
-(def +gpu-prog-suppress-advise-table+ (make-concurrent-table))
+(def +gpu-prog-suppress-advise-table+ (make-concurrent-table 16 eq? eq?-hash))
 (def (gpu-prog-set-suppress-mmap-advise! prog flag?)
   (when prog
     (if flag?

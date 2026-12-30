@@ -22,7 +22,7 @@
                  host-uma-probe-gguf-weight-profile
                  host-uma-weight-profile-active-working-set-mib)
         (only-in :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
-                 PreWiredExpertSlabPoolPolicy. pre-wired-pool-state pre-wired-pool-ceil-mib
+                 PreWiredExpertSlabPoolPolicy. pre-wired-pool-state pre-wired-pool-state? pre-wired-pool-ceil-mib
                  pre-wired-pool-lookup-slot pre-wired-pool-corouter-observe! pre-wired-pool-corouter-predict)
         (only-in :tao3k/kontinuum/std/lease/holographic-residency-corouting
                  hr-b1-mass-floor-q16 hr-clamp-floor-q16 hr-default-k-min)
@@ -57,7 +57,11 @@
   expert-slab-compute-adaptive-pool-config expert-slab-hot-reload-begin-wave!
   expert-slab-hot-reload-step! expert-slab-trigger-context-hot-reload!
   expert-slab-hot-reload-stats expert-slab-ind-create! expert-slab-ind-preseed-pool!
-  expert-slab-ind-sync-unbind! expert-slab-ind-sync-bind! expert-slab-ind-sync-bind-u64! expert-slab-ind-run-superblock!
+  expert-slab-ind-sync-unbind! expert-slab-ind-sync-bind! expert-slab-ind-sync-bind-u64!
+  expert-slab-ind-sync-bind-surge-u64! expert-slab-ind-sync-unbind-eid!
+  expert-slab-ind-attach-t2-ring! expert-slab-ind-t2-unbind-slot! expert-slab-ind-t2-bind-slot!
+  expert-slab-ind-set-surge-cap-extra!
+  expert-slab-ind-run-superblock!
   expert-slab-ind-try-submit! expert-slab-ind-try-submit-b1! expert-slab-b1-safe-floor-q16
   expert-slab-ind-close! expert-slab-ind-stats)
 
@@ -298,7 +302,14 @@
    (fast-1cb-hits : :fixnum) (fast-1cb-fallbacks : :fixnum)
    (superblock-hits : :fixnum) (superblock-misses : :fixnum)
    (consec-clean : :fixnum) (roi-score : :fixnum) (cooldown-left : :fixnum)
-   (last-miss-layer : :fixnum) (closed? : :boolean) (coal-st : :t))
+   (last-miss-layer : :fixnum) (closed? : :boolean) (coal-st : :t)
+   ;; Unified Tier-1 ∪ Elastic Surge ∪ Tier-2 Ring direct GPU addressing (`OEH-4`)
+   (t2-ready? : :boolean) (t2-sc : :fixnum)
+   (t2-base-gu : :integer) (t2-base-dn : :integer)
+   (t2-gs : :integer) (t2-ds : :integer)
+   (t2-slot-layer : :s32vector) (t2-slot-eid : :s32vector)
+   (t2-binds : :fixnum) (t2-evicts : :fixnum) (t2-tmp2 : :u32vector)
+   (surge-cap-extra : :fixnum))
   transparent: #t final: #t id: tao3k/kontinuum#expert-slab-ind-table)
 
 (def (%ind-ceil-div (a : :fixnum) (b : :fixnum)) => :fixnum
@@ -395,7 +406,8 @@
               nl E K cap H bx savex ends p-gu-v p-dn-v gbufs dbufs wbufs seids mflag
               (make-u32vector 1 0) (make-u32vector 1 0) (make-u32vector (fxmax 8 K) 0)
               (make-u8vector (fx* 768 +dev-disp-bytes+) 0) 768 (make-hash-table) #f -1
-              0 0 0 0 (if (fx>= cap E) 2 0) 8 0 -1 #f (expert-slab-coal-ind-create! prog nl H lays lay-gu-type-fn lay-dn-type-fn))))))))
+              0 0 0 0 (if (fx>= cap E) 2 0) 8 0 -1 #f (expert-slab-coal-ind-create! prog nl H lays lay-gu-type-fn lay-dn-type-fn)
+              #f 0 0 0 0 0 (make-s32vector 0 -1) (make-s32vector 0 -1) 0 0 (make-u32vector 2 0) 0)))))))
 
 (def (expert-slab-ind-preseed-pool! tbl (lays : :vector) (materialize-fn : :procedure)) => :void
   (when (and (expert-slab-ind-table? tbl) (not (expert-slab-ind-table-closed? tbl)))
@@ -436,20 +448,133 @@
   (void))
 
 ;; Direct 64-bit GPU virtual address Tier-1 bind for LUMI `F_NOCACHE` fixed GPU slabs (`0` `mmap` handles).
+(def (%ind-write-u64-addr! prog (bid : :fixnum) (eid : :fixnum) (addr : :integer) (tmp2 : :u32vector)) => :void
+  (u32vector-set! tmp2 0 (bitwise-and addr #xFFFFFFFF))
+  (u32vector-set! tmp2 1 (bitwise-and (arithmetic-shift addr -32) #xFFFFFFFF))
+  (gpu-prog-write-u32! prog bid (fx* eid 8) tmp2 2)
+  (void))
+
 (def (expert-slab-ind-sync-bind-u64! tbl prog (li : :fixnum) (slot : :fixnum) (eid : :fixnum)
                                      (ga : :integer) (da : :integer)) => :void
   (when (and (expert-slab-ind-table? tbl) (not (expert-slab-ind-table-closed? tbl)))
-    (let* ((t   (:- tbl expert-slab-ind-table))
-           (sev (:- (vector-ref (expert-slab-ind-table-slot-eids-by-layer t) li) :s32vector))
-           (tmp (make-u32vector 2 0))
-           (w64! (lambda (bid addr)
-                   (u32vector-set! tmp 0 (bitwise-and addr #xFFFFFFFF))
-                   (u32vector-set! tmp 1 (bitwise-and (arithmetic-shift addr -32) #xFFFFFFFF))
-                   (gpu-prog-write-u32! prog bid (fx* eid 8) tmp 2))))
-      (w64! (s32vector-ref (expert-slab-ind-table-e2addr-gu-bufs t) li) ga)
-      (w64! (s32vector-ref (expert-slab-ind-table-e2addr-dn-bufs t) li) da)
+    (let* ((t    (:- tbl expert-slab-ind-table))
+           (sev  (:- (vector-ref (expert-slab-ind-table-slot-eids-by-layer t) li) :s32vector))
+           (tmp2 (expert-slab-ind-table-t2-tmp2 t)))
+      (%ind-write-u64-addr! prog (s32vector-ref (expert-slab-ind-table-e2addr-gu-bufs t) li) eid ga tmp2)
+      (%ind-write-u64-addr! prog (s32vector-ref (expert-slab-ind-table-e2addr-dn-bufs t) li) eid da tmp2)
       (when (and (fx>= slot 0) (fx< slot (s32vector-length sev)))
-        (s32vector-set! sev slot eid))))
+        (s32vector-set! sev slot eid))
+      (when (expert-slab-ind-table-t2-ready? t)
+        (let ((slv  (expert-slab-ind-table-t2-slot-layer t))
+              (sev2 (expert-slab-ind-table-t2-slot-eid t))
+              (sc   (expert-slab-ind-table-t2-sc t)))
+          (do ((s 0 (fx+ s 1))) ((fx>= s sc))
+            (when (and (fx= (s32vector-ref slv s) li) (fx= (s32vector-ref sev2 s) eid))
+              (s32vector-set! slv s -1)
+              (s32vector-set! sev2 s -1)))))))
+  (void))
+
+(def (expert-slab-ind-sync-bind-surge-u64! tbl prog (li : :fixnum) (eid : :fixnum)
+                                           (ga : :integer) (da : :integer)) => :void
+  (when (and (expert-slab-ind-table? tbl) (not (expert-slab-ind-table-closed? tbl)))
+    (let* ((t    (:- tbl expert-slab-ind-table))
+           (tmp2 (expert-slab-ind-table-t2-tmp2 t)))
+      (when (and (fx>= li 0) (fx< li (expert-slab-ind-table-n-layers t))
+                 (fx>= eid 0) (fx< eid (expert-slab-ind-table-n-experts t)))
+        (%ind-write-u64-addr! prog (s32vector-ref (expert-slab-ind-table-e2addr-gu-bufs t) li) eid ga tmp2)
+        (%ind-write-u64-addr! prog (s32vector-ref (expert-slab-ind-table-e2addr-dn-bufs t) li) eid da tmp2))))
+  (void))
+
+(def (expert-slab-ind-sync-unbind-eid! tbl prog (li : :fixnum) (eid : :fixnum)) => :void
+  (when (and (expert-slab-ind-table? tbl) (not (expert-slab-ind-table-closed? tbl)))
+    (let ((t (:- tbl expert-slab-ind-table)))
+      (when (and (fx>= li 0) (fx< li (expert-slab-ind-table-n-layers t))
+                 (fx>= eid 0) (fx< eid (expert-slab-ind-table-n-experts t)))
+        (gpu-prog-write-handle-gpu-addr! prog (s32vector-ref (expert-slab-ind-table-e2addr-gu-bufs t) li) eid +dev-buf-dummy+)
+        (gpu-prog-write-handle-gpu-addr! prog (s32vector-ref (expert-slab-ind-table-e2addr-dn-bufs t) li) eid +dev-buf-dummy+))))
+  (void))
+
+(def (expert-slab-ind-set-surge-cap-extra! tbl (extra : :fixnum)) => :void
+  (when (expert-slab-ind-table? tbl)
+    (set! (expert-slab-ind-table-surge-cap-extra (:- tbl expert-slab-ind-table)) (fxmax 0 extra)))
+  (void))
+
+(def (expert-slab-ind-attach-t2-ring!
+       tbl prog (sc : :fixnum) (sgu-buf : :fixnum) (sdn-buf : :fixnum)
+       (gs : :integer) (ds : :integer)) => :boolean
+  (if (or (not (expert-slab-ind-table? tbl))
+          (expert-slab-ind-table-closed? (:- tbl expert-slab-ind-table))
+          (fx<= sc 0) (fx< sgu-buf 0) (fx< sdn-buf 0) (<= gs 0) (<= ds 0))
+    #f
+    (let* ((t    (:- tbl expert-slab-ind-table))
+           (tmp2 (expert-slab-ind-table-t2-tmp2 t))
+           (gb0  (s32vector-ref (expert-slab-ind-table-e2addr-gu-bufs t) 0))
+           (db0  (s32vector-ref (expert-slab-ind-table-e2addr-dn-bufs t) 0))
+           (rcg  (gpu-prog-write-handle-gpu-addr! prog gb0 0 (%ind-h-dev sgu-buf)))
+           (rcd  (gpu-prog-write-handle-gpu-addr! prog db0 0 (%ind-h-dev sdn-buf))))
+      (if (and (fixnum? rcg) (fx= rcg 0) (fixnum? rcd) (fx= rcd 0))
+        (let* ((bg (begin (gpu-prog-read-u32! prog gb0 0 tmp2 2)
+                          (+ (u32vector-ref tmp2 0) (* (u32vector-ref tmp2 1) 4294967296))))
+               (bd (begin (gpu-prog-read-u32! prog db0 0 tmp2 2)
+                          (+ (u32vector-ref tmp2 0) (* (u32vector-ref tmp2 1) 4294967296)))))
+          (gpu-prog-write-handle-gpu-addr! prog gb0 0 +dev-buf-dummy+)
+          (gpu-prog-write-handle-gpu-addr! prog db0 0 +dev-buf-dummy+)
+          (if (and (> bg 0) (> bd 0))
+            (begin
+              (set! (expert-slab-ind-table-t2-ready? t) #t)
+              (set! (expert-slab-ind-table-t2-sc t) sc)
+              (set! (expert-slab-ind-table-t2-base-gu t) bg)
+              (set! (expert-slab-ind-table-t2-base-dn t) bd)
+              (set! (expert-slab-ind-table-t2-gs t) gs)
+              (set! (expert-slab-ind-table-t2-ds t) ds)
+              (set! (expert-slab-ind-table-t2-slot-layer t) (make-s32vector sc -1))
+              (set! (expert-slab-ind-table-t2-slot-eid t) (make-s32vector sc -1))
+              #t)
+            #f))
+        #f))))
+
+(def (expert-slab-ind-t2-unbind-slot! tbl prog pool (s : :fixnum) (surge-lookup-fn #f)) => :void
+  (when (and (expert-slab-ind-table? tbl) (pre-wired-pool-state? pool))
+    (let ((t (:- tbl expert-slab-ind-table)))
+      (when (and (not (expert-slab-ind-table-closed? t))
+                 (expert-slab-ind-table-t2-ready? t)
+                 (fx>= s 0) (fx< s (expert-slab-ind-table-t2-sc t)))
+        (let* ((slv (expert-slab-ind-table-t2-slot-layer t))
+               (sev (expert-slab-ind-table-t2-slot-eid t))
+               (oli (s32vector-ref slv s))
+               (oe  (s32vector-ref sev s)))
+          (when (and (fx>= oli 0) (fx>= oe 0))
+            (s32vector-set! slv s -1)
+            (s32vector-set! sev s -1)
+            (when (and (fx< (pre-wired-pool-lookup-slot pool oli oe) 0)
+                       (or (not (procedure? surge-lookup-fn))
+                           (fx< (:- (surge-lookup-fn oli oe) :fixnum) 0)))
+              (gpu-prog-write-handle-gpu-addr! prog (s32vector-ref (expert-slab-ind-table-e2addr-gu-bufs t) oli) oe +dev-buf-dummy+)
+              (gpu-prog-write-handle-gpu-addr! prog (s32vector-ref (expert-slab-ind-table-e2addr-dn-bufs t) oli) oe +dev-buf-dummy+)
+              (set! (expert-slab-ind-table-t2-evicts t)
+                (fx+ (expert-slab-ind-table-t2-evicts t) 1))))))))
+  (void))
+
+(def (expert-slab-ind-t2-bind-slot! tbl prog pool (s : :fixnum) (li : :fixnum) (eid : :fixnum) (surge-lookup-fn #f)) => :void
+  (when (and (expert-slab-ind-table? tbl) (pre-wired-pool-state? pool))
+    (let ((t (:- tbl expert-slab-ind-table)))
+      (when (and (not (expert-slab-ind-table-closed? t))
+                 (expert-slab-ind-table-t2-ready? t)
+                 (fx>= s 0) (fx< s (expert-slab-ind-table-t2-sc t))
+                 (fx>= li 0) (fx< li (expert-slab-ind-table-n-layers t))
+                 (fx>= eid 0) (fx< eid (expert-slab-ind-table-n-experts t))
+                 (fx< (pre-wired-pool-lookup-slot pool li eid) 0)
+                 (or (not (procedure? surge-lookup-fn))
+                     (fx< (:- (surge-lookup-fn li eid) :fixnum) 0)))
+        (let ((tmp2 (expert-slab-ind-table-t2-tmp2 t)))
+          (%ind-write-u64-addr! prog (s32vector-ref (expert-slab-ind-table-e2addr-gu-bufs t) li) eid
+            (+ (expert-slab-ind-table-t2-base-gu t) (* s (expert-slab-ind-table-t2-gs t))) tmp2)
+          (%ind-write-u64-addr! prog (s32vector-ref (expert-slab-ind-table-e2addr-dn-bufs t) li) eid
+            (+ (expert-slab-ind-table-t2-base-dn t) (* s (expert-slab-ind-table-t2-ds t))) tmp2)
+          (s32vector-set! (expert-slab-ind-table-t2-slot-layer t) s li)
+          (s32vector-set! (expert-slab-ind-table-t2-slot-eid t) s eid)
+          (set! (expert-slab-ind-table-t2-binds t)
+            (fx+ (expert-slab-ind-table-t2-binds t) 1))))))
   (void))
 
 ;; Lookup authoritative `compiled-tape-template` for `tu8` in `enc`'s tape cache (ONCE on SB miss).
@@ -626,13 +751,21 @@
        (lay-K-fn : :procedure) (lay-act-fn : :procedure)
        (lay-gu-path-fn : :procedure) (lay-gu-off-fn : :procedure) (lay-gu-stride-fn : :procedure)
        (lay-dn-path-fn : :procedure) (lay-dn-off-fn : :procedure) (lay-dn-stride-fn : :procedure))
-  (let* ((cap (expert-slab-ind-table-cap-per-layer tbl))
+  (let* ((raw-cap (expert-slab-ind-table-cap-per-layer tbl))
+         (sg-ext  (expert-slab-ind-table-surge-cap-extra tbl))
          (E   (expert-slab-ind-table-n-experts tbl))
+         (cap (fxmin E (fx+ raw-cap sg-ext)))
          (cd  (expert-slab-ind-table-cooldown-left tbl))
          (ck  (cond ((fx>= res-floor-q16 65536) 'zero-ulp-exact) ((fx>= res-floor-q16 52429) 'argmax-invariant) (else 'bounded-kl)))
          (fl-eff (bounded-kl-b1-effective-floor-q16 ck res-floor-q16))
          (bkl-p (fxmax 25 (fxmin 75 (active-headroom-bkl-single-cb-min-cap-pct))))
-         (ex-p  (:- (.@ ChatWaveConvergenceSpec. exact-min-cap-pct) :fixnum)))
+         (raw-ex-p (:- (.@ ChatWaveConvergenceSpec. exact-min-cap-pct) :fixnum))
+         ;; When Ontology-Intent Elastic Surge is mounted with Tier-2 direct GPU ring (`OEH-1..4`),
+         ;; the active intent's focal experts are pre-resident in `Tier-1 ∪ Surge ∪ Tier-2`; admit
+         ;; checkpointed Mode-B/Mode-A Single-CB down to `25%` (`single-cb-batch-admissible?`)
+         ;; while keeping `fl-eff = 65536` (`0-ULP`!) and per-layer `save-x` exact resume!
+         (surge-1cb? (and (fx> sg-ext 0) (expert-slab-ind-table-t2-ready? tbl)))
+         (ex-p  raw-ex-p))
     (cond
       ((and (fx>= cap E) (fx>= B 17)
             (expert-slab-prefill-amx-ind-try-submit!
@@ -641,7 +774,7 @@
        => (lambda (tk) tk))
       ((fx> cd 0) (set! (expert-slab-ind-table-cooldown-left tbl) (fx- cd 1)) #f)
       ((not (and (single-cb-batch-admissible? (expert-slab-ind-table-closed? tbl) (and (gpu-prog-has-recurrent? prog) #t) B cap E cd)
-                 (live-single-cb-b1-cert-admissible? B cap E fl-eff bkl-p ex-p)))
+                 (or surge-1cb? (live-single-cb-b1-cert-admissible? B cap E fl-eff bkl-p ex-p))))
        #f)
       (else
        (let* ((m        (vector-length lvec))
@@ -655,6 +788,7 @@
               (split-op (and (fx= B 1) (fx>= m 8) (s32vector-ref ends (:- (lay-idx-fn (vector-ref lvec (fx- split 1))) :fixnum))))
               (can-split? (and (fixnum? split-op) (fx> split-op op-start) (fx< split-op op-end)))
               (full?    (or (fx>= cap E)
+                            (and surge-1cb? (fx= B 1) (fx>= (expert-slab-ind-table-consec-clean tbl) 1))
                             (wavefront-mode-a-batch-admissible?
                               #f B cap E fl-eff can-split?
                               (expert-slab-ind-table-consec-clean tbl)
@@ -668,8 +802,11 @@
          (let* ((sb-ovr (current-single-cb-superblock-layers))
                 (blk-sz (if (fixnum? sb-ovr) (fxmax 2 (:- sb-ovr :fixnum)) (ect-moe-mode-b-adaptive-span cap E (expert-slab-ind-table-roi-score tbl) m)))
                 (raw-mm (ics-bkl-mode-b-max-layer-misses m cap E fl-eff (wave-gov-single-cb-max-layer-misses m cap E)))
-                ;; Per-layer `save-x[miss-li]` direct resume avoids prefix re-exec; allow up to `m/3` recoveries before exact tail dump.
-                (max-mm (fxmax raw-mm (fxquotient m 3)))
+                ;; Per-layer `save-x[miss-li]` direct resume avoids prefix re-exec; fail-fast at `3` misses
+                ;; when under partial Ontology-Intent Surge (`ZeroUlpExact`) so unrelated prompts never thrash!
+                (max-mm (if (and surge-1cb? (fx>= fl-eff 65536) (fx< (fx* cap 100) (fx* E ex-p)))
+                          3
+                          (fxmax raw-mm (fxquotient m 3))))
                 (mk-chunks
                   (lambda (s0 e0 lo0 hi0 lm0?)
                     (let blp ((s s0) (lo lo0) (acc '()))

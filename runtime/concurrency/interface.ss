@@ -4,7 +4,8 @@
 
 (import (only-in :clan/poo/object .def .o)
         "types.ss"
-        "objects.ss")
+        "objects.ss"
+        (prefix-in "objects.ss" impl.))
 (export Concurrency
         (import: "types.ss")
         (import: "objects.ss"))
@@ -20,25 +21,25 @@
   (.o admissions: (.o)
       scope-contract: ConcurrencyScopeType
       exports:
-      (.o thread-runtime-kind: thread-runtime-kind
-          control-runtime-kind: control-runtime-kind
-          with-thread-nursery: with-thread-nursery
-          spawn-in-nursery: spawn-in-nursery
-          cancel-nursery!: cancel-nursery!
-          nursery-is-cancelled?: nursery-is-cancelled?
-          parallel-range: parallel-range
-          parallel-map-list: parallel-map-list
-          make-fx-counter: make-fx-counter
-          fx-counter-ref: fx-counter-ref
-          fx-counter-set!: fx-counter-set!
-          fx-counter-cas!: fx-counter-cas!
-          fx-counter-add!: fx-counter-add!
-          fx-counter-max!: fx-counter-max!
-          make-oneshot-cell: make-oneshot-cell
-          oneshot-cell-state: oneshot-cell-state
-          oneshot-cell-claim!: oneshot-cell-claim!
-          oneshot-cell-promote!: oneshot-cell-promote!
-          call-with-control-barrier: call-with-control-barrier))
+      (.o thread-runtime-kind: impl.thread-runtime-kind
+          control-runtime-kind: impl.control-runtime-kind
+          with-thread-nursery: impl.with-thread-nursery
+          spawn-in-nursery: impl.spawn-in-nursery
+          cancel-nursery!: impl.cancel-nursery!
+          nursery-is-cancelled?: impl.nursery-is-cancelled?
+          parallel-range: impl.parallel-range
+          parallel-map-list: impl.parallel-map-list
+          make-fx-counter: impl.make-fx-counter
+          fx-counter-ref: impl.fx-counter-ref
+          fx-counter-set!: impl.fx-counter-set!
+          fx-counter-cas!: impl.fx-counter-cas!
+          fx-counter-add!: impl.fx-counter-add!
+          fx-counter-max!: impl.fx-counter-max!
+          make-oneshot-cell: impl.make-oneshot-cell
+          oneshot-cell-state: impl.oneshot-cell-state
+          oneshot-cell-claim!: impl.oneshot-cell-claim!
+          oneshot-cell-promote!: impl.oneshot-cell-promote!
+          call-with-control-barrier: impl.call-with-control-barrier))
   features: '(actor-coordination
               adaptive-actor-plan
               actor-dispatch-pool

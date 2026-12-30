@@ -30,12 +30,19 @@
                  wave-gov-quiescent-promote-admissible?)
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver-for-prog
+                 pre-wired-expert-slab-driver-staging
                  pre-wired-expert-slab-driver-quiescent-promote!
                  pre-wired-expert-slab-driver-inram-strided?
                  pre-wired-expert-slab-driver-layers pre-wired-expert-slab-driver-dense-bytes
                  pre-wired-slab-layer-gu-stride pre-wired-slab-layer-up-stride
                  pre-wired-slab-layer-dn-stride pre-wired-slab-layer-n-experts
                  pre-wired-slab-layer-top-k pre-wired-expert-slab-driver-stats)
+        (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-transient-staging
+                 pre-wired-transient-staging? pre-wired-transient-staging-lumi-slab)
+        (only-in :tao3k/kontinuum/runtime/wavefront/lumi-nocache-slab lumi-nocache-slab?)
+        (only-in :tao3k/kontinuum/runtime/wavefront/ontology-intent-hot-loader
+                 ontology-intent-loader-for-prog
+                 ontology-intent-contract-on-pressure!)
         (prefix-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/interface ewm.)
         (only-in :tao3k/kontinuum/profiles/inference/objects
                  resolve-model-profile model-profile-dflash-dir)
@@ -373,6 +380,12 @@
       (%feat idwr-span-stream upgrade-arena-locked! st 0 (full-rt-live-avail-ram-mb) af swp prs (full-rt-slot-skip-certified-super32? prog))
       (let ((pdrv-q (pre-wired-expert-slab-driver-for-prog prog))
             (ap     (active-idwr-runtime-module-plan)))
+        (when (and pdrv-q (let ((sq (pre-wired-expert-slab-driver-staging pdrv-q)))
+                            (and (pre-wired-transient-staging? sq)
+                                 (lumi-nocache-slab? (pre-wired-transient-staging-lumi-slab sq)))))
+          (let ((obk (ontology-intent-loader-for-prog prog)))
+            (when obk
+              (ontology-intent-contract-on-pressure! obk))))
         (when (and pdrv-q
                    (not (pre-wired-expert-slab-driver-inram-strided? pdrv-q))
                    (and ap (idwr-plan-overram-quiescent-residency? ap))

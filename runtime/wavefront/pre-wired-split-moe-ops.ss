@@ -80,6 +80,9 @@
   pre-wired-split-sync-ind-unbind!
   pre-wired-split-sync-ind-bind!
   pre-wired-split-sync-ind-bind-u64!
+  pre-wired-split-sync-ind-bind-surge-u64!
+  pre-wired-split-sync-ind-unbind-eid!
+  pre-wired-split-set-surge-cap-extra!
   pre-wired-split-try-ind!
   pre-wired-split-try-ind-b1!
   pre-wired-split-ind-batch-ready?
@@ -371,7 +374,10 @@
               (u8vector-set! rinf s 0)
               (vector-set! pla j #f)
               (when (and pool-opt (async-lookahead-gpu-bind-safe? #t #f))
-                (pre-wired-split-sync-ind-t2-bind-slot! stg-up prog pool-opt s tli te))
+                (let* ((lslab (pre-wired-transient-staging-lumi-slab stg))
+                       (sg-fn (and (lumi-nocache-slab? lslab)
+                                   (lambda (l e) (lumi-nocache-slab-lookup-surge-slot lslab l e)))))
+                  (pre-wired-split-sync-ind-t2-bind-slot! stg-up prog pool-opt s tli te sg-fn)))
               (set! (pre-wired-transient-staging-madvise-prefetches stg)
                 (fx+ (pre-wired-transient-staging-madvise-prefetches stg) 1))
               (set! reaped (fx+ reaped 1)))))))
@@ -394,7 +400,8 @@
          (has-up? (and sp? (pre-wired-split-up-staging? sup-opt))))
     (if (not has-up?)
       (begin
-        (when (ect-moe-stage-chunk-preadvise? cnt sc)
+        (when (and (not (lumi-nocache-slab? (pre-wired-transient-staging-lumi-slab stg)))
+                   (ect-moe-stage-chunk-preadvise? cnt sc))
           (let ((prog (pre-wired-transient-staging-prog stg))
                 (fgs  (pre-wired-transient-layer-gu-stride stg li))
                 (fds  (pre-wired-transient-layer-dn-stride stg li)))
@@ -405,7 +412,7 @@
                   (gpu-prog-advise-file-range! prog dn-path (+ dn-base-off (* e fds)) fds)))
               chunk-eids)))
         (pre-wired-transient-stage-chunk!
-          stg gu-base-off dn-base-off chunk-eids completed-epoch layer-idx: li))
+          stg gu-base-off dn-base-off chunk-eids completed-epoch layer-idx: li pool-opt: pool-opt))
       (let* ((stg-up (:- sup-opt pre-wired-split-up-staging))
              (prog   (pre-wired-transient-staging-prog stg))
              (mi     (pre-wired-transient-staging-mmap-idx stg))
@@ -427,47 +434,53 @@
         (do ((e 0 (fx+ e 1))) ((fx>= e E)) (s32vector-set! e2s e -1))
         (set! (pre-wired-transient-staging-ring-used-cnt stg) 0)
         (when (fx> cnt 0)
-          (let* ((rlayer   (pre-wired-transient-staging-ring-slot-layer stg))
-                 (reid     (pre-wired-transient-staging-ring-slot-eid stg))
-                 (rep      (pre-wired-transient-staging-ring-slot-gpu-ep stg))
-                 (rcred    (pre-wired-transient-staging-ring-slot-credits stg))
-                 (rinf     (pre-wired-transient-staging-ring-slot-inflight stg))
-                 (pla      (pre-wired-transient-staging-pending-la-entries stg))
-                 (rle2s    (pre-wired-transient-staging-ring-le2s stg))
-                 (rle2s-li (and (fx>= li 0) (fx< li (vector-length rle2s))
-                                (:- (vector-ref rle2s li) :s32vector)))
-                 (rused    (pre-wired-transient-staging-ring-used-slots stg))
-                 (pinned   (make-u8vector sc 0))
-                 (used-n   0)
-                 (miss-e   (make-s32vector cnt 0))
-                 (miss-s   (make-s32vector cnt 0))
-                 (miss-n   0)
-                 (hit-n    0))
-            ;; Pass 1: O(1) zero-copy L2 ring lookup across `stage-cap` pre-wired slots;
-            ;; boosts bounded second-chance hit credit so warm Tier-2 experts survive cold bursts.
-            (for-each
-              (lambda (e-raw)
-                (let* ((e (:- e-raw :fixnum))
-                       (s (if (and rle2s-li (fx>= e 0) (fx< e (s32vector-length rle2s-li)))
-                            (s32vector-ref rle2s-li e)
-                            -1)))
-                  (if (and (fx>= s 0) (fx< s sc)
-                           (fx= (u8vector-ref pinned s) 0)
-                           (fx= (u8vector-ref rinf s) 0)
-                           (staging-ring-hit-admissible? (s32vector-ref rlayer s) (s32vector-ref reid s) li e))
-                    (begin
-                      (u8vector-set! pinned s 1)
-                      (s32vector-set! rcred s (staging-ring-credit-inc (s32vector-ref rcred s) +staging-ring-max-credits+))
-                      (s32vector-set! e2s e s)
-                      (s32vector-set! rused used-n s)
-                      (when pool-opt
-                        (pre-wired-split-sync-ind-t2-bind-slot! stg-up prog pool-opt s li e))
-                      (set! used-n (fx+ used-n 1))
-                      (set! hit-n (fx+ hit-n 1)))
-                    (begin
-                      (s32vector-set! miss-e miss-n e)
-                      (set! miss-n (fx+ miss-n 1))))))
-              chunk-eids)
+            (let* ((rlayer   (pre-wired-transient-staging-ring-slot-layer stg))
+                   (reid     (pre-wired-transient-staging-ring-slot-eid stg))
+                   (rep      (pre-wired-transient-staging-ring-slot-gpu-ep stg))
+                   (rcred    (pre-wired-transient-staging-ring-slot-credits stg))
+                   (rinf     (pre-wired-transient-staging-ring-slot-inflight stg))
+                   (pla      (pre-wired-transient-staging-pending-la-entries stg))
+                   (lslab    (pre-wired-transient-staging-lumi-slab stg))
+                   (sg-fn    (and (lumi-nocache-slab? lslab)
+                                  (lambda (l e) (lumi-nocache-slab-lookup-surge-slot lslab l e))))
+                   (rle2s    (pre-wired-transient-staging-ring-le2s stg))
+                   (rle2s-li (and (fx>= li 0) (fx< li (vector-length rle2s))
+                                  (:- (vector-ref rle2s li) :s32vector)))
+                   (rused    (pre-wired-transient-staging-ring-used-slots stg))
+                   (pinned   (make-u8vector sc 0))
+                   (used-n   0)
+                   (miss-e   (make-s32vector cnt 0))
+                   (miss-s   (make-s32vector cnt 0))
+                   (miss-n   0)
+                   (hit-n    0))
+              ;; Pass 1: O(1) zero-copy Surge + L2 ring lookup across `stage-cap` pre-wired slots;
+              ;; boosts bounded second-chance hit credit so warm Tier-2 experts survive cold bursts.
+              (for-each
+                (lambda (e-raw)
+                  (let* ((e (:- e-raw :fixnum))
+                         (sg-hit? (and sg-fn (fx>= (:- (sg-fn li e) :fixnum) 0)))
+                         (s (if (and (not sg-hit?) rle2s-li (fx>= e 0) (fx< e (s32vector-length rle2s-li)))
+                              (s32vector-ref rle2s-li e)
+                              -1)))
+                    (cond
+                      (sg-hit?
+                       (set! hit-n (fx+ hit-n 1)))
+                      ((and (fx>= s 0) (fx< s sc)
+                            (fx= (u8vector-ref pinned s) 0)
+                            (fx= (u8vector-ref rinf s) 0)
+                            (staging-ring-hit-admissible? (s32vector-ref rlayer s) (s32vector-ref reid s) li e))
+                       (u8vector-set! pinned s 1)
+                       (s32vector-set! rcred s (staging-ring-credit-inc (s32vector-ref rcred s) +staging-ring-max-credits+))
+                       (s32vector-set! e2s e s)
+                       (s32vector-set! rused used-n s)
+                       (when pool-opt
+                         (pre-wired-split-sync-ind-t2-bind-slot! stg-up prog pool-opt s li e sg-fn))
+                       (set! used-n (fx+ used-n 1))
+                       (set! hit-n (fx+ hit-n 1)))
+                      (else
+                       (s32vector-set! miss-e miss-n e)
+                       (set! miss-n (fx+ miss-n 1))))))
+                chunk-eids)
             (when (fx> hit-n 0)
               (set! (pre-wired-transient-staging-stage-ring-hits stg)
                 (fx+ (pre-wired-transient-staging-stage-ring-hits stg) hit-n)))
@@ -483,7 +496,7 @@
                                miss-n sc completed-epoch)
                         (begin
                           (when pool-opt
-                            (pre-wired-split-sync-ind-t2-unbind-slot! stg-up prog pool-opt best-fb))
+                            (pre-wired-split-sync-ind-t2-unbind-slot! stg-up prog pool-opt best-fb sg-fn))
                           (u8vector-set! pinned best-fb 1)
                           (%t2-ring-replace-slot-map! rlayer reid rcred rle2s best-fb li e)
                           (s32vector-set! e2s e best-fb)
@@ -501,7 +514,7 @@
                         (cond
                           ((eq? act 'evict)
                            (when pool-opt
-                             (pre-wired-split-sync-ind-t2-unbind-slot! stg-up prog pool-opt cur))
+                             (pre-wired-split-sync-ind-t2-unbind-slot! stg-up prog pool-opt cur sg-fn))
                            (u8vector-set! pinned cur 1)
                            (%t2-ring-replace-slot-map! rlayer reid rcred rle2s cur li e)
                            (s32vector-set! e2s e cur)
@@ -561,7 +574,9 @@
                                    (lfgs   (if (and (fx>= tli 0) (fx< tli la-nl)) (pre-wired-transient-layer-gu-stride stg tli) 0))
                                    (lfds   (if (and (fx>= tli 0) (fx< tli la-nl)) (pre-wired-transient-layer-dn-stride stg tli) 0))
                                    (lfus   (if (and (fx>= tli 0) (fx< tli (vector-length uv))) (vector-ref uv tli) 0))
-                                   (in-t1? (and (fx>= tli 0) (fx< tli la-nl) (fx>= (pre-wired-pool-lookup-slot pool-opt tli cand-e) 0)))
+                                   (in-t1? (and (fx>= tli 0) (fx< tli la-nl)
+                                                (or (fx>= (pre-wired-pool-lookup-slot pool-opt tli cand-e) 0)
+                                                    (and sg-fn (fx>= (:- (sg-fn tli cand-e) :fixnum) 0)))))
                                    (rle2-t (and (fx>= tli 0) (fx< tli (vector-length rle2s)) (:- (vector-ref rle2s tli) :s32vector)))
                                    (t2s    (if (and rle2-t (fx>= cand-e 0) (fx< cand-e (s32vector-length rle2-t))) (s32vector-ref rle2-t cand-e) -1))
                                    (in-t2? (and (fx>= t2s 0) (fx< t2s sc)
@@ -574,7 +589,7 @@
                                           (not (fx= (u8vector-ref pinned cur) 0)) (not (fx= (u8vector-ref rinf cur) 0))
                                           (s32vector-ref rep cur) completed-epoch (s32vector-ref rlayer cur) li (s32vector-ref rcred cur))
                                       (begin
-                                        (pre-wired-split-sync-ind-t2-unbind-slot! stg-up prog pool-opt cur)
+                                        (pre-wired-split-sync-ind-t2-unbind-slot! stg-up prog pool-opt cur sg-fn)
                                         (u8vector-set! pinned cur 1)
                                         (%t2-ring-replace-slot-map! rlayer reid rcred rle2s cur tli cand-e)
                                         (when (fx< used-n sc) (s32vector-set! rused used-n cur) (set! used-n (fx+ used-n 1)))
@@ -616,7 +631,7 @@
                             (error "pre-wired-split-stage-chunk-with-preadvise!: async direct staging failed" li n-tks arc))))
                       (when (and (fx> la-n 0) pool-opt (async-lookahead-gpu-bind-safe? #t #f))
                         (do ((i 0 (fx+ i 1))) ((fx>= i la-n))
-                          (pre-wired-split-sync-ind-t2-bind-slot! stg-up prog pool-opt (s32vector-ref la-s i) (s32vector-ref la-li i) (s32vector-ref la-e i)))
+                          (pre-wired-split-sync-ind-t2-bind-slot! stg-up prog pool-opt (s32vector-ref la-s i) (s32vector-ref la-li i) (s32vector-ref la-e i) sg-fn))
                         (set! (pre-wired-transient-staging-madvise-prefetches stg)
                           (fx+ (pre-wired-transient-staging-madvise-prefetches stg) la-n)))))
                   ;; Warm in-RAM page-cache memcpy path (`ev-chunk? = #f`) via N:M Actor pool.
@@ -654,7 +669,7 @@
                 (when pool-opt
                   (do ((i 0 (fx+ i 1))) ((fx>= i miss-n))
                     (pre-wired-split-sync-ind-t2-bind-slot!
-                      stg-up prog pool-opt (s32vector-ref miss-s i) li (s32vector-ref miss-e i))))
+                      stg-up prog pool-opt (s32vector-ref miss-s i) li (s32vector-ref miss-e i) sg-fn)))
                 (set! (pre-wired-transient-staging-stage-copies stg)
                   (fx+ (pre-wired-transient-staging-stage-copies stg) miss-n))))))
         e2s))))
@@ -694,10 +709,14 @@
         (lumi-nocache-slab-tier1-arg
           (:- lumi-slab lumi-nocache-slab) li t1s slab-kind arg-slot)
         (list arg-slot (bitwise-ior +dev-buf-weight+ (s32vector-ref slot-wids t1s))))
-      (let ((t2s (if (s32vector? stage-e2s) (s32vector-ref (:- stage-e2s :s32vector) eid) -1)))
-        (when (fx< t2s 0)
-          (error "pre-wired-split-build-4args: expert absent from Tier-1 & Tier-2" li eid))
-        (list arg-slot hdev (* t2s str))))))
+      (let ((sg-s (lumi-nocache-slab-lookup-surge-slot lumi-slab li eid)))
+        (if (fx>= sg-s 0)
+          (lumi-nocache-slab-surge-arg
+            (:- lumi-slab lumi-nocache-slab) li sg-s slab-kind arg-slot)
+          (let ((t2s (if (s32vector? stage-e2s) (s32vector-ref (:- stage-e2s :s32vector) eid) -1)))
+            (when (fx< t2s 0)
+              (error "pre-wired-split-build-4args: expert absent from Tier-1, Surge & Tier-2" li eid))
+            (list arg-slot hdev (* t2s str))))))))
 
 ;; Build buffer args 0..3 (`g0..g3`), 4..7 (`u0..u3`), plus `tail-args` (`<= 11` bufs <= 12).
 (def (pre-wired-split-build-4args
@@ -904,16 +923,16 @@
            (pre-wired-split-up-staging-up-stride su)
            (pre-wired-transient-staging-dn-stride st)))))
 
-(def (pre-wired-split-sync-ind-t2-unbind-slot! stg-up prog pool (s : :fixnum)) => :void
+(def (pre-wired-split-sync-ind-t2-unbind-slot! stg-up prog pool (s : :fixnum) (surge-lookup-fn #f)) => :void
   (when (pre-wired-split-up-staging? stg-up)
     (expert-slab-split-ind-t2-unbind-slot!
-      (pre-wired-split-up-staging-ind-table (:- stg-up pre-wired-split-up-staging)) prog pool s))
+      (pre-wired-split-up-staging-ind-table (:- stg-up pre-wired-split-up-staging)) prog pool s surge-lookup-fn))
   (void))
 
-(def (pre-wired-split-sync-ind-t2-bind-slot! stg-up prog pool (s : :fixnum) (li : :fixnum) (eid : :fixnum)) => :void
+(def (pre-wired-split-sync-ind-t2-bind-slot! stg-up prog pool (s : :fixnum) (li : :fixnum) (eid : :fixnum) (surge-lookup-fn #f)) => :void
   (when (pre-wired-split-up-staging? stg-up)
     (expert-slab-split-ind-t2-bind-slot!
-      (pre-wired-split-up-staging-ind-table (:- stg-up pre-wired-split-up-staging)) prog pool s li eid))
+      (pre-wired-split-up-staging-ind-table (:- stg-up pre-wired-split-up-staging)) prog pool s li eid surge-lookup-fn))
   (void))
 
 (def (pre-wired-split-sync-ind-unbind! stg-up prog (li : :fixnum) (slot : :fixnum)) => :void
@@ -929,6 +948,21 @@
 (def (pre-wired-split-sync-ind-bind-u64! stg-up prog (li : :fixnum) (slot : :fixnum) (eid : :fixnum) (ga : :integer) (ua : :integer) (da : :integer)) => :void
   (when (pre-wired-split-up-staging? stg-up)
     (expert-slab-split-ind-sync-bind-u64! (pre-wired-split-up-staging-ind-table (:- stg-up pre-wired-split-up-staging)) prog li slot eid ga ua da))
+  (void))
+
+(def (pre-wired-split-sync-ind-bind-surge-u64! stg-up prog (li : :fixnum) (eid : :fixnum) (ga : :integer) (ua : :integer) (da : :integer)) => :void
+  (when (pre-wired-split-up-staging? stg-up)
+    (expert-slab-split-ind-sync-bind-surge-u64! (pre-wired-split-up-staging-ind-table (:- stg-up pre-wired-split-up-staging)) prog li eid ga ua da))
+  (void))
+
+(def (pre-wired-split-sync-ind-unbind-eid! stg-up prog (li : :fixnum) (eid : :fixnum)) => :void
+  (when (pre-wired-split-up-staging? stg-up)
+    (expert-slab-split-ind-sync-unbind-eid! (pre-wired-split-up-staging-ind-table (:- stg-up pre-wired-split-up-staging)) prog li eid))
+  (void))
+
+(def (pre-wired-split-set-surge-cap-extra! stg-up (extra : :fixnum)) => :void
+  (when (pre-wired-split-up-staging? stg-up)
+    (expert-slab-split-ind-set-surge-cap-extra! (pre-wired-split-up-staging-ind-table (:- stg-up pre-wired-split-up-staging)) extra))
   (void))
 
 (def (pre-wired-split-try-ind! stg-up prog enc lvec B os oe pos0 lm? akb rfq live-hot live-h-mbits sub! . fns)

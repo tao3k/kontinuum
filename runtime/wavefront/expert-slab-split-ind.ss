@@ -63,6 +63,9 @@
   expert-slab-split-ind-sync-unbind!
   expert-slab-split-ind-sync-bind!
   expert-slab-split-ind-sync-bind-u64!
+  expert-slab-split-ind-sync-bind-surge-u64!
+  expert-slab-split-ind-sync-unbind-eid!
+  expert-slab-split-ind-set-surge-cap-extra!
   expert-slab-split-ind-try-submit!
   expert-slab-split-ind-try-submit-b1!
   expert-slab-split-ind-batch-ready?
@@ -434,8 +437,9 @@
   (if (not (expert-slab-split-ind-table? tbl))
     #f
     (let* ((t     (:- tbl expert-slab-split-ind-table))
-           (cap   (expert-slab-split-ind-table-cap-per-layer t))
            (E     (expert-slab-split-ind-table-n-experts t))
+           (cap   (fxmin E (fx+ (expert-slab-split-ind-table-cap-per-layer t)
+                                (expert-slab-split-ind-table-surge-cap-extra t))))
            (K     (expert-slab-split-ind-table-top-k t))
            (cd    (expert-slab-split-ind-table-cooldown-left t))
            (max-b (expert-slab-split-ind-table-max-ind-b t))

@@ -37,16 +37,7 @@
                  wavefront-fisher-layer-caps
                  overram-fused-spine-compact-admissible?
                  overram-fused-shortlist-spine-bounded-kl-admissible?)
-        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/lumi-bounded-residency-policy
-                 resolve-active-lumi-rss-budget-mib
-                 lumi-bounded-rss-plan
-                 lumi-residency-plan-use-nocache-t1?
-                 lumi-residency-plan-allow-inram?
-                 lumi-residency-plan-tier1-cap
-                 lumi-residency-plan-tier2-slots
-                 lumi-residency-plan-eff-budget-mib
-                 lumi-shannon-expert-utility
-                 current-lumi-reasoning-phase)
+        (prefix-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/interface ewm.)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate coerce-information-certificate cert-moe-corouting-alpha-q16 cert-residency-mass-floor-q16)
         "gguf-mmap-store.ss" "device-program.ss" "graph-dispatch-encoder.ss" "wavefront-residency-algebra.ss" "lumi-nocache-slab.ss" "pre-wired-transient-staging.ss" "pre-wired-split-moe-ops.ss" "pre-wired-grouped-gemm-dispatch.ss" "pre-wired-inram-strided.ss" "residency-stratum-governor.ss" "layer-residency-pipeline.ss"
         (only-in "expert-slab-hot-reload.ss" expert-slab-ind-table expert-slab-ind-table? expert-slab-ind-table-coal-st)
@@ -104,12 +95,20 @@
         (let ((hk (concurrent-table-ref +pool-slab-hooks+ 'observe #f)))
           (when hk (hk drv li B K E ids ws)))
         (let* ((e2s (:- (vector-ref (pre-wired-pool-state-e2s-vec pool) li) :s32vector))
-               (non-t1 (split-ind-plan-select-non-t1
-                         B K E root-b fl-root fl-spec kmin-r ids ws e2s
-                         (pre-wired-transient-staging-ring-slot-layer stg)
-                         (pre-wired-transient-staging-ring-slot-eid stg)
-                         li
-                         prefix-50pct?))
+               (lslab (pre-wired-transient-staging-lumi-slab stg))
+               (raw-non-t1 (split-ind-plan-select-non-t1
+                             B K E root-b fl-root fl-spec kmin-r ids ws e2s
+                             (pre-wired-transient-staging-ring-slot-layer stg)
+                             (pre-wired-transient-staging-ring-slot-eid stg)
+                             li
+                             prefix-50pct?))
+               (non-t1 (if (lumi-nocache-slab? lslab)
+                         (let lp ((xs raw-non-t1) (a '()))
+                           (if (null? xs) (reverse a)
+                             (let ((e (:- (car xs) :fixnum)))
+                               (lp (cdr xs)
+                                   (if (fx>= (lumi-nocache-slab-lookup-surge-slot lslab li e) 0) a (cons e a))))))
+                         raw-non-t1))
                (n-need (length non-t1)))
           (if (or (fx<= n-need 0) (fx> n-need sc))
             #f
@@ -240,8 +239,9 @@
           (begin (if (fx= B 1) (set! (pre-wired-expert-slab-driver-b1-waves drv) (fx+ (pre-wired-expert-slab-driver-b1-waves drv) 1)) (set! (pre-wired-expert-slab-driver-batch-waves drv) (fx+ (pre-wired-expert-slab-driver-batch-waves drv) 1))) ir-tk)
           (let* ((_bw (pre-wired-transient-begin-wave! stg))
                  (_la (let ((sup0 (pre-wired-expert-slab-driver-split-up drv)))
-                        (when (pre-wired-split-up-staging? sup0)
-                          (pre-wired-split-reap-pending-lookahead! stg sup0 prog pool -1))))
+                        (if (pre-wired-split-up-staging? sup0)
+                          (pre-wired-split-reap-pending-lookahead! stg sup0 prog pool -1)
+                          (pre-wired-transient-reap-async-lookahead! stg pool -1))))
                  (_ho (when (fx<= B 16) (let ((hk (concurrent-table-ref +pool-slab-hooks+ 'prefill-handoff #f))) (when hk (hk drv (graph-tape-encoder-shortlist-len enc))))))
                  (lays (pre-wired-expert-slab-driver-layers drv)) (lvec (list->vector in-lays)) (fpl (fxmax 0 (current-fused-prefill-spine-row)))
                  (wave-lm? (not (fx= run-lmhead 0)))
@@ -257,7 +257,7 @@
                                                      (%stage-layer-for-plan-resume!
                                                        drv (:- (vector-ref lays li) pre-wired-slab-layer)
                                                        b rb flr fls km p50?))))
-                                    (pre-wired-split-try-ind! (pre-wired-expert-slab-driver-split-up drv) prog enc lvec B op-start op-end pos0 (not (fx= run-lmhead 0)) akb (pre-wired-expert-slab-driver-res-mass-floor-q16 drv) (pre-wired-transient-layer-live-hot stg 0) (pre-wired-expert-slab-driver-live-entropy-mbits drv) sub!
+                                    (pre-wired-split-try-ind! (pre-wired-expert-slab-driver-split-up drv) prog enc lvec B op-start op-end pos0 (not (fx= run-lmhead 0)) akb (pre-wired-expert-slab-driver-res-mass-floor-q16 drv) (fx+ (pre-wired-transient-layer-live-hot stg 0) (lumi-nocache-slab-surge-live-at (pre-wired-transient-staging-lumi-slab stg) 0)) (pre-wired-expert-slab-driver-live-entropy-mbits drv) sub!
                                       pre-wired-slab-layer-layer-idx pre-wired-slab-layer-moe-gu-op pre-wired-slab-layer-merge-lo pre-wired-slab-layer-b-hm pre-wired-slab-layer-b-top-ids pre-wired-slab-layer-b-top-w pre-wired-slab-layer-b-moe-act pre-wired-slab-layer-b-ym pre-wired-slab-layer-H pre-wired-slab-layer-ff-e pre-wired-slab-layer-n-experts pre-wired-slab-layer-top-k pre-wired-slab-layer-act-kind))))))
             (if (and (fixnum? ind-tk) (fx>= ind-tk 0))
               (begin
@@ -360,51 +360,70 @@
                              (sup     (pre-wired-expert-slab-driver-split-up drv))
                              (lcache  (pre-wired-expert-slab-driver-layer-cache drv))
                              (pactor  (pre-wired-expert-slab-driver-prefetch-actor drv))
-                             (advise?
-                               (and (not (lumi-nocache-slab? (pre-wired-transient-staging-lumi-slab stg)))
-                                    (if (wave-layer-residency-cache? lcache)
-                                      (let ((nproto
-                                              (wave-layer-residency-cache-ref!
-                                                (:- lcache wave-layer-residency-cache) nli
-                                                (lambda ()
-                                                  (make-wave-layer-residency
-                                                    nli
-                                                    (pre-wired-slab-layer-n-experts next-lay)
-                                                    (pre-wired-pool-layer-cap pool nli)
-                                                    (pre-wired-transient-layer-live-hot stg nli)
-                                                    (pre-wired-transient-staging-stage-cap stg)
-                                                    (fxmax 1 (host-os-port-processor-count))
-                                                    (pre-wired-slab-layer-gu-stride next-lay)
-                                                    (if sp-nxt? (pre-wired-slab-layer-up-stride next-lay) 0)
-                                                    (pre-wired-slab-layer-dn-stride next-lay)
-                                                    (pre-wired-transient-staging-evict-cold-mmap? stg)
-                                                    (pre-wired-transient-staging-prefetch-k stg))))))
-                                        (.@ nproto prefetch-admissible?))
-                                      #t))))
-                        ;; Hardware-C `d->lock` is now unlocked BEFORE `madvise` (`CE-PL-6`),
-                        ;; and ranges are collected strictly single-threaded into an immutable
-                        ;; list (`0` Scheme data race!), so the single-writer green-thread VM-map
-                        ;; Actor executes `L -> L+1` `MADV_WILLNEED` in true zero-conflict overlap
-                        ;; with Metal GPU Layer `L`!
-                        (when advise?
-                          (let ((ranges
-                                  (pre-wired-transient-collect-next-layer-advises!
-                                    stg pool li top1-0
-                                    (pre-wired-slab-layer-gu-path next-lay) (pre-wired-slab-layer-gu-base-off next-lay)
-                                    (pre-wired-slab-layer-dn-path next-lay) (pre-wired-slab-layer-dn-base-off next-lay)
-                                    (and sp-nxt? (pre-wired-slab-layer-up-path next-lay))
-                                    (if sp-nxt? (pre-wired-slab-layer-up-base-off next-lay) 0)
-                                    (if sp-nxt? (pre-wired-slab-layer-up-stride next-lay) 0))))
-                            (when (pair? ranges)
-                              (let ((run-ranges!
-                                      (lambda ()
-                                        (for-each
-                                          (lambda (r)
-                                            (gpu-prog-advise-file-range! prog (vector-ref r 0) (vector-ref r 1) (vector-ref r 2)))
-                                          ranges))))
-                                (if (layer-prefetch-actor? pactor)
-                                  (layer-prefetch-actor-publish! (:- pactor layer-prefetch-actor) run-ranges!)
-                                  (run-ranges!))))))))
+                             (lslab   (pre-wired-transient-staging-lumi-slab stg)))
+                        (if (lumi-nocache-slab? lslab)
+                          ;; `OEH-4` Overlapped `L -> L+1` decoupled async `F_NOCACHE` pre-staging into Tier-2 ring:
+                          ;; strictly decode waves (`B <= 8`) with high-confidence Ontology / Co-Router (`freq >= 2`)
+                          ;; predictions so prefill NVMe bandwidth and warm Tier-2 ring slots are NEVER thrashed!
+                          (when (fx<= B 8)
+                            (let* ((opv   (pre-wired-transient-staging-ontology-pred-vec stg))
+                                   (opred (if (and (fx>= nli 0) (fx< nli (vector-length opv))) (vector-ref opv nli) '()))
+                                   (cpred (map car (pre-wired-pool-corouter-predict-confident pool li top1-0 2 2)))
+                                   (cands (let lp ((xs (append opred cpred)) (acc '()))
+                                            (if (null? xs) (reverse acc)
+                                              (let ((e (car xs)))
+                                                (lp (cdr xs) (if (memv e acc) acc (cons e acc))))))))
+                              (when (pair? cands)
+                                (pre-wired-transient-launch-async-lookahead!
+                                  stg pool li nli cands (pre-wired-pool-state-completed-epoch pool)
+                                  (pre-wired-slab-layer-gu-base-off next-lay)
+                                  (pre-wired-slab-layer-dn-base-off next-lay)
+                                  (if (and sp-nxt? (pre-wired-split-up-staging? sup))
+                                    (pre-wired-split-up-staging-stage-up-buf (:- sup pre-wired-split-up-staging)) -1)
+                                  (if sp-nxt? (pre-wired-slab-layer-up-base-off next-lay) 0)
+                                  (if (and sp-nxt? (pre-wired-split-up-staging? sup))
+                                    (pre-wired-split-up-staging-up-stride (:- sup pre-wired-split-up-staging)) 0)
+                                  (if sp-nxt? (pre-wired-slab-layer-up-stride next-lay) 0)
+                                  2))))
+                          (let ((advise?
+                                  (if (wave-layer-residency-cache? lcache)
+                                    (let ((nproto
+                                            (wave-layer-residency-cache-ref!
+                                              (:- lcache wave-layer-residency-cache) nli
+                                              (lambda ()
+                                                (make-wave-layer-residency
+                                                  nli
+                                                  (pre-wired-slab-layer-n-experts next-lay)
+                                                  (pre-wired-pool-layer-cap pool nli)
+                                                  (pre-wired-transient-layer-live-hot stg nli)
+                                                  (pre-wired-transient-staging-stage-cap stg)
+                                                  (fxmax 1 (host-os-port-processor-count))
+                                                  (pre-wired-slab-layer-gu-stride next-lay)
+                                                  (if sp-nxt? (pre-wired-slab-layer-up-stride next-lay) 0)
+                                                  (pre-wired-slab-layer-dn-stride next-lay)
+                                                  (pre-wired-transient-staging-evict-cold-mmap? stg)
+                                                  (pre-wired-transient-staging-prefetch-k stg))))))
+                                      (.@ nproto prefetch-admissible?))
+                                    #t)))
+                            (when advise?
+                              (let ((ranges
+                                      (pre-wired-transient-collect-next-layer-advises!
+                                        stg pool li top1-0
+                                        (pre-wired-slab-layer-gu-path next-lay) (pre-wired-slab-layer-gu-base-off next-lay)
+                                        (pre-wired-slab-layer-dn-path next-lay) (pre-wired-slab-layer-dn-base-off next-lay)
+                                        (and sp-nxt? (pre-wired-slab-layer-up-path next-lay))
+                                        (if sp-nxt? (pre-wired-slab-layer-up-base-off next-lay) 0)
+                                        (if sp-nxt? (pre-wired-slab-layer-up-stride next-lay) 0))))
+                                (when (pair? ranges)
+                                  (let ((run-ranges!
+                                          (lambda ()
+                                            (for-each
+                                              (lambda (r)
+                                                (gpu-prog-advise-file-range! prog (vector-ref r 0) (vector-ref r 1) (vector-ref r 2)))
+                                              ranges))))
+                                    (if (layer-prefetch-actor? pactor)
+                                      (layer-prefetch-actor-publish! (:- pactor layer-prefetch-actor) run-ranges!)
+                                      (run-ranges!))))))))))
                     (lp (fx+ idx 1) tk-C tk-B top1-0))))))))))
 
 ;; Finalize Two-Tier Belady Envelope & Single-CB Indirect MoE Driver.
@@ -496,11 +515,11 @@
                (eav0    (host-memory-telemetry-effective-avail-mib tel0))
                (prs0    (host-memory-telemetry-kernel-pressure-level tel0))
                (swp0    (host-memory-telemetry-swapout-pages-per-s tel0))
-               (lumi-bud (resolve-active-lumi-rss-budget-mib tram0))
-               (lplan    (lumi-bounded-rss-plan
-                           tram0 eav0 lumi-bud dmib dev-mb nl E K
-                           (:- (quotient (+ sbyte 1023) 1024) :fixnum) prs0 swp0))
-               (lumi-on? (lumi-residency-plan-use-nocache-t1? lplan))
+               (lumi-bud (ewm.resolve-active-lumi-rss-budget-mib tram0))
+               (skib0    (:- (quotient (+ sbyte 1023) 1024) :fixnum))
+               (lplan    (ewm.lumi-bounded-rss-plan
+                           tram0 eav0 lumi-bud dmib dev-mb nl E K skib0 prs0 swp0))
+               (lumi-on? (ewm.lumi-residency-plan-use-nocache-t1? lplan))
                (um2a-fl (let* ((cap0  (host-uma-effective-cap-mib HostUmaCrossProcessGuard. tel0))
                                (mgn0  (let ((pct (fxquotient (fx* (fxmax 0 tram0) 5) 100)))
                                         (if (fx>= tram0 12288) (fxmin 2048 (fxmax 512 pct)) pct))))
@@ -521,7 +540,9 @@
                                   tram0 (host-memory-telemetry-gpu-working-set-cap-mib tel0)
                                   eav0 prs0 swp0)))
                (sc-req  (if lumi-on?
-                          (fxmax (fxmin E (fxmax 1 K)) (lumi-residency-plan-tier2-slots lplan))
+                          (fxmax (fxmin E (fxmax 1 K))
+                                 (fxmax (ewm.lumi-residency-plan-tier2-slots lplan)
+                                        (ewm.oeh-t2-slots dmib dev-mb E K skib0 (ewm.lumi-residency-plan-eff-budget-mib lplan))))
                           (let-values (((ec eb) (pre-wired-transient-resolve-live-envelope nl E K sbyte dkvmib sm-min um2a-fl (current-per-expert-sliced-cap-per-layer) overlay-mib: ovl-m)))
                             (wavefront-inram-staging-cap-clamp
                               clean-ir0?
@@ -532,14 +553,14 @@
                (smib    (fx+ (pre-wired-transient-staging-staging-mib stg) (if stg-up (pre-wired-split-up-staging-staging-mib stg-up) 0))))
           (let-values (((eff-cap eff-bud)
                         (if lumi-on?
-                          (let* ((lcap0  (fxmax 1 (fxmin E (lumi-residency-plan-tier1-cap lplan))))
+                          (let* ((lcap0  (fxmax 1 (fxmin E (ewm.lumi-residency-plan-tier1-cap lplan))))
                                  (ovr    (current-per-expert-sliced-cap-per-layer))
                                  (ecap   (if (and (fixnum? ovr) (fx> (:- ovr :fixnum) 0))
                                            (fxmin (:- ovr :fixnum) lcap0)
                                            lcap0))
                                  (t1-mib (:- (pre-wired-pool-ceil-mib (* nl ecap sbyte)) :fixnum))
                                  (ebud   (fxmax (fx+ dkvmib (fx+ smib (fx+ t1-mib 64)))
-                                                (lumi-residency-plan-eff-budget-mib lplan))))
+                                                (ewm.lumi-residency-plan-eff-budget-mib lplan))))
                             (values ecap ebud))
                           (pre-wired-transient-resolve-live-envelope nl E K sbyte dkvmib smib um2a-fl (current-per-expert-sliced-cap-per-layer) overlay-mib: ovl-m))))
             (let* ((cmp-m  cmp-m0)
@@ -616,7 +637,7 @@
                                (pre-wired-transient-staging-mmap-idx stg)
                                nl
                                (pre-wired-slab-layer-split-gu? lay0)
-                               (lumi-residency-plan-eff-budget-mib lplan)
+                               (ewm.lumi-residency-plan-eff-budget-mib lplan)
                                smib
                                (lambda (l) (pre-wired-pool-layer-cap pool l))
                                (lambda (l) (pre-wired-slab-layer-gu-stride (:- (vector-ref ord l) pre-wired-slab-layer)))
@@ -624,19 +645,26 @@
                                (lambda (l) (pre-wired-slab-layer-dn-stride (:- (vector-ref ord l) pre-wired-slab-layer))))))
                   (when (lumi-nocache-slab? lslab)
                     (set! (pre-wired-transient-staging-lumi-slab stg) lslab)
-                    ;; Install `LBR-3` Shannon + Reasoning-Phase utility priority for Tier-1 victim selection.
+                    ;; Install `OEH-3` + `LBR-3` victim priority: prefill-only squatters (`dt == 0`)
+                    ;; strictly receive priority `0` (evict FIRST!) while decode-warm / Base-Core
+                    ;; slots retain Shannon + Reasoning-Phase priority!
                     (pre-wired-transient-set-scope-hooks!
                       stg
                       (lambda (li slot eid is-pf?)
                         (let* ((bcap  (pre-wired-transient-staging-base-core-cap stg))
-                               (wtc-l (:- (vector-ref (pre-wired-transient-staging-wave-touch-cnt-vec stg) li) :s32vector))
-                               (whits (if (and (fx>= eid 0) (fx< eid (s32vector-length wtc-l)))
-                                        (s32vector-ref wtc-l eid) 0))
-                               (h-mb  (let ((h (pre-wired-expert-slab-driver-live-entropy-mbits drv)))
-                                        (if (fx>= h 0) h 1200)))
-                               (pm?   (and (current-lumi-reasoning-phase) (fx> whits 0) #t)))
-                          (lumi-shannon-expert-utility
-                            (fx< slot bcap) pm? (if is-pf? 16384 32768) whits h-mb)))
+                               (dtv-l (:- (vector-ref (pre-wired-transient-staging-decode-touch-vec stg) li) :s32vector))
+                               (dt    (if (and (fx>= eid 0) (fx< eid (s32vector-length dtv-l)))
+                                        (s32vector-ref dtv-l eid) 0)))
+                          (if (and (not is-pf?) (fx>= slot bcap) (fx= dt 0))
+                            0
+                            (let* ((wtc-l (:- (vector-ref (pre-wired-transient-staging-wave-touch-cnt-vec stg) li) :s32vector))
+                                   (whits (if (and (fx>= eid 0) (fx< eid (s32vector-length wtc-l)))
+                                            (s32vector-ref wtc-l eid) 0))
+                                   (h-mb  (let ((h (pre-wired-expert-slab-driver-live-entropy-mbits drv)))
+                                            (if (fx>= h 0) h 1200)))
+                                   (pm?   (and (ewm.current-lumi-reasoning-phase) (fx> whits 0) #t)))
+                              (ewm.lumi-shannon-expert-utility
+                                (fx< slot bcap) pm? (if is-pf? 16384 32768) whits h-mb)))))
                       #f))))
               (set! (pre-wired-expert-slab-driver-staging drv) stg) (set! (pre-wired-expert-slab-driver-split-up drv) stg-up)
               (set! (pre-wired-expert-slab-driver-clean-mmap-admissible? drv) (and clean-ir? #t))
@@ -646,7 +674,9 @@
                 (begin
                   (pre-wired-split-attach-ind! stg-up prog nl E K cap ord pre-wired-slab-layer-router-op pre-wired-slab-layer-merge-lo pre-wired-slab-layer-gu-type pre-wired-slab-layer-dn-type)
                   (pre-wired-split-attach-t2-ring! stg-up prog stg))
-                (pre-wired-transient-attach-ind! stg prog nl E K (pre-wired-slab-layer-H lay0) cap ord pre-wired-slab-layer-router-op pre-wired-slab-layer-merge-lo pre-wired-slab-layer-gu-type pre-wired-slab-layer-dn-type))
+                (begin
+                  (pre-wired-transient-attach-ind! stg prog nl E K (pre-wired-slab-layer-H lay0) cap ord pre-wired-slab-layer-router-op pre-wired-slab-layer-merge-lo pre-wired-slab-layer-gu-type pre-wired-slab-layer-dn-type)
+                  (pre-wired-transient-attach-t2-ring! stg prog)))
               (set! (pre-wired-expert-slab-driver-grouped-gemm drv) (pre-wired-grouped-gemm-create! prog nl ord pre-wired-slab-layer-split-gu? pre-wired-slab-layer-gu-type pre-wired-slab-layer-dn-type))
               (set! (pre-wired-expert-slab-driver-residency-stratum drv) (pre-wired-finalize-residency-stratum! prog (pre-wired-expert-slab-driver-store drv) stg stg-up (pre-wired-expert-slab-driver-grouped-gemm drv) nl E sbyte dkvmib ord pre-wired-slab-layer-split-gu? pre-wired-slab-layer-gu-type pre-wired-slab-layer-dn-type pre-wired-slab-layer-gu-path pre-wired-slab-layer-gu-base-off pre-wired-slab-layer-gu-stride pre-wired-slab-layer-dn-path pre-wired-slab-layer-dn-base-off pre-wired-slab-layer-dn-stride pre-wired-slab-layer-up-path pre-wired-slab-layer-up-base-off pre-wired-slab-layer-up-stride))
               (let* ((foc (pre-wired-expert-slab-driver-residency-stratum drv)) (irx (and (pre-wired-residency-stratum-ctx? foc) (pre-wired-residency-stratum-ctx-inram-strided (:- foc pre-wired-residency-stratum-ctx)))))

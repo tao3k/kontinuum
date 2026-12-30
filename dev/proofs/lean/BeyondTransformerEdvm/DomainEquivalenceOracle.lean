@@ -12,6 +12,7 @@ import BeyondTransformerEdvm.ColdExpertTrimAndDaemonFederationLaw
 import BeyondTransformerEdvm.AsyncColdTrimAndGatewayFederationLaw
 import BeyondTransformerEdvm.WorkerTier1TrimAndCadenceLaw
 import BeyondTransformerEdvm.LumiBoundedRssAndNocacheSlabLaw
+import BeyondTransformerEdvm.OntologyIntentElasticHotloadLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -43,6 +44,7 @@ open BeyondTransformerEdvm.ColdExpertTrimAndDaemonFederationLaw
 open BeyondTransformerEdvm.AsyncColdTrimAndGatewayFederationLaw
 open BeyondTransformerEdvm.WorkerTier1TrimAndCadenceLaw
 open BeyondTransformerEdvm.LumiBoundedRssAndNocacheSlabLaw
+open BeyondTransformerEdvm.OntologyIntentElasticHotloadLaw
 
 /-- Canonical 2-bit C-ABI encoding of `ResyncAction`:
     `0 = noop`, `1 = syncPrefill`, `2 = rollbackPrefix`, `3 = purgeReset`. -/
@@ -400,6 +402,47 @@ def kontEqHostOsProbeCacheAction
     (hostOsProbeCacheAction
       (hasSnapshot != 0) (refreshInflight != 0)
       ageMs.toNat ttlMs.toNat staleHardMs.toNat)
+
+@[export kont_eq_oeh_adaptive_envelope_pack]
+def kontEqOehAdaptiveEnvelopePack
+    (totalRamMib availMib denseMib kvBaseMib
+     nLayers nExperts topK sliceKib
+     pressureLevel swapoutPps intentDemandBps : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (oehAdaptiveEnvelopePack
+      totalRamMib.toNat availMib.toNat denseMib.toNat kvBaseMib.toNat
+      nLayers.toNat nExperts.toNat topK.toNat sliceKib.toNat
+      pressureLevel.toNat swapoutPps.toNat intentDemandBps.toNat)
+
+@[export kont_eq_oeh_ontology_residency_action]
+def kontEqOehOntologyResidencyAction
+    (isBaseCore dredDefeated clauseClosed : UInt8)
+    (rolePlane gqlHop inflightPins affinityQ16 minPreloadQ16 : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (oehOntologyResidencyAction
+      (isBaseCore != 0) rolePlane.toNat gqlHop.toNat
+      (dredDefeated != 0) (clauseClosed != 0)
+      inflightPins.toNat affinityQ16.toNat minPreloadQ16.toNat)
+
+@[export kont_eq_oeh_continuous_hotreload_decision]
+def kontEqOehContinuousHotReloadDecision
+    (slotPinned isPrefill victimDecodeTouched isOntologyPredicted inTier2Ring : UInt8)
+    (slotIdx baseCoreCap slotGpuEpoch completedEpoch candHits victimFreq hyst : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (oehContinuousHotReloadDecision
+      (slotPinned != 0) (isPrefill != 0) (victimDecodeTouched != 0)
+      (isOntologyPredicted != 0) (inTier2Ring != 0)
+      slotIdx.toNat baseCoreCap.toNat slotGpuEpoch.toNat completedEpoch.toNat
+      candHits.toNat victimFreq.toNat hyst.toNat)
+
+@[export kont_eq_oeh_overlap_amortization_pack]
+def kontEqOehOverlapAmortizationPack
+    (ringHit : UInt8)
+    (tGpuUs tAsyncIoUs batchWidth uniqueColdExperts sliceKib : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (oehOverlapAmortizationPack
+      tGpuUs.toNat tAsyncIoUs.toNat batchWidth.toNat
+      uniqueColdExperts.toNat sliceKib.toNat (ringHit != 0))
 
 /-- `encodeResyncAction` is injective across all 4 `ResyncAction` constructors. -/
 theorem encode_resync_action_injective (a b : ResyncAction)

@@ -42,6 +42,7 @@
               (extra-inputs: ("runtime/wavefront/features/elastic-wavefront-moe/specs/inram-strided-shannon-default.json")))
         "features/elastic-wavefront-moe/coexistent-spacetime-policy"
         "features/elastic-wavefront-moe/lumi-bounded-residency-policy"
+        "features/elastic-wavefront-moe/adaptive-elastic-residency-policy"
         "features/epistemic-wave-governor/types"
         "features/expert-planner/types"
         "features/expert-planner/planner"
@@ -140,6 +141,7 @@
         "pre-wired-expert-slab-driver-core"
         "features/elastic-wavefront-moe/coexistent-wavefront-governor"
         "pre-wired-expert-slab-driver"
+        "ontology-intent-hot-loader"
         "entropy-certificate-sync"
         "expert-overlay-loader"
         "expert-residency-handoff"

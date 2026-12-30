@@ -100,11 +100,15 @@
     (cond
       ((and (fixnum? p) (fx> p 0)) (:- p :fixnum))
       ((or (eq? p 'off) (and (fixnum? p) (fx<= p 0))) 0)
+      ((or (eq? p 'adaptive) (eq? p 'elastic) (eq? p 'oeh))
+       (fxmax 1024 (fxquotient (fx* (fxmax 0 tram) 11) 100)))
       ((eq? p 'coexistent) (%adaptive-coexistent-mib tram))
       (else
        (let ((ev (getenv "KONTINUUM_LUMI_RSS_BUDGET_MIB" #f)))
          (cond
            ((not (string? ev)) 0)
+           ((or (string=? ev "adaptive") (string=? ev "elastic") (string=? ev "oeh"))
+            (fxmax 1024 (fxquotient (fx* (fxmax 0 tram) 11) 100)))
            ((or (string=? ev "coexistent") (string=? ev "auto-coexistent"))
             (%adaptive-coexistent-mib tram))
            ((or (string=? ev "off") (string=? ev "0") (string=? ev "")) 0)

@@ -71,7 +71,11 @@
         %lean-lumi-rss-plan-pack
         %lean-lumi-slab-replace
         %lean-lumi-shannon-utility
-        %lean-host-probe-action)
+        %lean-host-probe-action
+        %lean-oeh-adaptive-envelope-pack
+        %lean-oeh-ontology-action
+        %lean-oeh-continuous-hotreload
+        %lean-oeh-overlap-pack)
 
 (begin-foreign
   (namespace ("tao3k/kontinuum/dev/verify-lean-scheme-equivalence#"
@@ -116,7 +120,11 @@
               %lean-lumi-rss-plan-pack
               %lean-lumi-slab-replace
               %lean-lumi-shannon-utility
-              %lean-host-probe-action))
+              %lean-host-probe-action
+              %lean-oeh-adaptive-envelope-pack
+              %lean-oeh-ontology-action
+              %lean-oeh-continuous-hotreload
+              %lean-oeh-overlap-pack))
   (c-declare #<<END-C
 #include <dlfcn.h>
 #include <stdint.h>
@@ -166,6 +174,10 @@ static uint64_t (*g_fn_lumi_plan)(uint64_t, uint64_t, uint64_t, uint64_t, uint64
 static uint64_t (*g_fn_lumi_repl)(uint8_t, uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
 static uint64_t (*g_fn_lumi_util)(uint8_t, uint8_t, uint64_t, uint64_t, uint64_t) = NULL;
 static uint64_t (*g_fn_probe_act)(uint8_t, uint8_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_oeh_env)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_oeh_ont)(uint8_t, uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_oeh_hot)(uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_oeh_ovl)(uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
 
 static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     if (g_fn_resync != NULL) return 1;
@@ -234,6 +246,10 @@ static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     g_fn_lumi_repl   = dlsym(h, "kont_eq_lumi_slab_replace_action");
     g_fn_lumi_util   = dlsym(h, "kont_eq_lumi_shannon_expert_utility");
     g_fn_probe_act   = dlsym(h, "kont_eq_host_os_probe_cache_action");
+    g_fn_oeh_env     = dlsym(h, "kont_eq_oeh_adaptive_envelope_pack");
+    g_fn_oeh_ont     = dlsym(h, "kont_eq_oeh_ontology_residency_action");
+    g_fn_oeh_hot     = dlsym(h, "kont_eq_oeh_continuous_hotreload_decision");
+    g_fn_oeh_ovl     = dlsym(h, "kont_eq_oeh_overlap_amortization_pack");
     return (g_fn_resync && g_fn_root_w && g_fn_horizon &&
             g_fn_scratch && g_fn_ewma && g_fn_regime &&
             g_fn_sc3_ucap && g_fn_quot_acc && g_fn_coexist && g_fn_latent &&
@@ -244,7 +260,8 @@ static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
             g_fn_cold_trim && g_fn_daemon_t1 && g_fn_b3_health && g_fn_backoff_bud &&
             g_fn_trim_mode && g_fn_stride_cnt && g_fn_dg_route && g_fn_dag_dig &&
             g_fn_wtc_probe && g_fn_wtc_trim_acc && g_fn_wtc_b3_step &&
-            g_fn_lumi_plan && g_fn_lumi_repl && g_fn_lumi_util && g_fn_probe_act) ? 1 : 0;
+            g_fn_lumi_plan && g_fn_lumi_repl && g_fn_lumi_util && g_fn_probe_act &&
+            g_fn_oeh_env && g_fn_oeh_ont && g_fn_oeh_hot && g_fn_oeh_ovl) ? 1 : 0;
 }
 
 static int64_t kont_call_resync(int so, int es, int cg, int64_t db, int64_t da, int64_t tp) {
@@ -383,6 +400,28 @@ static int64_t kont_call_lumi_util(int bc, int pm, int64_t mq, int64_t dw, int64
 static int64_t kont_call_probe_act(int hs, int inf, int64_t am, int64_t tm, int64_t hm) {
     return (int64_t)g_fn_probe_act((uint8_t)hs, (uint8_t)inf, (uint64_t)am, (uint64_t)tm, (uint64_t)hm);
 }
+static uint64_t kont_call_oeh_env(int64_t tr, int64_t av, int64_t dm, int64_t km,
+                                  int64_t nl, int64_t ne, int64_t tk, int64_t sk,
+                                  int64_t pr, int64_t sw, int64_t dem) {
+    return g_fn_oeh_env((uint64_t)tr, (uint64_t)av, (uint64_t)dm, (uint64_t)km,
+                        (uint64_t)nl, (uint64_t)ne, (uint64_t)tk, (uint64_t)sk,
+                        (uint64_t)pr, (uint64_t)sw, (uint64_t)dem);
+}
+static int64_t kont_call_oeh_ont(int bc, int def, int cls, int64_t pl, int64_t hp,
+                                 int64_t pins, int64_t aff, int64_t minp) {
+    return (int64_t)g_fn_oeh_ont((uint8_t)bc, (uint8_t)def, (uint8_t)cls,
+                                 (uint64_t)pl, (uint64_t)hp, (uint64_t)pins, (uint64_t)aff, (uint64_t)minp);
+}
+static int64_t kont_call_oeh_hot(int sp, int pf, int dt, int op, int t2,
+                                 int64_t si, int64_t bc, int64_t ge, int64_t ce,
+                                 int64_t ch, int64_t vf, int64_t hy) {
+    return (int64_t)g_fn_oeh_hot((uint8_t)sp, (uint8_t)pf, (uint8_t)dt, (uint8_t)op, (uint8_t)t2,
+                                 (uint64_t)si, (uint64_t)bc, (uint64_t)ge, (uint64_t)ce,
+                                 (uint64_t)ch, (uint64_t)vf, (uint64_t)hy);
+}
+static uint64_t kont_call_oeh_ovl(int rh, int64_t tg, int64_t ti, int64_t bw, int64_t uc, int64_t sk) {
+    return g_fn_oeh_ovl((uint8_t)rh, (uint64_t)tg, (uint64_t)ti, (uint64_t)bw, (uint64_t)uc, (uint64_t)sk);
+}
 END-C
 )
   (define %oracle-load! (c-lambda (UTF-8-string UTF-8-string) int "kont_oracle_load"))
@@ -426,7 +465,11 @@ END-C
   (define %lean-lumi-rss-plan-pack (c-lambda (int64 int64 int64 int64 int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_lumi_plan"))
   (define %lean-lumi-slab-replace (c-lambda (int int int int64 int64 int64 int64 int64) int64 "kont_call_lumi_repl"))
   (define %lean-lumi-shannon-utility (c-lambda (int int int64 int64 int64) int64 "kont_call_lumi_util"))
-  (define %lean-host-probe-action (c-lambda (int int int64 int64 int64) int64 "kont_call_probe_act")))
+  (define %lean-host-probe-action (c-lambda (int int int64 int64 int64) int64 "kont_call_probe_act"))
+  (define %lean-oeh-adaptive-envelope-pack (c-lambda (int64 int64 int64 int64 int64 int64 int64 int64 int64 int64 int64) unsigned-int64 "kont_call_oeh_env"))
+  (define %lean-oeh-ontology-action (c-lambda (int int int int64 int64 int64 int64 int64) int64 "kont_call_oeh_ont"))
+  (define %lean-oeh-continuous-hotreload (c-lambda (int int int int int int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_oeh_hot"))
+  (define %lean-oeh-overlap-pack (c-lambda (int int64 int64 int64 int64 int64) unsigned-int64 "kont_call_oeh_ovl")))
 
 (def (%lcg-next (s : :fixnum)) => :fixnum
   (fxand (fx+ (fx* (fxand s #x7fffff) 1103515245) 12345) #x3fffffff))
@@ -865,8 +908,67 @@ END-C
                   s2
                   (%lean-host-probe-action (if hs? 1 0) (if inf? 1 0) am tm hm)
                   (list hs? inf? am tm hm)))
+          ;; 42. `oehAdaptiveEnvelopePack` (`OEH-1`)
+          (let* ((tr  (fx+ 4096 (fx* 1024 (next-r! 64))))
+                 (av  (next-r! (fx+ tr 1)))
+                 (dm  (fx+ 256 (next-r! 3072)))
+                 (km  (fx+ 128 (next-r! 1024)))
+                 (nl  (if (fx= (next-r! 16) 0) 0 (fx+ 1 (next-r! 64))))
+                 (ne  (if (fx= (next-r! 16) 0) 0 (fx+ 1 (next-r! 256))))
+                 (tk  (fx+ 1 (next-r! 8)))
+                 (sk  (if (fx= (next-r! 16) 0) 0 (fx+ 128 (next-r! 4096))))
+                 (pr  (next-r! 3))
+                 (sw  (next-r! 3))
+                 (dem (if (fx= (next-r! 3) 0) 0 (next-r! 12000))))
+            (chk! "oeh-adaptive-envelope-pack"
+                  (ewm.oeh-adaptive-envelope-pack tr av dm km nl ne tk sk pr sw dem)
+                  (%lean-oeh-adaptive-envelope-pack tr av dm km nl ne tk sk pr sw dem)
+                  (list tr av dm km nl ne tk sk pr sw dem)))
+          ;; 43. `oehOntologyResidencyAction` (`OEH-2`)
+          (let* ((bc?  (fx= (next-r! 4) 0))
+                 (pl   (next-r! 3))
+                 (hp   (next-r! 4))
+                 (def? (fx= (next-r! 3) 0))
+                 (cls? (fx= (next-r! 3) 0))
+                 (pins (next-r! 5))
+                 (aff  (next-r! 70000))
+                 (minp (next-r! 32768)))
+            (chk! "oeh-ontology-residency-action"
+                  (ewm.oeh-ontology-residency-action bc? pl hp def? cls? pins aff minp)
+                  (%lean-oeh-ontology-action (if bc? 1 0) (if def? 1 0) (if cls? 1 0) pl hp pins aff minp)
+                  (list bc? pl hp def? cls? pins aff minp)))
+          ;; 44. `oehContinuousHotReloadDecision` (`OEH-3`)
+          (let* ((sp? (fx= (next-r! 4) 0))
+                 (pf? (fx= (next-r! 3) 0))
+                 (dt? (fx= (next-r! 2) 1))
+                 (op? (fx= (next-r! 3) 0))
+                 (t2? (fx= (next-r! 2) 1))
+                 (si  (next-r! 64))
+                 (bc  (next-r! 16))
+                 (ge  (next-r! 500))
+                 (ce  (next-r! 500))
+                 (ch  (next-r! 32))
+                 (vf  (next-r! 32))
+                 (hy  (next-r! 8)))
+            (chk! "oeh-continuous-hotreload-decision"
+                  (ewm.oeh-continuous-hotreload-decision sp? pf? dt? op? t2? si bc ge ce ch vf hy)
+                  (%lean-oeh-continuous-hotreload
+                    (if sp? 1 0) (if pf? 1 0) (if dt? 1 0) (if op? 1 0) (if t2? 1 0)
+                    si bc ge ce ch vf hy)
+                  (list sp? pf? dt? op? t2? si bc ge ce ch vf hy)))
+          ;; 45. `oehOverlapAmortizationPack` (`OEH-4`)
+          (let* ((rh? (fx= (next-r! 3) 0))
+                 (tg  (next-r! 50000))
+                 (ti  (next-r! 50000))
+                 (bw  (next-r! 17))
+                 (uc  (next-r! 64))
+                 (sk  (fx+ 128 (next-r! 4096))))
+            (chk! "oeh-overlap-amortization-pack"
+                  (ewm.oeh-overlap-amortization-pack tg ti bw uc sk rh?)
+                  (%lean-oeh-overlap-pack (if rh? 1 0) tg ti bw uc sk)
+                  (list rh? tg ti bw uc sk)))
           (lp (fx+ i 1))))
-      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=41 samples_per_law=" samples
+      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=45 samples_per_law=" samples
                  " total_checks=" total " mismatches=" mismatches)
       total)))
 

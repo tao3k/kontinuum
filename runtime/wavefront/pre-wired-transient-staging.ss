@@ -24,21 +24,31 @@
         (only-in :tao3k/kontinuum/std/lease/actor-staging-dispatch-law
                  actor-staging-worker-fanout actor-staging-copy-inner-stripes
                  actor-staging-direct-nocache-vm-map-free?
-                 +actor-staging-nvme-stripe-bytes+ actor-staging-stripe-count)
+                 +actor-staging-nvme-stripe-bytes+ actor-staging-stripe-count
+                 staging-ring-hit-admissible?
+                 +staging-ring-max-credits+
+                 staging-ring-credit-inc
+                 staging-ring-credit-decay
+                 staging-ring-second-chance-action-with-inflight
+                 staging-ring-lookahead-async-safe?)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
                  host-os-port-processor-count)
         (only-in "./actor-staging-overlap.ss" actor-staging-overlap-dispatch!)
+        (prefix-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/interface ewm.)
         (only-in :tao3k/kontinuum/profiles/inference/wave-execution-governor
                  WaveExecutionGovernorSpec.)
         "device-program.ss"
         "wavefront-residency-algebra.ss"
         "expert-slab-hot-reload.ss"
+        "lumi-nocache-slab.ss"
         "pre-wired-transient-staging-core.ss")
 
 (export
   (import: "./pre-wired-transient-staging-core.ss")
   expert-slab-b1-safe-floor-q16
   pre-wired-transient-plan-layer-wave!
+  pre-wired-transient-launch-async-lookahead!
+  pre-wired-transient-reap-async-lookahead!
   pre-wired-transient-stage-chunk!
   pre-wired-transient-mark-stage-submitted!
   pre-wired-transient-advise-next-layer!
@@ -119,7 +129,7 @@
                   (cond ((fx>= s0 st) -1) ((free? s0) s0) (else (lp0 (fx+ s0 1)))))))))
 
 (def (%decide-victim-action
-       (stg : pre-wired-transient-staging)
+       (stg : pre-wired-transient-staging) (li : :fixnum) (e : :fixnum)
        (pf? : :boolean) (boost? : :boolean) (defer-evict? : :boolean)
        (batch : :fixnum) (vic : :fixnum) vic-sl (vic-dt? : :boolean)
        (bcap : :fixnum) (cap : :fixnum) (layer-prom : :fixnum) (max-wp : :fixnum)
@@ -128,8 +138,26 @@
   (def b1-max (:- (.@ WaveExecutionGovernorSpec. b1-max-promotes-per-wave) :fixnum))
   (def b1-min (:- (.@ WaveExecutionGovernorSpec. b1-promote-min-dwaves) :fixnum))
   (def wprom  (pre-wired-transient-staging-wave-promotes stg))
+  (def lslab? (lumi-nocache-slab? (pre-wired-transient-staging-lumi-slab stg)))
+  (def opv    (pre-wired-transient-staging-ontology-pred-vec stg))
+  (def ont-p? (and (fx>= li 0) (fx< li (vector-length opv))
+                   (let (pl (vector-ref opv li)) (and (pair? pl) (memv e pl) #t))))
+  (def rl2-v  (pre-wired-transient-staging-ring-le2s stg))
+  (def in-t2? (and (fx>= li 0) (fx< li (vector-length rl2-v))
+                   (let (rv (:- (vector-ref rl2-v li) :s32vector))
+                     (and (fx>= e 0) (fx< e (s32vector-length rv))
+                          (fx>= (s32vector-ref rv e) 0)))))
   (cond
     ((or defer-evict? (not vic-sl)) 'stage-transient-bypass)
+    ((and lslab? (not pf?)
+          (fx< layer-prom 2)
+          (fx< wprom 8)
+          (fx> (ewm.oeh-continuous-hotreload-decision
+                 #f pf? vic-dt? ont-p? in-t2?
+                 vic bcap (pre-wired-pool-slot-last-gpu-epoch vic-sl) comp
+                 (fxmax dwaves gf) vf (fxmin 2 hyst))
+               0))
+     'promote-replace)
     ((and boost? (wave-gov-b1-promotion-admissible? pf? batch wprom dwaves b1-max b1-min))
      (if (online-shift-promote-admissible?
            pf? vic bcap cap layer-prom 1 wprom max-wp dwaves +hc-min-persist-decode-waves+
@@ -190,30 +218,38 @@
   (when pf? (set! (pre-wired-transient-staging-prefill-pending? stg) #t))
   (when (and boost? (fx= li 0))
     (set! (pre-wired-transient-staging-shift-boost-waves stg) (fx- sbw 1)))
-  ;; Pass 1: Pin all Tier-1 hits first and record prompt histogram.
+  ;; Pass 1: Pin all Tier-1 & Elastic Surge hits first and record prompt histogram.
+  (def lslab (pre-wired-transient-staging-lumi-slab stg))
   (for-each
     (lambda (e)
       (def raw-c (raw-count e))
       (def s     (s32vector-ref e2s e))
       (when pf? (s32vector-set! phv-l e (fxmin 65535 (fx+ (s32vector-ref phv-l e) raw-c))))
-      (if (fx>= s 0)
-        (let ()
-          (def sl  (:- (vector-ref slots s) pre-wired-pool-slot))
-          (def tk  (fx+ (pre-wired-pool-state-tick-counter pool) 1))
-          (def inc (eg-wave-freq-increment pf? batch raw-c))
-          (def nf  (fxmin +eg-slot-freq-cap+ (fx+ (pre-wired-pool-slot-freq sl) inc)))
-          (set! (pre-wired-pool-state-tick-counter pool) tk)
-          (set! (pre-wired-pool-state-hits pool) (fx+ (pre-wired-pool-state-hits pool) 1))
-          (set! (pre-wired-pool-state-hot-hits pool) (fx+ (pre-wired-pool-state-hot-hits pool) 1))
-          (set! (pre-wired-pool-slot-freq sl) nf)
-          (set! (pre-wired-pool-slot-last-used-tick sl) tk)
-          (set! (pre-wired-pool-slot-pinned-wave-epoch sl) wave-ep)
-          (unless pf? (s32vector-set! dtv-l e 1))
-          (when (fx>= nf +eg-slot-aging-threshold+) (set! need-age? #t))
-          (set! res-e (cons e res-e)))
-        (begin
-          (set! (pre-wired-pool-state-misses pool) (fx+ (pre-wired-pool-state-misses pool) 1))
-          (set! miss-e (cons e miss-e)))))
+      (cond
+        ((fx>= s 0)
+         (let ()
+           (def sl  (:- (vector-ref slots s) pre-wired-pool-slot))
+           (def tk  (fx+ (pre-wired-pool-state-tick-counter pool) 1))
+           (def inc (eg-wave-freq-increment pf? batch raw-c))
+           (def nf  (fxmin +eg-slot-freq-cap+ (fx+ (pre-wired-pool-slot-freq sl) inc)))
+           (set! (pre-wired-pool-state-tick-counter pool) tk)
+           (set! (pre-wired-pool-state-hits pool) (fx+ (pre-wired-pool-state-hits pool) 1))
+           (set! (pre-wired-pool-state-hot-hits pool) (fx+ (pre-wired-pool-state-hot-hits pool) 1))
+           (set! (pre-wired-pool-slot-freq sl) nf)
+           (set! (pre-wired-pool-slot-last-used-tick sl) tk)
+           (set! (pre-wired-pool-slot-pinned-wave-epoch sl) wave-ep)
+           (unless pf? (s32vector-set! dtv-l e 1))
+           (when (fx>= nf +eg-slot-aging-threshold+) (set! need-age? #t))
+           (set! res-e (cons e res-e))))
+        ((fx>= (lumi-nocache-slab-lookup-surge-slot lslab li e) 0)
+         ;; Elastic Surge resident hit: zero NVMe reads, zero Tier-2 staging.
+         (set! (pre-wired-pool-state-hits pool) (fx+ (pre-wired-pool-state-hits pool) 1))
+         (set! (pre-wired-pool-state-hot-hits pool) (fx+ (pre-wired-pool-state-hot-hits pool) 1))
+         (unless pf? (s32vector-set! dtv-l e 1))
+         (set! res-e (cons e res-e)))
+        (else
+         (set! (pre-wired-pool-state-misses pool) (fx+ (pre-wired-pool-state-misses pool) 1))
+         (set! miss-e (cons e miss-e)))))
     ordered-eids)
   (when need-age? (%age-layer-slots! stg slots cap))
   ;; Pass 2: Classify cold misses into free fills, hysteresis promotions, or transient bypass.
@@ -274,7 +310,7 @@
             (def vic-e   (if vic-sl (pre-wired-pool-slot-expert-id vic-sl) -1))
             (def vic-dt? (and (fx>= vic-e 0) (not (fx= (s32vector-ref dtv-l vic-e) 0))))
             (def hc-act  (%decide-victim-action
-                           stg pf? boost? defer-evict-to-quiescent? batch vic vic-sl vic-dt?
+                           stg li e pf? boost? defer-evict-to-quiescent? batch vic vic-sl vic-dt?
                            bcap cap layer-prom max-wp (s32vector-ref wtc-l e) gf vf hyst comp wave-ep))
             (when (and pf? (fx< vic 0))
               (set! (pre-wired-transient-staging-prefill-shielded stg)
@@ -319,14 +355,165 @@
     (reverse miss-e))
   (values (reverse res-e) (reverse trans-e) (reverse bind-plans) (reverse unbind-sl)))
 
-;; Stage `<= stage-cap` transient cold experts into the pre-wired shared staging slab.
+;; Synchronize `O(1)` Tier-2 reverse map `ring-le2s` on slot replacement (`0 B` extra GPU RAM).
+(def (%stg-t2-replace-map!
+       (rlayer : :s32vector) (reid : :s32vector) (rcred : :s32vector) (rle2s : :vector)
+       (slot : :fixnum) (new-li : :fixnum) (new-eid : :fixnum)) => :void
+  (def ol (s32vector-ref rlayer slot))
+  (def oe (s32vector-ref reid slot))
+  (def nl (vector-length rle2s))
+  (when (and (fx>= ol 0) (fx< ol nl) (fx>= oe 0))
+    (let (ov (:- (vector-ref rle2s ol) :s32vector))
+      (when (and (fx< oe (s32vector-length ov)) (fx= (s32vector-ref ov oe) slot))
+        (s32vector-set! ov oe -1))))
+  (s32vector-set! rlayer slot new-li)
+  (s32vector-set! reid slot new-eid)
+  (s32vector-set! rcred slot 0)
+  (when (and (fx>= new-li 0) (fx< new-li nl) (fx>= new-eid 0))
+    (let (nv (:- (vector-ref rle2s new-li) :s32vector))
+      (when (fx< new-eid (s32vector-length nv))
+        (s32vector-set! nv new-eid slot))))
+  (void))
+
+;; Reap completed (or `target-li`-matching) decoupled async `F_NOCACHE` lookahead DMA tickets.
+(def (pre-wired-transient-reap-async-lookahead!
+       (stg : pre-wired-transient-staging)
+       (pool-opt : :t := #f)
+       (target-li : :fixnum := -1)) => :fixnum
+  (def prog  (pre-wired-transient-staging-prog stg))
+  (def pla   (pre-wired-transient-staging-pending-la-entries stg))
+  (def rinf  (pre-wired-transient-staging-ring-slot-inflight stg))
+  (def ind   (pre-wired-transient-staging-ind-table stg))
+  (def lslab (pre-wired-transient-staging-lumi-slab stg))
+  (def sg-fn (and (lumi-nocache-slab? lslab)
+                  (lambda (l e) (lumi-nocache-slab-lookup-surge-slot lslab l e))))
+  (def n     (vector-length pla))
+  (def reaped 0)
+  (do ((j 0 (fx+ j 1))) ((fx>= j n))
+    (let (ent (vector-ref pla j))
+      (when (vector? ent)
+        (let* ((s    (:- (vector-ref ent 0) :fixnum))
+               (tli  (:- (vector-ref ent 1) :fixnum))
+               (te   (:- (vector-ref ent 2) :fixnum))
+               (tks  (vector-ref ent 3))
+               (nt   (:- (vector-ref ent 4) :fixnum))
+               (done?
+                 (if (and (fx>= target-li 0) (fx= tli target-li))
+                   (let (rc (gpu-prog-await-async-io-tickets! prog tks nt))
+                     (when (not (fx= rc 0))
+                       (error "pre-wired-transient-reap-async-lookahead!: async lookahead failed" tli te rc))
+                     #t)
+                   (let (pr (gpu-prog-poll-async-io-tickets! prog tks nt))
+                     (when (fx< pr 0)
+                       (error "pre-wired-transient-reap-async-lookahead!: async lookahead poll error" tli te pr))
+                     (fx= pr 0)))))
+          (when done?
+            (u8vector-set! rinf s 0)
+            (vector-set! pla j #f)
+            (when (and pool-opt ind)
+              (expert-slab-ind-t2-bind-slot! ind prog pool-opt s tli te sg-fn))
+            (set! (pre-wired-transient-staging-async-la-reaped stg)
+              (fx+ (pre-wired-transient-staging-async-la-reaped stg) 1))
+            (set! reaped (fx+ reaped 1)))))))
+  reaped)
+
+;; Launch non-blocking decoupled async `F_NOCACHE` pre-staging for predicted cold experts of `nli`.
+(def (pre-wired-transient-launch-async-lookahead!
+       (stg : pre-wired-transient-staging)
+       (pool : pre-wired-pool-state)
+       (cur-li : :fixnum)
+       (nli : :fixnum)
+       (cand-eids : :list)
+       (completed-epoch : :fixnum)
+       (gu-base-off : :integer)
+       (dn-base-off : :integer)
+       (up-buf : :fixnum := -1)
+       (up-base-off : :integer := 0)
+       (up-stride : :integer := 0)
+       (up-fstride : :integer := 0)
+       (max-k : :fixnum := 2)) => :fixnum
+  (if (or (null? cand-eids) (fx<= max-k 0) (fx< nli 0)
+          (fx>= nli (pre-wired-transient-staging-n-layers stg))
+          (not (pre-wired-transient-staging-cold-dontneed? stg)))
+    0
+    (let ()
+      (def prog   (pre-wired-transient-staging-prog stg))
+      (def mi     (pre-wired-transient-staging-mmap-idx stg))
+      (def sgu    (pre-wired-transient-staging-stage-gu-buf stg))
+      (def sdn    (pre-wired-transient-staging-stage-dn-buf stg))
+      (def gs     (pre-wired-transient-staging-gu-stride stg))
+      (def ds     (pre-wired-transient-staging-dn-stride stg))
+      (def fgs    (pre-wired-transient-layer-gu-stride stg nli))
+      (def fds    (pre-wired-transient-layer-dn-stride stg nli))
+      (def sc     (pre-wired-transient-staging-stage-cap stg))
+      (def E      (pre-wired-transient-staging-n-experts stg))
+      (def rlayer (pre-wired-transient-staging-ring-slot-layer stg))
+      (def reid   (pre-wired-transient-staging-ring-slot-eid stg))
+      (def rep    (pre-wired-transient-staging-ring-slot-gpu-ep stg))
+      (def rcred  (pre-wired-transient-staging-ring-slot-credits stg))
+      (def rinf   (pre-wired-transient-staging-ring-slot-inflight stg))
+      (def pla    (pre-wired-transient-staging-pending-la-entries stg))
+      (def rle2s  (pre-wired-transient-staging-ring-le2s stg))
+      (def rle2-n (:- (vector-ref rle2s nli) :s32vector))
+      (def lslab  (pre-wired-transient-staging-lumi-slab stg))
+      (def ind    (pre-wired-transient-staging-ind-table stg))
+      (def sg-fn  (and (lumi-nocache-slab? lslab)
+                       (lambda (l e) (lumi-nocache-slab-lookup-surge-slot lslab l e))))
+      (def has-up? (and (fx>= up-buf 0) (> up-stride 0) (> up-fstride 0)))
+      (def st-sz  +actor-staging-nvme-stripe-bytes+)
+      (def ng     (actor-staging-stripe-count fgs st-sz))
+      (def nu     (if has-up? (actor-staging-stripe-count up-fstride st-sz) 0))
+      (def nd     (actor-staging-stripe-count fds st-sz))
+      (def hand   (pre-wired-transient-staging-ring-clock-hand stg))
+      (def issued 0)
+      (let lp ((xs cand-eids))
+        (when (and (pair? xs) (fx< issued max-k))
+          (let* ((e (:- (car xs) :fixnum))
+                 (pla-idx (let flp ((j 0))
+                            (cond ((fx>= j (vector-length pla)) -1)
+                                  ((not (vector-ref pla j)) j)
+                                  (else (flp (fx+ j 1)))))))
+            (when (and (fx>= pla-idx 0) (fx>= e 0) (fx< e E)
+                       (fx< (pre-wired-pool-lookup-slot pool nli e) 0)
+                       (fx< (lumi-nocache-slab-lookup-surge-slot lslab nli e) 0)
+                       (fx< (s32vector-ref rle2-n e) 0))
+              (let scan ((tries 0) (cur hand))
+                (when (fx< tries sc)
+                  (if (staging-ring-lookahead-async-safe?
+                        #f (not (fx= (u8vector-ref rinf cur) 0))
+                        (s32vector-ref rep cur) completed-epoch
+                        (s32vector-ref rlayer cur) cur-li (s32vector-ref rcred cur))
+                    (let* ((tks   (make-s32vector (fxmax 1 (fx+ ng (fx+ nu nd))) -1))
+                           (n-tks 0))
+                      (when ind
+                        (expert-slab-ind-t2-unbind-slot! ind prog pool cur sg-fn))
+                      (u8vector-set! rinf cur 1)
+                      (%stg-t2-replace-map! rlayer reid rcred rle2s cur nli e)
+                      (set! n-tks (gpu-prog-copy-mmap-stripes-async! prog mi (+ gu-base-off (* e fgs)) sgu (* cur gs) fgs tks n-tks st-sz))
+                      (when has-up?
+                        (set! n-tks (gpu-prog-copy-mmap-stripes-async! prog mi (+ up-base-off (* e up-fstride)) up-buf (* cur up-stride) up-fstride tks n-tks st-sz)))
+                      (set! n-tks (gpu-prog-copy-mmap-stripes-async! prog mi (+ dn-base-off (* e fds)) sdn (* cur ds) fds tks n-tks st-sz))
+                      (vector-set! pla pla-idx (vector cur nli e tks n-tks))
+                      (set! hand (fxremainder (fx+ cur 1) sc))
+                      (set! issued (fx+ issued 1))
+                      (set! (pre-wired-transient-staging-async-la-launched stg)
+                        (fx+ (pre-wired-transient-staging-async-la-launched stg) 1)))
+                    (scan (fx+ tries 1) (fxremainder (fx+ cur 1) sc)))))))
+          (lp (cdr xs))))
+      (set! (pre-wired-transient-staging-ring-clock-hand stg) hand)
+      issued)))
+
+;; Stage `<= stage-cap` transient cold experts into the cross-layer Tier-2 shared
+;; staging ring with `O(1)` L2 ring hits, bounded second-chance LFU credits,
+;; 3-domain QSBR WAR safety, direct `e2addr` binding, and async `F_NOCACHE` DMA.
 (def (pre-wired-transient-stage-chunk!
        (stg : pre-wired-transient-staging)
        (gu-base-off : :integer)
        (dn-base-off : :integer)
        (chunk-eids : :list)
        (completed-epoch : :fixnum)
-       layer-idx: (layer-idx : :fixnum := -1)) => :s32vector
+       layer-idx: (layer-idx : :fixnum := -1)
+       pool-opt:  (pool-opt : :t := #f)) => :s32vector
   (def prog (pre-wired-transient-staging-prog stg))
   (def mi   (pre-wired-transient-staging-mmap-idx stg))
   (def sgu  (pre-wired-transient-staging-stage-gu-buf stg))
@@ -339,75 +526,148 @@
   (def E    (pre-wired-transient-staging-n-experts stg))
   (def e2s  (pre-wired-transient-staging-stage-e2s stg))
   (def cnt  (length chunk-eids))
-  (unless (belady-staging-write-safe?
-            cnt sc (pre-wired-transient-staging-last-stage-gpu-ep stg) completed-epoch)
-    (error "pre-wired-transient-stage-chunk!: BE-1b staging WAR race or overflow"
-           cnt sc (pre-wired-transient-staging-last-stage-gpu-ep stg) completed-epoch))
+  (when (fx> cnt sc)
+    (error "pre-wired-transient-stage-chunk!: BE-1b staging overflow" cnt sc))
+  (pre-wired-transient-reap-async-lookahead! stg pool-opt layer-idx)
   (do ((e 0 (fx+ e 1))) ((fx>= e E)) (s32vector-set! e2s e -1))
+  (set! (pre-wired-transient-staging-ring-used-cnt stg) 0)
   (when (fx> cnt 0)
     (let ()
-      (def ev?     (or (fx> cnt 8) (pre-wired-transient-staging-cold-dontneed? stg)))
-      (def direct? (actor-staging-direct-nocache-vm-map-free? ev? #t))
-      (def eids    (make-vector cnt 0))
-      (def procs   (fxmax 1 (host-os-port-processor-count)))
-      (def stripes (actor-staging-copy-inner-stripes (max fgs fds)))
-      (def eff-w   (actor-staging-worker-fanout cnt procs stripes ev?))
-      (let fill ((xs chunk-eids) (s 0))
-        (when (pair? xs)
-          (let (e (:- (car xs) :fixnum))
-            (vector-set! eids s e)
-            (s32vector-set! e2s e s)
-            (fill (cdr xs) (fx+ s 1)))))
-      (if direct?
+      (def rlayer   (pre-wired-transient-staging-ring-slot-layer stg))
+      (def reid     (pre-wired-transient-staging-ring-slot-eid stg))
+      (def rep      (pre-wired-transient-staging-ring-slot-gpu-ep stg))
+      (def rcred    (pre-wired-transient-staging-ring-slot-credits stg))
+      (def rinf     (pre-wired-transient-staging-ring-slot-inflight stg))
+      (def rle2s    (pre-wired-transient-staging-ring-le2s stg))
+      (def rle2s-li (and (fx>= layer-idx 0) (fx< layer-idx (vector-length rle2s))
+                         (:- (vector-ref rle2s layer-idx) :s32vector)))
+      (def rused    (pre-wired-transient-staging-ring-used-slots stg))
+      (def ind      (pre-wired-transient-staging-ind-table stg))
+      (def lslab    (pre-wired-transient-staging-lumi-slab stg))
+      (def sg-fn    (and (lumi-nocache-slab? lslab)
+                         (lambda (l e) (lumi-nocache-slab-lookup-surge-slot lslab l e))))
+      (def pinned   (make-u8vector sc 0))
+      (def used-n   0)
+      (def miss-e   (make-s32vector cnt 0))
+      (def miss-s   (make-s32vector cnt 0))
+      (def miss-n   0)
+      (def hit-n    0)
+      (for-each
+        (lambda (e-raw)
+          (def e (:- e-raw :fixnum))
+          (def s (if (and rle2s-li (fx>= e 0) (fx< e (s32vector-length rle2s-li)))
+                   (s32vector-ref rle2s-li e)
+                   -1))
+          (if (and (fx>= s 0) (fx< s sc)
+                   (fx= (u8vector-ref pinned s) 0)
+                   (fx= (u8vector-ref rinf s) 0)
+                   (staging-ring-hit-admissible? (s32vector-ref rlayer s) (s32vector-ref reid s) layer-idx e))
+            (begin
+              (u8vector-set! pinned s 1)
+              (s32vector-set! rcred s (staging-ring-credit-inc (s32vector-ref rcred s) +staging-ring-max-credits+))
+              (s32vector-set! e2s e s)
+              (s32vector-set! rused used-n s)
+              (when (and pool-opt ind)
+                (expert-slab-ind-t2-bind-slot! ind prog pool-opt s layer-idx e sg-fn))
+              (set! used-n (fx+ used-n 1))
+              (set! hit-n (fx+ hit-n 1)))
+            (begin
+              (s32vector-set! miss-e miss-n e)
+              (set! miss-n (fx+ miss-n 1)))))
+        chunk-eids)
+      (when (fx> hit-n 0)
+        (set! (pre-wired-transient-staging-stage-ring-hits stg)
+          (fx+ (pre-wired-transient-staging-stage-ring-hits stg) hit-n)))
+      (let (hand (pre-wired-transient-staging-ring-clock-hand stg))
+        (do ((mi-i 0 (fx+ mi-i 1))) ((fx>= mi-i miss-n))
+          (let (e (s32vector-ref miss-e mi-i))
+            (let scan ((tries 0) (cur hand) (best-fb -1) (best-cr 999))
+              (if (fx>= tries sc)
+                (if (fx< best-fb 0)
+                  (error "pre-wired-transient-stage-chunk!: staging ring WAR race"
+                         miss-n sc completed-epoch)
+                  (begin
+                    (when (and pool-opt ind)
+                      (expert-slab-ind-t2-unbind-slot! ind prog pool-opt best-fb sg-fn))
+                    (u8vector-set! pinned best-fb 1)
+                    (%stg-t2-replace-map! rlayer reid rcred rle2s best-fb layer-idx e)
+                    (s32vector-set! e2s e best-fb)
+                    (s32vector-set! miss-s mi-i best-fb)
+                    (s32vector-set! rused used-n best-fb)
+                    (set! used-n (fx+ used-n 1))
+                    (set! hand (fxremainder (fx+ best-fb 1) sc))))
+                (let* ((cr  (s32vector-ref rcred cur))
+                       (act (staging-ring-second-chance-action-with-inflight
+                              (not (fx= (u8vector-ref pinned cur) 0))
+                              (not (fx= (u8vector-ref rinf cur) 0))
+                              (s32vector-ref rep cur)
+                              completed-epoch
+                              cr)))
+                  (cond
+                    ((eq? act 'evict)
+                     (when (and pool-opt ind)
+                       (expert-slab-ind-t2-unbind-slot! ind prog pool-opt cur sg-fn))
+                     (u8vector-set! pinned cur 1)
+                     (%stg-t2-replace-map! rlayer reid rcred rle2s cur layer-idx e)
+                     (s32vector-set! e2s e cur)
+                     (s32vector-set! miss-s mi-i cur)
+                     (s32vector-set! rused used-n cur)
+                     (set! used-n (fx+ used-n 1))
+                     (set! hand (fxremainder (fx+ cur 1) sc)))
+                    ((eq? act 'decay)
+                     (let (ncr (staging-ring-credit-decay cr))
+                       (s32vector-set! rcred cur ncr)
+                       (if (fx< ncr best-cr)
+                         (scan (fx+ tries 1) (fxremainder (fx+ cur 1) sc) cur ncr)
+                         (scan (fx+ tries 1) (fxremainder (fx+ cur 1) sc) best-fb best-cr))))
+                    (else
+                     (scan (fx+ tries 1) (fxremainder (fx+ cur 1) sc) best-fb best-cr))))))))
+        (set! (pre-wired-transient-staging-ring-clock-hand stg) hand))
+      (set! (pre-wired-transient-staging-ring-used-cnt stg) used-n)
+      (when (fx> miss-n 0)
         (let ()
-          (def st-sz  +actor-staging-nvme-stripe-bytes+)
-          (def ng     (actor-staging-stripe-count fgs st-sz))
-          (def nd     (actor-staging-stripe-count fds st-sz))
-          (def tks    (make-s32vector (fxmax 1 (fx* cnt (fx+ ng nd))) -1))
-          (def n-tks  0)
-          (do ((s 0 (fx+ s 1))) ((fx>= s cnt))
-            (let (e (:- (vector-ref eids s) :fixnum))
-              (set! n-tks (gpu-prog-copy-mmap-stripes-async!
-                            prog mi (+ gu-base-off (* e fgs)) sgu (* s gs) fgs tks n-tks st-sz))
-              (set! n-tks (gpu-prog-copy-mmap-stripes-async!
-                            prog mi (+ dn-base-off (* e fds)) sdn (* s ds) fds tks n-tks st-sz))))
-          (when (fx> n-tks 0)
-            (let (arc (gpu-prog-await-async-io-tickets! prog tks n-tks))
-              (unless (fx= arc 0)
-                (error "pre-wired-transient-stage-chunk!: async direct staging failed"
-                       layer-idx n-tks arc)))))
-        (let ()
-          (def (stage-slot! s)
-            (def e   (:- (vector-ref eids s) :fixnum))
-            (def rc1 (gpu-prog-copy-mmap-to-buf! prog mi (+ gu-base-off (* e fgs)) sgu (* s gs) fgs ev?))
-            (def rc2 (gpu-prog-copy-mmap-to-buf! prog mi (+ dn-base-off (* e fds)) sdn (* s ds) fds ev?))
-            (when (or (not (fx= rc1 0)) (not (fx= rc2 0)))
-              (error "pre-wired-transient-stage-chunk!: mmap-to-buf staging copy failed" e s rc1 rc2)))
-          (actor-staging-overlap-dispatch!
-            #f cnt
-            (lambda (_tid _scratch lo hi)
-              (let lp ((s lo)) (when (fx< s hi) (stage-slot! s) (lp (fx+ s 1)))))
-            ev? eff-workers: eff-w)))
-      ;; Invalidate ring metadata for overwritten slots and record them as used.
-      (let ()
-        (def rl  (pre-wired-transient-staging-ring-slot-layer stg))
-        (def re  (pre-wired-transient-staging-ring-slot-eid stg))
-        (def rc  (pre-wired-transient-staging-ring-slot-credits stg))
-        (def rl2 (pre-wired-transient-staging-ring-le2s stg))
-        (def ru  (pre-wired-transient-staging-ring-used-slots stg))
-        (do ((s 0 (fx+ s 1))) ((fx>= s cnt))
-          (let ((ol (s32vector-ref rl s)) (oe (s32vector-ref re s)))
-            (when (and (fx>= ol 0) (fx< ol (vector-length rl2)) (fx>= oe 0))
-              (let (ov (:- (vector-ref rl2 ol) :s32vector))
-                (when (and (fx< oe (s32vector-length ov)) (fx= (s32vector-ref ov oe) s))
-                  (s32vector-set! ov oe -1)))))
-          (s32vector-set! rl s -1)
-          (s32vector-set! re s -1)
-          (s32vector-set! rc s 0)
-          (s32vector-set! ru s s))
-        (set! (pre-wired-transient-staging-ring-used-cnt stg) cnt))
-      (set! (pre-wired-transient-staging-stage-copies stg)
-        (fx+ (pre-wired-transient-staging-stage-copies stg) cnt))))
+          (def ev?     (or (fx> cnt 8) (pre-wired-transient-staging-cold-dontneed? stg)))
+          (def direct? (actor-staging-direct-nocache-vm-map-free? ev? #t))
+          (if direct?
+            (let ()
+              (def st-sz  +actor-staging-nvme-stripe-bytes+)
+              (def ng     (actor-staging-stripe-count fgs st-sz))
+              (def nd     (actor-staging-stripe-count fds st-sz))
+              (def tks    (make-s32vector (fxmax 1 (fx* miss-n (fx+ ng nd))) -1))
+              (def n-tks  0)
+              (do ((i 0 (fx+ i 1))) ((fx>= i miss-n))
+                (let ((e (s32vector-ref miss-e i)) (s (s32vector-ref miss-s i)))
+                  (set! n-tks (gpu-prog-copy-mmap-stripes-async!
+                                prog mi (+ gu-base-off (* e fgs)) sgu (* s gs) fgs tks n-tks st-sz))
+                  (set! n-tks (gpu-prog-copy-mmap-stripes-async!
+                                prog mi (+ dn-base-off (* e fds)) sdn (* s ds) fds tks n-tks st-sz))))
+              (when (fx> n-tks 0)
+                (let (arc (gpu-prog-await-async-io-tickets! prog tks n-tks))
+                  (unless (fx= arc 0)
+                    (error "pre-wired-transient-stage-chunk!: async direct staging failed"
+                           layer-idx n-tks arc)))))
+            (let ()
+              (def procs   (fxmax 1 (host-os-port-processor-count)))
+              (def stripes (actor-staging-copy-inner-stripes (max fgs fds)))
+              (def eff-w   (actor-staging-worker-fanout miss-n procs stripes ev?))
+              (def (stage-slot! i)
+                (def e   (s32vector-ref miss-e i))
+                (def s   (s32vector-ref miss-s i))
+                (def rc1 (gpu-prog-copy-mmap-to-buf! prog mi (+ gu-base-off (* e fgs)) sgu (* s gs) fgs ev?))
+                (def rc2 (gpu-prog-copy-mmap-to-buf! prog mi (+ dn-base-off (* e fds)) sdn (* s ds) fds ev?))
+                (when (or (not (fx= rc1 0)) (not (fx= rc2 0)))
+                  (error "pre-wired-transient-stage-chunk!: mmap-to-buf staging copy failed" e s rc1 rc2)))
+              (actor-staging-overlap-dispatch!
+                #f miss-n
+                (lambda (_tid _scratch lo hi)
+                  (let lp ((i lo)) (when (fx< i hi) (stage-slot! i) (lp (fx+ i 1)))))
+                ev? eff-workers: eff-w)))
+          (when (and pool-opt ind)
+            (do ((i 0 (fx+ i 1))) ((fx>= i miss-n))
+              (expert-slab-ind-t2-bind-slot!
+                ind prog pool-opt (s32vector-ref miss-s i) layer-idx (s32vector-ref miss-e i) sg-fn)))
+          (set! (pre-wired-transient-staging-stage-copies stg)
+            (fx+ (pre-wired-transient-staging-stage-copies stg) miss-n))))))
   e2s)
 
 (def (pre-wired-transient-mark-stage-submitted!

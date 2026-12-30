@@ -66,7 +66,13 @@
                  pre-wired-slab-layer-n-experts pre-wired-slab-layer-top-k
                  pre-wired-expert-slab-driver-gg-batch-cap)
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-transient-staging
-                 pre-wired-transient-staging? pre-wired-transient-layer-live-hot)
+                 pre-wired-transient-staging? pre-wired-transient-layer-live-hot
+                 pre-wired-transient-staging-lumi-slab)
+        (only-in :tao3k/kontinuum/runtime/wavefront/lumi-nocache-slab lumi-nocache-slab?)
+        (only-in :tao3k/kontinuum/runtime/wavefront/ontology-intent-hot-loader
+                 ontology-intent-loader-for-prog
+                 ontology-intent-activate!
+                 ontology-intent-retract-or-close!)
         (only-in :tao3k/kontinuum/runtime/wavefront/layer-residency-pipeline
                  current-silence-warm-yield?-fn
                  layer-prefetch-actor layer-prefetch-actor? layer-prefetch-actor-publish!)
@@ -550,6 +556,16 @@
       (let* ((greedy?  (fl<= temp 1e-4))
              (eng      (and (not greedy?) (make-decode-engine strat bk)))
              (pdrv-d   (pre-wired-expert-slab-driver-for-prog prog))
+             (lumi-bk  (and pdrv-d
+                            (let ((stg-d (pre-wired-expert-slab-driver-staging pdrv-d)))
+                              (and (pre-wired-transient-staging? stg-d)
+                                   (lumi-nocache-slab? (pre-wired-transient-staging-lumi-slab stg-d))))
+                            (ontology-intent-loader-for-prog prog)))
+             (_oeh-act (when lumi-bk
+                         (ontology-intent-activate!
+                           lumi-bk
+                           (list (if (and (string? slot-pid) (fx> (string-length slot-pid) 0)) slot-pid "reasoning-turn"))
+                           demand-bps: (if think-val 8500 7000))))
              (inram-d? (and pdrv-d (pre-wired-expert-slab-driver-inram-strided? pdrv-d) #t))
              (coal-d?  (and pdrv-d (pre-wired-expert-slab-driver-coal-ready? pdrv-d) #t))
              (df-act?  (full-rt-wave-session-dflash-active? prog))
@@ -669,6 +685,8 @@
                 (%feat idwr-natural-fork summary-vec nf-b em-f w-f ms-f dp-f da-f egov cb))
               (vector em-f w-f dp-f da-f (inexact->exact (round (* av-f 100.0))) (inexact->exact (round ms-f)) egov cb)))
           (finally
+            (when lumi-bk
+              (ontology-intent-retract-or-close! lumi-bk close-all?: #t))
             (if (and cb pdrv-cb (%feat think-oopp in-think-phase? tg))
               ;; Single Certificate Authority (`LiveGovernanceSunkCostTriParityAndTauStepSafety.lean`
               ;; Theorems 13-15): route mid-think turn-exit restoration through `EntropyCertificateBridge.`

@@ -11,7 +11,8 @@
         "./residency-stratum-policy.ss"
         "./inram-strided-policy.ss"
         "./coexistent-spacetime-policy.ss"
-        "./lumi-bounded-residency-policy.ss")
+        "./lumi-bounded-residency-policy.ss"
+        "./adaptive-elastic-residency-policy.ss")
 
 (export DecodeElasticWavefrontMoeExports
         EnableDecodeElasticWavefrontMoe)
@@ -32,7 +33,8 @@
       (WavefrontResidencyStratumPolicy. := WavefrontResidencyStratumPolicy.)
       (WavefrontInRamStridedPolicy. := WavefrontInRamStridedPolicy.)
       (CoexistentElasticMoeSpacetimeProto. := CoexistentElasticMoeSpacetimeProto.)
-      (LumiBoundedResidencyContract. := LumiBoundedResidencyContract.)))
+      (LumiBoundedResidencyContract. := LumiBoundedResidencyContract.)
+      (AdaptiveElasticResidencyPolicy. := AdaptiveElasticResidencyPolicy.)))
 
 (def (EnableDecodeElasticWavefrontMoe (inherited :~ object?))
   (.o (:: self inherited)
