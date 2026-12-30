@@ -56,6 +56,8 @@
                  pre-wired-expert-slab-driver-for-prog pre-wired-expert-slab-driver-set-certificate!
                  pre-wired-expert-slab-driver-quiescent-promote!
                  pre-wired-expert-slab-driver-inram-strided? pre-wired-expert-slab-driver-coal-ready?
+                 pre-wired-expert-slab-driver-surge-coal-ready?
+                 pre-wired-expert-slab-driver-surge-dflash-fastpath?
                  pre-wired-expert-slab-driver-pool pre-wired-expert-slab-driver-staging
                  pre-wired-expert-slab-driver-layers
                  pre-wired-expert-slab-driver-prefetch-actor
@@ -554,8 +556,12 @@
              (pdrv-d   (pre-wired-expert-slab-driver-for-prog prog))
              (inram-d? (and pdrv-d (pre-wired-expert-slab-driver-inram-strided? pdrv-d) #t))
              (coal-d?  (and pdrv-d (pre-wired-expert-slab-driver-coal-ready? pdrv-d) #t))
+             (sg-df?   (and pdrv-d (pre-wired-expert-slab-driver-surge-dflash-fastpath? pdrv-d) #t))
+             (sg-coal? (and pdrv-d (pre-wired-expert-slab-driver-surge-coal-ready? pdrv-d) #t))
+             (eff-ir?  (or inram-d? sg-df?))
+             (eff-co?  (or coal-d? (and sg-df? sg-coal?)))
              (df-act?  (full-rt-wave-session-dflash-active? prog))
-             (asym-wu? (and inram-d? df-act? coal-d?))
+             (asym-wu? (and eff-ir? df-act? eff-co?))
              (splan    (resolve-idwr-runtime-module-plan
                          inram-strided?: inram-d?
                          oopp-enabled?:  (and (oopp-prefill-enabled?) #t)))
@@ -564,7 +570,7 @@
              (base-rk0 (wave-gov-residency-invariant-collapse-cert-rank
                          (and pdrv-d #t) #t 0
                          (fxmax caller-rk (:- (.@ WaveExecutionGovernorSpec. prewired-decode-min-cert-rank) :fixnum))))
-             (dec-rk0  (wavefront-inram-dflash-asymmetric-floor-rank inram-d? df-act? coal-d? caller-rk base-rk0))
+             (dec-rk0  (wavefront-inram-dflash-asymmetric-floor-rank eff-ir? df-act? eff-co? caller-rk base-rk0))
              (wide-uma? (let ((pl (and pdrv-d (pre-wired-expert-slab-driver-pool pdrv-d))))
                           (or (not pdrv-d) inram-d? (not (pre-wired-pool-state? pl))
                               (live-slab-bridge-coupling-admissible?
@@ -587,7 +593,7 @@
              (pdrv-cb  (and pdrv-d (or asym-wu? (and (not dec-sl?) (or wide-uma? (fx>= dec-rk0 1)))) pdrv-d))
              (cb       (and (c4-rewriter-stack? c4)
                             (create-entropy-certificate-bridge
-                              caller-floor: dec-fl
+                              caller-floor: (rk->c (fxmin dec-rk ans-rk))
                               span-guard-cert: (rk->c (stream-cert-governance-config-span-guard-rank gov-cfg))
                               initial-protected-span?: (and think-val span-pt?)
                               asym-root-exact?: asym-wu?

@@ -22,6 +22,7 @@
                  context-ontology-contract-custom-label-count)
         (only-in :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
                  pre-wired-pool-state pre-wired-pool-state?
+                 pre-wired-pool-state-cap-per-layer
                  pre-wired-pool-state-completed-epoch
                  pre-wired-pool-lookup-slot pre-wired-pool-complete-epoch!)
         (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
@@ -364,36 +365,59 @@
                 (let ((cs (%top-concept-experts-for-layer bk pool l focal-concepts scap)))
                   (vector-set! cands-v l cs)
                   (when (fx> (length cs) max-c) (set! max-c (length cs))))))
-            ;; Exact-fit demand-driven surge sizing: NEVER allocate unused empty surge slots!
-            ;; When a new concept has 0 learned affinities yet (`max-c == 0`), keep Base Floor
-            ;; intact (`0 MiB` extra) while `active-focals` observes router affinities live.
-            (let ((need-cap (if (fx> max-c 0)
-                              (fxmin scap (fxmax max-c (fxmin scap (fx+ max-c 8))))
-                              0)))
+            ;; K-scaled Shannon working-set Surge sizing (`Law ESD-5`): NEVER allocates
+            ;; empty Surge when `max-c == 0` or `scap == 0`, and otherwise targets the
+            ;; `25%` / `3*K` working set (bounded strictly by `scap`) while backfilling
+            ;; remaining open slots via `0-NVMe` GPU-to-GPU Tier-2 ring blits (`SRM-4`).
+            (let ((need-cap (ewm.esd-surge-working-set-slot-target
+                              scap (pre-wired-pool-state-cap-per-layer pool) E K max-c)))
               (cond
                 ((fx<= scap 0)
                  (lumi-nocache-slab-unload-surge! ls ufn)
                  (%sync-driver-surge-extra! drv 0))
                 ((and (fx> need-cap 0) (lumi-nocache-slab-mount-surge! ls E need-cap ufn))
-                 (let ((owner-tag (if (pair? focal-concepts) (car focal-concepts) "intent")))
+                 (let ((owner-tag (if (pair? focal-concepts) (car focal-concepts) "intent"))
+                       (rle2s     (pre-wired-transient-staging-ring-le2s stg)))
                    (do ((l 0 (fx+ l 1))) ((fx>= l nl))
                      (let* ((lay   (:- (vector-ref lays l) pre-wired-slab-layer))
                             (cands (vector-ref cands-v l))
                             (seid  (:- (vector-ref (:- (lumi-nocache-slab-surge-slot-eids ls) :vector) l) :s32vector))
+                            (rle2-l (and (fx< l (vector-length rle2s)) (:- (vector-ref rle2s l) :s32vector)))
+                            (seen  (make-u8vector E 0))
                             (plans '()) (slot-i 0))
                        (for-each
                          (lambda (pr)
                            (let ((eid (:- (car pr) :fixnum)))
                              (when (and (fx< slot-i need-cap)
+                                        (fx>= eid 0) (fx< eid E)
+                                        (fx= (u8vector-ref seen eid) 0)
                                         (fx= (ewm.oeh-ontology-residency-action #f 0 0 #f #f 0 65536 4096) 3)
                                         (fx< (lumi-nocache-slab-lookup-surge-slot ls l eid) 0))
                                (let ((fs (let flp ((s slot-i))
                                            (cond ((fx>= s need-cap) (fxremainder slot-i need-cap))
                                                  ((fx< (s32vector-ref seid s) 0) s)
                                                  (else (flp (fx+ s 1)))))))
+                                 (u8vector-set! seen eid 1)
                                  (set! plans (cons (cons eid fs) plans))
                                  (set! slot-i (fx+ fs 1))))))
                          cands)
+                       ;; `0-NVMe` GPU-to-GPU Tier-2 ring backfill for remaining open Surge slots
+                       ;; so Turn 2 starts warm immediately without extra SSD reads.
+                       (when (and (fx< slot-i need-cap) rle2-l)
+                         (let ((lim-e (fxmin E (s32vector-length rle2-l))))
+                           (do ((e 0 (fx+ e 1))) ((or (fx>= e lim-e) (fx>= slot-i need-cap)))
+                             (when (and (fx>= (s32vector-ref rle2-l e) 0)
+                                        (fx= (u8vector-ref seen e) 0)
+                                        (fx< (pre-wired-pool-lookup-slot pool l e) 0)
+                                        (fx< (lumi-nocache-slab-lookup-surge-slot ls l e) 0))
+                               (let ((fs (let flp ((s slot-i))
+                                           (cond ((fx>= s need-cap) -1)
+                                                 ((fx< (s32vector-ref seid s) 0) s)
+                                                 (else (flp (fx+ s 1)))))))
+                                 (when (fx>= fs 0)
+                                   (u8vector-set! seen e 1)
+                                   (set! plans (cons (cons e fs) plans))
+                                   (set! slot-i (fx+ fs 1))))))))
                        (when (pair? plans)
                          (set! loaded
                            (fx+ loaded

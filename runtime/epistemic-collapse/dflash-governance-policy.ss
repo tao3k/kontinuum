@@ -16,7 +16,9 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver? pre-wired-expert-slab-driver-for-prog
                  pre-wired-expert-slab-driver-inram-strided?
-                 pre-wired-expert-slab-driver-coal-ready?))
+                 pre-wired-expert-slab-driver-coal-ready?
+                 pre-wired-expert-slab-driver-surge-coal-ready?
+                 pre-wired-expert-slab-driver-surge-dflash-fastpath?))
 
 (export
   dflash-effective-cal-scale
@@ -127,7 +129,9 @@
   (let ((pdrv (and prog (pre-wired-expert-slab-driver-for-prog prog))))
     (cond
       ((pre-wired-expert-slab-driver? pdrv)
-       (and (pre-wired-expert-slab-driver-inram-strided? pdrv) #t))
+       (and (or (pre-wired-expert-slab-driver-inram-strided? pdrv)
+                (pre-wired-expert-slab-driver-surge-dflash-fastpath? pdrv))
+            #t))
       ((and (gpu-program? prog) (not (gpu-program-has-moe? prog)))
        #t)
       (else #f))))
@@ -135,7 +139,9 @@
 (def (%dflash-coal-ready? prog) => :boolean
   (let ((pdrv (and prog (pre-wired-expert-slab-driver-for-prog prog))))
     (and (pre-wired-expert-slab-driver? pdrv)
-         (pre-wired-expert-slab-driver-coal-ready? pdrv)
+         (or (pre-wired-expert-slab-driver-coal-ready? pdrv)
+             (and (pre-wired-expert-slab-driver-surge-dflash-fastpath? pdrv)
+                  (pre-wired-expert-slab-driver-surge-coal-ready? pdrv)))
          #t)))
 
 ;; Thin compatibility facades delegating 1-to-1 to Tier-1 `Std.Decoding` governance SSOT.

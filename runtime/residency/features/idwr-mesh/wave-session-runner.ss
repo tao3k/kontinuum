@@ -22,6 +22,8 @@
                  pre-wired-expert-slab-driver-for-prog
                  pre-wired-expert-slab-driver-inram-strided?
                  pre-wired-expert-slab-driver-coal-ready?
+                 pre-wired-expert-slab-driver-surge-coal-ready?
+                 pre-wired-expert-slab-driver-surge-dflash-fastpath?
                  pre-wired-expert-slab-driver-set-certificate!
                  pre-wired-expert-slab-driver-dense-bytes
                  pre-wired-expert-slab-driver-layers
@@ -170,8 +172,10 @@
          (df-ok0? (and ((.@ jl dflash-engine?) df) #t))
          (pdrv0 (and prog (pre-wired-expert-slab-driver-for-prog prog)))
          (asym0? (and (not cb-opt) pdrv0 df-ok0?
-                      (pre-wired-expert-slab-driver-inram-strided? pdrv0)
-                      (pre-wired-expert-slab-driver-coal-ready? pdrv0)))
+                      (or (and (pre-wired-expert-slab-driver-inram-strided? pdrv0)
+                               (pre-wired-expert-slab-driver-coal-ready? pdrv0))
+                          (and (pre-wired-expert-slab-driver-surge-dflash-fastpath? pdrv0)
+                               (pre-wired-expert-slab-driver-surge-coal-ready? pdrv0)))))
          (_asym-sync (when asym0?
                        (pre-wired-expert-slab-driver-set-certificate! pdrv0 BoundedKlCert.)))
          (cb    (cond

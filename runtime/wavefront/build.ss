@@ -45,6 +45,7 @@
         "features/elastic-wavefront-moe/adaptive-elastic-residency-policy"
         "features/elastic-wavefront-moe/session-ontology-surge-policy"
         "features/elastic-wavefront-moe/surge-refresh-mtp-policy"
+        "features/elastic-wavefront-moe/elastic-surge-dflash-policy"
         "features/epistemic-wave-governor/types"
         "features/expert-planner/types"
         "features/expert-planner/planner"

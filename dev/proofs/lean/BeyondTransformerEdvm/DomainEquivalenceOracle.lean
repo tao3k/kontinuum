@@ -15,6 +15,7 @@ import BeyondTransformerEdvm.LumiBoundedRssAndNocacheSlabLaw
 import BeyondTransformerEdvm.OntologyIntentElasticHotloadLaw
 import BeyondTransformerEdvm.SplitSurgeAndSessionOntologyLaw
 import BeyondTransformerEdvm.SurgeRefreshAndMtpWaveLaw
+import BeyondTransformerEdvm.ElasticSurgeDflashAndMtpWidthLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -49,6 +50,7 @@ open BeyondTransformerEdvm.LumiBoundedRssAndNocacheSlabLaw
 open BeyondTransformerEdvm.OntologyIntentElasticHotloadLaw
 open BeyondTransformerEdvm.SplitSurgeAndSessionOntologyLaw
 open BeyondTransformerEdvm.SurgeRefreshAndMtpWaveLaw
+open BeyondTransformerEdvm.ElasticSurgeDflashAndMtpWidthLaw
 
 /-- Canonical 2-bit C-ABI encoding of `ResyncAction`:
     `0 = noop`, `1 = syncPrefill`, `2 = rollbackPrefix`, `3 = purgeReset`. -/
@@ -520,6 +522,56 @@ def kontEqSrmT2ToSurgeBlitAdmissible
        (slabClosed != 0) (t2Inflight != 0)
        surgeCap.toNat t2Slot.toNat stageCap.toNat t2Layer.toNat targetLayer.toNat
        t2Eid.toNat targetEid.toNat t2GpuEp.toNat completedEp.toNat then 1 else 0
+
+@[export kont_eq_esd_dflash_load_admissible]
+def kontEqEsdDflashLoadAdmissible
+    (hasCkpt : UInt8)
+    (totalRamMib availMib baseFloorMib dflashRamMib pressureLevel swapoutPps : UInt64) : UInt8 :=
+  if esdDflashLoadAdmissible
+       (hasCkpt != 0) totalRamMib.toNat availMib.toNat baseFloorMib.toNat
+       dflashRamMib.toNat pressureLevel.toNat swapoutPps.toNat then 1 else 0
+
+@[export kont_eq_esd_fused_surge_single_cb_admissible]
+def kontEqEsdFusedSurgeSingleCbAdmissible
+    (closed hasRecurrent t2Ready : UInt8)
+    (batch maxBatch cooldown surgeLive effLive nExperts topK : UInt64) : UInt8 :=
+  if esdFusedSurgeSingleCbAdmissible
+       (closed != 0) (hasRecurrent != 0) (t2Ready != 0)
+       batch.toNat maxBatch.toNat cooldown.toNat surgeLive.toNat effLive.toNat
+       nExperts.toNat topK.toNat then 1 else 0
+
+@[export kont_eq_esd_surge_dflash_fastpath_admissible]
+def kontEqEsdSurgeDflashFastpathAdmissible
+    (inramStrided t2Ready coalReady : UInt8)
+    (pressureLevel swapoutPps surgeLive effLive nExperts topK : UInt64) : UInt8 :=
+  if esdSurgeDflashFastpathAdmissible
+       (inramStrided != 0) (t2Ready != 0) (coalReady != 0)
+       pressureLevel.toNat swapoutPps.toNat surgeLive.toNat effLive.toNat
+       nExperts.toNat topK.toNat then 1 else 0
+
+@[export kont_eq_esd_surge_mtp_rollout_cap]
+def kontEqEsdSurgeMtpRolloutCap
+    (overRam splitIndReady : UInt8)
+    (cfgRoll entRoll surgeLive effLive nExperts : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (esdSurgeMtpRolloutCap
+      (overRam != 0) (splitIndReady != 0)
+      cfgRoll.toNat entRoll.toNat surgeLive.toNat effLive.toNat nExperts.toNat)
+
+@[export kont_eq_esd_mtp_preserve_ewma]
+def kontEqEsdMtpPreserveEwma
+    (residencyImproved recalPending : UInt8)
+    (pressureLevel swapoutPps : UInt64) : UInt8 :=
+  if esdMtpPreserveEwma
+       (residencyImproved != 0) (recalPending != 0)
+       pressureLevel.toNat swapoutPps.toNat then 1 else 0
+
+@[export kont_eq_esd_surge_working_set_slot_target]
+def kontEqEsdSurgeWorkingSetSlotTarget
+    (scap baseCap nExperts topK observedMaxC : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (esdSurgeWorkingSetSlotTarget
+      scap.toNat baseCap.toNat nExperts.toNat topK.toNat observedMaxC.toNat)
 
 /-- `encodeResyncAction` is injective across all 4 `ResyncAction` constructors. -/
 theorem encode_resync_action_injective (a b : ResyncAction)

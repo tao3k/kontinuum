@@ -79,9 +79,10 @@
                  host-hw-available-ram-bytes host-os-detailed-memory-telemetry
                  host-memory-telemetry-total-ram-mib host-memory-telemetry-gpu-working-set-cap-mib
                  host-memory-telemetry-effective-avail-mib host-memory-telemetry-swap-used-mib
+                 host-memory-telemetry-swapout-pages-per-s
                  host-memory-telemetry-kernel-pressure-level)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
-                 host-clock-now-s host-storage-file-exists? host-storage-path-expand)
+                 host-clock-now-s host-storage-file-exists? host-storage-file-size host-storage-path-expand)
         (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (export
@@ -239,16 +240,32 @@
          (dfdir  (and mprof (model-profile-dflash-dir mprof)))
          (mroot  (and (string? gguf)
                       (path-directory (path-strip-trailing-directory-separator (path-directory gguf)))))
-         (lbud0  (ewm.resolve-active-lumi-rss-budget-mib))
-         (dfp    (and dfdir mroot
-                      (or (fx<= lbud0 0) (fx>= lbud0 6144))
-                      (host-storage-path-expand "model.safetensors" (host-storage-path-expand dfdir mroot))))
+         (tel0   (host-os-detailed-memory-telemetry))
+         (tram0  (fxmax 2048 (host-memory-telemetry-total-ram-mib tel0)))
+         (gcap0  (host-memory-telemetry-gpu-working-set-cap-mib tel0))
+         (av0    (host-memory-telemetry-effective-avail-mib tel0))
+         (prs-t0 (host-memory-telemetry-kernel-pressure-level tel0))
+         (swp-p0 (host-memory-telemetry-swapout-pages-per-s tel0))
+         (lbud0  (ewm.resolve-active-lumi-rss-budget-mib tram0))
+         (df-dir-abs (and dfdir mroot (host-storage-path-expand dfdir mroot)))
+         (df-cand    (and df-dir-abs (host-storage-path-expand "model.safetensors" df-dir-abs)))
+         (df-exists? (and (string? df-cand) (host-storage-file-exists? df-cand)))
+         (df-est-mib (if (not df-exists?)
+                       0
+                       (let* ((kdfl (host-storage-path-expand "dflash-q4_0.kdfl" df-dir-abs))
+                              (ksz  (if (host-storage-file-exists? kdfl)
+                                      (host-storage-file-size kdfl)
+                                      0)))
+                         (if (> ksz 0)
+                           (fxmin 512 (fxmax 128 (fx+ 144 (:- (quotient (+ ksz 1048575) 1048576) :fixnum))))
+                           384))))
+         (dfp    (and df-exists?
+                      (or (fx<= lbud0 0)
+                          (ewm.esd-dflash-load-admissible?
+                            #t tram0 av0 lbud0 df-est-mib prs-t0 swp-p0))
+                      df-cand))
          (plan   (let-values (((swp0 prs0) (full-rt-live-swap-pressure)))
                    (let* ((dswp0 (%live-delta-swapouts swp0))
-                          (tel0  (host-os-detailed-memory-telemetry))
-                          (tram0 (fxmax 2048 (host-memory-telemetry-total-ram-mib tel0)))
-                          (gcap0 (host-memory-telemetry-gpu-working-set-cap-mib tel0))
-                          (av0   (host-memory-telemetry-effective-avail-mib tel0))
                           (st0   (and pdrv (pre-wired-expert-slab-driver-stats pdrv)))
                           (fm0   (let ((p (and (list? st0) (assq 'model-file-mib st0))))
                                    (and p (fixnum? (cdr p)) (fx> (cdr p) 0) (cdr p))))

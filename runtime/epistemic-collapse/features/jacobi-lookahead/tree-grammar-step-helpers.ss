@@ -23,9 +23,20 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver? pre-wired-expert-slab-driver-for-prog
                  pre-wired-expert-slab-driver-inram-strided?
+                 pre-wired-expert-slab-driver-surge-dflash-fastpath?
                  pre-wired-expert-slab-driver-split-ind-batch-ready?
                  pre-wired-expert-slab-driver-live-entropy-mbits
-                 pre-wired-expert-slab-driver-res-mass-floor-q16)
+                 pre-wired-expert-slab-driver-res-mass-floor-q16
+                 pre-wired-expert-slab-driver-pool
+                 pre-wired-expert-slab-driver-staging)
+        (only-in :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
+                 pre-wired-pool-state pre-wired-pool-state? pre-wired-pool-state-n-experts)
+        (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-transient-staging
+                 pre-wired-transient-staging? pre-wired-transient-staging-lumi-slab
+                 pre-wired-transient-layer-live-hot)
+        (only-in :tao3k/kontinuum/runtime/wavefront/lumi-nocache-slab
+                 lumi-nocache-slab-surge-live-at)
+        (prefix-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/interface ewm.)
         "../../eagle-tree-draft-engine.ss"
         "../../dflash-block-drafter.ss"
         "../../speculative-roi-gate.ss"
@@ -211,7 +222,8 @@
            (df-ir?     (or (not has-m?)
                            (let ((pd (and prog (pre-wired-expert-slab-driver-for-prog prog))))
                              (and (pre-wired-expert-slab-driver? pd)
-                                  (pre-wired-expert-slab-driver-inram-strided? pd)))))
+                                  (or (pre-wired-expert-slab-driver-inram-strided? pd)
+                                      (pre-wired-expert-slab-driver-surge-dflash-fastpath? pd))))))
            (df-cap     (dflash-decoupled-verify-cap
                          df-ir?
                          (dflash-block-engine-block-size s.dflash-opt)
@@ -431,7 +443,26 @@
                                 ((and spl-m? (fx< h-live 0)) (fxmin eff-roll 2))
                                 (else (:- (.call RateDistortionContractMixin. mtp-rollout-cap
                                                  raw-fl-m (fx>= h-live 0) h-live eff-roll) :fixnum))))
-                (ent-roll (overram-split-ind-mtp-active-rollout-floor has-m? has-r? over-m? spl-m? eff-roll raw-roll))
+                (pool-m   (and (pre-wired-expert-slab-driver? pdrv-m)
+                               (pre-wired-expert-slab-driver-pool pdrv-m)))
+                (n-exp-m  (if (pre-wired-pool-state? pool-m)
+                            (pre-wired-pool-state-n-experts (:- pool-m pre-wired-pool-state))
+                            0))
+                (stg-m    (and (pre-wired-expert-slab-driver? pdrv-m)
+                               (pre-wired-expert-slab-driver-staging pdrv-m)))
+                (hot0-m   (if (pre-wired-transient-staging? stg-m)
+                            (pre-wired-transient-layer-live-hot stg-m 0)
+                            0))
+                (sg-liv-m (if (pre-wired-transient-staging? stg-m)
+                            (lumi-nocache-slab-surge-live-at
+                              (pre-wired-transient-staging-lumi-slab stg-m) 0)
+                            0))
+                (eff-l-m  (ewm.srm-effective-residency hot0-m sg-liv-m n-exp-m))
+                (ent-roll (if (and has-m? has-r?)
+                            (ewm.esd-surge-mtp-rollout-cap
+                              over-m? spl-m? eff-roll raw-roll sg-liv-m eff-l-m n-exp-m)
+                            (overram-split-ind-mtp-active-rollout-floor
+                              has-m? has-r? over-m? spl-m? eff-roll raw-roll)))
                 (mcap     (jacobi-device-mtp-adaptive-width d draft-hw ent-roll spl-m?))
                 (want-n   (fxmax 0 (fxmin 4 (fx- mcap 1))))
                 (s-tmp    (if (fx> want-n 0) (make-s32vector want-n 0) '#s32()))

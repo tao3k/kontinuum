@@ -99,7 +99,7 @@
        (bk : ontology-intent-residency-bank)
        (focal-concepts : :list)
        same-topic?: (same-topic? : :boolean := #t)
-       demand-bps:  (demand-bps : :fixnum := 7500)) => :fixnum
+       demand-bps:  (demand-bps : :fixnum := 9000)) => :fixnum
   (let-values (((prs swp ttl now-s) (%live-host-lease-params)))
     (let* ((ls      (ontology-session-lease-for-bank bk))
            (ret     (ontology-session-lease-state-retained-concepts ls))
@@ -149,7 +149,7 @@
 (def (ontology-session-surge-end-turn!
        (bk : ontology-intent-residency-bank)
        (focal-concepts : :list)
-       demand-bps: (demand-bps : :fixnum := 7500)) => :fixnum
+       demand-bps: (demand-bps : :fixnum := 9000)) => :fixnum
   (let-values (((prs swp ttl now-s) (%live-host-lease-params)))
     (let* ((ls      (ontology-session-lease-for-bank bk))
            (active? (%bank-surge-active? bk))

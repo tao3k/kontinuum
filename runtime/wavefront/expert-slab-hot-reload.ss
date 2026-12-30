@@ -38,6 +38,8 @@
                  ics-bkl-mode-b-max-layer-misses)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/grouped-gemm-policy
                  WavefrontGroupedGemmPolicy. wavefront-mode-a-batch-admissible?)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/elastic-surge-dflash-policy
+                 esd-fused-surge-single-cb-admissible?)
         (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.)
         (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp current-epistemic-collapse-think-oopp-spec) (only-in :tao3k/kontinuum/runtime/config/active-snapshot active-headroom-bkl-single-cb-min-cap-pct)
         (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy
@@ -767,16 +769,20 @@
          (sg-ext  (expert-slab-ind-table-surge-cap-extra tbl))
          (E   (expert-slab-ind-table-n-experts tbl))
          (cap (fxmin E (fx+ raw-cap sg-ext)))
+         (K   (expert-slab-ind-table-top-k tbl))
          (cd  (expert-slab-ind-table-cooldown-left tbl))
          (ck  (cond ((fx>= res-floor-q16 65536) 'zero-ulp-exact) ((fx>= res-floor-q16 52429) 'argmax-invariant) (else 'bounded-kl)))
          (fl-eff (bounded-kl-b1-effective-floor-q16 ck res-floor-q16))
          (bkl-p (fxmax 25 (fxmin 75 (active-headroom-bkl-single-cb-min-cap-pct))))
          (raw-ex-p (:- (.@ ChatWaveConvergenceSpec. exact-min-cap-pct) :fixnum))
-         ;; When Ontology-Intent Elastic Surge is mounted with Tier-2 direct GPU ring (`OEH-1..4`),
-         ;; the active intent's focal experts are pre-resident in `Tier-1 ∪ Surge ∪ Tier-2`; admit
-         ;; checkpointed Mode-B/Mode-A Single-CB down to `25%` (`single-cb-batch-admissible?`)
-         ;; while keeping `fl-eff = 65536` (`0-ULP`!) and per-layer `save-x` exact resume!
-         (surge-1cb? (and (fx> sg-ext 0) (expert-slab-ind-table-t2-ready? tbl)))
+         ;; When Ontology-Intent Elastic Surge is mounted with Tier-2 direct GPU ring (`ESD-2`),
+         ;; admit checkpointed Mode-B/Mode-A Single-CB across `B = 1..16` under the K-scaled
+         ;; Shannon working-set invariant (`surge >= K ∧ eff >= 2*K`) with per-layer `save-x` resume.
+         (surge-1cb? (esd-fused-surge-single-cb-admissible?
+                       (expert-slab-ind-table-closed? tbl)
+                       (and (gpu-prog-has-recurrent? prog) #t)
+                       (expert-slab-ind-table-t2-ready? tbl)
+                       B +single-cb-max-batch+ cd sg-ext cap E K))
          (ex-p  raw-ex-p))
     (cond
       ((and (fx>= cap E) (fx>= B 17)
@@ -785,8 +791,9 @@
               lay-idx-fn lay-gu-op-fn lay-merge-lo-fn lay-b-hm-fn lay-b-ids-fn lay-b-w-fn lay-b-act-fn lay-b-ym-fn lay-H-fn lay-ffe-fn lay-E-fn lay-K-fn lay-act-fn))
        => (lambda (tk) tk))
       ((fx> cd 0) (set! (expert-slab-ind-table-cooldown-left tbl) (fx- cd 1)) #f)
-      ((not (and (single-cb-batch-admissible? (expert-slab-ind-table-closed? tbl) (and (gpu-prog-has-recurrent? prog) #t) B cap E cd)
-                 (or surge-1cb? (live-single-cb-b1-cert-admissible? B cap E fl-eff bkl-p ex-p))))
+      ((not (or surge-1cb?
+                (and (single-cb-batch-admissible? (expert-slab-ind-table-closed? tbl) (and (gpu-prog-has-recurrent? prog) #t) B cap E cd)
+                     (live-single-cb-b1-cert-admissible? B cap E fl-eff bkl-p ex-p))))
        #f)
       (else
        (let* ((m        (vector-length lvec))
@@ -800,7 +807,13 @@
               (split-op (and (fx= B 1) (fx>= m 8) (s32vector-ref ends (:- (lay-idx-fn (vector-ref lvec (fx- split 1))) :fixnum))))
               (can-split? (and (fixnum? split-op) (fx> split-op op-start) (fx< split-op op-end)))
               (full?    (or (fx>= cap E)
-                            (and surge-1cb? (fx= B 1) (fx>= (expert-slab-ind-table-consec-clean tbl) 1))
+                            (and surge-1cb?
+                                 (or (fx= B 1)
+                                     (and (fx<= B 8)
+                                          (expert-slab-coal-ind-admissible?
+                                            (expert-slab-ind-table-coal-st tbl) B
+                                            (expert-slab-ind-table-H tbl) K)))
+                                 (fx>= (expert-slab-ind-table-consec-clean tbl) 1))
                             (wavefront-mode-a-batch-admissible?
                               #f B cap E fl-eff can-split?
                               (expert-slab-ind-table-consec-clean tbl)
@@ -910,11 +923,13 @@
                            (let ((etk (run-exact-subrange! lo op-end (if lm? 1 0))))
                              (if (or (fx< etk 0) (not (fx= (gpu-prog-wait-ticket! prog etk) 0))) #f (hlp '() hits-n nm #t)))))))))))))))))
 
-(def (expert-slab-b1-safe-floor-q16 cert-kind (floor-q16 : :fixnum) (cap : :fixnum) (E : :fixnum)) => :fixnum
+(def (expert-slab-b1-safe-floor-q16 cert-kind (floor-q16 : :fixnum) (cap : :fixnum) (E : :fixnum)
+                                    (sg-ext : :fixnum := 0) (K : :fixnum := 0)) => :fixnum
   (let* ((fl (bounded-kl-b1-effective-floor-q16 cert-kind floor-q16))
          (mp (fxmin (:- (.@ (current-epistemic-collapse-think-oopp-spec) think-bkl-min-cap-pct) :fixnum)
-                    (fxmax 25 (fxmin 75 (active-headroom-bkl-single-cb-min-cap-pct))))))
-    (if (and (fx> E 0) (fx< fl 52429) (fx< (fx* (fxmax 0 cap) 100) (fx* E mp))) 52429 fl)))
+                    (fxmax 25 (fxmin 75 (active-headroom-bkl-single-cb-min-cap-pct)))))
+         (sg-ok? (and (fx> sg-ext 0) (fx> K 0) (fx>= sg-ext K) (fx>= cap (fx* K 2)))))
+    (if (and (not sg-ok?) (fx> E 0) (fx< fl 52429) (fx< (fx* (fxmax 0 cap) 100) (fx* E mp))) 52429 fl)))
 
 (def (expert-slab-ind-try-submit-b1! tbl prog enc pool hrst all-lays lvec op-start op-end pos0 lm? akb . rest)
   (apply expert-slab-ind-try-submit! tbl prog enc pool hrst all-lays lvec 1 op-start op-end pos0 lm? akb rest))

@@ -21,6 +21,8 @@
                  pre-wired-expert-slab-driver-cert-kind
                  pre-wired-expert-slab-driver-inram-strided?
                  pre-wired-expert-slab-driver-split-ind-batch-ready?)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/elastic-surge-dflash-policy
+                 esd-mtp-preserve-ewma-on-begin-turn?)
         "../../speculative-roi-gate.ss"
         "types.ss"
         "decode-optimality-policy.ss"
@@ -424,29 +426,35 @@
        (over-ram? : :boolean)
        (residency-improved? : :boolean)
        (peer-skip-rem : :fixnum)
-       (cur-pos : :fixnum := -1)) => :void
+       (cur-pos : :fixnum := -1)
+       (pressure-level : :fixnum := 0)
+       (swapout-pps : :fixnum := 0)) => :void
   (using (d drv :- jacobi-device-driver)
-    (set! d.mtp-passed-ewma 0.0)
-    (set! d.mtp-tested-ewma 0.0)
-    (set! d.mtp-delta-num-ewma 0.0)
-    (set! d.mtp-delta-den-ewma 0.0)
-    (set! d.mtp-entry-num-ewma 0.0)
-    (set! d.mtp-marg-num-ewma 0.0)
-    (set! d.mtp-b2-cost-bp-ewma 0.0)
-    (set! d.mtp-b3-cost-bp-ewma 0.0)
-    (set! d.mtp-b3-obs? #f)
-    (set! d.mtp-w2-us-ewma 0.0)
-    (set! d.mtp-w3-us-ewma 0.0)
-    (set! d.mtp-w4-us-ewma 0.0)
-    (set! d.mtp-e2-m-ewma 0.0)
-    (set! d.mtp-e3-m-ewma 0.0)
-    (set! d.mtp-e4-m-ewma 0.0)
-    (let ((eff-pos (if (fx>= cur-pos 0) cur-pos (if d.prog (:- (gpu-prog-pos d.prog) :fixnum) -1))))
-      (when (and (fx>= eff-pos 0)
-                 (kv-regime-b1-recal-required? d.b1-cal? d.b1-cal-pos eff-pos))
+    (let* ((eff-pos (if (fx>= cur-pos 0) cur-pos (if d.prog (:- (gpu-prog-pos d.prog) :fixnum) -1)))
+           (recal?  (and (fx>= eff-pos 0)
+                         (kv-regime-b1-recal-required? d.b1-cal? d.b1-cal-pos eff-pos)))
+           (keep?   (esd-mtp-preserve-ewma-on-begin-turn?
+                      residency-improved? recal? pressure-level swapout-pps)))
+      (when recal?
         (set! d.b1-cal? #f)
-        (set! d.b1-recal-pending? #t)))
-    (speculative-roi-gate-begin-turn-with-peer! d.mtp-roi-gate over-ram? residency-improved? peer-skip-rem))
+        (set! d.b1-recal-pending? #t))
+      (set! d.mtp-passed-ewma 0.0)
+      (set! d.mtp-tested-ewma 0.0)
+      (set! d.mtp-delta-num-ewma 0.0)
+      (set! d.mtp-delta-den-ewma 0.0)
+      (set! d.mtp-entry-num-ewma 0.0)
+      (set! d.mtp-marg-num-ewma 0.0)
+      (unless keep?
+        (set! d.mtp-b2-cost-bp-ewma 0.0)
+        (set! d.mtp-b3-cost-bp-ewma 0.0)
+        (set! d.mtp-b3-obs? #f)
+        (set! d.mtp-w2-us-ewma 0.0)
+        (set! d.mtp-w3-us-ewma 0.0)
+        (set! d.mtp-w4-us-ewma 0.0)
+        (set! d.mtp-e2-m-ewma 0.0)
+        (set! d.mtp-e3-m-ewma 0.0)
+        (set! d.mtp-e4-m-ewma 0.0))
+      (speculative-roi-gate-begin-turn-with-peer! d.mtp-roi-gate over-ram? residency-improved? peer-skip-rem)))
   (void))
 
 (def (jacobi-device-set-b1-presync-fn! (drv : jacobi-device-driver) fn-opt) => :boolean

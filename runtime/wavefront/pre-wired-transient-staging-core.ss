@@ -36,6 +36,8 @@
                  host-process-current-pid)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/slab-convergence
                  overram-consistent-be-cap-budget-mib overram-calm-burst-upper-cap)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/elastic-surge-dflash-policy
+                 esd-fused-surge-single-cb-admissible?)
         (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence
                  ChatWaveConvergenceSpec.)
         (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp
@@ -571,15 +573,20 @@
   (def ind (pre-wired-transient-staging-ind-table stg))
   (if (not (expert-slab-ind-table? ind))
     #f
-    (let* ((lslab  (pre-wired-transient-staging-lumi-slab stg))
+    (let* ((itbl   (:- ind expert-slab-ind-table))
+           (lslab  (pre-wired-transient-staging-lumi-slab stg))
            (sg-cap (if (lumi-nocache-slab? lslab) (lumi-nocache-slab-surge-cap (:- lslab lumi-nocache-slab)) 0))
            (sg-liv (lumi-nocache-slab-surge-live-at lslab 0))
            (E      (pre-wired-pool-state-n-experts pool))
+           (K      (expert-slab-ind-table-top-k itbl))
            (eff-c  (fxmin E (fx+ (pre-wired-pool-state-cap-per-layer pool) sg-cap)))
            (eff-l  (fxmin eff-c (fx+ (pre-wired-transient-layer-live-hot stg 0) sg-liv)))
-           (sg-ok? (and (fx> sg-liv 0)
-                        (expert-slab-ind-table-t2-ready? (:- ind expert-slab-ind-table))
-                        (fx>= (fx* eff-l 100) (fx* E 25)))))
+           (sg-ok? (esd-fused-surge-single-cb-admissible?
+                     (expert-slab-ind-table-closed? itbl)
+                     (and (gpu-prog-has-recurrent? prog) #t)
+                     (expert-slab-ind-table-t2-ready? itbl)
+                     B 16 (expert-slab-ind-table-cooldown-left itbl)
+                     sg-liv eff-l E K)))
       (and (or sg-ok?
                (ect-moe-b1-single-cb-live-hot-ok? B eff-l eff-c E rfq))
            (apply expert-slab-ind-try-submit! ind prog enc pool #f all-lays lvec B os oe p0 lm? akb aq rfq sub! fns)))))

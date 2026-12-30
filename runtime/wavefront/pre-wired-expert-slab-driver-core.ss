@@ -429,7 +429,10 @@
          (cnts   (make-s32vector E 0))
          (pstr-u32 (%align-up (fxmax 64 (fx+ tot-p 16)) 64)))
     (let* ((foc    (pre-wired-expert-slab-driver-residency-stratum drv))
-           (fl-eff (expert-slab-b1-safe-floor-q16 (pre-wired-expert-slab-driver-cert-kind drv) (pre-wired-expert-slab-driver-res-mass-floor-q16 drv) cap E)))
+           (lslab  (pre-wired-transient-staging-lumi-slab stg))
+           (sg-ext (if (lumi-nocache-slab? lslab) (lumi-nocache-slab-surge-cap (:- lslab lumi-nocache-slab)) 0))
+           (eff-c  (fxmin E (fx+ cap sg-ext)))
+           (fl-eff (expert-slab-b1-safe-floor-q16 (pre-wired-expert-slab-driver-cert-kind drv) (pre-wired-expert-slab-driver-res-mass-floor-q16 drv) eff-c E sg-ext K)))
       (let-values (((zw cd rp re ren? pfp)
                     (cond
                       ;; Over-RAM fused forced-prefix + spine-at-tail (`sp-row == B - 1`, `B >= 2`)

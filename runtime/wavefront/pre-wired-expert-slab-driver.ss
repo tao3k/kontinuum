@@ -40,7 +40,10 @@
         (prefix-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/interface ewm.)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate coerce-information-certificate cert-moe-corouting-alpha-q16 cert-residency-mass-floor-q16)
         "gguf-mmap-store.ss" "device-program.ss" "graph-dispatch-encoder.ss" "wavefront-residency-algebra.ss" "lumi-nocache-slab.ss" "pre-wired-transient-staging.ss" "pre-wired-split-moe-ops.ss" "pre-wired-grouped-gemm-dispatch.ss" "pre-wired-inram-strided.ss" "residency-stratum-governor.ss" "layer-residency-pipeline.ss"
-        (only-in "expert-slab-hot-reload.ss" expert-slab-ind-table expert-slab-ind-table? expert-slab-ind-table-coal-st)
+        (only-in "expert-slab-hot-reload.ss"
+                 expert-slab-ind-table expert-slab-ind-table?
+                 expert-slab-ind-table-coal-st expert-slab-ind-table-t2-ready?
+                 expert-slab-ind-table-top-k)
         (only-in "expert-slab-split-ind.ss"
                  expert-slab-split-ind-table expert-slab-split-ind-table?
                  expert-slab-split-ind-table-t2-slot-layer expert-slab-split-ind-table-t2-slot-eid
@@ -58,7 +61,7 @@
   pre-wired-expert-slab-driver-mass-floor-q16 pre-wired-expert-slab-driver-materialize-tier1-binds!
   pre-wired-expert-slab-driver-set-observe-hook! pre-wired-expert-slab-driver-set-stats-hook!
   pre-wired-expert-slab-driver-set-handoff-hook! pre-wired-expert-slab-driver-set-quiescent-promote-hook! pre-wired-expert-slab-driver-set-midturn-promote-hook!
-  pre-wired-expert-slab-driver-quiescent-promote! pre-wired-expert-slab-driver-maybe-midturn-promote! pre-wired-expert-slab-driver-inram-strided? pre-wired-expert-slab-driver-coal-ready? pre-wired-expert-slab-driver-split-ind-batch-ready? pre-wired-expert-slab-driver-split-ind-batch-1cb-hits pre-wired-expert-slab-driver-split-ind-batch-sb-compiles pre-wired-expert-slab-driver-split-ind-sb-misses pre-wired-expert-slab-driver-handoff-ops pre-wired-expert-slab-driver-gg-batch-cap pre-wired-expert-slab-driver-prewarm-inram-ind-cache! pre-wired-expert-slab-driver-close! pre-wired-expert-slab-driver-stats)
+  pre-wired-expert-slab-driver-quiescent-promote! pre-wired-expert-slab-driver-maybe-midturn-promote! pre-wired-expert-slab-driver-inram-strided? pre-wired-expert-slab-driver-coal-ready? pre-wired-expert-slab-driver-surge-coal-ready? pre-wired-expert-slab-driver-surge-dflash-fastpath? pre-wired-expert-slab-driver-split-ind-batch-ready? pre-wired-expert-slab-driver-split-ind-batch-1cb-hits pre-wired-expert-slab-driver-split-ind-batch-sb-compiles pre-wired-expert-slab-driver-split-ind-sb-misses pre-wired-expert-slab-driver-handoff-ops pre-wired-expert-slab-driver-gg-batch-cap pre-wired-expert-slab-driver-prewarm-inram-ind-cache! pre-wired-expert-slab-driver-close! pre-wired-expert-slab-driver-stats)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -764,6 +767,46 @@
                 (and (expert-slab-coal-ind-state? cs)
                      (expert-slab-coal-ind-state-ready? (:- cs expert-slab-coal-ind-state))
                      #t))))))
+
+(def (pre-wired-expert-slab-driver-surge-coal-ready? drv) => :boolean
+  (and (pre-wired-expert-slab-driver? drv)
+       (let* ((d   (:- drv pre-wired-expert-slab-driver))
+              (stg (pre-wired-expert-slab-driver-staging d)))
+         (and (pre-wired-transient-staging? stg)
+              (let* ((tf (pre-wired-transient-staging-ind-table (:- stg pre-wired-transient-staging)))
+                     (cs (and (expert-slab-ind-table? tf) (expert-slab-ind-table-coal-st (:- tf expert-slab-ind-table)))))
+                (and (expert-slab-coal-ind-state? cs)
+                     (expert-slab-coal-ind-state-ready? (:- cs expert-slab-coal-ind-state))
+                     #t))))))
+
+(def (pre-wired-expert-slab-driver-surge-dflash-fastpath? drv) => :boolean
+  (if (not (pre-wired-expert-slab-driver? drv))
+    #f
+    (let* ((d   (:- drv pre-wired-expert-slab-driver))
+           (ir? (and (pre-wired-expert-slab-driver-inram-strided? d) #t)))
+      (if ir?
+        #t
+        (let* ((stg   (pre-wired-expert-slab-driver-staging d))
+               (pool  (pre-wired-expert-slab-driver-pool d))
+               (lslab (and (pre-wired-transient-staging? stg)
+                           (pre-wired-transient-staging-lumi-slab (:- stg pre-wired-transient-staging))))
+               (sg-l  (lumi-nocache-slab-surge-live-at lslab 0))
+               (tf    (and (pre-wired-transient-staging? stg)
+                           (pre-wired-transient-staging-ind-table (:- stg pre-wired-transient-staging))))
+               (t2r?  (and (expert-slab-ind-table? tf)
+                           (expert-slab-ind-table-t2-ready? (:- tf expert-slab-ind-table))))
+               (coal? (pre-wired-expert-slab-driver-surge-coal-ready? d)))
+          (if (or (fx<= sg-l 0) (not t2r?) (not coal?) (not (pre-wired-pool-state? pool)))
+            #f
+            (let* ((tel (host-os-detailed-memory-telemetry))
+                   (prs (host-memory-telemetry-kernel-pressure-level tel))
+                   (swp (host-memory-telemetry-swapout-pages-per-s tel))
+                   (E   (pre-wired-pool-state-n-experts (:- pool pre-wired-pool-state)))
+                   (K   (expert-slab-ind-table-top-k (:- tf expert-slab-ind-table)))
+                   (h0  (pre-wired-transient-layer-live-hot (:- stg pre-wired-transient-staging) 0))
+                   (eff (ewm.srm-effective-residency h0 sg-l E)))
+              (ewm.esd-surge-dflash-fastpath-admissible?
+                #f t2r? coal? prs swp sg-l eff E K))))))))
 (def (pre-wired-expert-slab-driver-gg-batch-cap drv) => :fixnum
   (let* ((lays (and (pre-wired-expert-slab-driver? drv) (pre-wired-expert-slab-driver-layers (:- drv pre-wired-expert-slab-driver))))
          (lay0 (and (vector? lays) (fx> (vector-length lays) 0) (vector-ref lays 0))))

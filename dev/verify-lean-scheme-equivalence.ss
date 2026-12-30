@@ -83,7 +83,13 @@
         %lean-srm-surge-mtp-turn
         %lean-srm-dynamic-mtp-slot
         %lean-srm-surge-replace
-        %lean-srm-t2-surge-blit)
+        %lean-srm-t2-surge-blit
+        %lean-esd-dflash-load
+        %lean-esd-fused-1cb
+        %lean-esd-dflash-fastpath
+        %lean-esd-mtp-rollout-cap
+        %lean-esd-mtp-preserve-ewma
+        %lean-esd-surge-ws-target)
 
 (begin-foreign
   (namespace ("tao3k/kontinuum/dev/verify-lean-scheme-equivalence#"
@@ -140,7 +146,13 @@
               %lean-srm-surge-mtp-turn
               %lean-srm-dynamic-mtp-slot
               %lean-srm-surge-replace
-              %lean-srm-t2-surge-blit))
+              %lean-srm-t2-surge-blit
+              %lean-esd-dflash-load
+              %lean-esd-fused-1cb
+              %lean-esd-dflash-fastpath
+              %lean-esd-mtp-rollout-cap
+              %lean-esd-mtp-preserve-ewma
+              %lean-esd-surge-ws-target))
   (c-declare #<<END-C
 #include <dlfcn.h>
 #include <stdint.h>
@@ -202,6 +214,12 @@ static uint8_t  (*g_fn_srm_mtp_turn)(uint8_t, uint8_t, uint8_t, uint8_t, uint64_
 static uint64_t (*g_fn_srm_dyn_slot)(uint8_t, uint8_t, uint8_t, uint8_t, uint64_t, uint64_t) = NULL;
 static uint8_t  (*g_fn_srm_repl)(uint8_t, uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
 static uint8_t  (*g_fn_srm_t2_blit)(uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint8_t  (*g_fn_esd_df_load)(uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint8_t  (*g_fn_esd_fused_1cb)(uint8_t, uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint8_t  (*g_fn_esd_df_fast)(uint8_t, uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_esd_mtp_cap)(uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint8_t  (*g_fn_esd_mtp_ewma)(uint8_t, uint8_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_esd_ws_target)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
 
 static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     if (g_fn_resync != NULL) return 1;
@@ -282,6 +300,12 @@ static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     g_fn_srm_dyn_slot = dlsym(h, "kont_eq_srm_dynamic_mtp_slot_action");
     g_fn_srm_repl     = dlsym(h, "kont_eq_srm_surge_replace_admissible");
     g_fn_srm_t2_blit  = dlsym(h, "kont_eq_srm_t2_to_surge_blit_admissible");
+    g_fn_esd_df_load  = dlsym(h, "kont_eq_esd_dflash_load_admissible");
+    g_fn_esd_fused_1cb = dlsym(h, "kont_eq_esd_fused_surge_single_cb_admissible");
+    g_fn_esd_df_fast  = dlsym(h, "kont_eq_esd_surge_dflash_fastpath_admissible");
+    g_fn_esd_mtp_cap  = dlsym(h, "kont_eq_esd_surge_mtp_rollout_cap");
+    g_fn_esd_mtp_ewma = dlsym(h, "kont_eq_esd_mtp_preserve_ewma");
+    g_fn_esd_ws_target = dlsym(h, "kont_eq_esd_surge_working_set_slot_target");
     return (g_fn_resync && g_fn_root_w && g_fn_horizon &&
             g_fn_scratch && g_fn_ewma && g_fn_regime &&
             g_fn_sc3_ucap && g_fn_quot_acc && g_fn_coexist && g_fn_latent &&
@@ -295,7 +319,9 @@ static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
             g_fn_lumi_plan && g_fn_lumi_repl && g_fn_lumi_util && g_fn_probe_act &&
             g_fn_oeh_env && g_fn_oeh_ont && g_fn_oeh_hot && g_fn_oeh_ovl &&
             g_fn_sso_split && g_fn_sso_defer && g_fn_sso_lease && g_fn_sso_wu &&
-            g_fn_srm_mtp_turn && g_fn_srm_dyn_slot && g_fn_srm_repl && g_fn_srm_t2_blit) ? 1 : 0;
+            g_fn_srm_mtp_turn && g_fn_srm_dyn_slot && g_fn_srm_repl && g_fn_srm_t2_blit &&
+            g_fn_esd_df_load && g_fn_esd_fused_1cb && g_fn_esd_df_fast &&
+            g_fn_esd_mtp_cap && g_fn_esd_mtp_ewma && g_fn_esd_ws_target) ? 1 : 0;
 }
 
 static int64_t kont_call_resync(int so, int es, int cg, int64_t db, int64_t da, int64_t tp) {
@@ -498,6 +524,26 @@ static int64_t kont_call_srm_t2_blit(int cls, int inf, int64_t sc, int64_t t2s, 
                                      (uint64_t)t2l, (uint64_t)tgl, (uint64_t)t2e, (uint64_t)tge,
                                      (uint64_t)t2ep, (uint64_t)cep);
 }
+static int64_t kont_call_esd_df_load(int hc, int64_t tr, int64_t av, int64_t bf, int64_t df, int64_t pr, int64_t sw) {
+    return (int64_t)g_fn_esd_df_load((uint8_t)hc, (uint64_t)tr, (uint64_t)av, (uint64_t)bf, (uint64_t)df, (uint64_t)pr, (uint64_t)sw);
+}
+static int64_t kont_call_esd_fused_1cb(int cl, int hr, int t2, int64_t b, int64_t mb, int64_t cd, int64_t sl, int64_t ef, int64_t ne, int64_t tk) {
+    return (int64_t)g_fn_esd_fused_1cb((uint8_t)cl, (uint8_t)hr, (uint8_t)t2,
+                                       (uint64_t)b, (uint64_t)mb, (uint64_t)cd, (uint64_t)sl, (uint64_t)ef, (uint64_t)ne, (uint64_t)tk);
+}
+static int64_t kont_call_esd_df_fast(int ir, int t2, int co, int64_t pr, int64_t sw, int64_t sl, int64_t ef, int64_t ne, int64_t tk) {
+    return (int64_t)g_fn_esd_df_fast((uint8_t)ir, (uint8_t)t2, (uint8_t)co,
+                                     (uint64_t)pr, (uint64_t)sw, (uint64_t)sl, (uint64_t)ef, (uint64_t)ne, (uint64_t)tk);
+}
+static int64_t kont_call_esd_mtp_cap(int ov, int sp, int64_t cf, int64_t en, int64_t sl, int64_t ef, int64_t ne) {
+    return (int64_t)g_fn_esd_mtp_cap((uint8_t)ov, (uint8_t)sp, (uint64_t)cf, (uint64_t)en, (uint64_t)sl, (uint64_t)ef, (uint64_t)ne);
+}
+static int64_t kont_call_esd_mtp_ewma(int ri, int rp, int64_t pr, int64_t sw) {
+    return (int64_t)g_fn_esd_mtp_ewma((uint8_t)ri, (uint8_t)rp, (uint64_t)pr, (uint64_t)sw);
+}
+static int64_t kont_call_esd_ws_target(int64_t sc, int64_t bc, int64_t ne, int64_t tk, int64_t ob) {
+    return (int64_t)g_fn_esd_ws_target((uint64_t)sc, (uint64_t)bc, (uint64_t)ne, (uint64_t)tk, (uint64_t)ob);
+}
 END-C
 )
   (define %oracle-load! (c-lambda (UTF-8-string UTF-8-string) int "kont_oracle_load"))
@@ -553,7 +599,13 @@ END-C
   (define %lean-srm-surge-mtp-turn (c-lambda (int int int int int64 int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_srm_mtp_turn"))
   (define %lean-srm-dynamic-mtp-slot (c-lambda (int int int int int64 int64) int64 "kont_call_srm_dyn_slot"))
   (define %lean-srm-surge-replace (c-lambda (int int int int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_srm_repl"))
-  (define %lean-srm-t2-surge-blit (c-lambda (int int int64 int64 int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_srm_t2_blit")))
+  (define %lean-srm-t2-surge-blit (c-lambda (int int int64 int64 int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_srm_t2_blit"))
+  (define %lean-esd-dflash-load (c-lambda (int int64 int64 int64 int64 int64 int64) int64 "kont_call_esd_df_load"))
+  (define %lean-esd-fused-1cb (c-lambda (int int int int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_esd_fused_1cb"))
+  (define %lean-esd-dflash-fastpath (c-lambda (int int int int64 int64 int64 int64 int64 int64) int64 "kont_call_esd_df_fast"))
+  (define %lean-esd-mtp-rollout-cap (c-lambda (int int int64 int64 int64 int64 int64) int64 "kont_call_esd_mtp_cap"))
+  (define %lean-esd-mtp-preserve-ewma (c-lambda (int int int64 int64) int64 "kont_call_esd_mtp_ewma"))
+  (define %lean-esd-surge-ws-target (c-lambda (int64 int64 int64 int64 int64) int64 "kont_call_esd_ws_target")))
 
 (def (%lcg-next (s : :fixnum)) => :fixnum
   (fxand (fx+ (fx* (fxand s #x7fffff) 1103515245) 12345) #x3fffffff))
@@ -1174,8 +1226,80 @@ END-C
                   (%lean-srm-t2-surge-blit
                     (if cl? 1 0) (if in? 1 0) sc t2s stc t2l tgl t2e tge t2ep cep)
                   (list cl? in? sc t2s stc t2l tgl t2e tge t2ep cep)))
+          ;; 54. `esdDflashLoadAdmissible` (`ESD-1`)
+          (let* ((hc? (fx> (next-r! 5) 0))
+                 (tr  (if (fx= (next-r! 16) 0) 0 (fx+ 4096 (fx* 1024 (next-r! 64)))))
+                 (av  (if (fx= tr 0) 0 (next-r! (fx+ tr 1))))
+                 (bf  (if (fx= tr 0) 0 (next-r! (fx+ tr 1))))
+                 (df  (if (fx= (next-r! 12) 0) 0 (fx+ 64 (next-r! 1024))))
+                 (pr  (if (fx= (next-r! 6) 0) (fx+ 1 (next-r! 2)) 0))
+                 (sw  (if (fx= (next-r! 6) 0) (fx+ 1 (next-r! 3)) 0)))
+            (chk! "esd-dflash-load"
+                  (if (ewm.esd-dflash-load-admissible? hc? tr av bf df pr sw) 1 0)
+                  (%lean-esd-dflash-load (if hc? 1 0) tr av bf df pr sw)
+                  (list hc? tr av bf df pr sw)))
+          ;; 55. `esdFusedSurgeSingleCbAdmissible` (`ESD-2`)
+          (let* ((cl? (fx= (next-r! 8) 0))
+                 (hr? (fx= (next-r! 8) 0))
+                 (t2? (fx> (next-r! 6) 0))
+                 (b   (next-r! 24))
+                 (mb  (fx+ 1 (next-r! 24)))
+                 (cd  (if (fx= (next-r! 6) 0) (fx+ 1 (next-r! 4)) 0))
+                 (sl  (if (fx= (next-r! 4) 0) 0 (next-r! 64)))
+                 (ef  (next-r! 160))
+                 (ne  (if (fx= (next-r! 16) 0) 0 (fx+ 1 (next-r! 256))))
+                 (tk  (next-r! 12)))
+            (chk! "esd-fused-surge-1cb"
+                  (if (ewm.esd-fused-surge-single-cb-admissible? cl? hr? t2? b mb cd sl ef ne tk) 1 0)
+                  (%lean-esd-fused-1cb (if cl? 1 0) (if hr? 1 0) (if t2? 1 0) b mb cd sl ef ne tk)
+                  (list cl? hr? t2? b mb cd sl ef ne tk)))
+          ;; 56. `esdSurgeDflashFastpathAdmissible` (`ESD-3`)
+          (let* ((ir? (fx= (next-r! 4) 0))
+                 (t2? (fx> (next-r! 6) 0))
+                 (co? (fx> (next-r! 6) 0))
+                 (pr  (if (fx= (next-r! 6) 0) (fx+ 1 (next-r! 2)) 0))
+                 (sw  (if (fx= (next-r! 6) 0) (fx+ 1 (next-r! 3)) 0))
+                 (sl  (if (fx= (next-r! 4) 0) 0 (next-r! 64)))
+                 (ef  (next-r! 160))
+                 (ne  (if (fx= (next-r! 16) 0) 0 (fx+ 1 (next-r! 256))))
+                 (tk  (next-r! 12)))
+            (chk! "esd-surge-dflash-fastpath"
+                  (if (ewm.esd-surge-dflash-fastpath-admissible? ir? t2? co? pr sw sl ef ne tk) 1 0)
+                  (%lean-esd-dflash-fastpath (if ir? 1 0) (if t2? 1 0) (if co? 1 0) pr sw sl ef ne tk)
+                  (list ir? t2? co? pr sw sl ef ne tk)))
+          ;; 57. `esdSurgeMtpRolloutCap` (`ESD-4a`)
+          (let* ((ov? (fx= (next-r! 3) 0))
+                 (sp? (fx> (next-r! 5) 0))
+                 (cf  (next-r! 5))
+                 (en  (next-r! 5))
+                 (sl  (if (fx= (next-r! 4) 0) 0 (next-r! 96)))
+                 (ef  (next-r! 160))
+                 (ne  (if (fx= (next-r! 16) 0) 0 (fx+ 1 (next-r! 256)))))
+            (chk! "esd-surge-mtp-rollout-cap"
+                  (ewm.esd-surge-mtp-rollout-cap ov? sp? cf en sl ef ne)
+                  (%lean-esd-mtp-rollout-cap (if ov? 1 0) (if sp? 1 0) cf en sl ef ne)
+                  (list ov? sp? cf en sl ef ne)))
+          ;; 58. `esdMtpPreserveEwma` (`ESD-4b`)
+          (let* ((ri? (fx= (next-r! 2) 1))
+                 (rp? (fx= (next-r! 3) 0))
+                 (pr  (if (fx= (next-r! 5) 0) (fx+ 1 (next-r! 2)) 0))
+                 (sw  (if (fx= (next-r! 5) 0) (fx+ 1 (next-r! 3)) 0)))
+            (chk! "esd-mtp-preserve-ewma"
+                  (if (ewm.esd-mtp-preserve-ewma-on-begin-turn? ri? rp? pr sw) 1 0)
+                  (%lean-esd-mtp-preserve-ewma (if ri? 1 0) (if rp? 1 0) pr sw)
+                  (list ri? rp? pr sw)))
+          ;; 59. `esdSurgeWorkingSetSlotTarget` (`ESD-5`)
+          (let* ((sc (if (fx= (next-r! 10) 0) 0 (next-r! 128)))
+                 (bc (next-r! 64))
+                 (ne (if (fx= (next-r! 12) 0) 0 (fx+ 1 (next-r! 256))))
+                 (tk (next-r! 16))
+                 (ob (if (fx= (next-r! 8) 0) 0 (next-r! 96))))
+            (chk! "esd-surge-working-set-slot-target"
+                  (ewm.esd-surge-working-set-slot-target sc bc ne tk ob)
+                  (%lean-esd-surge-ws-target sc bc ne tk ob)
+                  (list sc bc ne tk ob)))
           (lp (fx+ i 1))))
-      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=53 samples_per_law=" samples
+      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=59 samples_per_law=" samples
                  " total_checks=" total " mismatches=" mismatches)
       total)))
 

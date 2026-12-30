@@ -22,6 +22,7 @@
                  pre-wired-expert-slab-driver-for-prog
                  pre-wired-expert-slab-driver-cert-kind
                  pre-wired-expert-slab-driver-inram-strided?
+                 pre-wired-expert-slab-driver-surge-dflash-fastpath?
                  pre-wired-expert-slab-driver-split-ind-batch-ready?
                  pre-wired-expert-slab-driver-split-ind-batch-1cb-hits
                  pre-wired-expert-slab-driver-split-ind-batch-sb-compiles
@@ -566,7 +567,9 @@
            (tel   (host-os-detailed-memory-telemetry))
            (prs   (host-memory-telemetry-kernel-pressure-level tel))
            (swp   (host-memory-telemetry-swapout-pages-per-s tel))
-           (imp?  (speculative-roi-overram-residency-improved? eff-h0 n-exp 75))
+           (imp?  (or (speculative-roi-overram-residency-improved? eff-h0 n-exp 75)
+                      (and (pre-wired-expert-slab-driver? pdrv)
+                           (pre-wired-expert-slab-driver-surge-dflash-fastpath? pdrv))))
            (spl?  (and (pre-wired-expert-slab-driver? pdrv)
                        (pre-wired-expert-slab-driver-split-ind-batch-ready? pdrv)))
            (mwrm? (gpu-prog-mtp-warm? prog))
@@ -581,7 +584,8 @@
       (speculative-roi-gate-begin-turn-with-peer! s.sx-roi-gate over? imp? mt-sk)
       (jacobi-device-begin-turn-mtp-roi-gate!
         d over? mimp? (if mimp? 0 sx-sk)
-        (if prog (:- (gpu-prog-pos prog) :fixnum) -1))
+        (if prog (:- (gpu-prog-pos prog) :fixnum) -1)
+        prs swp)
       (when (jacobi-device-driver-b1-recal-pending? d)
         (entropy-governor-invalidate-t1! s.entropy-gov)
         (set! s.sl-t1-calibrated? #f)))

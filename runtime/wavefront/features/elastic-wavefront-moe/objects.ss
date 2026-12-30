@@ -14,7 +14,8 @@
         "./lumi-bounded-residency-policy.ss"
         "./adaptive-elastic-residency-policy.ss"
         "./session-ontology-surge-policy.ss"
-        "./surge-refresh-mtp-policy.ss")
+        "./surge-refresh-mtp-policy.ss"
+        "./elastic-surge-dflash-policy.ss")
 
 (export DecodeElasticWavefrontMoeExports
         EnableDecodeElasticWavefrontMoe)
@@ -38,7 +39,8 @@
       (LumiBoundedResidencyContract. := LumiBoundedResidencyContract.)
       (AdaptiveElasticResidencyPolicy. := AdaptiveElasticResidencyPolicy.)
       (SessionOntologySurgePolicy. := SessionOntologySurgePolicy.)
-      (SurgeRefreshAndMtpWavePolicy. := SurgeRefreshAndMtpWavePolicy.)))
+      (SurgeRefreshAndMtpWavePolicy. := SurgeRefreshAndMtpWavePolicy.)
+      (ElasticSurgeDflashAndMtpWidthPolicy. := ElasticSurgeDflashAndMtpWidthPolicy.)))
 
 (def (EnableDecodeElasticWavefrontMoe (inherited :~ object?))
   (.o (:: self inherited)
