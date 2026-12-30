@@ -8,6 +8,7 @@ import BeyondTransformerEdvm.QuaternaryGpuManifoldAndL0MorphismLaw
 import BeyondTransformerEdvm.Bucket3GpuFailoverAndHeterogeneousFederationLaw
 import BeyondTransformerEdvm.CrossVocabTargetedMarginAndFederatedL0Law
 import BeyondTransformerEdvm.BidirectionalFederationAndFailoverCadenceLaw
+import BeyondTransformerEdvm.ColdExpertTrimAndDaemonFederationLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -35,6 +36,7 @@ open BeyondTransformerEdvm.QuaternaryGpuManifoldAndL0MorphismLaw
 open BeyondTransformerEdvm.Bucket3GpuFailoverAndHeterogeneousFederationLaw
 open BeyondTransformerEdvm.CrossVocabTargetedMarginAndFederatedL0Law
 open BeyondTransformerEdvm.BidirectionalFederationAndFailoverCadenceLaw
+open BeyondTransformerEdvm.ColdExpertTrimAndDaemonFederationLaw
 
 /-- Canonical 2-bit C-ABI encoding of `ResyncAction`:
     `0 = noop`, `1 = syncPrefill`, `2 = rollbackPrefix`, `3 = purgeReset`. -/
@@ -261,6 +263,38 @@ def kontEqLiveFederationBootAdmitted
     (liveFederationBootAdmitted
       (hasShmPath != 0) cutInterval.toNat tailLimit.toNat
       epsHwMilli.toNat leaseMaxRetries.toNat)
+
+@[export kont_eq_cold_expert_trim_action]
+def kontEqColdExpertTrimAction
+    (isMoeReceiver activeDecodeWave : UInt8)
+    (harvestVerifiesDone trimCadence rssMib rssSoftCapMib vmPressureLevel : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (coldExpertTrimAction
+      (isMoeReceiver != 0) (activeDecodeWave != 0)
+      harvestVerifiesDone.toNat trimCadence.toNat
+      rssMib.toNat rssSoftCapMib.toNat vmPressureLevel.toNat)
+
+@[export kont_eq_daemon_tier1_verify_admission]
+def kontEqDaemonTier1VerifyAdmission
+    (shuttingDown tier1ProbeEnabled : UInt8)
+    (vmPressureLevel activeReqs maxBgActiveReqs inflightGpuSlots : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (daemonTier1VerifyAdmission
+      (shuttingDown != 0) (tier1ProbeEnabled != 0)
+      vmPressureLevel.toNat activeReqs.toNat maxBgActiveReqs.toNat inflightGpuSlots.toNat)
+
+@[export kont_eq_bucket3_cadence_telemetry_healthy]
+def kontEqBucket3CadenceTelemetryHealthy
+    (cutInterval tailLimit tokensSinceCut maxTailObserved : UInt64) : UInt64 :=
+  if bucket3CadenceTelemetryHealthy
+       cutInterval.toNat tailLimit.toNat tokensSinceCut.toNat maxTailObserved.toNat
+  then 1 else 0
+
+@[export kont_eq_contention_backoff_total_budget_ms]
+def kontEqContentionBackoffTotalBudgetMs
+    (maxAttempts baseMs capMs : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (contentionBackoffTotalBudgetMs maxAttempts.toNat baseMs.toNat capMs.toNat)
 
 /-- `encodeResyncAction` is injective across all 4 `ResyncAction` constructors. -/
 theorem encode_resync_action_injective (a b : ResyncAction)

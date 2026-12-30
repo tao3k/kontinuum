@@ -108,6 +108,7 @@ import BeyondTransformerEdvm.CudaHybridSpecTreeAndOverVramM16Law
 import BeyondTransformerEdvm.Bucket3GpuFailoverAndHeterogeneousFederationLaw
 import BeyondTransformerEdvm.CrossVocabTargetedMarginAndFederatedL0Law
 import BeyondTransformerEdvm.BidirectionalFederationAndFailoverCadenceLaw
+import BeyondTransformerEdvm.ColdExpertTrimAndDaemonFederationLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors

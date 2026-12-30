@@ -47,6 +47,10 @@
   bucket3-cutset-cadence-action
   bucket3-takeover-lease-retry-action
   live-federation-boot-admitted
+  cold-expert-trim-action
+  daemon-tier1-verify-admission
+  bucket3-cadence-telemetry-healthy?
+  contention-backoff-total-budget-ms
   quaternary-manifold-contract-admissible?)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -312,6 +316,68 @@
              (fx<= lease-max-retries 16))
       2
       0)))
+
+;; Law 27 (`CHF-1`): Bit-exact mirror of Lean 4 `coldExpertTrimAction`.
+;; Returns `0=no-trim`, `1=trim-cold-experts-madv-dontneed`, `2=trim-urgent-all-cold-madv-dontneed`.
+(def (cold-expert-trim-action
+       (is-moe-receiver? : :boolean) (active-decode-wave? : :boolean)
+       (harvest-verifies-done : :fixnum) (trim-cadence : :fixnum)
+       (rss-mib : :fixnum) (rss-soft-cap-mib : :fixnum)
+       (vm-pressure-level : :fixnum)) => :fixnum
+  (if (or (not is-moe-receiver?)
+          active-decode-wave?
+          (fx<= trim-cadence 0)
+          (fx<= rss-soft-cap-mib 0))
+    0
+    (if (or (fx>= vm-pressure-level 1)
+            (fx>= rss-mib rss-soft-cap-mib))
+      2
+      (if (fx>= harvest-verifies-done trim-cadence) 1 0))))
+
+;; Law 28 (`CHF-2`): Bit-exact mirror of Lean 4 `daemonTier1VerifyAdmission`.
+;; Returns `0=defer-shutdown`, `1=admit-tier0-only`, `2=admit-tier1-probe`.
+(def (daemon-tier1-verify-admission
+       (shutting-down? : :boolean) (tier1-probe-enabled? : :boolean)
+       (vm-pressure-level : :fixnum) (active-reqs : :fixnum)
+       (max-bg-active-reqs : :fixnum) (inflight-gpu-slots : :fixnum)) => :fixnum
+  (if shutting-down?
+    0
+    (if (or (not tier1-probe-enabled?)
+            (fx> vm-pressure-level 0)
+            (fx> active-reqs max-bg-active-reqs)
+            (fx> inflight-gpu-slots 0))
+      1
+      2)))
+
+;; Law 29 (`CHF-3`): Bit-exact mirror of Lean 4 `bucket3CadenceTelemetryHealthy`.
+;; Returns `#t` iff cadence invariants & live/peak tail bounds hold continuously.
+(def (bucket3-cadence-telemetry-healthy?
+       (cut-interval : :fixnum) (tail-limit : :fixnum)
+       (tokens-since-cut : :fixnum) (max-tail-observed : :fixnum)) => :boolean
+  (and (fx> cut-interval 0)
+       (fx< cut-interval tail-limit)
+       (fx<= tail-limit +kgs4-tail-replay-ceil+)
+       (fx<= tokens-since-cut cut-interval)
+       (fx<= max-tail-observed cut-interval)))
+
+;; Law 30 (`CHF-4`): Bit-exact mirror of Lean 4 `contentionBackoffTotalBudgetMs`.
+;; Exact cumulative zero-CPU backoff wait budget across `max-attempts - 1` retries (`0` on invalid bounds).
+(def (contention-backoff-total-budget-ms
+       (max-attempts : :fixnum) (base-ms : :fixnum) (cap-ms : :fixnum)) => :fixnum
+  (if (or (fx<= max-attempts 1)
+          (fx> max-attempts 16)
+          (fx<= base-ms 0)
+          (fx< cap-ms base-ms)
+          (fx> cap-ms +kgs4-lease-backoff-cap-limit-ms+))
+    0
+    (let ((retries (fx- max-attempts 1)))
+      (let lp ((i 0) (acc 0))
+        (if (fx>= i retries)
+          (:- acc :fixnum)
+          (let* ((sh   (fxmin i 16))
+                 (raw  (* base-ms (arithmetic-shift 1 sh)))
+                 (step (min cap-ms raw)))
+            (lp (fx+ i 1) (+ acc step))))))))
 
 (def (quaternary-manifold-contract-admissible?
        (proto :~ object? := QuaternaryGpuManifoldProto.)) => :boolean

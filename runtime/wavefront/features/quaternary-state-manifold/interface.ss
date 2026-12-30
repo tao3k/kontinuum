@@ -9,14 +9,16 @@
         "./func.ss"
         "./objects.ss"
         "./cutset-codec.ss"
-        "./targeted-margin-probe.ss")
+        "./targeted-margin-probe.ss"
+        "./cold-expert-trim.ss")
 
 (export Feature
         (import: "./types.ss")
         (import: "./func.ss")
         (import: "./objects.ss")
         (import: "./cutset-codec.ss")
-        (import: "./targeted-margin-probe.ss"))
+        (import: "./targeted-margin-probe.ss")
+        (import: "./cold-expert-trim.ss"))
 
 (.def Feature
   name:      'quaternary-state-manifold

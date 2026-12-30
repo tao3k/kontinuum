@@ -16,6 +16,8 @@
                  host-wake-pipe-open host-wake-pipe-close!)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
                  host-env-get host-signal-install-handler! host-process-exit!)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
+                 host-hw-vm-pressure-level)
         (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability
                  host-http-server-start! host-http-server-stop!)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability
@@ -262,7 +264,16 @@
              (_ (init-online-cut-solver! st))
              (ens-hdl (start-serve-ensemble-listener! st))
              (_ (start-server-cadence-evolution! st ens-hdl))
-             (_fed-peer (l0gw.boot-and-attach-live-federation-peer! vocab-digest: (c-kont-model-vocab-size model)))
+             (_fed-peer (l0gw.boot-and-attach-live-federation-peer!
+                          vocab-digest: (c-kont-model-vocab-size model)
+                          recv-margin-fn:
+                            (l0gw.make-daemon-guarded-tier1-margin-fn
+                              shutting-down-fn: server-shutting-down?
+                              vm-pressure-fn:   (lambda () (:- (host-hw-vm-pressure-level) :fixnum))
+                              active-reqs-fn:   (lambda ()
+                                                  (using (s st :- server-state)
+                                                    (:- (atomic-fxbox-ref s.active-reqs (memory-order acquire)) :fixnum)))
+                              inflight-gpu-fn:  (lambda () (:- (c-kont-engine-inflight-slots engine) :fixnum)))))
              (_ (reset-server-shutdown!))
              (_ (host-signal-install-handler! 'sigint (lambda () (request-server-shutdown! st))))
              (_ (host-signal-install-handler! 'sigterm (lambda () (request-server-shutdown! st))))

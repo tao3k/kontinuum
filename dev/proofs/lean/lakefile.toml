@@ -23,5 +23,6 @@ roots = [
   "BeyondTransformerEdvm.Bucket3GpuFailoverAndHeterogeneousFederationLaw",
   "BeyondTransformerEdvm.CrossVocabTargetedMarginAndFederatedL0Law",
   "BeyondTransformerEdvm.BidirectionalFederationAndFailoverCadenceLaw",
+  "BeyondTransformerEdvm.ColdExpertTrimAndDaemonFederationLaw",
   "BeyondTransformerEdvm.DomainEquivalenceOracle"
 ]

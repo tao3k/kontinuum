@@ -10,6 +10,7 @@
         :tao3k/kontinuum/runtime/config/dynamic-config-cli
         :tao3k/kontinuum/server/http-plane/serve-boot-config
         (prefix-in :tao3k/kontinuum/server/http-plane/interface hp.)
+        (prefix-in :tao3k/kontinuum/server/http-plane/features/l0-morphism-gateway/interface l0gw.)
         (prefix-in :tao3k/kontinuum/server/http-plane/kontinuum-serve srv.)
         (prefix-in :tao3k/kontinuum/server/http-plane/features/delimited-gateway/cli dgw.)
         (prefix-in :tao3k/kontinuum/server/http-plane/features/cluster-gateway/worker-process wrk.)
@@ -53,8 +54,10 @@
              (host-process-exit! 2))
             (else
              (if (serve-boot-truthy-string? (host-env-get "KONTINUUM_DRY_RUN_BOOT" #f))
-               (let ((rc (run-serve-dry-run-boot!)))
-                 (unless (fx= rc 0) (host-process-exit! rc)))
+               (let* ((rc  (run-serve-dry-run-boot!))
+                      (fed (l0gw.validate-live-federation-dry-run-boot!)))
+                 (unless (and (fx= rc 0) fed)
+                   (host-process-exit! (if (fx= rc 0) 2 rc))))
                (begin
                  (bootstrap-serve-dynamic-config!
                    (host-config-dir) preset: (host-env-get "KONTINUUM_PRESET" #f))

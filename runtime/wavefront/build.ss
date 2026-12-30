@@ -99,6 +99,7 @@
         "features/quaternary-state-manifold/objects"
         "features/quaternary-state-manifold/cutset-codec"
         "features/quaternary-state-manifold/targeted-margin-probe"
+        "features/quaternary-state-manifold/cold-expert-trim"
         "features/quaternary-state-manifold/interface"
         "certified-mimo-splitk-plan"
         "certified-super32-driver"

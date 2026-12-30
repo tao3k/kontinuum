@@ -49,7 +49,11 @@
         %lean-template-prefix-align
         %lean-b3-cutset-cadence
         %lean-b3-lease-retry
-        %lean-live-fed-boot)
+        %lean-live-fed-boot
+        %lean-cold-expert-trim
+        %lean-daemon-tier1-admit
+        %lean-b3-cadence-healthy
+        %lean-contention-backoff-budget)
 
 (begin-foreign
   (namespace ("tao3k/kontinuum/dev/verify-lean-scheme-equivalence#"
@@ -79,7 +83,11 @@
               %lean-template-prefix-align
               %lean-b3-cutset-cadence
               %lean-b3-lease-retry
-              %lean-live-fed-boot))
+              %lean-live-fed-boot
+              %lean-cold-expert-trim
+              %lean-daemon-tier1-admit
+              %lean-b3-cadence-healthy
+              %lean-contention-backoff-budget))
   (c-declare #<<END-C
 #include <dlfcn.h>
 #include <stdint.h>
@@ -114,6 +122,10 @@ static uint64_t (*g_fn_tpl_align)(uint8_t, uint8_t, uint64_t, uint64_t, uint64_t
 static uint64_t (*g_fn_b3_cad)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
 static uint64_t (*g_fn_b3_retry)(uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
 static uint64_t (*g_fn_fed_boot)(uint8_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_cold_trim)(uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_daemon_t1)(uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_b3_health)(uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_backoff_bud)(uint64_t, uint64_t, uint64_t) = NULL;
 
 static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     if (g_fn_resync != NULL) return 1;
@@ -167,13 +179,18 @@ static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     g_fn_b3_cad     = dlsym(h, "kont_eq_bucket3_cutset_cadence_action");
     g_fn_b3_retry   = dlsym(h, "kont_eq_bucket3_lease_retry_action");
     g_fn_fed_boot   = dlsym(h, "kont_eq_live_federation_boot_admitted");
+    g_fn_cold_trim  = dlsym(h, "kont_eq_cold_expert_trim_action");
+    g_fn_daemon_t1  = dlsym(h, "kont_eq_daemon_tier1_verify_admission");
+    g_fn_b3_health  = dlsym(h, "kont_eq_bucket3_cadence_telemetry_healthy");
+    g_fn_backoff_bud = dlsym(h, "kont_eq_contention_backoff_total_budget_ms");
     return (g_fn_resync && g_fn_root_w && g_fn_horizon &&
             g_fn_scratch && g_fn_ewma && g_fn_regime &&
             g_fn_sc3_ucap && g_fn_quot_acc && g_fn_coexist && g_fn_latent &&
             g_fn_sgpt_mode && g_fn_cot_plan && g_fn_plast_gate && g_fn_l0_admit &&
             g_fn_b3_slab && g_fn_b3_sel && g_fn_b3_rep && g_fn_b1_verd &&
             g_fn_tmode && g_fn_xv_step && g_fn_xv_verd && g_fn_fed_l0 &&
-            g_fn_tpl_align && g_fn_b3_cad && g_fn_b3_retry && g_fn_fed_boot) ? 1 : 0;
+            g_fn_tpl_align && g_fn_b3_cad && g_fn_b3_retry && g_fn_fed_boot &&
+            g_fn_cold_trim && g_fn_daemon_t1 && g_fn_b3_health && g_fn_backoff_bud) ? 1 : 0;
 }
 
 static int64_t kont_call_resync(int so, int es, int cg, int64_t db, int64_t da, int64_t tp) {
@@ -263,6 +280,18 @@ static int64_t kont_call_b3_retry(int tc, int si, int64_t att, int64_t ma, int64
 static int64_t kont_call_fed_boot(int hs, int64_t ci, int64_t tl, int64_t eh, int64_t lr) {
     return (int64_t)g_fn_fed_boot((uint8_t)hs, (uint64_t)ci, (uint64_t)tl, (uint64_t)eh, (uint64_t)lr);
 }
+static int64_t kont_call_cold_trim(int moe, int act, int64_t hd, int64_t hc, int64_t rss, int64_t cap, int64_t pr) {
+    return (int64_t)g_fn_cold_trim((uint8_t)moe, (uint8_t)act, (uint64_t)hd, (uint64_t)hc, (uint64_t)rss, (uint64_t)cap, (uint64_t)pr);
+}
+static int64_t kont_call_daemon_t1(int sd, int en, int64_t pr, int64_t ar, int64_t ma, int64_t ig) {
+    return (int64_t)g_fn_daemon_t1((uint8_t)sd, (uint8_t)en, (uint64_t)pr, (uint64_t)ar, (uint64_t)ma, (uint64_t)ig);
+}
+static int64_t kont_call_b3_health(int64_t ci, int64_t tl, int64_t ts, int64_t mt) {
+    return (int64_t)g_fn_b3_health((uint64_t)ci, (uint64_t)tl, (uint64_t)ts, (uint64_t)mt);
+}
+static int64_t kont_call_backoff_bud(int64_t ma, int64_t bm, int64_t cm) {
+    return (int64_t)g_fn_backoff_bud((uint64_t)ma, (uint64_t)bm, (uint64_t)cm);
+}
 END-C
 )
   (define %oracle-load! (c-lambda (UTF-8-string UTF-8-string) int "kont_oracle_load"))
@@ -291,7 +320,11 @@ END-C
   (define %lean-template-prefix-align (c-lambda (int int int64 int64 int64 int64) int64 "kont_call_tpl_align"))
   (define %lean-b3-cutset-cadence (c-lambda (int64 int64 int64 int64 int64) int64 "kont_call_b3_cad"))
   (define %lean-b3-lease-retry (c-lambda (int int int64 int64 int64 int64) int64 "kont_call_b3_retry"))
-  (define %lean-live-fed-boot (c-lambda (int int64 int64 int64 int64) int64 "kont_call_fed_boot")))
+  (define %lean-live-fed-boot (c-lambda (int int64 int64 int64 int64) int64 "kont_call_fed_boot"))
+  (define %lean-cold-expert-trim (c-lambda (int int int64 int64 int64 int64 int64) int64 "kont_call_cold_trim"))
+  (define %lean-daemon-tier1-admit (c-lambda (int int int64 int64 int64 int64) int64 "kont_call_daemon_t1"))
+  (define %lean-b3-cadence-healthy (c-lambda (int64 int64 int64 int64) int64 "kont_call_b3_health"))
+  (define %lean-contention-backoff-budget (c-lambda (int64 int64 int64) int64 "kont_call_backoff_bud")))
 
 (def (%lcg-next (s : :fixnum)) => :fixnum
   (fxand (fx+ (fx* (fxand s #x7fffff) 1103515245) 12345) #x3fffffff))
@@ -549,8 +582,39 @@ END-C
                   (qsm.live-federation-boot-admitted hs? ci tl eh lr)
                   (%lean-live-fed-boot (if hs? 1 0) ci tl eh lr)
                   (list hs? ci tl eh lr)))
+          ;; 27. `coldExpertTrimAction`
+          (let* ((moe? (fx= (next-r! 2) 1)) (act? (fx= (next-r! 2) 1))
+                 (hd (next-r! 8)) (hc (next-r! 5))
+                 (rss (fx* 128 (next-r! 80))) (cap (fx* 256 (next-r! 32)))
+                 (pr (next-r! 3)))
+            (chk! "cold-expert-trim-action"
+                  (qsm.cold-expert-trim-action moe? act? hd hc rss cap pr)
+                  (%lean-cold-expert-trim (if moe? 1 0) (if act? 1 0) hd hc rss cap pr)
+                  (list moe? act? hd hc rss cap pr)))
+          ;; 28. `daemonTier1VerifyAdmission`
+          (let* ((sd? (fx= (next-r! 2) 1)) (en? (fx= (next-r! 2) 1))
+                 (pr (next-r! 3)) (ar (next-r! 6)) (ma (next-r! 4)) (ig (next-r! 4)))
+            (chk! "daemon-tier1-verify-admission"
+                  (qsm.daemon-tier1-verify-admission sd? en? pr ar ma ig)
+                  (%lean-daemon-tier1-admit (if sd? 1 0) (if en? 1 0) pr ar ma ig)
+                  (list sd? en? pr ar ma ig)))
+          ;; 29. `bucket3CadenceTelemetryHealthy`
+          (let* ((ci (next-r! 20)) (tl (if (fx= (next-r! 6) 0) 300 (next-r! 24)))
+                 (ts (next-r! 24)) (mt (next-r! 24)))
+            (chk! "bucket3-cadence-telemetry-healthy"
+                  (if (qsm.bucket3-cadence-telemetry-healthy? ci tl ts mt) 1 0)
+                  (%lean-b3-cadence-healthy ci tl ts mt)
+                  (list ci tl ts mt)))
+          ;; 30. `contentionBackoffTotalBudgetMs`
+          (let* ((ma (next-r! 20))
+                 (bm (if (fx= (next-r! 10) 0) 0 (fx+ 50 (next-r! 600))))
+                 (cm (if (fx= (next-r! 8) 0) 65000 (fx+ 100 (next-r! 4000)))))
+            (chk! "contention-backoff-total-budget-ms"
+                  (qsm.contention-backoff-total-budget-ms ma bm cm)
+                  (%lean-contention-backoff-budget ma bm cm)
+                  (list ma bm cm)))
           (lp (fx+ i 1))))
-      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=26 samples_per_law=" samples
+      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=30 samples_per_law=" samples
                  " total_checks=" total " mismatches=" mismatches)
       total)))
 
