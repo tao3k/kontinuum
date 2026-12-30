@@ -18,18 +18,19 @@
 ;;;      mutations), while CPU restores post-`A_m` `b_h4` and runs ONLY `M_m`!
 
 (import (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/kernel/s-tile-lang/objects)
+        :tao3k/kontinuum/kernel/s-tile-lang/objects
+        "./split-ind-gu-nr2-dot.ss")
 
 (export emit-per-expert-sliced-moe-split-ind-tiles-ast)
 
 ;; ============================================================================
 ;; 1. Split Gate+Up GPU-Resident Indirect Kernel (`8` bufs <= 12)
-;;    `grid = (ceil(ff_e/4), B*K, 1)`, `tg = (64, 1, 1)` (2 warps: `sg=0` Gate, `sg=1` Up
-;;    in parallel + 16B `sh_g[4]` uniform-barrier combine; Lean `split_ind_gu_64t_dual_warp_equivalence_sound`).
+;;    `grid = (ceil(ff_e/4), B*K, 1)`, `tg = (64, 1, 1)` (2 warps, zero SRAM,
+;;    zero barrier: `sg=0` owns `r0..r0+1`, `sg=1` owns `r0+2..r0+3`, single-X
+;;    load across Gate+Up via `emit-split-gu-nr2-dot`, `0-ULP` exact).
 ;; ============================================================================
-(def (%emit-moe-gu-split-ind L kname dot4-sym blk-shift blk-bytes)
-  (let ((ro  (.call L .gptr-ro 'uchar))
-        (fro (.call L .gptr-ro 'float)))
+(def (%emit-moe-gu-split-ind L kname dtype-sym blk-shift blk-bytes)
+  (let ((fro (.call L .gptr-ro 'float)))
     (.call L .kernel-2d kname
       (list (.call L .buf-arg (.call L .gptr-ro 'ulong) 'e2addr_g 0)
             (.call L .buf-arg (.call L .gptr-ro 'ulong) 'e2addr_u 1)
@@ -46,15 +47,14 @@
             (.call L .const-arg 'uint 'floor_root_q16 12)
             (.call L .const-arg 'uint 'floor_q16 13)
             (.call L .const-arg 'uint 'meta_pack 14))
-      `(,(.call L .local-arr 'float 'sh_g 4)
-        (if (!= (ref miss_flag (u 0)) (u 0)) ((return)))
+      `((if (!= (ref miss_flag (u 0)) (u 0)) ((return)))
         (decl uint act_kind  (bit-and meta_pack (u 3)))
         (decl uint root_b    (bit-and (shr meta_pack (int 2)) (u 63)))
         (decl uint k_min     (bit-and (shr meta_pack (int 8)) (u 255)))
         (decl uint layer_idx (shr meta_pack (int 16)))
-        (decl uint r0 (* ,(.call L .gid-x) (u 4)))
+        (decl uint r0_tg (* ,(.call L .gid-x) (u 4)))
         (decl uint bk ,(.call L .gid-y))
-        (if (or (>= r0 ff_e) (== K (u 0))) ((return)))
+        (if (or (>= r0_tg ff_e) (== K (u 0))) ((return)))
         (decl uint b (/ bk K))
         (decl uint k (% bk K))
         (decl uint base (* b K))
@@ -138,26 +138,11 @@
            (if (and (== ,(.call L .gid-x) (u 0)) (== sg (u 0)) (== lane (u 0)))
              ((set! (ref eff_w bk) (?: (!= is_kept (u 0)) (* wk (/ tot_w (call max keep_w (f 1e-12)))) (f 0.0)))))
            (if (== is_kept (u 0)) ((return)))))
+        (decl uint r0 (+ r0_tg (* sg (u 2))))
+        (if (>= r0 ff_e) ((return)))
         (decl ulong rb (* (call ulong (shr H (int ,blk-shift))) (ul ,blk-bytes)))
         (decl ,fro xrow (+ x (* (call ulong b) (call ulong H))))
-        (decl float4 uv (call float4 (f 0.0)))
-        (if (== sg (u 0))
-          ((decl ,ro wg (cast ,ro ag))
-           (decl float4 gv (call ,dot4-sym wg rb r0 ff_e xrow H lane))
-           (if (== lane (u 0))
-             ((set! (ref sh_g (int 0)) (field gv x))
-              (set! (ref sh_g (int 1)) (field gv y))
-              (set! (ref sh_g (int 2)) (field gv z))
-              (set! (ref sh_g (int 3)) (field gv w)))))
-          ((decl ,ro wu (cast ,ro au))
-           (set! uv (call ,dot4-sym wu rb r0 ff_e xrow H lane))))
-        ,(.call L .local-sync)
-        (if (and (== sg (u 1)) (== lane (u 0)))
-          ((decl ulong ob (+ (* (call ulong bk) (call ulong ff_e)) (call ulong r0)))
-           (if (< (+ r0 (u 0)) ff_e) ((set! (ref moe_act (+ ob (ul 0))) (* (call mg_act (ref sh_g (int 0)) act_kind) (field uv x)))))
-           (if (< (+ r0 (u 1)) ff_e) ((set! (ref moe_act (+ ob (ul 1))) (* (call mg_act (ref sh_g (int 1)) act_kind) (field uv y)))))
-           (if (< (+ r0 (u 2)) ff_e) ((set! (ref moe_act (+ ob (ul 2))) (* (call mg_act (ref sh_g (int 2)) act_kind) (field uv z)))))
-           (if (< (+ r0 (u 3)) ff_e) ((set! (ref moe_act (+ ob (ul 3))) (* (call mg_act (ref sh_g (int 3)) act_kind) (field uv w)))))))))))
+        ,@(emit-split-gu-nr2-dot L dtype-sym)))))
 
 ;; ============================================================================
 ;; 2. Miss-Flag-Gated GDN Conv1D + SiLU (`5` bufs <= 12, `miss_flag` @ buf 8)
@@ -648,9 +633,8 @@
 ;; Compact Indirect Gate+Up: `7 <= 12` bufs, `5 <= 8` imms.
 ;;    Launched indirectly with `{ceil(ff_e/4), n_kept, 1}` (`384` TGs vs `1,024` TGs at `k_kept=3`!),
 ;;    ZERO `O(K^2)` routing loop, ZERO wasted pruned TGs, ZERO `top_w`/`eff_w` reads!
-(def (%emit-moe-gu-split-ind-compact L kname dot4-sym blk-shift blk-bytes)
-  (let ((ro  (.call L .gptr-ro 'uchar))
-        (fro (.call L .gptr-ro 'float)))
+(def (%emit-moe-gu-split-ind-compact L kname dtype-sym blk-shift blk-bytes)
+  (let ((fro (.call L .gptr-ro 'float)))
     (.call L .kernel-2d kname
       (list (.call L .buf-arg (.call L .gptr-ro 'ulong) 'e2addr_g 0)
             (.call L .buf-arg (.call L .gptr-ro 'ulong) 'e2addr_u 1)
@@ -664,9 +648,8 @@
             (.call L .const-arg 'uint 'E 9)
             (.call L .const-arg 'uint 'K 10)
             (.call L .const-arg 'uint 'act_kind 11))
-      `(,(.call L .local-arr 'float 'sh_g 4)
-        (if (!= (ref miss_flag (u 0)) (u 0)) ((return)))
-        (decl uint r0 (* ,(.call L .gid-x) (u 4)))
+      `((if (!= (ref miss_flag (u 0)) (u 0)) ((return)))
+        (decl uint r0 (+ (* ,(.call L .gid-x) (u 4)) (* sg (u 2))))
         (if (or (>= r0 ff_e) (== K (u 0))) ((return)))
         (decl uint entry (ref kept_bk ,(.call L .gid-y)))
         (decl uint b (shr entry (int 8)))
@@ -678,24 +661,7 @@
         (if (or (== ag (ul 0)) (== au (ul 0))) ((return)))
         (decl ulong rb (* (call ulong (shr H (int ,blk-shift))) (ul ,blk-bytes)))
         (decl ,fro xrow (+ x (* (call ulong b) (call ulong H))))
-        (decl float4 uv (call float4 (f 0.0)))
-        (if (== sg (u 0))
-          ((decl ,ro wg (cast ,ro ag))
-           (decl float4 gv (call ,dot4-sym wg rb r0 ff_e xrow H lane))
-           (if (== lane (u 0))
-             ((set! (ref sh_g (int 0)) (field gv x))
-              (set! (ref sh_g (int 1)) (field gv y))
-              (set! (ref sh_g (int 2)) (field gv z))
-              (set! (ref sh_g (int 3)) (field gv w)))))
-          ((decl ,ro wu (cast ,ro au))
-           (set! uv (call ,dot4-sym wu rb r0 ff_e xrow H lane))))
-        ,(.call L .local-sync)
-        (if (and (== sg (u 1)) (== lane (u 0)))
-          ((decl ulong ob (+ (* (call ulong bk) (call ulong ff_e)) (call ulong r0)))
-           (if (< (+ r0 (u 0)) ff_e) ((set! (ref moe_act (+ ob (ul 0))) (* (call mg_act (ref sh_g (int 0)) act_kind) (field uv x)))))
-           (if (< (+ r0 (u 1)) ff_e) ((set! (ref moe_act (+ ob (ul 1))) (* (call mg_act (ref sh_g (int 1)) act_kind) (field uv y)))))
-           (if (< (+ r0 (u 2)) ff_e) ((set! (ref moe_act (+ ob (ul 2))) (* (call mg_act (ref sh_g (int 2)) act_kind) (field uv z)))))
-           (if (< (+ r0 (u 3)) ff_e) ((set! (ref moe_act (+ ob (ul 3))) (* (call mg_act (ref sh_g (int 3)) act_kind) (field uv w)))))))))))
+        ,@(emit-split-gu-nr2-dot L dtype-sym)))))
 
 ;; Compact 4-Warp Strided Down-Accum: `8 <= 12` bufs, `4 <= 8` imms.
 ;;    `grid = (ceil(H/4), B, 1)`, `tg = (128, 1, 1)` (4 warps, `16` shared floats — halves TG
@@ -757,22 +723,22 @@
 
 (def (emit-per-expert-sliced-moe-split-ind-tiles-ast (lowering MetalTileLowering.))
   (list
-    (%emit-moe-gu-split-ind lowering 'mg_moe_gu_split_ind_iq4xs 'mg_dot4_iq4_xs 8 136)
-    (%emit-moe-gu-split-ind lowering 'mg_moe_gu_split_ind_q4_k  'mg_dot4_q4_k   8 144)
-    (%emit-moe-gu-split-ind lowering 'mg_moe_gu_split_ind_q5_k  'mg_dot4_q5_k   8 176)
-    (%emit-moe-gu-split-ind lowering 'mg_moe_gu_split_ind_q8_0  'mg_dot4_q8_0   5 34)
-    (%emit-moe-gu-split-ind lowering 'mg_moe_gu_split_ind_q4_0  'mg_dot4_q4_0   5 18)
+    (%emit-moe-gu-split-ind lowering 'mg_moe_gu_split_ind_iq4xs 'iq4xs 8 136)
+    (%emit-moe-gu-split-ind lowering 'mg_moe_gu_split_ind_q4_k  'q4_k  8 144)
+    (%emit-moe-gu-split-ind lowering 'mg_moe_gu_split_ind_q5_k  'q5_k  8 176)
+    (%emit-moe-gu-split-ind lowering 'mg_moe_gu_split_ind_q8_0  'q8_0  5 34)
+    (%emit-moe-gu-split-ind lowering 'mg_moe_gu_split_ind_q4_0  'q4_0  5 18)
     (%emit-gdn-conv1d-silu-gated)
     (%emit-gdn-recurrence-b1-gated lowering)
     (%emit-ple-gate-and-conv-gated)
     (%emit-split-ind-args-init)
     (%emit-split-ind-args-gate)
     (%emit-moe-split-ind-plan)
-    (%emit-moe-gu-split-ind-compact lowering 'mg_moe_gu_split_ind_compact_iq4xs 'mg_dot4_iq4_xs 8 136)
-    (%emit-moe-gu-split-ind-compact lowering 'mg_moe_gu_split_ind_compact_q4_k  'mg_dot4_q4_k   8 144)
-    (%emit-moe-gu-split-ind-compact lowering 'mg_moe_gu_split_ind_compact_q5_k  'mg_dot4_q5_k   8 176)
-    (%emit-moe-gu-split-ind-compact lowering 'mg_moe_gu_split_ind_compact_q8_0  'mg_dot4_q8_0   5 34)
-    (%emit-moe-gu-split-ind-compact lowering 'mg_moe_gu_split_ind_compact_q4_0  'mg_dot4_q4_0   5 18)
+    (%emit-moe-gu-split-ind-compact lowering 'mg_moe_gu_split_ind_compact_iq4xs 'iq4xs 8 136)
+    (%emit-moe-gu-split-ind-compact lowering 'mg_moe_gu_split_ind_compact_q4_k  'q4_k  8 144)
+    (%emit-moe-gu-split-ind-compact lowering 'mg_moe_gu_split_ind_compact_q5_k  'q5_k  8 176)
+    (%emit-moe-gu-split-ind-compact lowering 'mg_moe_gu_split_ind_compact_q8_0  'q8_0  5 34)
+    (%emit-moe-gu-split-ind-compact lowering 'mg_moe_gu_split_ind_compact_q4_0  'q4_0  5 18)
     (%emit-moe-down-ind-compact     lowering 'mg_moe_down_ind_compact_iq4xs     'mg_dot4_iq4_xs 8 136)
     (%emit-moe-down-ind-compact     lowering 'mg_moe_down_ind_compact_q4_k      'mg_dot4_q4_k   8 144)
     (%emit-moe-down-ind-compact     lowering 'mg_moe_down_ind_compact_q5_k      'mg_dot4_q5_k   8 176)

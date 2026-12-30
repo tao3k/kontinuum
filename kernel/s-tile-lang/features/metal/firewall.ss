@@ -91,7 +91,11 @@
     (q4-0-gemv-packed-u16x4-unaligned-replay
      . ((scope . q4-0-gemv-decode)
         (severity . block)
-        (reason . "Issuing 8-byte packed_ushort4 (uint2) loads across 18-byte (2B-aligned) Q4_0 blocks in memory-bound B=1 GEMV regresses +25.1% on Apple Silicon via unaligned LSU replay and uint->ushort shifts; keep four 2B ushort loads in mg_q4_0_zshift_blk8")))))
+        (reason . "Issuing 8-byte packed_ushort4 (uint2) loads across 18-byte (2B-aligned) Q4_0 blocks in memory-bound B=1 GEMV regresses +25.1% on Apple Silicon via unaligned LSU replay and uint->ushort shifts; keep four 2B ushort loads in mg_q4_0_zshift_blk8")))
+    (iq4xs-gemv-16lane-sb2-lut-reg-spill
+     . ((scope . iq4xs-gemv-decode)
+        (severity . block)
+        (reason . "Widening IQ4_XS B=1 GEMV from 32-lane/SB uint loads to 16-lane/SB uint2 sb2 regresses +16.3% on Apple Silicon due to 2x constant-LUT kMgIq4Nl serialization and 32 live float registers dropping occupancy; keep 32-lane mg_iq4_xs_sb")))))
 
 (def (resolve-metal-knowledge-ledger (physics MetalAppleSiliconPhysics.))
   +metal-knowledge-ledger+)

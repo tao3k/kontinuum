@@ -113,6 +113,7 @@
         "features/jacobi-lookahead/draft-federation-arbiter"
         "features/jacobi-lookahead/collapse-frontier-cache"
         "features/jacobi-lookahead/tree-grammar-session"
+        "features/jacobi-lookahead/tree-grammar-step-helpers"
         "features/jacobi-lookahead/tree-grammar-driver"
         "features/think-oopp/types"
         "features/think-oopp/policy"

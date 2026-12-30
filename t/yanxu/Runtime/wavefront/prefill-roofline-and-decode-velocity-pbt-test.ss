@@ -486,11 +486,11 @@
       (check (pre-wired-grouped-gemm-dn-dtype-supported? 99) => #f)
       (let ((gg-ast (emit-per-expert-sliced-moe-grouped-gemm-tiles-ast MetalTileLowering.)))
         (check (%sexp-contains? gg-ast 'mg_moe_dn_camx_wave_q6_k) => #t))
-      ;; 4. `64t` Dual-Warp Parallel Gate/Up `mg_moe_gu_split_ind_*` AST check (`RED-NEG-PRDV-48A`)
+      ;; 4. `64t` Zero-Barrier Single-X-Load `NR=2` Dual-Stream `mg_moe_gu_split_ind_*` AST check (`RED-NEG-PRDV-48A`)
       (let ((sp-ast (emit-per-expert-sliced-moe-split-ind-tiles-ast MetalTileLowering.)))
-        (check (%sexp-contains? sp-ast 'sh_g) => #t)
-        (check (%sexp-contains? sp-ast '(== sg (u 0))) => #t)
-        (check (%sexp-contains? sp-ast '(and (== sg (u 1)) (== lane (u 0)))) => #t)))
+        (check (%sexp-contains? sp-ast 'sh_g) => #f)
+        (check (%sexp-contains? sp-ast '(* sg (u 2))) => #t)
+        (check (%sexp-contains? sp-ast 'mg_q5_k_sb2) => #t)))
 
     (test-case "Round-10: Expert-Tile Density Pareto, Fisher Waterfilling, Swap-Free OOPP Closure & Live HTTP Hot-Reload"
       ;; 1. Expert-Tile Density Pareto Split (`RED-NEG-PRDV-49A`):

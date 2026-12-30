@@ -436,6 +436,7 @@
         "features/idwr-mesh/dflash-session-lifecycle"
         "features/idwr-mesh/wave-session-core"
         "features/idwr-mesh/wave-session-runner"
+        "features/idwr-mesh/full-rt-slot-orchestrator-core"
         "features/idwr-mesh/full-rt-slot-orchestrator"
         "features/idwr-mesh/worker-tier1-trim-actor"
         "features/idwr-mesh/quiescent-post-turn-actor"
