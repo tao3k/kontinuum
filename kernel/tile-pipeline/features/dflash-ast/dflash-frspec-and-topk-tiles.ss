@@ -656,9 +656,8 @@
 
 ;; 8d. Zero-Logits-Traffic Fused `Q4_0_GPU` FR-Spec LM-Head + Softcap + Warp-Parallel Top-2
 ;;     + Exact Online `(m_b, Z_b, E_b)` (`mg_dflash_lmhead_q4gpu_top2_m{8,16}`):
-;;     Eliminates the `4.2 MiB` global FP32 `logits` write + `4.2 MiB` read (`16x` less DRAM
-;;     traffic, 1 fewer dispatch) by reducing all 64 SRAM logits per row right inside the MMA
-;;     epilogue via 1 warp/row (`2` logits/lane, `warp-max`, `warp-min`, `warp-sum`).
+;;     `256t bn=64` maximizes `sA` reuse (`2x` vs `128t bn=32`) and halves `n_blks` merge traffic,
+;;     while hoisting scalar `tanh`/`log` onto `lane == 0` via `simd_broadcast(..., 0)` (`0-ULP` exact).
 (.def (DFlashFrSpecQ4GpuTop2Op. self [TileOpBase.])
   op-family: 'dflash-block-diffusion
   feature-name: 'dflash-parallel-draft
@@ -694,20 +693,25 @@
                           ((set! lv0 lv1) (set! li0 li1)))
                         (decl float w1  (warp-max lv0))
                         (decl uint  wi1 (warp-min (?: (== lv0 w1) li0 (u 4294967295))))
-                        (decl float m_b  (?: (> softcap (f 0.0))
-                                             (* softcap (call tanh (call clamp (/ w0 softcap) (neg (f 20.0)) (f 20.0))))
-                                             w0))
-                        (decl float m1_b (?: (> softcap (f 0.0))
-                                             (* softcap (call tanh (call clamp (/ w1 softcap) (neg (f 20.0)) (f 20.0))))
-                                             w1))
-                        (decl float c_cut (- m_b (f 30.0)))
+                        (decl float m_b (f 0.0))
+                        (decl float m1_b (f 0.0))
                         (decl float lv_cut (neg (f 1e+30)))
-                        (if (> softcap (f 0.0))
-                          ((decl float lim (* softcap (f 0.9995)))
-                           (if (and (> c_cut (neg lim)) (< c_cut lim))
-                             ((decl float r_cut (/ c_cut softcap))
-                              (set! lv_cut (* (* (f 0.5) softcap) (call log (/ (+ (f 1.0) r_cut) (- (f 1.0) r_cut))))))))
-                          ((set! lv_cut c_cut)))
+                        (if (== lane (u 0))
+                          ((set! m_b  (?: (> softcap (f 0.0))
+                                          (* softcap (call tanh (call clamp (/ w0 softcap) (neg (f 20.0)) (f 20.0))))
+                                          w0))
+                           (set! m1_b (?: (> softcap (f 0.0))
+                                          (* softcap (call tanh (call clamp (/ w1 softcap) (neg (f 20.0)) (f 20.0))))
+                                          w1))
+                           (decl float c_cut (- m_b (f 30.0)))
+                           (if (> softcap (f 0.0))
+                             ((decl float lim (* softcap (f 0.9995)))
+                              (if (and (> c_cut (neg lim)) (< c_cut lim))
+                                ((decl float r_cut (/ c_cut softcap))
+                                 (set! lv_cut (* (* (f 0.5) softcap) (call log (/ (+ (f 1.0) r_cut) (- (f 1.0) r_cut))))))))
+                             ((set! lv_cut c_cut)))))
+                        (set! m_b    (call simd_broadcast m_b 0))
+                        (set! lv_cut (call simd_broadcast lv_cut 0))
                         (decl float zl (f 0.0))
                         (decl float el (f 0.0))
                         (if (and (< col0 K_fr) (> va lv_cut))

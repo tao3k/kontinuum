@@ -220,10 +220,11 @@
                (p-cb8 (%cbn-pso-for-dtype prog tp.lm-dtype #f))
                (p-cb16 (%cbn-pso-for-dtype prog tp.lm-dtype #t)) (p-cbr (%pso1 prog "mg_dflash_cbn_reduce_top2_b")) (nblks (%cdiv V 32))
                (p-wks8 (%pso1 prog "mg_qmm_q4gpu_wks_sk_m8"))
-               (p-wks16 (%pso1 prog "mg_qmm_q4gpu_wks_sk_m16"))
                (p-sk8 (if (fx>= p-wks8 0) p-wks8 (%pso1 prog "mg_qmm_q4gpu_sk_m8")))
-               (p-sk16 (if (fx>= p-wks16 0) p-wks16 (%pso1 prog "mg_qmm_q4gpu_sk_m16")))
-               (wks8? (fx>= p-wks8 0)) (wks16? (fx>= p-wks16 0))
+               ;; Keep `Q4_0_GPU` `wks_sk_m8` strictly on `B <= 8` and `128t` `sk_m16` on `B = 9..16`
+               ;; (`256t` `wks_sk_m16` reduces TG/core occupancy on `M=16`: `12.09 -> 7.58 ms`, `-37.3%`).
+               (p-sk16 (%pso1 prog "mg_qmm_q4gpu_sk_m16"))
+               (wks8? (fx>= p-wks8 0)) (wks16? #f)
                (p-top2-m8 (%pso1 prog "mg_dflash_lmhead_q4gpu_top2_m8"))
                (p-top2-m16 (%pso1 prog "mg_dflash_lmhead_q4gpu_top2_m16"))
                (p-top2-mg (%pso1 prog "mg_dflash_lmhead_top2_merge_b"))
