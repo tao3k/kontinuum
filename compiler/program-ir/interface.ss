@@ -5,8 +5,11 @@
 ;;; Stateless Compiler Interface for `Compiler.ProgramIr`.
 (import (only-in :clan/poo/object .def .o)
         "types.ss"
+        "objects.ss"
         (prefix-in "core.ss" core.))
-(export ProgramIr)
+(export ProgramIr
+        (import: "types.ss")
+        (import: "objects.ss"))
 
 (.def ProgramIr
   identity: 'program-ir

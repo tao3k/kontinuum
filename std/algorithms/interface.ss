@@ -6,9 +6,12 @@
 
 (import (only-in :clan/poo/object .def .o)
         "types.ss"
+        "objects.ss"
         (prefix-in "objects.ss" impl.))
 
-(export Algorithms)
+(export Algorithms
+        (import: "types.ss")
+        (import: "objects.ss"))
 
 (.def Algorithms
   identity: 'algorithms

@@ -29,7 +29,7 @@
 (import :std/sync/atomic
         (only-in :clan/poo/object .o .@ .call .ref .all-slots object?)
         :tao3k/kontinuum/std/algorithms/pareto-overlap-model
-        :tao3k/kontinuum/kernel/s-tile-lang/objects
+        :tao3k/kontinuum/kernel/s-tile-lang/interface
         "./tile-dispatch-cost-model.ss")
 
 (export

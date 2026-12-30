@@ -13,7 +13,7 @@
 ;;;     (`tile-descriptor-predict-us`).
 
 (import (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/kernel/s-tile-lang/objects)
+        :tao3k/kontinuum/kernel/s-tile-lang/interface)
 
 (export
   %cdiv

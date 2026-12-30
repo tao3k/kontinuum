@@ -5,8 +5,11 @@
 ;;; Pure-Scheme Reference Oracle Interface for `Models.Oracles`.
 (import (only-in :clan/poo/object .def .o)
         "types.ss"
+        "objects.ss"
         (prefix-in "core-oracles.ss" co.))
-(export ModelsOracles)
+(export ModelsOracles
+        (import: "types.ss")
+        (import: "objects.ss"))
 
 (.def ModelsOracles
   identity: 'oracles

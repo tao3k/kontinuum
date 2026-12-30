@@ -5,8 +5,11 @@
 (import (only-in :clan/poo/object .def .o)
         :tao3k/kontinuum/compiler/abi/interface-macro
         "types.ss"
+        "objects.ss"
         (prefix-in "objects.ss" impl.))
-(export MlaMoeModel)
+(export MlaMoeModel
+        (import: "types.ss")
+        (import: "objects.ss"))
 
 (.def MlaMoeModel
   identity: 'mla-moe

@@ -5,10 +5,12 @@
 ;;; Yuanxu Feature Interface for `+self-evolving-verifier`.
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" SevFeatureScopeType)
-        (only-in "./objects.ss" EnableSelfEvolvingVerifier))
+        "./types.ss"
+        "./objects.ss")
 
-(export Feature)
+(export Feature
+        (import: "./types.ss")
+        (import: "./objects.ss"))
 
 (.def Feature
   requires: '()

@@ -8,7 +8,7 @@
 
 (import (only-in :clan/poo/object .@)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops pack-gpu-dispatch-256b!)
-        (only-in :tao3k/kontinuum/kernel/s-tile-lang/objects metal-splitk-wks-admissible?)
+        (only-in :tao3k/kontinuum/kernel/s-tile-lang/interface metal-splitk-wks-admissible?)
         :tao3k/kontinuum/std/algorithms/entropy-tree-governor
         (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp current-epistemic-collapse-think-oopp-spec)
         :tao3k/kontinuum/runtime/wavefront/device-program

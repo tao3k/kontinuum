@@ -5,8 +5,11 @@
 (import (only-in :clan/poo/object .def .o)
         :tao3k/kontinuum/compiler/abi/interface-macro
         "types.ss"
+        "objects.ss"
         (prefix-in "objects.ss" impl.))
-(export AscentScheduler)
+(export AscentScheduler
+        (import: "types.ss")
+        (import: "objects.ss"))
 
 (.def AscentScheduler
   identity: 'ascent-scheduler

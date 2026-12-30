@@ -28,7 +28,7 @@
         :tao3k/kontinuum/std/testing/operator-bench
         :tao3k/kontinuum/std/testing/syntax
         :tao3k/kontinuum/compiler/abi/c-ast
-        :tao3k/kontinuum/kernel/s-tile-lang/objects
+        :tao3k/kontinuum/kernel/s-tile-lang/interface
         "hardware-timing.ss"
         "operator-spec-proto.ss"
         "s-tile-lang-shannon-metal-codecs.ss")

@@ -44,7 +44,7 @@
                  host-thread-join!
                  host-thread-yield!)
         :tao3k/kontinuum/compiler/abi/c-ast
-        :tao3k/kontinuum/kernel/s-tile-lang/objects
+        :tao3k/kontinuum/kernel/s-tile-lang/interface
         "hardware-timing.ss")
 
 (export

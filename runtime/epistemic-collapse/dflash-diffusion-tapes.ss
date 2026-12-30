@@ -16,7 +16,7 @@
                  dag-fuse-adaptive-tapes!)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy
                  wavefront-inram-concurrent-dag-enabled?)
-        (only-in :tao3k/kontinuum/kernel/s-tile-lang/objects
+        (only-in :tao3k/kontinuum/kernel/s-tile-lang/interface
                  MetalTileLowering. Q4_0PackedWeightFormat. Q4_0RawWeightFormat. Bf16NativeWeightFormat.
                  BidirSwAttnTopology. BidirFullAttnTopology.
                  resolve-tile-batch-regime resolve-tile-attn-regime resolve-tile-lmhead-mode

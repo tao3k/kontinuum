@@ -5,10 +5,12 @@
 ;;; Yuanxu Feature Interface for `+margin-certified-depth-exit`.
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" McdeFeatureScopeType)
-        (only-in "./objects.ss" EnableMarginCertifiedDepthExit))
+        "./types.ss"
+        "./objects.ss")
 
-(export Feature)
+(export Feature
+        (import: "./types.ss")
+        (import: "./objects.ss"))
 
 (.def Feature
   requires: '()

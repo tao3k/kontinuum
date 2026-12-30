@@ -19,7 +19,7 @@
                  +kmajor-prefetch-q4k-op-catalog+)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/kmajor-prefetch-q6k-linear-tiles
                  +kmajor-prefetch-q6k-dense-op-catalog+)
-        :tao3k/kontinuum/kernel/s-tile-lang/objects)
+        :tao3k/kontinuum/kernel/s-tile-lang/interface)
 
 (export
   +baseline-fallback-tile-descriptors+

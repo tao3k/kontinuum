@@ -24,7 +24,7 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/zero-shift-hoisted-tiles
                  +cbn-verify-op-catalog+)
-        :tao3k/kontinuum/kernel/s-tile-lang/objects
+        :tao3k/kontinuum/kernel/s-tile-lang/interface
         "./ascend-davinci-ub-cube-router.ss"
         "./ordered-egraph-cps-mimo.ss"
         "./tile-descriptor-catalog.ss"

@@ -26,7 +26,7 @@
 (import (only-in :clan/poo/object .def)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  u32s->u8v-le pack-gpu-dispatch-256b!)
-        (only-in :tao3k/kontinuum/kernel/s-tile-lang/objects metal-splitk-wks-admissible?)
+        (only-in :tao3k/kontinuum/kernel/s-tile-lang/interface metal-splitk-wks-admissible?)
         :tao3k/kontinuum/std/contracts/objects
         "device-program.ss"
         "unified-wave-compiler.ss"

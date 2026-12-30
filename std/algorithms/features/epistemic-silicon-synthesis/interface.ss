@@ -5,10 +5,12 @@
 ;;; Yuanxu Feature Interface for `+epistemic-silicon-synthesis`.
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" EsjsFeatureScopeType)
-        (only-in "./objects.ss" EnableEpistemicSiliconSynthesis))
+        "./types.ss"
+        "./objects.ss")
 
-(export Feature)
+(export Feature
+        (import: "./types.ss")
+        (import: "./objects.ss"))
 
 (.def Feature
   requires: '()

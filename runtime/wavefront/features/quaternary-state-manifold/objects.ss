@@ -23,7 +23,7 @@
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/sgpt-plasticity-tiles
                  emit-sgpt-plasticity-tiles-ast)
         (only-in :tao3k/kontinuum/compiler/abi/c-ast render-msl-ast)
-        (only-in :tao3k/kontinuum/kernel/s-tile-lang/objects MetalTileLowering.)
+        (only-in :tao3k/kontinuum/kernel/s-tile-lang/interface MetalTileLowering.)
         "../../device-program.ss"
         "../../gdn-lineage-pool.ss"
         "./types.ss"

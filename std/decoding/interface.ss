@@ -7,13 +7,16 @@
 (import (only-in :clan/poo/object .def .o)
         :tao3k/kontinuum/std/protocols/decoding-contract
         "types.ss"
+        "objects.ss"
         "rules.ss"
         (prefix-in "funcs.ss" fn.)
         (prefix-in "objects.ss" impl.)
         (prefix-in "features/concept-quotient/objects.ss" cq.)
         (prefix-in "features/latent-bellman/objects.ss" lb.))
 
-(export Decoding)
+(export Decoding
+        (import: "types.ss")
+        (import: "objects.ss"))
 
 (.def Decoding
   identity: 'decoding

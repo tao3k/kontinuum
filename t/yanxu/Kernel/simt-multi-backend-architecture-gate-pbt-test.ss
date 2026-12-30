@@ -17,11 +17,13 @@
 ;;;      zero-hardcoding hardware-caps property tests
 ;;;   4. Cross-backend portable `s-tile-lang` primitive parity (`amx-attn-primitives.ss`
 ;;;      lowered identically to BOTH Metal and CUDA and certified by BOTH firewalls)
-;;;   5. Source-level unidirectional layer-boundary & SSOT anti-drift audit across
-;;;      `kernel/s-tile-lang/`, `kernel/tile-pipeline/`, `std/`, and `runtime/`
+;;;   5. Source-level unidirectional layer-boundary, SSOT anti-drift, and zero
+;;;      `kernel/s-tile-lang` internal-bypass audit across `kernel/`, `std/`,
+;;;      `compiler/`, `models/`, `reasoning/`, `runtime/`, and `server/`
 ;;;   6. Yuanxu `60ad102e` native Gerbil sibling re-export & Feature contract hygiene
-;;;      across ALL `kernel/**/interface.ss`, `runtime/inference-engine/**/interface.ss`,
-;;;      and repo-wide `**/features/*/interface.ss`
+;;;      across ALL `kernel/`, `compiler/`, `models/`, `std/`, and
+;;;      `runtime/inference-engine/` `interface.ss` modules, plus repo-wide
+;;;      `**/features/*/interface.ss` compliance
 
 (import :std/test
         (only-in :clan/poo/object .@ .call .o object?)
@@ -71,14 +73,20 @@
       ((fx= m 0) #t)
       ((fx< n m) #f)
       (else
-       (let ((lim (fx- n m)))
+       (let ((lim (fx- n m))
+             (c0  (string-ref sub 0))
+             (cm1 (string-ref sub (fx- m 1)))
+             (m-1 (fx- m 1)))
          (let lp ((i 0))
            (if (fx> i lim)
              #f
-             (let cmp ((j 0))
-               (cond ((fx>= j m) #t)
-                     ((char=? (string-ref s (fx+ i j)) (string-ref sub j)) (cmp (fx+ j 1)))
-                     (else (lp (fx+ i 1))))))))))))
+             (if (and (char=? (string-ref s i) c0)
+                      (char=? (string-ref s (fx+ i m-1)) cm1))
+               (let cmp ((j 1))
+                 (cond ((fx>= j m-1) #t)
+                       ((char=? (string-ref s (fx+ i j)) (string-ref sub j)) (cmp (fx+ j 1)))
+                       (else (lp (fx+ i 1)))))
+               (lp (fx+ i 1))))))))))
 
 ;; Recursively list all `.ss` source files under a directory without invoking shell tools.
 (def (%list-ss-files (dir : :string)) => :list
@@ -112,14 +120,15 @@
         ((char=? (string-ref line i) #\;) #t)
         (else #f)))))
 
-(def (%file-contains-any-substring? (path : :string) (needles : :list))
+(def (%file-contains-any-substring? (path : :string) (needles : :list) (prefilter #f))
   (call-with-input-file path
     (lambda (port)
       (let lp ()
         (let ((line (read-line port)))
           (if (eof-object? line)
             #f
-            (if (%comment-line? line)
+            (if (or (%comment-line? line)
+                    (and prefilter (not (%string-contains? line prefilter))))
               (lp)
               (let check-ns ((ns needles))
                 (cond
@@ -127,12 +136,12 @@
                   ((%string-contains? line (car ns)) (car ns))
                   (else (check-ns (cdr ns))))))))))))
 
-(def (%scan-forbidden-imports (dir : :string) (forbidden-substrings : :list)) => :list
+(def (%scan-forbidden-imports (dir : :string) (forbidden-substrings : :list) (prefilter #f)) => :list
   (let lp ((files (%list-ss-files dir)) (hits '()))
     (if (null? files)
       (reverse hits)
       (let* ((f (car files))
-             (m (%file-contains-any-substring? f forbidden-substrings)))
+             (m (%file-contains-any-substring? f forbidden-substrings prefilter)))
         (lp (cdr files)
             (if m (cons (list f m) hits) hits))))))
 
@@ -336,15 +345,60 @@
                  ":tao3k/kontinuum/server/"))
              => '())
       ;; Runtime Metal & CUDA dispatchers MUST reference their `s-tile-lang` firewall SSOT
-      ;; via the canonical `interface` entrypoint (no private `firewall` bypass).
+      ;; via the canonical `interface` entrypoint (no private `firewall`/`physics`/`objects` bypass).
       (check (and (%file-contains-any-substring? "runtime/wavefront/gpu-weight-arena.ss"
                     '("metal-splitk-wks-admissible?")) #t) => #t)
       (check (and (%file-contains-any-substring? "runtime/epistemic-collapse/dflash-engine-state.ss"
                     '("metal-splitk-wks-admissible?")) #t) => #t)
+      (check (and (%file-contains-any-substring? "runtime/inference-engine/features/cuda/objects.ss"
+                    '("kernel/s-tile-lang/features/cuda/interface")) #t) => #t)
       (check (and (%file-contains-any-substring? "runtime/inference-engine/features/cuda/ast/tensorcore-oopp.ss"
                     '("kernel/s-tile-lang/features/cuda/interface")) #t) => #t)
       (check (and (%file-contains-any-substring? "runtime/inference-engine/features/cuda/prefix-adaptive-prefill.ss"
-                    '("kernel/s-tile-lang/features/cuda/interface")) #t) => #t))
+                    '("kernel/s-tile-lang/features/cuda/interface")) #t) => #t)
+      ;; Zero internal `kernel/s-tile-lang` bypass imports across all upper planes and sibling kernel modules.
+      ;; Every caller outside `kernel/s-tile-lang/` and `kernel/tile-pipeline/features/` MUST enter via
+      ;; `:tao3k/kontinuum/kernel/s-tile-lang/interface` or `:tao3k/kontinuum/kernel/s-tile-lang/features/<backend>/interface`.
+      (let ((forbidden-stl-bypasses
+              '(":tao3k/kontinuum/kernel/s-tile-lang/objects"
+                ":tao3k/kontinuum/kernel/s-tile-lang/types"
+                ":tao3k/kontinuum/kernel/s-tile-lang/features/metal/firewall"
+                ":tao3k/kontinuum/kernel/s-tile-lang/features/metal/physics"
+                ":tao3k/kontinuum/kernel/s-tile-lang/features/metal/lowering"
+                ":tao3k/kontinuum/kernel/s-tile-lang/features/metal/objects"
+                ":tao3k/kontinuum/kernel/s-tile-lang/features/metal/types"
+                ":tao3k/kontinuum/kernel/s-tile-lang/features/cuda/firewall"
+                ":tao3k/kontinuum/kernel/s-tile-lang/features/cuda/physics"
+                ":tao3k/kontinuum/kernel/s-tile-lang/features/cuda/lowering"
+                ":tao3k/kontinuum/kernel/s-tile-lang/features/cuda/objects"
+                ":tao3k/kontinuum/kernel/s-tile-lang/features/cuda/types"
+                ":tao3k/kontinuum/kernel/s-tile-lang/features/ascend/shadow-firewall"
+                ":tao3k/kontinuum/kernel/s-tile-lang/features/ascend/physics"
+                ":tao3k/kontinuum/kernel/s-tile-lang/features/ascend/lowering-simt"
+                ":tao3k/kontinuum/kernel/s-tile-lang/features/ascend/lowering-pipe"
+                ":tao3k/kontinuum/kernel/s-tile-lang/features/ascend/objects"
+                ":tao3k/kontinuum/kernel/s-tile-lang/features/ascend/types"
+                ":tao3k/kontinuum/kernel/s-tile-lang/features/rocm/physics"
+                ":tao3k/kontinuum/kernel/s-tile-lang/features/rocm/lowering"
+                ":tao3k/kontinuum/kernel/s-tile-lang/features/rocm/objects"
+                ":tao3k/kontinuum/kernel/s-tile-lang/features/rocm/types"
+                ":tao3k/kontinuum/kernel/s-tile-lang/features/vulkan/physics"
+                ":tao3k/kontinuum/kernel/s-tile-lang/features/vulkan/lowering"
+                ":tao3k/kontinuum/kernel/s-tile-lang/features/vulkan/objects"
+                ":tao3k/kontinuum/kernel/s-tile-lang/features/vulkan/types")))
+        (for-each
+          (lambda (root)
+            (check (%scan-forbidden-imports root forbidden-stl-bypasses
+                     ":tao3k/kontinuum/kernel/s-tile-lang/")
+                   => '()))
+          '("runtime"
+            "server"
+            "compiler"
+            "models"
+            "reasoning"
+            "std"
+            "kernel/tile-schedule"
+            "kernel/tile-crucible"))))
 
     (test-case "Gate 6: Yuanxu 60ad102e sibling re-exports & Feature interface contract hygiene"
       ;; 1. Live POO contract validation strictly through `interface.ss` exports
@@ -470,11 +524,26 @@
              (kernel-ifaces
                (filter (lambda (p) (%string-suffix? "/interface.ss" p))
                        (%list-ss-files "kernel")))
+             (compiler-ifaces
+               (filter (lambda (p) (%string-suffix? "/interface.ss" p))
+                       (%list-ss-files "compiler")))
+             (models-ifaces
+               (filter (lambda (p) (%string-suffix? "/interface.ss" p))
+                       (%list-ss-files "models")))
+             (std-ifaces
+               (filter (lambda (p) (%string-suffix? "/interface.ss" p))
+                       (%list-ss-files "std")))
              (ie-ifaces
                (filter (lambda (p) (%string-suffix? "/interface.ss" p))
                        (%list-ss-files "runtime/inference-engine")))
              (missing-kernel-reexport
                (filter (lambda (p) (not (has-import-reexport? p))) kernel-ifaces))
+             (missing-compiler-reexport
+               (filter (lambda (p) (not (has-import-reexport? p))) compiler-ifaces))
+             (missing-models-reexport
+               (filter (lambda (p) (not (has-import-reexport? p))) models-ifaces))
+             (missing-std-reexport
+               (filter (lambda (p) (not (has-import-reexport? p))) std-ifaces))
              (missing-ie-reexport
                (filter (lambda (p) (not (has-import-reexport? p))) ie-ifaces))
              (all-feature-ifaces
@@ -489,6 +558,12 @@
                (filter (lambda (p) (not (feature-interface-compliant? p))) all-feature-ifaces)))
         (check (fx>= (length kernel-ifaces) 32) => #t)
         (check missing-kernel-reexport => '())
+        (check (fx>= (length compiler-ifaces) 9) => #t)
+        (check missing-compiler-reexport => '())
+        (check (fx>= (length models-ifaces) 11) => #t)
+        (check missing-models-reexport => '())
+        (check (fx>= (length std-ifaces) 67) => #t)
+        (check missing-std-reexport => '())
         (check (fx>= (length ie-ifaces) 5) => #t)
         (check missing-ie-reexport => '())
         (check (fx>= (length all-feature-ifaces) 100) => #t)

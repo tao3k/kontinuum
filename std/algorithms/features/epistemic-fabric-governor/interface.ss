@@ -5,10 +5,12 @@
 ;;; Yuanxu Feature Interface for `+epistemic-fabric-governor`.
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" EpistemicFabricGovernorFeatureScopeType)
-        (only-in "./objects.ss" EnableEpistemicFabricGovernor))
+        "./types.ss"
+        "./objects.ss")
 
-(export Feature)
+(export Feature
+        (import: "./types.ss")
+        (import: "./objects.ss"))
 
 (.def Feature
   requires: '()

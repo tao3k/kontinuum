@@ -20,7 +20,7 @@
 
 (import (only-in :clan/poo/object .def .@ .call .has? .mix .o force-object object?)
         :tao3k/kontinuum/std/testing/syntax
-        :tao3k/kontinuum/kernel/s-tile-lang/objects
+        :tao3k/kontinuum/kernel/s-tile-lang/interface
         "operator-spec-proto.ss")
 
 (export

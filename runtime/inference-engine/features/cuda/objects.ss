@@ -7,8 +7,10 @@
 ;;; and `oopp/features/prefill/objects.ss`).
 
 (import (only-in :clan/poo/object .o object? force-object)
-        (prefix-in :tao3k/kontinuum/kernel/s-tile-lang/features/cuda/firewall cuda-fw.)
-        (only-in :tao3k/kontinuum/kernel/s-tile-lang/features/cuda/physics
+        (only-in :tao3k/kontinuum/kernel/s-tile-lang/features/cuda/interface
+                 certify-cuda-kernel-cst
+                 certify-cuda-kernel-ast
+                 resolve-cuda-knowledge-ledger
                  derive-cuda-physics-from-hw-caps)
         "./types.ss"
         (prefix-in "./compound-serve.ss" impl.))
@@ -79,9 +81,9 @@
       (library := 'tao3k/kontinuum/runtime/inference-engine/features/cuda/interface)
       (cuda-iface := (CudaFeatureIface (make-cuda-feature-obj-adapter)))
       (CudaFeatureProto. := impl.CudaFeatureProto.)
-      (certify-kernel-cst := cuda-fw.certify-cuda-kernel-cst)
-      (certify-kernel-ast := cuda-fw.certify-cuda-kernel-ast)
-      (resolve-knowledge-ledger := cuda-fw.resolve-cuda-knowledge-ledger)
+      (certify-kernel-cst := certify-cuda-kernel-cst)
+      (certify-kernel-ast := certify-cuda-kernel-ast)
+      (resolve-knowledge-ledger := resolve-cuda-knowledge-ledger)
       (derive-physics-from-hw-caps := derive-cuda-physics-from-hw-caps)
       (telemetry := impl.cuda-feature-metrics)
       (reset-telemetry! := impl.reset-cuda-feature-metrics!)

@@ -5,10 +5,12 @@
 ;;; Yuanxu Feature Interface for `+counterfactual-causal-refutation`.
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" CccrFeatureScopeType)
-        (only-in "./objects.ss" EnableCounterfactualCausalRefutation))
+        "./types.ss"
+        "./objects.ss")
 
-(export Feature)
+(export Feature
+        (import: "./types.ss")
+        (import: "./objects.ss"))
 
 (.def Feature
   requires: '()

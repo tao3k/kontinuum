@@ -6,9 +6,12 @@
 
 (import (only-in :clan/poo/object .def .o)
         "types.ss"
+        "objects.ss"
         (prefix-in "objects.ss" impl.))
 
-(export Cjk)
+(export Cjk
+        (import: "types.ss")
+        (import: "objects.ss"))
 
 (.def Cjk
   identity: 'cjk

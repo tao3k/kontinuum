@@ -5,9 +5,12 @@
 ;;; Stateless Compiler Interface for `Compiler.Abi`.
 (import (only-in :clan/poo/object .def .o)
         "types.ss"
+        "objects.ss"
         (prefix-in "spec-tables.ss" spec.)
         (prefix-in "c-ast.ss" cast.))
-(export CompilerAbi)
+(export CompilerAbi
+        (import: "types.ss")
+        (import: "objects.ss"))
 
 (.def CompilerAbi
   identity: 'abi

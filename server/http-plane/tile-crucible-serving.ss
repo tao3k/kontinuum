@@ -16,7 +16,7 @@
         (only-in :clan/poo/object .o .@ .call .cc object?)
         (only-in :clan/poo/type element?)
         :tao3k/kontinuum/profiles/platforms/objects
-        :tao3k/kontinuum/kernel/s-tile-lang/objects
+        :tao3k/kontinuum/kernel/s-tile-lang/interface
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         :tao3k/kontinuum/kernel/tile-crucible/objects
         :tao3k/kontinuum/runtime/config/dynamic-config

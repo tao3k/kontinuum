@@ -27,7 +27,7 @@
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/q2-eora-elastic-moe-tiles
                  emit-q2-eora-elastic-moe-tiles-ast)
         (only-in :tao3k/kontinuum/compiler/abi/c-ast render-msl-ast)
-        (only-in :tao3k/kontinuum/kernel/s-tile-lang/objects MetalTileLowering.)
+        (only-in :tao3k/kontinuum/kernel/s-tile-lang/interface MetalTileLowering.)
         "../../device-program.ss"
         "../../graph-dispatch-encoder.ss"
         "../../holographic-moe-corouter.ss"

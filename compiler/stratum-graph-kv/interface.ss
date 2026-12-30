@@ -6,9 +6,12 @@
 ;;; Stateful Graph-EMMU-KV lifecycle lives exclusively in `runtime/emmu-kv/`.
 (import (only-in :clan/poo/object .def .o)
         "types.ss"
+        "objects.ss"
         (prefix-in "core.ss" core.)
         (prefix-in "ascent-engine.ss" ascent.))
-(export StratumGraphKv)
+(export StratumGraphKv
+        (import: "types.ss")
+        (import: "objects.ss"))
 
 (.def StratumGraphKv
   identity: 'stratum-graph-kv
