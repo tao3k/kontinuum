@@ -32,6 +32,9 @@
         "./org-babel-three-plane-folder.ss"
         "./symbolic-dred-proof-projector.ss"
         "./counterfactual-gotcha-consolidator.ss"
+        "./structural-ast-scope-projector.ss"
+        "./ascent-closed-ast-auditor.ss"
+        "./unified-org-fold-memory.ss"
         "./abductive-multiwave-gql-controller.ss"
         "./zero-fold-hierarchical-gql-planner.ss"
         "./recursive-pyramidal-org-fold.ss"
@@ -84,6 +87,9 @@
   OrgBabelThreePlaneFolder.
   SymbolicDredProofProjector.
   CounterfactualGotchaConsolidator.
+  StructuralAstScopeProjector.
+  AscentClosedAstAuditor.
+  UnifiedOrgFoldMemory.
   AbductiveMultiWaveGqlController.
   SymbioticDslCalibrator.
   EpistemicHomoiconicRuleEngine.
@@ -164,6 +170,9 @@
   enrich-persister: OrgSymbioticEnrichPersister.
   persist-calibrated-enrichments: ics-persist-calibrated-enrichments-to-org
   org-workflow-base: OrgStandardWorkflowPolicy.
+  unified-org-fold-memory: UnifiedOrgFoldMemory.
+  structural-ast-scope-projector: StructuralAstScopeProjector.
+  ascent-closed-ast-auditor: AscentClosedAstAuditor.
   dsl-convergence-interface: EpistemicDslConvergenceInterface.
   homoiconic-dsl-ssot: OrgHomoiconicDslSsot.
   micro-graphar-compiler: MicroGraphArCompiler.

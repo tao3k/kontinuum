@@ -72,6 +72,8 @@
         "features/org-gql-context/org-fold-atomic-store"
         "features/org-gql-context/org-fold-lineage-router"
         "features/org-gql-context/counterfactual-gotcha-consolidator"
+        "features/org-gql-context/structural-ast-scope-projector"
+        "features/org-gql-context/ascent-closed-ast-auditor"
         "features/org-gql-context/org-fold-kv-unfold-projector"
         "features/org-gql-context/unified-org-fold-memory"
         "features/org-gql-context/interactive-gql-unfold-controller"

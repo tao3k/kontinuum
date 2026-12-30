@@ -94,6 +94,30 @@
     (for-each (lambda (w) (unless (hash-key? seen w) (hash-put! seen w #t) (set! acc (cons w acc)))) raw)
     (reverse acc)))
 
+(def (%empty-structural-marker? (ln : :string)) => :boolean
+  (let* ((t (string-trim ln))
+         (n (string-length t)))
+    (and (fx>= n 7)
+         (let ((c0 (char-downcase (string-ref t 0))))
+           (and (memv c0 '(#\l #\n #\b #\m #\c #\r))
+                (let lp ((ks '("labeltext ''" "navigation ''" "banner ''" "main ''" "complementary ''" "region ''")))
+                  (and (pair? ks)
+                       (let* ((k (car ks)) (kn (string-length k)))
+                         (or (and (fx>= n kn) (string-ci=? (substring t 0 kn) k)
+                                  (or (fx= n kn) (char=? (string-ref t kn) #\,)))
+                             (lp (cdr ks)))))))))))
+
+(def (%indented-ast-line? (ln : :string)) => :boolean
+  (and (fx> (string-length ln) 1)
+       (char=? (string-ref ln 0) #\space)
+       (let* ((t (string-trim ln)) (n (string-length t)))
+         (let lp ((i 0))
+           (cond ((fx>= i n) #f)
+                 ((char=? (string-ref t i) #\') (fx>= i 4))
+                 ((or (char=? (string-ref t i) #\space) (char=? (string-ref t i) #\,))
+                  (and (fx>= i 3) (fx< (fx+ i 1) n) (char=? (string-ref t (fx+ i 1)) #\')))
+                 (else (lp (fx+ i 1))))))))
+
 (def (org-fold-section-searchable-blob (doc : ics-org-fold-document) (sec : ics-org-fold-section)) => :string
   (let* ((anc   (ics-org-fold-section-anchor sec))
          (dstr  (ics-org-fold-document-date-str doc))
@@ -101,14 +125,17 @@
          (solo? (or (null? secs) (null? (cdr secs))))
          (tit   (if solo? (ics-org-fold-document-title doc) ""))
          (dom   (ics-org-fold-document-domain doc))
-         (use-anc? (and (fx> (string-length anc) 0) (not (string=? anc dstr)))))
+         (use-anc? (and (fx> (string-length anc) 0) (not (string=? anc dstr))))
+         (kept  (let lp ((xs (ics-org-fold-section-lines sec)) (acc '()))
+                  (if (null? xs) (reverse acc)
+                    (lp (cdr xs) (if (%empty-structural-marker? (car xs)) acc (cons (car xs) acc)))))))
     (string-append
       (if (fx> (string-length dom) 0) (string-append dom "\n") "")
       (if (fx> (string-length tit) 0) (string-append tit "\n") "")
       (ics-org-fold-section-heading sec) "\n"
       (if use-anc? (string-append anc "\n") "")
       (ics-org-fold-section-note sec) "\n"
-      (string-join (ics-org-fold-section-lines sec) "\n"))))
+      (string-join kept "\n"))))
 
 (def (%odd-double-quotes? (s : :string)) => :boolean
   (let ((n (string-length s)))
@@ -134,32 +161,36 @@
       (reverse (if (pair? cur-buf)
                  (cons (string-join (reverse cur-buf) "\n") acc)
                  acc))
-      (let* ((ln   (car xs))
-             (trim (string-trim ln))
-             (tn   (string-length trim))
-             (ft?  (%fence-boundary? trim))
-             (qt?  (%odd-double-quotes? ln))
-             (nf?  (if ft? (not in-fence?) in-fence?))
-             (nq?  (if qt? (not in-quote?) in-quote?))
-             ;; Structural colon-header attachment: `header:\n"quoted..."` stays one AST unit!
-             (colon-intro?
-              (and (not in-fence?) (not in-quote?) (not nf?) (not nq?)
-                   (fx> tn 0) (char=? (string-ref trim (fx- tn 1)) #\:)
-                   (pair? (cdr xs))
-                   (let ((nxt-t (string-trim (cadr xs))))
-                     (and (fx> (string-length nxt-t) 0)
-                          (or (char=? (string-ref nxt-t 0) #\")
-                              (%fence-boundary? nxt-t))))))
-             (buf1 (cons ln cur-buf)))
-        (cond
-          (colon-intro?
-           (lp (cdr xs) #f #f buf1 acc))
-          ((or nf? nq? (and (or in-fence? in-quote?) (fx< (length buf1) 24)))
-           (if (and (not nf?) (not nq?))
-             (lp (cdr xs) #f #f '() (cons (string-join (reverse buf1) "\n") acc))
-             (lp (cdr xs) nf? nq? buf1 acc)))
-          (else
-           (lp (cdr xs) #f #f '() (cons (string-join (reverse buf1) "\n") acc))))))))
+      (let* ((raw-ln (car xs))
+             (trim   (string-trim raw-ln))
+             (skip?  (and (not in-fence?) (not in-quote?) (%empty-structural-marker? raw-ln))))
+        (if skip?
+          (lp (cdr xs) in-fence? in-quote? cur-buf acc)
+          (let* ((ln   (if (and (not in-fence?) (not in-quote?) (%indented-ast-line? raw-ln)) trim raw-ln))
+                 (tn   (string-length trim))
+                 (ft?  (%fence-boundary? trim))
+                 (qt?  (%odd-double-quotes? ln))
+                 (nf?  (if ft? (not in-fence?) in-fence?))
+                 (nq?  (if qt? (not in-quote?) in-quote?))
+                 ;; Structural colon-header attachment: `header:\n"quoted..."` stays one AST unit!
+                 (colon-intro?
+                  (and (not in-fence?) (not in-quote?) (not nf?) (not nq?)
+                       (fx> tn 0) (char=? (string-ref trim (fx- tn 1)) #\:)
+                       (pair? (cdr xs))
+                       (let ((nxt-t (string-trim (cadr xs))))
+                         (and (fx> (string-length nxt-t) 0)
+                              (or (char=? (string-ref nxt-t 0) #\")
+                                  (%fence-boundary? nxt-t))))))
+                 (buf1 (cons ln cur-buf)))
+            (cond
+              (colon-intro?
+               (lp (cdr xs) #f #f buf1 acc))
+              ((or nf? nq? (and (or in-fence? in-quote?) (fx< (length buf1) 24)))
+               (if (and (not nf?) (not nq?))
+                 (lp (cdr xs) #f #f '() (cons (string-join (reverse buf1) "\n") acc))
+                 (lp (cdr xs) nf? nq? buf1 acc)))
+              (else
+               (lp (cdr xs) #f #f '() (cons (string-join (reverse buf1) "\n") acc))))))))))
 
 (def (ics-unified-org-fold-ingest-document!
        (st : ics-unified-org-fold-store)

@@ -5,9 +5,7 @@
 ;;; Namespace: :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-fold-kv-unfold-projector
 ;;; Boundary L4/L5: Prefix-Conserving Stratum-0/1/2 EMUU-KV Projector, Atomic Block Packer & GQL Unfold Exporter.
 
-(import (only-in :clan/poo/object .def)
-        (only-in :std/list/list filter)
-        (only-in :std/string/misc string-trim string-join)
+(import (only-in :clan/poo/object .def) (only-in :std/list/list filter) (only-in :std/string/misc string-trim string-join)
         (only-in :tao3k/kontinuum/compiler/stratum-graph-kv/core c4-stable-sort)
         (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-multilingual-structural-atoms
                  epistemic-extract-multilingual-atoms epistemic-estimate-calibrated-bpe-tokens epistemic-truncate-to-calibrated-bpe)
@@ -15,11 +13,11 @@
                  epistemic-verify-closed-world-premise closed-world-premise-receipt-verdict closed-world-premise-receipt-missing-witnesses)
         "./org-fold-atomic-store.ss" "./org-fold-lineage-router.ss"
         (only-in "./open-ontology-gql-contract.ss" ascent-ontology-spec? make-base-ascent-ontology-spec render-ascent-ontology-spec-babel-block make-org-table-spec format-org-table)
-        (only-in "./abductive-multiwave-gql-controller.ss" ics-extract-structural-ast-inventory ics-render-structural-ast-inventory)
+        (only-in "./structural-ast-scope-projector.ss" ics-extract-structural-ast-inventory ics-render-structural-ast-inventory)
+        (only-in "./ascent-closed-ast-auditor.ss" ics-evaluate-ascent-closed-ast-audit)
         "./counterfactual-gotcha-consolidator.ss" "./star-causal-org-kv-projector.ss"
         (only-in "./symbolic-dred-proof-projector.ss" ics-symbolic-dred-redact-secrets)
-        (prefix-in "./memory-math-kernel.ss" math.)
-        (prefix-in "./swa-envelope-policy.ss" swa.)
+        (prefix-in "./memory-math-kernel.ss" math.) (prefix-in "./swa-envelope-policy.ss" swa.)
         (prefix-in "./epistemic-causal-lineage-frontier.ss" lin.))
 
 (export OrgFoldKvUnfoldProjector. ics-unified-org-fold-query ics-unified-org-fold-store->unfold-records)
@@ -137,27 +135,27 @@
          (dstr (ics-org-fold-document-date-str doc)) (anc (ics-org-fold-section-anchor sec)) (nt (ics-org-fold-section-note sec))
          (blks (org-fold-group-atomic-blocks (ics-org-fold-section-lines sec))) (app (ics-org-fold-section-appeared sec))
          (out-l (swa.doc-outcome-label (ics-org-fold-document-tags doc)))
+         (anc-s (%clean-anchor-title anc dstr 28))
+         (nxt-a (if (ics-org-fold-section? nxt-sec) (%clean-anchor-title (ics-org-fold-section-anchor nxt-sec) dstr 28) ""))
          (nxt-nt (if (ics-org-fold-section? nxt-sec) (string-trim (ics-org-fold-section-note nxt-sec)) ""))
          (nxt-ln (if (ics-org-fold-section? nxt-sec)
-                   (let* ((na (%clean-anchor-title (ics-org-fold-section-anchor nxt-sec) dstr))
-                          (nap (ics-org-fold-section-appeared nxt-sec)) (nhd (ics-org-fold-section-heading nxt-sec))
+                   (let* ((nap (ics-org-fold-section-appeared nxt-sec)) (nhd (ics-org-fold-section-heading nxt-sec))
                           (nap-ord (if (pair? nap)
                                      (map cdr (c4-stable-sort (map (lambda (ln)
                                                                      (let ((s 0))
                                                                        (for-each (lambda (ph) (when (org-fold-ci-contains? ln ph) (set! s (fx+ s 400)))) phrases)
                                                                        (for-each (lambda (w) (set! s (fx+ s (hash-ref idf-ht w 0)))) (epistemic-extract-multilingual-atoms ln))
-                                                                       (cons s ln))) nap)
-                                                              (lambda (a b) (fx> (car a) (car b))))) '()))
+                                                                       (cons s ln))) nap) (lambda (a b) (fx> (car a) (car b))))) '()))
                           (nap-s (if (pair? nap-ord) (let lp ((xs nap-ord) (k 0) (acc '())) (if (or (null? xs) (fx>= k 3)) (string-join (reverse acc) " ; ") (lp (cdr xs) (fx+ k 1) (cons (org-fold-clip-str (car xs) 54) acc)))) "")))
-                     (if (or (fx> (string-length na) 0) (fx> (string-length nap-s) 0))
-                       (string-append "\nNEXT_STATE: " (org-fold-clip-str nhd 32) (if (fx> (string-length na) 0) (string-append " -> [" na "]") "") (if (fx> (string-length nap-s) 0) (string-append " +" nap-s) "")) "")) ""))
-         (anc-s (%clean-anchor-title anc dstr 28))
-         (id-h (string-append "[id='" did "#" (number->string idx) "' | " (org-fold-clip-str hd 32)
-                              (if (fx> (string-length anc-s) 0) (string-append " | " anc-s) "")
-                              (if (fx> (string-length out-l) 0) (string-append " | " out-l) "") "]" dred-ban nxt-ln))
+                     (if (or (fx> (string-length nxt-a) 0) (fx> (string-length nap-s) 0))
+                       (string-append "\nNEXT_STATE: " (org-fold-clip-str nhd 32)
+                                      (if (fx> (string-length nxt-a) 0) (string-append " -> [" nxt-a "]") "")
+                                      (if (fx> (string-length nap-s) 0) (string-append " +" nap-s) "")) "")) ""))
+         (id-h (string-append "[id='" did "#" (number->string idx) "' | " (org-fold-clip-str hd 32) (if (fx> (string-length anc-s) 0) (string-append " | " anc-s) "") (if (fx> (string-length out-l) 0) (string-append " | " out-l) "") "]" dred-ban nxt-ln))
          (id-c (let-values (((mh _r _f) (epistemic-truncate-to-calibrated-bpe id-h (max 44 (fxquotient (fx* max-bpe 30) 100))))) mh))
          (obs-raw (string-append (if (fx> (string-length nt) 0) (string-append "\nNOTE: " (org-fold-clip-str nt 190)) "")
-                                 (if (and (fx> (string-length nxt-nt) 0) (not (string=? nxt-nt nt))) (string-append "\nNEXT_OBS: " (org-fold-clip-str nxt-nt 160)) "")))
+                                 (if (and (fx> (string-length nxt-nt) 0) (not (string=? nxt-nt nt)))
+                                   (string-append "\nNEXT_OBS: " (org-fold-clip-str nxt-nt 160)) "")))
          (obs-b (if (fx> (string-length obs-raw) 0) (min 64 (max 26 (fxquotient (fx* max-bpe 28) 100))) 0))
          (obs-c (if (fx> obs-b 0) (let-values (((oc _r _f) (epistemic-truncate-to-calibrated-bpe obs-raw obs-b))) oc) ""))
          (meta-c (string-append id-c obs-c))
@@ -240,13 +238,16 @@
                (cw-phs  (filter (lambda (p) (and (fx>= (string-length p) 4) (not (org-fold-ci-contains? p "{")))) phrases))
                (inv-ht  (ics-unified-org-fold-store-inv-sec-by-atom st))
                (ph-obs  (filter (lambda (p)
-                                  (let* ((as (filter (lambda (a) (fx> (hash-ref dfht a 0) 0)) (epistemic-extract-multilingual-atoms p)))
-                                         (sp (c4-stable-sort as (lambda (a b) (fx< (hash-ref dfht a 99999999) (hash-ref dfht b 99999999))))))
-                                    (and (pair? sp)
-                                         (let lp ((xs (hash-ref inv-ht (car sp) '())) (k 0))
-                                           (and (pair? xs) (fx< k 120)
-                                                (let* ((s (hash-ref sht (car xs) #f)) (d (and s (hash-ref dht (ics-org-fold-section-doc-id s) #f))))
-                                                  (or (and s d (org-fold-ci-contains? (org-fold-section-searchable-blob d s) p)) (lp (cdr xs) (fx+ k 1)))))))))
+                                  (let* ((as (epistemic-extract-multilingual-atoms p))
+                                         (all-in? (and (pair? as) (let lp0 ((xs as)) (or (null? xs) (and (fx> (hash-ref dfht (car xs) 0) 0) (lp0 (cdr xs))))))))
+                                    (and all-in?
+                                         (let* ((sp (c4-stable-sort as (lambda (a b) (fx< (hash-ref dfht a 99999999) (hash-ref dfht b 99999999)))))
+                                                (osets (map (lambda (a) (let ((h (make-hash-table))) (for-each (lambda (sk) (hash-put! h sk #t)) (hash-ref inv-ht a '())) h)) (cdr sp)))
+                                                (cands (filter (lambda (sk) (let lm ((hs osets)) (or (null? hs) (and (hash-key? (car hs) sk) (lm (cdr hs)))))) (hash-ref inv-ht (car sp) '()))))
+                                           (let lp ((xs cands) (k 0))
+                                             (cond ((null? xs) #f) ((fx>= k 2000) #t)
+                                                   (else (let* ((s (hash-ref sht (car xs) #f)) (d (and s (hash-ref dht (ics-org-fold-section-doc-id s) #f))))
+                                                           (or (and s d (org-fold-ci-contains? (org-fold-section-searchable-blob d s) p)) (lp (cdr xs) (fx+ k 1)))))))))))
                                 cw-phs))
                (cw-reqs (append cw-phs
                                 (filter (lambda (a) (not (let hp? ((i 0)) (and (fx< i (string-length a)) (let ((c (string-ref a i))) (or (char=? c #\{) (char=? c #\}) (char=? c #\_) (hp? (fx+ i 1)))))))) ancs)))
@@ -255,17 +256,6 @@
                           '("unified_org_fold") cw-reqs
                           (if (fx> (hash-length dfht) 0) '("unified_org_fold") '())
                           cw-obs))
-               (cw-secs (if (and (eq? (closed-world-premise-receipt-verdict cw-rec) 'premise-refuted)
-                                 (pair? (closed-world-premise-receipt-missing-witnesses cw-rec)))
-                          (list (make-ics-star-causal-section-input
-                                  "closed_world_premise_audit" "CLOSED-WORLD PREMISE VERIFICATION"
-                                  (string-trim (format-org-table
-                                    (make-org-table-spec
-                                      headers: '("proof_kind" "scope" "verdict" "absent_premises")
-                                      rows: (list (list "WHY_NOT_NONMEMBERSHIP" "unified_org_fold" "REFUTED_FALSE_PREMISE"
-                                                        (string-join (closed-world-premise-receipt-missing-witnesses cw-rec) ", ")))
-                                      results-for: "closed_ast_whynot")))
-                                  900 '())) '()))
                (swa-mode? (and (fixnum? swa-cap) (fx> swa-cap 0)))
                (scored-ds
                 (filter (lambda (t) (and (car t) (cadr t)))
@@ -274,6 +264,17 @@
                                       (doc (and sec (hash-ref dht (ics-org-fold-section-doc-id sec) #f))))
                                  (list doc sec (max 1 (cdr pr)))))
                              ranked-secs)))
+               (cw-rows (append
+                          (if (and (eq? (closed-world-premise-receipt-verdict cw-rec) 'premise-refuted)
+                                   (pair? (closed-world-premise-receipt-missing-witnesses cw-rec)))
+                            (list (list "WHY_NOT_NONMEMBERSHIP" "unified_org_fold" "REFUTED_FALSE_PREMISE"
+                                        (string-append "ABSENT_FROM_MEMORY (never observed): "
+                                                       (string-join (closed-world-premise-receipt-missing-witnesses cw-rec) ", ")))) '())
+                          (ics-evaluate-ascent-closed-ast-audit scored-ds question phrases max-scopes: 3)))
+               (cw-secs (if (pair? cw-rows)
+                          (list (make-ics-star-causal-section-input "closed_world_premise_audit" "CLOSED-WORLD PREMISE VERIFICATION"
+                                  (string-trim (format-org-table (make-org-table-spec headers: '("proof_kind" "scope" "verdict" "absent_or_adjacent_fact") rows: cw-rows results-for: "closed_ast_whynot")))
+                                  900 '())) '()))
                (chron-secs (map (lambda (t) (cons (car t) (cadr t))) scored-ds))
                (d-s1   (if (and (pair? dred-ctx) (string? (car dred-ctx))) (string-trim (car dred-ctx)) ""))
                (d-s2   (cond ((and (pair? dred-ctx) (string? (cdr dred-ctx))) (string-trim (cdr dred-ctx)))

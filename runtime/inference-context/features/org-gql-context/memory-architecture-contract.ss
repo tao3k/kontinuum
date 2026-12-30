@@ -224,6 +224,8 @@
                                 (string-append core-dir "/epistemic-dred-ledger.ss")
                                 (string-append core-dir "/epistemic-dred-unfold.ss")
                                 (string-append core-dir "/interactive-gql-unfold-controller.ss")
+                                (string-append core-dir "/structural-ast-scope-projector.ss")
+                                (string-append core-dir "/ascent-closed-ast-auditor.ss")
                                 (string-append core-dir "/abductive-multiwave-gql-controller.ss")
                                 (string-append core-dir "/counterfactual-gotcha-consolidator.ss")
                                 (string-append core-dir "/star-causal-org-kv-projector.ss")
