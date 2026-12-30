@@ -7,12 +7,14 @@
 (import (only-in :clan/poo/object .def)
         "./types.ss"
         "./func.ss"
-        "./objects.ss")
+        "./objects.ss"
+        "./cutset-codec.ss")
 
 (export Feature
         (import: "./types.ss")
         (import: "./func.ss")
-        (import: "./objects.ss"))
+        (import: "./objects.ss")
+        (import: "./cutset-codec.ss"))
 
 (.def Feature
   name:      'quaternary-state-manifold

@@ -5,6 +5,7 @@ import BeyondTransformerEdvm.MconeConcurrentRecurrenceAndNeuralForkSoundness
 import BeyondTransformerEdvm.MconeStreamingCalibratorAndZeroAllocTreeSoundness
 import BeyondTransformerEdvm.UnifiedSpeculativeSpacetimeAndCoexistentElasticMoeLaw
 import BeyondTransformerEdvm.QuaternaryGpuManifoldAndL0MorphismLaw
+import BeyondTransformerEdvm.Bucket3GpuFailoverAndHeterogeneousFederationLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -29,6 +30,7 @@ open BeyondTransformerEdvm.MconeConcurrentRecurrenceAndNeuralForkSoundness
 open BeyondTransformerEdvm.MconeStreamingCalibratorAndZeroAllocTreeSoundness
 open BeyondTransformerEdvm.UnifiedSpeculativeSpacetimeAndCoexistentElasticMoeLaw
 open BeyondTransformerEdvm.QuaternaryGpuManifoldAndL0MorphismLaw
+open BeyondTransformerEdvm.Bucket3GpuFailoverAndHeterogeneousFederationLaw
 
 /-- Canonical 2-bit C-ABI encoding of `ResyncAction`:
     `0 = noop`, `1 = syncPrefill`, `2 = rollbackPrefix`, `3 = purgeReset`. -/
@@ -151,6 +153,41 @@ def kontEqL0MorphismAdmissible
        entryDred.toNat liveDred.toNat entryPlast.toNat livePlast.toNat
        residual.toNat riskMnats.toNat tauCertMnats.toNat
   then 1 else 0
+
+@[export kont_eq_bucket3_split_merkle_slab_admitted]
+def kontEqBucket3SplitMerkleSlabAdmitted
+    (weightOk layoutOk fnvOk spineOk : UInt8)
+    (activeSlot stagedSlot slabIdx totalSlabs payloadBytes riskMnats tauCertMnats : UInt64) : UInt64 :=
+  if bucket3SplitMerkleSlabAdmitted
+       (weightOk != 0) (layoutOk != 0) (fnvOk != 0) (spineOk != 0)
+       activeSlot.toNat stagedSlot.toNat slabIdx.toNat totalSlabs.toNat
+       payloadBytes.toNat riskMnats.toNat tauCertMnats.toNat
+  then 1 else 0
+
+@[export kont_eq_bucket3_pingpong_takeover_select]
+def kontEqBucket3PingpongTakeoverSelect
+    (slot0Ok slot1Ok : UInt8) (gen0 gen1 : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (bucket3PingPongTakeoverSelect (slot0Ok != 0) (slot1Ok != 0) gen0.toNat gen1.toNat)
+
+@[export kont_eq_bucket3_failover_replay_plan]
+def kontEqBucket3FailoverReplayPlan
+    (cutComplete weightOk layoutOk : UInt8)
+    (cutPos targetPos snapDred tombDred tailCap : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (bucket3FailoverReplayPlan
+      (cutComplete != 0) (weightOk != 0) (layoutOk != 0)
+      cutPos.toNat targetPos.toNat snapDred.toNat tombDred.toNat tailCap.toNat)
+
+@[export kont_eq_bucket1_heterogeneous_cartridge_verdict]
+def kontEqBucket1HeterogeneousCartridgeVerdict
+    (isUniversal macOk sameVocab sameWeightLayout hasTier0Ascent ascentVerified : UInt8)
+    (encodingKind payloadBytes claimedRisk tauCert biasedRecvMargin epsHwMilli : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (bucket1HeterogeneousCartridgeVerdict
+      (isUniversal != 0) encodingKind.toNat payloadBytes.toNat (macOk != 0)
+      claimedRisk.toNat tauCert.toNat (sameVocab != 0) (sameWeightLayout != 0)
+      (hasTier0Ascent != 0) (ascentVerified != 0) biasedRecvMargin.toNat epsHwMilli.toNat)
 
 /-- `encodeResyncAction` is injective across all 4 `ResyncAction` constructors. -/
 theorem encode_resync_action_injective (a b : ResyncAction)

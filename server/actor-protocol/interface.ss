@@ -26,4 +26,4 @@
               actor-protocol-admissible?
               actor-protocol-enabled-features
               actor-protocol-feature-enabled?))
-  features: '(epistemic-control bucket-zero-gossip staging-transport))
+  features: '(epistemic-control bucket-zero-gossip staging-transport epistemic-federation))

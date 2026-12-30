@@ -20,6 +20,9 @@
         :tao3k/kontinuum/runtime/wavefront/device-program-waves
         :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
         (only-in :tao3k/kontinuum/runtime/wavefront/gdn-lineage-pool gdn-pool-release-slot!)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/coexistent-wavefront-governor
+                 coexistent-wavefront-governor?
+                 coexistent-wavefront-retract-clause!)
         (prefix-in :tao3k/kontinuum/runtime/wavefront/features/quaternary-state-manifold/interface qsm.)
         "../../session-lineage.ss")
 
@@ -105,9 +108,11 @@
 ;; Returns `(values rc reprefill-prompt-toks replayed-body-toks excised-think-toks new-pos)`.
 (def (mtl-graph-session-compact-cot-turn!
        sess ckpt (body-toks : :list)
-       turn2-delta-toks: (delta-toks : :list := '())
-       unified-floor:    (ufloor : :fixnum := -1)
-       replay-chunk:     (replay-chunk : :fixnum := 64))
+       turn2-delta-toks:    (delta-toks : :list := '())
+       unified-floor:       (ufloor : :fixnum := -1)
+       replay-chunk:        (replay-chunk : :fixnum := 64)
+       coexistent-governor: (co-gov #f)
+       think-clause-id:     (think-clause-id : :fixnum := -1))
   (unless (mtl-graph-session-vector? sess)
     (error "mtl-graph-session-compact-cot-turn!: invalid session vector" sess))
   (unless (qsm.cot-pre-think-gpu-checkpoint? ckpt)
@@ -125,6 +130,8 @@
       (if (not (fx= rc 0))
         (values rc 0 0 0 pre-pos)
         (begin
+          (when (and (coexistent-wavefront-governor? co-gov) (fx>= think-clause-id 0))
+            (coexistent-wavefront-retract-clause! co-gov think-clause-id))
           (vector-set! sess 7 rtok)
           (vector-set! sess 8 #t)
           (vector-set! sess 9 #f)

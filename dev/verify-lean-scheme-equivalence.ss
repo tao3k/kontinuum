@@ -37,7 +37,11 @@
         %lean-sgpt-fault-dispatch-mode
         %lean-cot-turn-compaction-plan
         %lean-plasticity-commit-gate
-        %lean-l0-morphism-admissible)
+        %lean-l0-morphism-admissible
+        %lean-b3-slab-admitted
+        %lean-b3-takeover-select
+        %lean-b3-replay-plan
+        %lean-b1-cartridge-verdict)
 
 (begin-foreign
   (namespace ("tao3k/kontinuum/dev/verify-lean-scheme-equivalence#"
@@ -55,7 +59,11 @@
               %lean-sgpt-fault-dispatch-mode
               %lean-cot-turn-compaction-plan
               %lean-plasticity-commit-gate
-              %lean-l0-morphism-admissible))
+              %lean-l0-morphism-admissible
+              %lean-b3-slab-admitted
+              %lean-b3-takeover-select
+              %lean-b3-replay-plan
+              %lean-b1-cartridge-verdict))
   (c-declare #<<END-C
 #include <dlfcn.h>
 #include <stdint.h>
@@ -78,6 +86,10 @@ static uint64_t (*g_fn_sgpt_mode)(uint64_t, uint64_t, uint64_t) = NULL;
 static uint64_t (*g_fn_cot_plan)(uint8_t, uint8_t, uint64_t, uint64_t, uint64_t) = NULL;
 static uint64_t (*g_fn_plast_gate)(uint8_t, uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
 static uint64_t (*g_fn_l0_admit)(uint8_t, uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_b3_slab)(uint8_t, uint8_t, uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_b3_sel)(uint8_t, uint8_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_b3_rep)(uint8_t, uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_b1_verd)(uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
 
 static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     if (g_fn_resync != NULL) return 1;
@@ -119,10 +131,15 @@ static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     g_fn_cot_plan   = dlsym(h, "kont_eq_cot_turn_compaction_plan");
     g_fn_plast_gate = dlsym(h, "kont_eq_plasticity_quiescent_commit_gate");
     g_fn_l0_admit   = dlsym(h, "kont_eq_l0_morphism_admissible");
+    g_fn_b3_slab    = dlsym(h, "kont_eq_bucket3_split_merkle_slab_admitted");
+    g_fn_b3_sel     = dlsym(h, "kont_eq_bucket3_pingpong_takeover_select");
+    g_fn_b3_rep     = dlsym(h, "kont_eq_bucket3_failover_replay_plan");
+    g_fn_b1_verd    = dlsym(h, "kont_eq_bucket1_heterogeneous_cartridge_verdict");
     return (g_fn_resync && g_fn_root_w && g_fn_horizon &&
             g_fn_scratch && g_fn_ewma && g_fn_regime &&
             g_fn_sc3_ucap && g_fn_quot_acc && g_fn_coexist && g_fn_latent &&
-            g_fn_sgpt_mode && g_fn_cot_plan && g_fn_plast_gate && g_fn_l0_admit) ? 1 : 0;
+            g_fn_sgpt_mode && g_fn_cot_plan && g_fn_plast_gate && g_fn_l0_admit &&
+            g_fn_b3_slab && g_fn_b3_sel && g_fn_b3_rep && g_fn_b1_verd) ? 1 : 0;
 }
 
 static int64_t kont_call_resync(int so, int es, int cg, int64_t db, int64_t da, int64_t tp) {
@@ -176,6 +193,18 @@ static int64_t kont_call_plast_gate(int q, int a, int b, int64_t rk, int64_t tc,
 static int64_t kont_call_l0_admit(int d, int n, int c, int64_t ed, int64_t ld, int64_t ep, int64_t lp, int64_t rs, int64_t rk, int64_t tc) {
     return (int64_t)g_fn_l0_admit((uint8_t)d, (uint8_t)n, (uint8_t)c, (uint64_t)ed, (uint64_t)ld, (uint64_t)ep, (uint64_t)lp, (uint64_t)rs, (uint64_t)rk, (uint64_t)tc);
 }
+static int64_t kont_call_b3_slab(int w, int l, int f, int s, int64_t a, int64_t st, int64_t si, int64_t ts, int64_t pb, int64_t rk, int64_t tc) {
+    return (int64_t)g_fn_b3_slab((uint8_t)w, (uint8_t)l, (uint8_t)f, (uint8_t)s, (uint64_t)a, (uint64_t)st, (uint64_t)si, (uint64_t)ts, (uint64_t)pb, (uint64_t)rk, (uint64_t)tc);
+}
+static int64_t kont_call_b3_sel(int ok0, int ok1, int64_t g0, int64_t g1) {
+    return (int64_t)g_fn_b3_sel((uint8_t)ok0, (uint8_t)ok1, (uint64_t)g0, (uint64_t)g1);
+}
+static int64_t kont_call_b3_rep(int cc, int wo, int lo, int64_t cp, int64_t tp, int64_t sd, int64_t td, int64_t tc) {
+    return (int64_t)g_fn_b3_rep((uint8_t)cc, (uint8_t)wo, (uint8_t)lo, (uint64_t)cp, (uint64_t)tp, (uint64_t)sd, (uint64_t)td, (uint64_t)tc);
+}
+static int64_t kont_call_b1_verd(int u, int m, int sv, int sw, int ht, int av, int64_t ek, int64_t pb, int64_t rk, int64_t tc, int64_t bm, int64_t eh) {
+    return (int64_t)g_fn_b1_verd((uint8_t)u, (uint8_t)m, (uint8_t)sv, (uint8_t)sw, (uint8_t)ht, (uint8_t)av, (uint64_t)ek, (uint64_t)pb, (uint64_t)rk, (uint64_t)tc, (uint64_t)bm, (uint64_t)eh);
+}
 END-C
 )
   (define %oracle-load! (c-lambda (UTF-8-string UTF-8-string) int "kont_oracle_load"))
@@ -192,7 +221,11 @@ END-C
   (define %lean-sgpt-fault-dispatch-mode (c-lambda (int64 int64 int64) int64 "kont_call_sgpt_mode"))
   (define %lean-cot-turn-compaction-plan (c-lambda (int int int64 int64 int64) int64 "kont_call_cot_plan"))
   (define %lean-plasticity-commit-gate (c-lambda (int int int int64 int64 int64 int64 int64 int64) int64 "kont_call_plast_gate"))
-  (define %lean-l0-morphism-admissible (c-lambda (int int int int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_l0_admit")))
+  (define %lean-l0-morphism-admissible (c-lambda (int int int int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_l0_admit"))
+  (define %lean-b3-slab-admitted (c-lambda (int int int int int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_b3_slab"))
+  (define %lean-b3-takeover-select (c-lambda (int int int64 int64) int64 "kont_call_b3_sel"))
+  (define %lean-b3-replay-plan (c-lambda (int int int int64 int64 int64 int64 int64) int64 "kont_call_b3_rep"))
+  (define %lean-b1-cartridge-verdict (c-lambda (int int int int int int int64 int64 int64 int64 int64 int64) int64 "kont_call_b1_verd")))
 
 (def (%lcg-next (s : :fixnum)) => :fixnum
   (fxand (fx+ (fx* (fxand s #x7fffff) 1103515245) 12345) #x3fffffff))
@@ -345,8 +378,45 @@ END-C
                   (if (qsm.l0-serving-short-circuit-admissible? d? n? c? ed ld ep lp rs rk tc) 1 0)
                   (%lean-l0-morphism-admissible (if d? 1 0) (if n? 1 0) (if c? 1 0) ed ld ep lp rs rk tc)
                   (list d? n? c? ed ld ep lp rs rk tc)))
+          ;; 15. `bucket3SplitMerkleSlabAdmitted`
+          (let* ((w? (fx= (next-r! 2) 1)) (l? (fx= (next-r! 2) 1))
+                 (f? (fx= (next-r! 2) 1)) (sp? (fx= (next-r! 2) 1))
+                 (as (next-r! 4)) (ss (next-r! 3)) (si (next-r! 10)) (ts (next-r! 10))
+                 (pb (if (fx= (next-r! 4) 0) (fx+ 8388500 (next-r! 120)) (next-r! 8000000)))
+                 (rk (next-r! 140)) (tc 105))
+            (chk! "bucket3-split-merkle-slab-admitted"
+                  (if (qsm.bucket3-split-merkle-slab-admissible? w? l? f? sp? as ss si ts pb rk tc) 1 0)
+                  (%lean-b3-slab-admitted (if w? 1 0) (if l? 1 0) (if f? 1 0) (if sp? 1 0) as ss si ts pb rk tc)
+                  (list w? l? f? sp? as ss si ts pb rk tc)))
+          ;; 16. `bucket3PingPongTakeoverSelect`
+          (let* ((ok0? (fx= (next-r! 2) 1)) (ok1? (fx= (next-r! 2) 1))
+                 (g0 (next-r! 20)) (g1 (next-r! 20)))
+            (chk! "bucket3-pingpong-takeover-select"
+                  (qsm.bucket3-pingpong-takeover-select ok0? ok1? g0 g1)
+                  (%lean-b3-takeover-select (if ok0? 1 0) (if ok1? 1 0) g0 g1)
+                  (list ok0? ok1? g0 g1)))
+          ;; 17. `bucket3FailoverReplayPlan`
+          (let* ((cc? (fx= (next-r! 2) 1)) (wo? (fx= (next-r! 2) 1)) (lo? (fx= (next-r! 2) 1))
+                 (cp (next-r! 512)) (tp (fx+ cp (fx- (next-r! 32) 4))) (tp2 (fxmax 0 tp))
+                 (sd (next-r! 32)) (td (next-r! 32)) (tc (if (fx= (next-r! 5) 0) 300 16)))
+            (chk! "bucket3-failover-replay-plan"
+                  (qsm.bucket3-failover-replay-plan cc? wo? lo? cp tp2 sd td tc)
+                  (%lean-b3-replay-plan (if cc? 1 0) (if wo? 1 0) (if lo? 1 0) cp tp2 sd td tc)
+                  (list cc? wo? lo? cp tp2 sd td tc)))
+          ;; 18. `bucket1HeterogeneousCartridgeVerdict`
+          (let* ((u? (fx= (next-r! 2) 1)) (m? (fx= (next-r! 2) 1))
+                 (sv? (fx= (next-r! 2) 1)) (sw? (fx= (next-r! 2) 1))
+                 (ht? (fx= (next-r! 2) 1)) (av? (fx= (next-r! 2) 1))
+                 (ek (next-r! 4)) (pb (if (fx= (next-r! 5) 0) (fx+ 65460 (next-r! 40)) (next-r! 65472)))
+                 (rk (next-r! 130)) (tc 105)
+                 (bm (fx+ 999800 (next-r! 400))) (eh (fx+ 1 (next-r! 40))))
+            (chk! "bucket1-heterogeneous-cartridge-verdict"
+                  (qsm.bucket1-heterogeneous-cartridge-verdict u? ek pb m? rk tc sv? sw? ht? av? bm eh)
+                  (%lean-b1-cartridge-verdict (if u? 1 0) (if m? 1 0) (if sv? 1 0) (if sw? 1 0)
+                                              (if ht? 1 0) (if av? 1 0) ek pb rk tc bm eh)
+                  (list u? ek pb m? rk tc sv? sw? ht? av? bm eh)))
           (lp (fx+ i 1))))
-      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=14 samples_per_law=" samples
+      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=18 samples_per_law=" samples
                  " total_checks=" total " mismatches=" mismatches)
       total)))
 

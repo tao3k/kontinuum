@@ -17,6 +17,7 @@
         (prefix-in "./features/epistemic-control/objects.ss" ec.)
         (prefix-in "./features/bucket-zero-gossip/objects.ss" bzg.)
         (prefix-in "./features/staging-transport/objects.ss" st.)
+        (prefix-in "./features/epistemic-federation/objects.ss" ef.)
         "./func.ss")
 
 (export
@@ -40,9 +41,10 @@
 (def-feature-assembly ActorProtocolWithFeatures.
   base: ActorProtocolProto.
   enable:
-    ((epistemic-control  (.o (refine := ec.EnableEpistemicControl))   #t)
-     (bucket-zero-gossip (.o (refine := bzg.EnableBucketZeroGossip))  #t)
-     (staging-transport  (.o (refine := st.EnableStagingTransport))   #t)))
+    ((epistemic-control    (.o (refine := ec.EnableEpistemicControl))    #t)
+     (bucket-zero-gossip   (.o (refine := bzg.EnableBucketZeroGossip))   #t)
+     (staging-transport    (.o (refine := st.EnableStagingTransport))    #t)
+     (epistemic-federation (.o (refine := ef.EnableEpistemicFederation)) #t)))
 
 (def (actor-protocol-enabled-features) => :list
   (feature-assembly-enabled-list ActorProtocolWithFeatures.))
@@ -55,5 +57,6 @@
        (actor-protocol-feature-enabled? 'epistemic-control)
        (actor-protocol-feature-enabled? 'bucket-zero-gossip)
        (actor-protocol-feature-enabled? 'staging-transport)
+       (actor-protocol-feature-enabled? 'epistemic-federation)
        (object? ActorProtocolWithFeatures.)
        #t))

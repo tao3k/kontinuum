@@ -19,10 +19,19 @@
   +quaternary-full-obligation-mask+
   +quaternary-plasticity-slot-mask+
   +quaternary-tau-cert-mnats+
+  +kgs4-bucket1-max-payload+
+  +kgs4-bucket3-max-payload+
+  +kgs4-margin-bias+
+  +kgs4-tail-replay-limit+
   quaternary-sgpt-fault-dispatch-mode
   quaternary-cot-turn-compaction-plan
   quaternary-plasticity-commit-gate
   l0-serving-short-circuit-admissible?
+  bucket3-inactive-pingpong-slot
+  bucket3-split-merkle-slab-admissible?
+  bucket3-pingpong-takeover-select
+  bucket3-failover-replay-plan
+  bucket1-heterogeneous-cartridge-verdict
   quaternary-manifold-contract-admissible?)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -30,6 +39,11 @@
 (def +quaternary-full-obligation-mask+ #b1111)
 (def +quaternary-plasticity-slot-mask+ #b1000)
 (def +quaternary-tau-cert-mnats+       105)
+(def +kgs4-bucket1-max-payload+        65472)   ; 64 KiB - 64 B
+(def +kgs4-bucket3-max-payload+        8388544) ; 8 MiB - 64 B
+(def +kgs4-margin-bias+                1000000)
+(def +kgs4-tail-replay-limit+          16)
+(def +kgs4-tail-replay-ceil+           256)
 
 ;; Law 11 (`QGM-1`): Bit-exact mirror of Lean 4 `sgptFaultDispatchMode`.
 ;; Returns `0` on certified Cauchy-Schwarz Gramian SRAM hit (`0` KV fault workgroups),
@@ -79,6 +93,72 @@
        (fx= residual 0)
        (fx>= risk-mnats 0)
        (fx<= risk-mnats tau-cert-mnats)))
+
+(def (bucket3-inactive-pingpong-slot (active-slot : :fixnum)) => :fixnum
+  (if (fx= (fxand active-slot 1) 0) 1 0))
+
+;; Law 15 (`B3G-1`): Bit-exact mirror of Lean 4 `bucket3SplitMerkleSlabAdmitted`.
+(def (bucket3-split-merkle-slab-admissible?
+       (weight-ok? : :boolean) (layout-ok? : :boolean)
+       (fnv-ok? : :boolean) (spine-ok? : :boolean)
+       (active-slot : :fixnum) (staged-slot : :fixnum)
+       (slab-idx : :fixnum) (total-slabs : :fixnum)
+       (payload-bytes : :fixnum) (risk-mnats : :fixnum) (tau-cert-mnats : :fixnum)) => :boolean
+  (if (and weight-ok? layout-ok? fnv-ok? spine-ok?
+           (fx= staged-slot (bucket3-inactive-pingpong-slot active-slot))
+           (fx> total-slabs 0) (fx>= slab-idx 0) (fx< slab-idx total-slabs)
+           (fx> payload-bytes 0) (fx<= payload-bytes +kgs4-bucket3-max-payload+)
+           (fx<= risk-mnats tau-cert-mnats))
+    #t #f))
+
+;; Law 16 (`B3G-1`): Bit-exact mirror of Lean 4 `bucket3PingPongTakeoverSelect`.
+(def (bucket3-pingpong-takeover-select
+       (slot0-ok? : :boolean) (slot1-ok? : :boolean)
+       (gen0 : :fixnum) (gen1 : :fixnum)) => :fixnum
+  (let ((v0 (and slot0-ok? (fx> gen0 0)))
+        (v1 (and slot1-ok? (fx> gen1 0))))
+    (cond
+      ((and v0 v1) (if (fx<= gen0 gen1) 2 1))
+      (v1 2)
+      (v0 1)
+      (else 0))))
+
+;; Law 17 (`B3G-2`): Bit-exact mirror of Lean 4 `bucket3FailoverReplayPlan`.
+(def (bucket3-failover-replay-plan
+       (cut-complete? : :boolean) (weight-ok? : :boolean) (layout-ok? : :boolean)
+       (cut-pos : :fixnum) (target-pos : :fixnum)
+       (snap-dred : :fixnum) (tomb-dred : :fixnum) (tail-cap : :fixnum)) => :fixnum
+  (if (and cut-complete? weight-ok? layout-ok?
+           (fx<= cut-pos target-pos)
+           (fx< (fx- target-pos cut-pos) tail-cap)
+           (fx<= tail-cap +kgs4-tail-replay-ceil+))
+    (fx+ 1 (fx+ (fx* (fxmax snap-dred tomb-dred) 256) (fx- target-pos cut-pos)))
+    0))
+
+;; Law 18 (`B3G-3`): Bit-exact mirror of Lean 4 `bucket1HeterogeneousCartridgeVerdict`.
+(def (bucket1-heterogeneous-cartridge-verdict
+       (universal? : :boolean) (encoding-kind : :fixnum) (payload-bytes : :fixnum)
+       (mac-ok? : :boolean) (claimed-risk : :fixnum) (tau-cert : :fixnum)
+       (same-vocab? : :boolean) (same-weight-layout? : :boolean)
+       (has-tier0-ascent? : :boolean) (ascent-verified? : :boolean)
+       (biased-recv-margin : :fixnum) (eps-hw-milli : :fixnum)) => :fixnum
+  (let ((struct-ok?
+          (and mac-ok?
+               (fx>= payload-bytes 0) (fx<= payload-bytes +kgs4-bucket1-max-payload+)
+               (fx>= claimed-risk 0) (fx<= claimed-risk tau-cert)
+               (if universal?
+                 (or (fx= encoding-kind 0) (and (fx= encoding-kind 1) same-vocab?))
+                 (and (fx= encoding-kind 2) same-weight-layout?)))))
+    (cond
+      ((not struct-ok?) 0)
+      ((not universal?) 1)
+      (has-tier0-ascent? (if ascent-verified? 1 3))
+      (else
+       (let ((two-eps (fx* 2 eps-hw-milli)))
+         (cond
+           ((fx> biased-recv-margin (fx+ +kgs4-margin-bias+ two-eps)) 1)
+           ((fx>= (fx+ biased-recv-margin two-eps) +kgs4-margin-bias+) 2)
+           (else 3)))))))
 
 (def (quaternary-manifold-contract-admissible?
        (proto :~ object? := QuaternaryGpuManifoldProto.)) => :boolean

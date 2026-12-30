@@ -1,0 +1,390 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Namespace: :tao3k/kontinuum/runtime/wavefront/features/quaternary-state-manifold/cutset-codec
+;;; Feature:   `(wavefront +quaternary-state-manifold)` — Live GPU `Σ_c^(4)`
+;;;            Split-Merkle Cut-Set Serializer/Deserializer for `Bucket-3`
+;;;            (`2 x 8 MiB` Ping-Pong) `SIGKILL` Hot Takeover & Lean-Verified
+;;;            Failover / `Bucket-1` Heterogeneous Cartridge Oracles.
+;;;
+;;; Pure Scheme over `device-program.ss` (`gpu-prog-read-u8!` / `gpu-prog-write-u8!`):
+;;; ZERO new C11 primitives, ZERO direct C/FFI, `< 350 LOC`.
+
+(import (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
+                 u8-ref-u16-le u8-ref-u32-le u8-ref-u64-le
+                 u8-put-u16-le! u8-put-u32-le! u8-put-u64-le!)
+        (only-in :tao3k/kontinuum/std/ops/hash-ops
+                 fnv64-u8vector-range fnv64-u8vector-striped4)
+        "../../device-program.ss"
+        "./func.ss")
+
+(export
+  +kgs4-cutset-magic+
+  +kgs4-cutset-hdr-bytes+
+  +kgs4-default-slab-cap+
+  (struct-out gpu-cutset-slab-header)
+  (struct-out gpu-cutset-bundle)
+  (struct-out gpu-cutset-restore-report)
+  gpu-prog-compute-checkpoint-fingerprint
+  gpu-prog-collect-quaternary-segments
+  gpu-cutset-compute-merkle-spine
+  gpu-prog-serialize-quaternary-cutset
+  gpu-cutset-parse-slab-header
+  gpu-cutset-reassemble-and-restore!)
+
+(declare (block) (standard-bindings) (extended-bindings))
+
+(def +kgs4-cutset-magic+        #x3453474B) ; 'KGS4'
+(def +kgs4-cutset-hdr-bytes+    64)
+(def +kgs4-default-slab-cap+    7864320)    ; 7.5 MiB (fits strictly inside Bucket-3)
+
+(defstruct gpu-cutset-slab-header
+  ((magic             : :integer)
+   (slab-idx          : :fixnum)
+   (total-slabs       : :fixnum)
+   (payload-bytes     : :fixnum)
+   (layout-digest-u32 : :integer)
+   (weight-merkle-lo  : :integer)
+   (cut-pos           : :fixnum)
+   (dred-epoch        : :fixnum)
+   (plasticity-epoch  : :fixnum)
+   (next-in-tok       : :fixnum)
+   (merkle-spine-lo   : :integer)
+   (slab-fnv64        : :integer)
+   (commit-gen        : :integer))
+  id: tao3k/kontinuum#gpu-cutset-slab-header
+  final: #t)
+
+(defstruct gpu-cutset-bundle
+  ((weight-merkle-lo  : :integer)
+   (layout-digest-u32 : :integer)
+   (cut-pos           : :fixnum)
+   (dred-epoch        : :fixnum)
+   (plasticity-epoch  : :fixnum)
+   (next-in-tok       : :fixnum)
+   (merkle-spine-lo   : :integer)
+   (total-raw-bytes   : :fixnum)
+   (slabs-vec         : :vector)
+   (slab-fnvs-vec     : :vector))
+  id: tao3k/kontinuum#gpu-cutset-bundle
+  final: #t)
+
+(defstruct gpu-cutset-restore-report
+  ((ok?               : :boolean)
+   (status            : :symbol)
+   (cut-pos           : :fixnum)
+   (dred-epoch        : :fixnum)
+   (plasticity-epoch  : :fixnum)
+   (next-in-tok       : :fixnum)
+   (buffers-restored  : :fixnum)
+   (bytes-restored    : :fixnum)
+   (merkle-spine-lo   : :integer))
+  id: tao3k/kontinuum#gpu-cutset-restore-report
+  final: #t)
+
+;; ── Deterministic Live GPU Checkpoint Fingerprint & Active Segment Introspection ──
+
+(def (%scan-gqa-kv-descriptors prog) => :list
+  (let* ((nops (:- (gpu-prog-op-count prog) :fixnum))
+         (nb   (:- (gpu-program-n-bufs prog) :fixnum))
+         (op   (make-u32vector 40 0)))
+    (:- (let lp ((i 0) (lidx 0) (acc '()))
+          (if (fx>= i nops)
+            (reverse acc)
+            (begin
+              (gpu-prog-read-op prog i op)
+              (if (fx= (u32vector-ref op 0) +mg-op-gqa-attn+)
+                (let* ((bk   (u32vector-ref op 2))
+                       (bv   (u32vector-ref op 3))
+                       (bs32 (u32vector-ref op 5))
+                       (nkv  (u32vector-ref op 26))
+                       (hd   (u32vector-ref op 27))
+                       (has-s32? (and (fx< bs32 nb) (not (fx= bs32 bk)) (not (fx= bs32 bv)))))
+                  (lp (fx+ i 1) (fx+ lidx 1)
+                      (cons (vector lidx bk bv (if has-s32? bs32 -1) nkv hd) acc)))
+                (lp (fx+ i 1) lidx acc)))))
+        :list)))
+
+(def (gpu-prog-compute-checkpoint-fingerprint prog)
+  (let* ((rbufs (gpu-prog-runtime-bufs prog))
+         (rents (vector-ref rbufs 7))
+         (gqas  (%scan-gqa-kv-descriptors prog))
+         (nops  (:- (gpu-prog-op-count prog) :fixnum))
+         (voc   (:- (gpu-prog-vocab-size prog) :fixnum))
+         (nb    (:- (gpu-program-n-bufs prog) :fixnum))
+         (mseq  (:- (gpu-prog-max-seq prog) :fixnum))
+         (nrec  (length rents))
+         (ngqa  (length gqas))
+         (buf   (make-u8vector (fx+ 24 (fx+ (fx* nrec 8) (fx* ngqa 16))) 0)))
+    (u8-put-u32-le! buf 0  voc)
+    (u8-put-u32-le! buf 4  nops)
+    (u8-put-u32-le! buf 8  0)
+    (u8-put-u32-le! buf 12 mseq)
+    (u8-put-u32-le! buf 16 nrec)
+    (u8-put-u32-le! buf 20 ngqa)
+    (let lp ((xs rents) (off 24))
+      (when (pair? xs)
+        (let* ((e  (car xs))
+               (bh (vector-ref e 0))
+               (sz (:- (gpu-prog-buf-byte-size prog bh) :fixnum)))
+          (u8-put-u32-le! buf off bh)
+          (u8-put-u32-le! buf (fx+ off 4) sz)
+          (lp (cdr xs) (fx+ off 8)))))
+    (let lp ((xs gqas) (off (fx+ 24 (fx* nrec 8))))
+      (when (pair? xs)
+        (let ((d (car xs)))
+          (u8-put-u32-le! buf off (vector-ref d 1))
+          (u8-put-u32-le! buf (fx+ off 4) (vector-ref d 2))
+          (u8-put-u32-le! buf (fx+ off 8) (vector-ref d 4))
+          (u8-put-u32-le! buf (fx+ off 12) (vector-ref d 5))
+          (lp (cdr xs) (fx+ off 16)))))
+    (let* ((wmerkle (fnv64-u8vector-range buf 0 (u8vector-length buf)))
+           (layout  (bitwise-and (bitwise-xor (arithmetic-shift wmerkle -32) wmerkle) #xFFFFFFFF)))
+      (values wmerkle layout))))
+
+(def (gpu-prog-collect-quaternary-segments prog) => :list
+  (let* ((rbufs (gpu-prog-runtime-bufs prog))
+         (rents (vector-ref rbufs 7))
+         (gqas  (%scan-gqa-kv-descriptors prog))
+         (lkv   (gpu-prog-layer-emuu-kv-pos prog))
+         (pos   (:- (gpu-prog-pos prog) :fixnum))
+         (acc   '()))
+    (for-each
+      (lambda (e)
+        (let* ((bh (:- (vector-ref e 0) :fixnum))
+               (sz (:- (gpu-prog-buf-byte-size prog bh) :fixnum)))
+          (when (fx> sz 0) (set! acc (cons (vector bh 1 sz) acc)))))
+      rents)
+    (for-each
+      (lambda (d)
+        (let* ((lidx (:- (vector-ref d 0) :fixnum))
+               (bk   (:- (vector-ref d 1) :fixnum))
+               (bv   (:- (vector-ref d 2) :fixnum))
+               (bs32 (:- (vector-ref d 3) :fixnum))
+               (nkv  (:- (vector-ref d 4) :fixnum))
+               (hd   (:- (vector-ref d 5) :fixnum))
+               (lpos (if (and (u32vector? lkv) (fx< lidx (u32vector-length lkv)))
+                       (fxmax pos (u32vector-ref lkv lidx))
+                       pos))
+               (kv-b (fxmin (:- (gpu-prog-buf-byte-size prog bk) :fixnum)
+                            (fx* (fx* lpos (fx* nkv hd)) 2))))
+          (when (fx> kv-b 0)
+            (set! acc (cons (vector bk 2 kv-b) acc))
+            (set! acc (cons (vector bv 2 kv-b) acc)))
+          (when (and (fx>= bs32 0) (fx> lpos 0))
+            (let* ((blks (fxquotient (fx+ lpos 31) 32))
+                   (s32b (fxmin (:- (gpu-prog-buf-byte-size prog bs32) :fixnum)
+                                (fx* (fx* blks (fx* nkv hd)) 4))))
+              (when (fx> s32b 0)
+                (set! acc (cons (vector bs32 3 s32b) acc)))))))
+      gqas)
+    (:- (reverse acc) :list)))
+
+(def (gpu-cutset-compute-merkle-spine (slab-fnvs : :vector)) => :integer
+  (let* ((n (vector-length slab-fnvs))
+         (b (make-u8vector (fx* n 8) 0)))
+    (do ((i 0 (fx+ i 1))) ((fx>= i n))
+      (u8-put-u64-le! b (fx* i 8) (vector-ref slab-fnvs i)))
+    (:- (fnv64-u8vector-range b 0 (u8vector-length b)) :integer)))
+
+(def (%slab-fnv64 (u8 : :u8vector) (off : :fixnum) (len : :fixnum)) => :integer
+  (:- (if (fx>= len 1048576)
+        (fnv64-u8vector-striped4 u8 off (fx+ off len))
+        (fnv64-u8vector-range u8 off (fx+ off len)))
+      :integer))
+
+(def (%pack-kgs4-hdr!
+       (dst : :u8vector) (slab-idx : :fixnum) (total-slabs : :fixnum)
+       (pay-bytes : :fixnum) (layout-u32 : :integer) (wmerkle : :integer)
+       (cut-pos : :fixnum) (dred-ep : :fixnum) (plast-ep : :fixnum)
+       (next-tok : :fixnum) (spine-lo : :integer) (sfnv : :integer) (cgen : :integer)) => :void
+  (u8-put-u32-le! dst 0  +kgs4-cutset-magic+)
+  (u8-put-u16-le! dst 4  slab-idx)
+  (u8-put-u16-le! dst 6  total-slabs)
+  (u8-put-u32-le! dst 8  pay-bytes)
+  (u8-put-u32-le! dst 12 layout-u32)
+  (u8-put-u64-le! dst 16 wmerkle)
+  (u8-put-u32-le! dst 24 cut-pos)
+  (u8-put-u32-le! dst 28 dred-ep)
+  (u8-put-u32-le! dst 32 plast-ep)
+  (u8-put-u32-le! dst 36 next-tok)
+  (u8-put-u64-le! dst 40 spine-lo)
+  (u8-put-u64-le! dst 48 sfnv)
+  (u8-put-u64-le! dst 56 cgen)
+  (void))
+
+;; Serialize live Metal GPU `Σ_c^(4)` cut-set into `K` Split-Merkle slabs (`<= max-slab-bytes`).
+(def (gpu-prog-serialize-quaternary-cutset
+       prog (next-in-tok : :fixnum)
+       dred-epoch:       (dred-ep : :fixnum := 1)
+       plasticity-epoch: (plast-ep : :fixnum := 1)
+       max-slab-bytes:   (max-slab : :fixnum := +kgs4-default-slab-cap+)
+       commit-gen-base:  (cgen-base : :integer := 1)) => gpu-cutset-bundle
+  (let-values (((wmerkle layout-u32) (gpu-prog-compute-checkpoint-fingerprint prog))
+               ((cut-pos lkv-snap comp?) (gpu-prog-snapshot-oopp-cursors prog)))
+    (let* ((segs     (gpu-prog-collect-quaternary-segments prog))
+           (nseg     (length segs))
+           (nlkv     (if (u32vector? lkv-snap) (u32vector-length lkv-snap) 0))
+           (meta-len (fx+ 16 (fx+ (fx* nlkv 4) (fx* nseg 12))))
+           (data-len (let lp ((xs segs) (tot 0))
+                       (if (null? xs) tot (lp (cdr xs) (fx+ tot (:- (vector-ref (car xs) 2) :fixnum))))))
+           (raw-len  (fx+ meta-len data-len))
+           (raw      (make-u8vector raw-len 0)))
+      (u8-put-u32-le! raw 0  nseg)
+      (u8-put-u32-le! raw 4  nlkv)
+      (u8-put-u32-le! raw 8  (if comp? 1 0))
+      (u8-put-u32-le! raw 12 (:- cut-pos :fixnum))
+      (do ((i 0 (fx+ i 1))) ((fx>= i nlkv))
+        (u8-put-u32-le! raw (fx+ 16 (fx* i 4)) (u32vector-ref lkv-snap i)))
+      (let ((tab-off (fx+ 16 (fx* nlkv 4))))
+        (let lp ((xs segs) (i 0))
+          (when (pair? xs)
+            (let ((s (car xs)) (o (fx+ tab-off (fx* i 12))))
+              (u8-put-u32-le! raw o          (vector-ref s 0))
+              (u8-put-u32-le! raw (fx+ o 4)  (vector-ref s 1))
+              (u8-put-u32-le! raw (fx+ o 8)  (vector-ref s 2))
+              (lp (cdr xs) (fx+ i 1))))))
+      (let* ((bkinds (gpu-program-buf-kinds prog))
+             (tmp-sz (let lp ((xs segs) (mx 0))
+                       (if (null? xs) mx (lp (cdr xs) (fxmax mx (:- (vector-ref (car xs) 2) :fixnum))))))
+             (priv?  (let lp ((xs segs))
+                       (and (pair? xs)
+                            (or (fx= (vector-ref bkinds (:- (vector-ref (car xs) 0) :fixnum)) 2)
+                                (lp (cdr xs))))))
+             (stage-b (if (and priv? (fx> tmp-sz 0)) (gpu-prog-alloc-raw-buf! prog (fxmax 64 tmp-sz) 0) -1))
+             (scratch (make-u8vector (fxmax 64 tmp-sz) 0)))
+        (unwind-protect
+          (let lp ((xs segs) (dst-off meta-len))
+            (when (pair? xs)
+              (let* ((s  (car xs))
+                     (bh (:- (vector-ref s 0) :fixnum))
+                     (sz (:- (vector-ref s 2) :fixnum)))
+                (if (and (fx>= stage-b 0) (fx= (vector-ref bkinds bh) 2))
+                  (begin
+                    (gpu-prog-copy-buf! prog bh 0 prog stage-b 0 sz)
+                    (gpu-prog-read-u8! prog stage-b 0 scratch sz))
+                  (gpu-prog-read-u8! prog bh 0 scratch sz))
+                (subu8vector-move! scratch 0 sz raw dst-off)
+                (lp (cdr xs) (fx+ dst-off sz)))))
+          (when (fx>= stage-b 0) (gpu-prog-free-buf! prog stage-b))))
+      (let* ((eff-max (fxmin (fxmax 4096 max-slab)
+                             (fx- +kgs4-bucket3-max-payload+ +kgs4-cutset-hdr-bytes+)))
+             (nslabs  (fxmax 1 (fxquotient (fx+ raw-len (fx- eff-max 1)) eff-max)))
+             (slabs   (make-vector nslabs #f))
+             (fnvs    (make-vector nslabs 0)))
+        (do ((si 0 (fx+ si 1))) ((fx>= si nslabs))
+          (let* ((src-off (fx* si eff-max))
+                 (plen    (fxmin eff-max (fx- raw-len src-off)))
+                 (sbuf    (make-u8vector (fx+ +kgs4-cutset-hdr-bytes+ plen) 0)))
+            (subu8vector-move! raw src-off (fx+ src-off plen) sbuf +kgs4-cutset-hdr-bytes+)
+            (vector-set! slabs si sbuf)
+            (vector-set! fnvs  si (%slab-fnv64 sbuf +kgs4-cutset-hdr-bytes+ plen))))
+        (let ((spine (gpu-cutset-compute-merkle-spine fnvs)))
+          (do ((si 0 (fx+ si 1))) ((fx>= si nslabs))
+            (let* ((sbuf (:- (vector-ref slabs si) :u8vector))
+                   (plen (fx- (u8vector-length sbuf) +kgs4-cutset-hdr-bytes+)))
+              (%pack-kgs4-hdr!
+                sbuf si nslabs plen layout-u32 wmerkle (:- cut-pos :fixnum)
+                dred-ep plast-ep next-in-tok spine (vector-ref fnvs si) (+ cgen-base si))))
+          (make-gpu-cutset-bundle
+            wmerkle layout-u32 (:- cut-pos :fixnum) dred-ep plast-ep next-in-tok
+            spine raw-len slabs fnvs))))))
+
+(def (gpu-cutset-parse-slab-header (slab-u8 : :u8vector))
+  (if (fx< (u8vector-length slab-u8) +kgs4-cutset-hdr-bytes+)
+    #f
+    (let* ((magic (u8-ref-u32-le slab-u8 0))
+           (sidx  (u8-ref-u16-le slab-u8 4))
+           (ntot  (u8-ref-u16-le slab-u8 6))
+           (plen  (u8-ref-u32-le slab-u8 8)))
+      (if (or (not (= magic +kgs4-cutset-magic+))
+              (fx<= ntot 0) (fx>= sidx ntot)
+              (not (fx= (fx+ +kgs4-cutset-hdr-bytes+ plen) (u8vector-length slab-u8))))
+        #f
+        (let ((sfnv (u8-ref-u64-le slab-u8 48)))
+          (if (not (= sfnv (%slab-fnv64 slab-u8 +kgs4-cutset-hdr-bytes+ plen)))
+            #f
+            (make-gpu-cutset-slab-header
+              magic sidx ntot plen
+              (u8-ref-u32-le slab-u8 12) (u8-ref-u64-le slab-u8 16)
+              (u8-ref-u32-le slab-u8 24) (u8-ref-u32-le slab-u8 28)
+              (u8-ref-u32-le slab-u8 32) (u8-ref-u32-le slab-u8 36)
+              (u8-ref-u64-le slab-u8 40) sfnv (u8-ref-u64-le slab-u8 56))))))))
+
+;; Verify Split-Merkle cut-set slabs against live standby `prog` and restore GPU buffers `0-ULP`.
+(def (gpu-cutset-reassemble-and-restore! prog (slabs-vec : :vector)) => gpu-cutset-restore-report
+  (let ((n (vector-length slabs-vec)))
+    (if (fx<= n 0)
+      (make-gpu-cutset-restore-report #f 'empty-slabs 0 0 0 -1 0 0 0)
+      (let-values (((exp-wm exp-ld) (gpu-prog-compute-checkpoint-fingerprint prog)))
+        (let* ((hdrs (make-vector n #f))
+               (fnvs (make-vector n 0))
+               (tot-raw 0)
+               (bad-st #f))
+          (do ((i 0 (fx+ i 1))) ((or bad-st (fx>= i n)))
+            (let* ((su8 (vector-ref slabs-vec i))
+                   (hdr (and (u8vector? su8) (gpu-cutset-parse-slab-header (:- su8 :u8vector)))))
+              (cond
+                ((not (gpu-cutset-slab-header? hdr)) (set! bad-st 'bad-slab-integrity))
+                (else
+                 (using (h (:- hdr gpu-cutset-slab-header) :- gpu-cutset-slab-header)
+                   (cond
+                     ((or (not (fx= h.slab-idx i)) (not (fx= h.total-slabs n)))
+                      (set! bad-st 'bad-slab-index))
+                     ((or (not (= h.weight-merkle-lo exp-wm)) (not (= h.layout-digest-u32 exp-ld)))
+                      (set! bad-st 'weight-merkle-mismatch))
+                     (else
+                      (vector-set! hdrs i h)
+                      (vector-set! fnvs i h.slab-fnv64)
+                      (set! tot-raw (fx+ tot-raw h.payload-bytes)))))))))
+          (if bad-st
+            (make-gpu-cutset-restore-report #f bad-st 0 0 0 -1 0 0 0)
+            (let* ((h0    (:- (vector-ref hdrs 0) gpu-cutset-slab-header))
+                   (spine (gpu-cutset-compute-merkle-spine fnvs)))
+              (if (not (= spine (gpu-cutset-slab-header-merkle-spine-lo h0)))
+                (make-gpu-cutset-restore-report #f 'merkle-spine-mismatch 0 0 0 -1 0 0 spine)
+                (let ((raw (make-u8vector tot-raw 0)) (off 0))
+                  (do ((i 0 (fx+ i 1))) ((fx>= i n))
+                    (let* ((su8  (:- (vector-ref slabs-vec i) :u8vector))
+                           (plen (fx- (u8vector-length su8) +kgs4-cutset-hdr-bytes+)))
+                      (subu8vector-move! su8 +kgs4-cutset-hdr-bytes+ (u8vector-length su8) raw off)
+                      (set! off (fx+ off plen))))
+                  (let* ((nseg (u8-ref-u32-le raw 0))
+                         (nlkv (u8-ref-u32-le raw 4))
+                         (comp? (not (fx= (u8-ref-u32-le raw 8) 0)))
+                         (cpos (u8-ref-u32-le raw 12))
+                         (lkv  (make-u32vector nlkv 0))
+                         (tab-off (fx+ 16 (fx* nlkv 4)))
+                         (data-off (fx+ tab-off (fx* nseg 12)))
+                         (cur-off data-off)
+                         (restored-b 0))
+                    (do ((i 0 (fx+ i 1))) ((fx>= i nlkv))
+                      (u32vector-set! lkv i (u8-ref-u32-le raw (fx+ 16 (fx* i 4)))))
+                    (let* ((bkinds (gpu-program-buf-kinds prog))
+                           (mx-sz  (let lp ((i 0) (m 0))
+                                     (if (fx>= i nseg) m
+                                       (lp (fx+ i 1) (fxmax m (u8-ref-u32-le raw (fx+ tab-off (fx+ (fx* i 12) 8))))))))
+                           (stage-b (if (fx> mx-sz 0) (gpu-prog-alloc-raw-buf! prog (fxmax 64 mx-sz) 0) -1))
+                           (scratch (make-u8vector (fxmax 64 mx-sz) 0)))
+                      (unwind-protect
+                        (do ((i 0 (fx+ i 1))) ((fx>= i nseg))
+                          (let* ((to (fx+ tab-off (fx* i 12)))
+                                 (bh (u8-ref-u32-le raw to))
+                                 (sz (u8-ref-u32-le raw (fx+ to 8))))
+                            (subu8vector-move! raw cur-off (fx+ cur-off sz) scratch 0)
+                            (if (and (fx>= stage-b 0) (fx= (vector-ref bkinds bh) 2))
+                              (begin
+                                (gpu-prog-write-u8! prog stage-b 0 scratch sz)
+                                (gpu-prog-copy-buf! prog stage-b 0 prog bh 0 sz))
+                              (gpu-prog-write-u8! prog bh 0 scratch sz))
+                            (set! cur-off (fx+ cur-off sz))
+                            (set! restored-b (fx+ restored-b sz))))
+                        (when (fx>= stage-b 0) (gpu-prog-free-buf! prog stage-b))))
+                    (gpu-prog-restore-oopp-cursors! prog cpos lkv comp?)
+                    (make-gpu-cutset-restore-report
+                      #t 'restored cpos
+                      (gpu-cutset-slab-header-dred-epoch h0)
+                      (gpu-cutset-slab-header-plasticity-epoch h0)
+                      (gpu-cutset-slab-header-next-in-tok h0)
+                      nseg restored-b spine)))))))))))
