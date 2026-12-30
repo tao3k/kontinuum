@@ -50,7 +50,9 @@
         "./cuda-whole-model-ceiling-spec-crucible.ss"
         "./cuda-autonomous-spec-prefix-crucible.ss"
         "./cuda-zero-replay-overvram-crucible.ss"
-        "./cuda-hybrid-tree-overvram-m16-crucible.ss")
+        "./cuda-hybrid-tree-overvram-m16-crucible.ss"
+        "./cuda-shannon-feature-compound-crucible.ss"
+        "./cuda-pcie-pinned-coop-oopp-crucible.ss")
 
 (export run-all-live-neural-crucibles)
 
@@ -114,7 +116,9 @@
                  ((wcs-r-ok? wcs-r-g spe-r-ok? spe-r-g) (run-live-cuda-whole-model-ceiling-and-spec-crucible))
                  ((asv-r-ok? asv-r-g pfx-r-ok? pfx-r-g) (run-live-cuda-autonomous-spec-vce-and-prefix-crucible))
                  ((zrr-r-ok? zrr-r-g ovs-r-ok? ovs-r-g) (run-live-cuda-zero-replay-and-overvram-crucible))
-                 ((hst-r-ok? hst-r-g ovm-r-ok? ovm-r-g) (run-live-cuda-hybrid-tree-and-overvram-m16-crucible)))
+                 ((hst-r-ok? hst-r-g ovm-r-ok? ovm-r-g) (run-live-cuda-hybrid-tree-and-overvram-m16-crucible))
+                 ((csf-r-ok? csf-r-g cms-r-ok? cms-r-g) (run-live-cuda-shannon-feature-and-compound-crucible))
+                 ((pps-r-ok? pps-r-g cop-r-ok? cop-r-g) (run-live-cuda-pcie-pinned-and-coop-oopp-crucible)))
       (%put-pairs! res
         `((ntsp-ok? . ,n-ok?) (hbcg-ok? . ,h-ok?) (csg-ok? . ,c-sp-ok?) (csg-gain . ,c-sp-g)
           (mesh-ok? . ,a-m-ok?) (mesh-gain . ,a-m-g) (jepa-ok? . ,j-ok?) (jepa-gain . ,j-g)
@@ -154,7 +158,9 @@
           (wcs-ok? . ,wcs-r-ok?) (wcs-gain . ,wcs-r-g) (spe-ok? . ,spe-r-ok?) (spe-gain . ,spe-r-g)
           (asv-ok? . ,asv-r-ok?) (asv-gain . ,asv-r-g) (pfx-ok? . ,pfx-r-ok?) (pfx-gain . ,pfx-r-g)
           (zrr-ok? . ,zrr-r-ok?) (zrr-gain . ,zrr-r-g) (ovs-ok? . ,ovs-r-ok?) (ovs-gain . ,ovs-r-g)
-          (hst-ok? . ,hst-r-ok?) (hst-gain . ,hst-r-g) (ovm-ok? . ,ovm-r-ok?) (ovm-gain . ,ovm-r-g)))
+          (hst-ok? . ,hst-r-ok?) (hst-gain . ,hst-r-g) (ovm-ok? . ,ovm-r-ok?) (ovm-gain . ,ovm-r-g)
+          (csf-ok? . ,csf-r-ok?) (csf-gain . ,csf-r-g) (cms-ok? . ,cms-r-ok?) (cms-gain . ,cms-r-g)
+          (pps-ok? . ,pps-r-ok?) (pps-gain . ,pps-r-g) (cop-ok? . ,cop-r-ok?) (cop-gain . ,cop-r-g)))
       (hash-put! res 'all-ok?
         (and (hash-ref res 'cfms-ok? #f) (hash-ref res 'sm-ok? #f)
              n-ok? h-ok? c-sp-ok? a-m-ok? j-ok? j-mh? j-cf? d-ok? sa-ok? fr-ok?
@@ -163,5 +169,5 @@
              pa-r-ok? mft-r-ok? qs-ok? hf-ok? tcc-r-ok? cpr-r-ok? vpa-r-ok? ssm-c-ok?
              ccp-r-ok? toa-r-ok? rmu-r-ok? sbf-r-ok? wm1-r-ok? dkf-r-ok? ptg-r-ok? wmo-r-ok? pc-ok? pf-ok? st-r-ok? cg-r-ok?
              cb-r-ok? cp-r-ok? kb-r-ok? fc-r-ok? cx-r-ok? bf-r-ok? vc-r-ok? tf-r-ok?
-             wl-r-ok? wo-r-ok? sw-r-ok? sf-r-ok? sb-r-ok? ca-r-ok? ml-r-ok? dp-r-ok? cbt-r-ok? dsp-r-ok? tcp-r-ok? wmg-r-ok? wcs-r-ok? spe-r-ok? asv-r-ok? pfx-r-ok? zrr-r-ok? ovs-r-ok? hst-r-ok? ovm-r-ok?))
+             wl-r-ok? wo-r-ok? sw-r-ok? sf-r-ok? sb-r-ok? ca-r-ok? ml-r-ok? dp-r-ok? cbt-r-ok? dsp-r-ok? tcp-r-ok? wmg-r-ok? wcs-r-ok? spe-r-ok? asv-r-ok? pfx-r-ok? zrr-r-ok? ovs-r-ok? hst-r-ok? ovm-r-ok? csf-r-ok? cms-r-ok? pps-r-ok? cop-r-ok?))
       res)))

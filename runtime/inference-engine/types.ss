@@ -113,6 +113,12 @@
                [(.cc Function. inputs: []
                      outputs: [BpeTokenizerType])]
                execution-policy:
+               [Object optional: #t]
+               execution-residency:
+               [Object optional: #t]
+               engine-state-index:
+               [Object optional: #t]
+               cuda:
                [Object optional: #t])
        identity: 'inference-engine/scope
        sealed: #t))

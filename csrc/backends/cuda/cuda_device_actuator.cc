@@ -209,7 +209,11 @@ extern "C" void kont_gpu_dev_close(kont_gpu_device_t *d) {
     }
     free(d->mmaps);
     for (uint32_t i = 0u; i < d->n_bufs; ++i) {
-        if (d->bufs[i].dptr) d->api.cuMemFree(d->bufs[i].dptr);
+        if (d->bufs[i].is_pinned_host && d->bufs[i].host_ptr && d->api.cuMemFreeHost) {
+            d->api.cuMemFreeHost(d->bufs[i].host_ptr);
+        } else if (d->bufs[i].dptr) {
+            d->api.cuMemFree(d->bufs[i].dptr);
+        }
     }
     free(d->bufs);
     free(d->weights);
@@ -247,21 +251,30 @@ extern "C" int32_t kont_gpu_dev_copy_buf(kont_gpu_device_t *sd, uint32_t sb, uin
         uint32_t mi = sb & 0x1FFFFFFFu;
         const uint8_t *mbase = (mi < sd->n_mmaps) ? (const uint8_t *)sd->mmaps[mi].mmap_base : NULL;
         uint64_t mlen = (mi < sd->n_mmaps) ? sd->mmaps[mi].mmap_len : 0ULL;
-        CUdeviceptr dptr = (db < dd->n_bufs && dd->bufs[db].state == KONT_SLOT_LIVE) ? dd->bufs[db].dptr : 0ULL;
-        uint64_t dlen = (db < dd->n_bufs && dd->bufs[db].state == KONT_SLOT_LIVE) ? dd->bufs[db].length : 0ULL;
-        if (!mbase || !dptr) return -2;
+        int dst_live = (db < dd->n_bufs && dd->bufs[db].state == KONT_SLOT_LIVE) ? 1 : 0;
+        uint64_t dlen = dst_live ? dd->bufs[db].length : 0ULL;
+        if (!mbase || !dst_live) return -2;
         if (so > mlen || nb > mlen - so || doff > dlen || nb > dlen - doff) return -3;
-        CUstream cstr = (async_dma && dd->copy_stream) ? dd->copy_stream : dd->stream;
-        if (nb > 0ULL) {
-            if (dd->api.cuMemcpyHtoDAsync(dptr + doff, mbase + so, (size_t)nb, cstr) != KONT_CUDA_SUCCESS) return -4;
-            if (async_dma && dd->copy_done_event) {
-                dd->api.cuEventRecord(dd->copy_done_event, cstr);
-            } else if (dd->api.cuStreamSynchronize(cstr) != KONT_CUDA_SUCCESS) {
-                return -4;
+        if (dd->bufs[db].is_pinned_host) {
+            if (!dd->bufs[db].host_ptr) return -2;
+            if (nb > 0ULL) memcpy((uint8_t *)dd->bufs[db].host_ptr + doff, mbase + so, (size_t)nb);
+        } else {
+            CUdeviceptr dptr = dd->bufs[db].dptr;
+            if (!dptr) return -2;
+            CUstream cstr = (async_dma && dd->copy_stream) ? dd->copy_stream : dd->stream;
+            if (nb > 0ULL) {
+                if (dd->api.cuMemcpyHtoDAsync(dptr + doff, mbase + so, (size_t)nb, cstr) != KONT_CUDA_SUCCESS) return -4;
+                if (async_dma && dd->copy_done_event) {
+                    dd->api.cuEventRecord(dd->copy_done_event, cstr);
+                } else if (dd->api.cuStreamSynchronize(cstr) != KONT_CUDA_SUCCESS) {
+                    return -4;
+                }
             }
         }
         if (evict_cold && nb > 0ULL) {
-            if (async_dma && cstr) dd->api.cuStreamSynchronize(cstr);
+            if (!dd->bufs[db].is_pinned_host && async_dma && dd->copy_stream) {
+                dd->api.cuStreamSynchronize(dd->copy_stream);
+            }
             size_t ps = (size_t)sysconf(_SC_PAGESIZE);
             uint64_t pm = ~(uint64_t)(ps - 1u);
             uint64_t a0 = (so + ps - 1u) & pm, a1 = (so + nb) & pm;
@@ -270,13 +283,30 @@ extern "C" int32_t kont_gpu_dev_copy_buf(kont_gpu_device_t *sd, uint32_t sb, uin
         return 0;
     }
     if (sd != dd) return -2;
-    if (sb >= dd->n_bufs || dd->bufs[sb].state != KONT_SLOT_LIVE ||
+    uint32_t async_dma = ((sb & 0x20000000u) != 0u) ? 1u : 0u;
+    uint32_t sidx = sb & 0x1FFFFFFFu;
+    if (sidx >= dd->n_bufs || dd->bufs[sidx].state != KONT_SLOT_LIVE ||
         db >= dd->n_bufs || dd->bufs[db].state != KONT_SLOT_LIVE) return -2;
-    CUdeviceptr sp = dd->bufs[sb].dptr, dp = dd->bufs[db].dptr;
-    uint64_t sl = dd->bufs[sb].length, dl = dd->bufs[db].length;
+    uint64_t sl = dd->bufs[sidx].length, dl = dd->bufs[db].length;
     if (so > sl || nb > sl - so || doff > dl || nb > dl - doff) return -3;
+    if (dd->bufs[sidx].is_pinned_host && !dd->bufs[db].is_pinned_host) {
+        if (!dd->bufs[sidx].host_ptr || !dd->bufs[db].dptr) return -2;
+        CUstream cstr = (async_dma && dd->copy_stream) ? dd->copy_stream : dd->stream;
+        if (nb > 0ULL) {
+            if (dd->api.cuMemcpyHtoDAsync(dd->bufs[db].dptr + doff,
+                                          (const uint8_t *)dd->bufs[sidx].host_ptr + so,
+                                          (size_t)nb, cstr) != KONT_CUDA_SUCCESS) return -4;
+            if (async_dma && dd->copy_done_event) {
+                dd->api.cuEventRecord(dd->copy_done_event, cstr);
+            } else if (dd->api.cuStreamSynchronize(cstr) != KONT_CUDA_SUCCESS) {
+                return -4;
+            }
+        }
+        return 0;
+    }
+    if (dd->bufs[sidx].is_pinned_host || dd->bufs[db].is_pinned_host) return -2;
     if (nb > 0ULL) {
-        if (dd->api.cuMemcpyDtoDAsync(dp + doff, sp + so, (size_t)nb, dd->stream) != KONT_CUDA_SUCCESS) return -4;
+        if (dd->api.cuMemcpyDtoDAsync(dd->bufs[db].dptr + doff, dd->bufs[sidx].dptr + so, (size_t)nb, dd->stream) != KONT_CUDA_SUCCESS) return -4;
         dd->api.cuStreamSynchronize(dd->stream);
     }
     return 0;

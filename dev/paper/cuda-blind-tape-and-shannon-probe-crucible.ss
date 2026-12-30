@@ -25,7 +25,7 @@
         :tao3k/kontinuum/runtime/inference-engine/metal-resident-fp16-weights-ast
         :tao3k/kontinuum/runtime/inference-engine/metal-resident-moe-ast
         :tao3k/kontinuum/runtime/inference-engine/metal-resident-executor
-        :tao3k/kontinuum/runtime/inference-engine/cuda-silicon-probe
+        :tao3k/kontinuum/runtime/inference-engine/features/cuda/silicon-probe
         :tao3k/kontinuum/runtime/inference-engine/execution-engine-batch
         :tao3k/kontinuum/runtime/inference-engine/execution-engine)
 

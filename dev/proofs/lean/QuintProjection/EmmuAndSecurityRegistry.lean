@@ -60,6 +60,8 @@ import QuintProjection.BeyondTransformerCudaWholeModelSpecSpec
 import QuintProjection.BeyondTransformerCudaAutonomousSpecPrefixSpec
 import QuintProjection.BeyondTransformerCudaZeroReplayOverVramSpec
 import QuintProjection.BeyondTransformerCudaHybridTreeOverVramM16Spec
+import QuintProjection.BeyondTransformerCudaShannonFeatureLatticeSpec
+import QuintProjection.BeyondTransformerCudaPciePinnedCoopOoppSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -323,6 +325,14 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/beyond_transformer_cuda_hybrid_tree_overvram_m16_spec.qnt"
       "beyond_transformer_cuda_hybrid_tree_overvram_m16_positive"
-      (fun _ => BeyondTransformerCudaHybridTreeOverVramM16.artifact) ]
+      (fun _ => BeyondTransformerCudaHybridTreeOverVramM16.artifact),
+    mkTarget
+      "dev/proofs/quint/beyond_transformer_cuda_shannon_feature_lattice_spec.qnt"
+      "beyond_transformer_cuda_shannon_feature_lattice_positive"
+      (fun _ => BeyondTransformerCudaShannonFeatureLattice.artifact),
+    mkTarget
+      "dev/proofs/quint/beyond_transformer_cuda_pcie_pinned_coop_oopp_spec.qnt"
+      "beyond_transformer_cuda_pcie_pinned_coop_oopp_positive"
+      (fun _ => BeyondTransformerCudaPciePinnedCoopOopp.artifact) ]
 
 end Kontinuum.QuintProjection.EmmuAndSecurityRegistry

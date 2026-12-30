@@ -12,24 +12,24 @@
 (import :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c/audit
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-find-sub)
-        (only-in :tao3k/kontinuum/runtime/inference-engine/cuda-silicon-probe
+        (only-in :tao3k/kontinuum/runtime/inference-engine/features/cuda/silicon-probe
                  make-cuda-silicon-caps probe-cuda-silicon-caps)
-        (only-in :tao3k/kontinuum/runtime/inference-engine/cuda-tensorcore-oopp-ast
+        (only-in :tao3k/kontinuum/runtime/inference-engine/features/cuda/ast/tensorcore-oopp
                  cuda-caps-supports-tensorcore-mma?
                  build-cuda-tensorcore-oopp-cst
                  render-cuda-tensorcore-oopp-source)
-        (only-in :tao3k/kontinuum/runtime/inference-engine/cuda-dp4a-quant-kernels-ast
+        (only-in :tao3k/kontinuum/runtime/inference-engine/features/cuda/ast/dp4a-quant-kernels
                  build-cuda-dp4a-quant-kernels-cst)
-        (only-in :tao3k/kontinuum/runtime/inference-engine/cuda-shannon-ceiling-breaker-ast
+        (only-in :tao3k/kontinuum/runtime/inference-engine/features/cuda/ast/shannon-ceiling-breaker
                  build-cuda-shannon-ceiling-breaker-cst
                  render-cuda-shannon-ceiling-breaker-source)
-        (only-in :tao3k/kontinuum/runtime/inference-engine/cuda-dp4a-moe-and-ops-ast
+        (only-in :tao3k/kontinuum/runtime/inference-engine/features/cuda/ast/dp4a-moe-ops
                  build-cuda-dp4a-moe-and-ops-cst
                  render-cuda-dp4a-moe-and-ops-source)
-        (only-in :tao3k/kontinuum/runtime/inference-engine/cuda-whole-model-1cb-ops-ast
+        (only-in :tao3k/kontinuum/runtime/inference-engine/features/cuda/ast/whole-model-1cb-ops
                  build-cuda-whole-model-1cb-ops-cst
                  render-cuda-whole-model-1cb-ops-source)
-        (only-in :tao3k/kontinuum/runtime/inference-engine/cuda-resident-whole-model-graph
+        (only-in :tao3k/kontinuum/runtime/inference-engine/features/cuda/resident-graph
                  +cuda-copy-mmap-async-mask+ +cuda-copy-sync-wait-event-flag+
                  cuda-stream-wait-copy-event!)
         (only-in :tao3k/kontinuum/runtime/inference-engine/execution-engine

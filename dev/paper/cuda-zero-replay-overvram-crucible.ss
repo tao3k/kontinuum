@@ -15,20 +15,20 @@
 (import :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c/audit
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-find-sub)
-        (only-in :tao3k/kontinuum/runtime/inference-engine/cuda-whole-model-spec-prefill-ast
+        (only-in :tao3k/kontinuum/runtime/inference-engine/features/cuda/ast/spec-prefill-ops
                  build-cuda-whole-model-spec-prefill-cst render-cuda-whole-model-spec-prefill-source)
-        (only-in :tao3k/kontinuum/runtime/inference-engine/cuda-vce2-batch-spec-ast
+        (only-in :tao3k/kontinuum/runtime/inference-engine/features/cuda/ast/vce2-batch-spec
                  build-cuda-vce2-batch-spec-cst render-cuda-vce2-batch-spec-source)
-        (only-in :tao3k/kontinuum/runtime/inference-engine/cuda-autonomous-spec-drafter
+        (only-in :tao3k/kontinuum/runtime/inference-engine/features/cuda/spec-drafter
                  create-cuda-autonomous-drafter cuda-autonomous-drafter-ingest-list!
                  cuda-autonomous-drafter-propose)
-        (only-in :tao3k/kontinuum/runtime/inference-engine/cuda-qwen2-dense-ops-ast
+        (only-in :tao3k/kontinuum/runtime/inference-engine/features/cuda/ast/qwen2-dense-ops
                  build-cuda-qwen2-dense-ops-cst render-cuda-qwen2-dense-ops-source)
-        (only-in :tao3k/kontinuum/runtime/inference-engine/cuda-overvram-streaming-shannon-engine
+        (only-in :tao3k/kontinuum/runtime/inference-engine/features/cuda/overvram-streaming
                  cuda-overvram-plan-residency cuda-overvram-plan-fits-vram?
                  cuda-overvram-plan-pinned-layers cuda-overvram-plan-streamed-layers
                  cuda-overvram-plan-peak-vram-bytes)
-        (only-in :tao3k/kontinuum/runtime/inference-engine/cuda-silicon-probe
+        (only-in :tao3k/kontinuum/runtime/inference-engine/features/cuda/silicon-probe
                  probe-cuda-silicon-caps cuda-silicon-caps-vram-mib)
         (only-in :tao3k/kontinuum/runtime/inference-engine/execution-engine cuda-available)
         (only-in :tao3k/kontinuum/runtime/substrate-actuators/blind-gpu-device-adapter

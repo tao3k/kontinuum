@@ -16,20 +16,20 @@
 (import :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c/audit
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-find-sub)
-        (only-in :tao3k/kontinuum/runtime/inference-engine/cuda-hybrid-spec-tree-ast
+        (only-in :tao3k/kontinuum/runtime/inference-engine/features/cuda/ast/hybrid-spec-tree-ops
                  build-cuda-hybrid-spec-tree-cst render-cuda-hybrid-spec-tree-source)
-        (only-in :tao3k/kontinuum/runtime/inference-engine/cuda-autonomous-spec-drafter
+        (only-in :tao3k/kontinuum/runtime/inference-engine/features/cuda/spec-drafter
                  create-cuda-autonomous-drafter cuda-autonomous-drafter-ingest-list!)
-        (only-in :tao3k/kontinuum/runtime/inference-engine/cuda-hybrid-spec-tree-engine
+        (only-in :tao3k/kontinuum/runtime/inference-engine/features/cuda/hybrid-spec-tree
                  cuda-make-spec-tree-plan cuda-spec-tree-select-winner cuda-tree-drafter-propose-tree
                  cuda-spec-tree-plan-n-branches cuda-spec-tree-plan-anc-masks)
-        (only-in :tao3k/kontinuum/runtime/inference-engine/cuda-overvram-streaming-shannon-engine
+        (only-in :tao3k/kontinuum/runtime/inference-engine/features/cuda/overvram-streaming
                  cuda-overvram-plan-residency cuda-overvram-plan-fits-vram?
                  cuda-overvram-plan-pinned-layers cuda-overvram-plan-streamed-layers)
-        (only-in :tao3k/kontinuum/runtime/inference-engine/cuda-overvram-autonomous-spec
+        (only-in :tao3k/kontinuum/runtime/inference-engine/features/cuda/overvram-spec
                  create-cuda-overvram-spec-drafter cuda-overvram-drafter-ingest-list!
                  cuda-overvram-drafter-propose)
-        (only-in :tao3k/kontinuum/runtime/inference-engine/cuda-silicon-probe
+        (only-in :tao3k/kontinuum/runtime/inference-engine/features/cuda/silicon-probe
                  probe-cuda-silicon-caps cuda-silicon-caps-vram-mib)
         (only-in :tao3k/kontinuum/runtime/inference-engine/execution-engine cuda-available)
         (only-in :tao3k/kontinuum/runtime/substrate-actuators/blind-gpu-device-adapter

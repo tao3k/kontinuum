@@ -35,4 +35,4 @@
           batch-ctx-create: eng.batch-ctx-create
           tok-load: tok.tok-load
           tok-create-synthetic-bpe: tok.tok-create-synthetic-bpe))
-  features: '(execution-policy execution-residency engine-state-index))
+  features: '(execution-policy execution-residency engine-state-index cuda))

@@ -49,6 +49,7 @@ typedef int nvrtcResult;
 #define KONT_CU_STREAM_NON_BLOCKING     0x1u
 #define KONT_CU_EVENT_DISABLE_TIMING    0x2u
 #define KONT_NVRTC_SUCCESS              0
+#define KONT_STORAGE_PINNED_HOST        2u
 
 /* Exact `CUdevice_attribute` enum ordinals verified against `cuda.h`. */
 #define KONT_CU_ATTR_MAX_THREADS_PER_BLOCK       1
@@ -131,6 +132,8 @@ typedef struct {
     CUresult (*cuMemGetInfo)(size_t *, size_t *);
     CUresult (*cuMemAlloc)(CUdeviceptr *, size_t);
     CUresult (*cuMemFree)(CUdeviceptr);
+    CUresult (*cuMemHostAlloc)(void **, size_t, unsigned int);
+    CUresult (*cuMemFreeHost)(void *);
     CUresult (*cuMemcpyHtoD)(CUdeviceptr, const void *, size_t);
     CUresult (*cuMemcpyDtoH)(void *, CUdeviceptr, size_t);
     CUresult (*cuMemcpyHtoDAsync)(CUdeviceptr, const void *, size_t, CUstream);
@@ -228,8 +231,10 @@ typedef struct {
 
 typedef struct {
     CUdeviceptr dptr;
+    void       *host_ptr;
     uint64_t    length;
     uint8_t     state;
+    uint8_t     is_pinned_host;
     uint64_t    retire_epoch;
 } kont_cuda_buf_t;
 
@@ -474,6 +479,8 @@ static int cuda_load_dynamic_api(kont_cuda_api_t *api) {
 #undef KONT_DLSYM_CU
 
     /* Optional NVIDIA hardware passthrough symbols (graceful no-op if absent). */
+    cuda_dlsym_pair(api->cuda_dl, (void **)(&api->cuMemHostAlloc),              "cuMemHostAlloc",              NULL);
+    cuda_dlsym_pair(api->cuda_dl, (void **)(&api->cuMemFreeHost),               "cuMemFreeHost",               NULL);
     cuda_dlsym_pair(api->cuda_dl, (void **)(&api->cuCtxSetLimit),               "cuCtxSetLimit",               NULL);
     cuda_dlsym_pair(api->cuda_dl, (void **)(&api->cuFuncSetAttribute),          "cuFuncSetAttribute",          NULL);
     cuda_dlsym_pair(api->cuda_dl, (void **)(&api->cuStreamSetAttribute),        "cuStreamSetAttribute",        NULL);

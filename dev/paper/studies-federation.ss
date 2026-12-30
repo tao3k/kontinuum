@@ -57,7 +57,15 @@
         (sysml-contract
           "compiler/structural-context/edvm-cuda-hybrid-spec-tree-and-overvram-m16"
           "requirement <'REQ-EDVM-71'> CudaHybridGdnOoppMultiBranchSpecTreeReq"
-          "requirement <'REQ-EDVM-72'> CudaCachedTapeOverVramM16AutonomousVce2Req"))
+          "requirement <'REQ-EDVM-72'> CudaCachedTapeOverVramM16AutonomousVce2Req")
+        (sysml-contract
+          "compiler/structural-context/edvm-cuda-shannon-feature-lattice-and-compound-serve"
+          "requirement <'REQ-EDVM-73'> CudaShannonYuanxuFeaturePrefixInReq"
+          "requirement <'REQ-EDVM-74'> CudaCompoundMultiturnPrefixTreeServingReq")
+        (sysml-contract
+          "compiler/structural-context/edvm-cuda-pcie-pinned-saturation-and-coop-oopp-longctx"
+          "requirement <'REQ-EDVM-75'> CudaPciePinnedWallSaturationAndShannonShatterReq"
+          "requirement <'REQ-EDVM-76'> CudaCoopFloat4OoppLongCtxAndDirectoryFeatureReq"))
       (list "KontinuumHeterogeneousEpistemicFederationAndCartridgeProtocol"
             "KontinuumEdvmVocabCentroidEpilogueAndTriFabricScheduler"
             "KontinuumEdvmCudaBlindTapeAndDynamicShannonProbe"
@@ -66,7 +74,9 @@
             "KontinuumEdvmCudaWholeModelCeilingAndSpecPrefill"
             "KontinuumEdvmCudaAutonomousSpecVceAndPrefixReuse"
             "KontinuumEdvmCudaZeroReplayRollbackAndOverVramShannon"
-            "KontinuumEdvmCudaHybridSpecTreeAndOverVramM16")
+            "KontinuumEdvmCudaHybridSpecTreeAndOverVramM16"
+            "KontinuumEdvmCudaShannonFeatureLatticeAndCompoundServe"
+            "KontinuumEdvmCudaPciePinnedSaturationAndCoopOoppLongCtx")
       (list
         (lean-proof "BeyondTransformerEdvm/CrossSiliconShannonChannelLaw"
           "shannon_source_channel_subsumes_degenerate_roofline"
@@ -131,7 +141,19 @@
           "hst_f1_single_chain_collapse_and_replay_refuted"
           "ovm1_cached_tape_overvram_m16_shatters_pcie_wall"
           "ovm_f1_uncached_oom_and_pcie_trap_refuted"
-          "hst_ovm4_selective_recertification_discharges_one_of_five"))
+          "hst_ovm4_selective_recertification_discharges_one_of_five")
+        (lean-proof "BeyondTransformerEdvm/CudaShannonFeatureLatticeAndCompoundServingLaw"
+          "csf1_l4_cuda_shannon_feature_admitted"
+          "csf_f1_flat_reexport_and_c_shackle_refuted"
+          "cms1_l4_compound_multiturn_tree_admitted"
+          "cms_f1_leaky_dred_and_replay_serving_refuted"
+          "csf_cms4_selective_recertification_discharges_one_of_five")
+        (lean-proof "BeyondTransformerEdvm/CudaPciePinnedSaturationAndCoopOoppLaw"
+          "pps1_two_phase_pcie_wall_saturation_and_shannon_shatter"
+          "pps_f1_pageable_trap_or_c_shackle_refuted"
+          "cop1_coop_float4_oopp_longctx_and_directory_feature_admitted"
+          "cop_f1_scalar_oopp_cliff_and_flat_file_pollution_refuted"
+          "pps_cop4_selective_recertification_discharges_one_of_five"))
       (list
         (quint-model "beyond_transformer_frontier_falsification_spec"
           "positiveBeyondTransformerFrontierFalsificationLifecycleTest")
@@ -150,7 +172,11 @@
         (quint-model "beyond_transformer_cuda_zero_replay_overvram_spec"
           "positiveBeyondTransformerCudaZeroReplayOverVramLifecycleTest")
         (quint-model "beyond_transformer_cuda_hybrid_tree_overvram_m16_spec"
-          "positiveBeyondTransformerCudaHybridTreeOverVramM16LifecycleTest"))
+          "positiveBeyondTransformerCudaHybridTreeOverVramM16LifecycleTest")
+        (quint-model "beyond_transformer_cuda_shannon_feature_lattice_spec"
+          "positiveCudaShannonFeatureAndCompoundMultiturnTest")
+        (quint-model "beyond_transformer_cuda_pcie_pinned_coop_oopp_spec"
+          "positiveCudaPciePinnedSaturationAndCoopOoppTest"))
       (list
         (cbmc-harness "epistemic-federation-staging-ring-c11" "int main")
         (cbmc-harness "vocab-centroid-epilogue-tri-fabric-c11" "int main")
@@ -160,12 +186,15 @@
         (cbmc-harness "cuda-whole-model-ceiling-spec-prefill-c11" "int main")
         (cbmc-harness "cuda-autonomous-spec-vce-prefix-c11" "int main")
         (cbmc-harness "cuda-zero-replay-overvram-shannon-c11" "int main")
-        (cbmc-harness "cuda-hybrid-gdn-tree-overvram-m16-c11" "int main"))
+        (cbmc-harness "cuda-hybrid-gdn-tree-overvram-m16-c11" "int main")
+        (cbmc-harness "cuda-shannon-feature-lattice-compound-c11" "int main")
+        (cbmc-harness "cuda-pcie-pinned-coop-oopp-c11" "int main"))
       "8" #t
       ["std/contracts/shannon-channel.ss" "runtime/edvm/silicon-channel.ss"
        "runtime/edvm/shannon-channel-ablation.ss" "std/algorithms/epistemic-federation.ss"
        "runtime/edvm/federation.ss" "runtime/edvm/cartridge-graduation.ss"
        "router/epistemic-fabric-scheduler/objects.ss"
        "server/http-plane/weave-epistemic-fabric-epilogue-ingress.ss"
-       "runtime/inference-engine/cuda-silicon-probe.ss"]
+       "runtime/inference-engine/features/cuda/silicon-probe.ss"
+       "runtime/inference-engine/features/cuda/interface.ss"]
       ["SHANNON_SUBSUMES_ROOFLINE" "TWO_SORT_2M_SCALING" "TIER0_ZERO_GPU_MOUNT" "TIERC_ZERO_HONEST_SLASH"])))

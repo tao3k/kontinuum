@@ -216,7 +216,11 @@ static void cuda_drain_quarantined_locked(kont_gpu_device_t *d) {
     for (uint32_t i = 0u; i < d->n_bufs; ++i) {
         if (d->bufs[i].state == KONT_SLOT_QUARANTINED) {
             if (d->completed_epoch >= d->bufs[i].retire_epoch) {
-                if (d->bufs[i].dptr) d->api.cuMemFree(d->bufs[i].dptr);
+                if (d->bufs[i].is_pinned_host && d->bufs[i].host_ptr && d->api.cuMemFreeHost) {
+                    d->api.cuMemFreeHost(d->bufs[i].host_ptr);
+                } else if (d->bufs[i].dptr) {
+                    d->api.cuMemFree(d->bufs[i].dptr);
+                }
                 memset(&d->bufs[i], 0, sizeof(d->bufs[i]));
             } else {
                 ++rem;
@@ -263,7 +267,7 @@ static inline int cuda_resolve_handle_locked(kont_gpu_device_t *d, uint32_t h,
         return 0;
     }
     if (tag == KONT_GPU_BUF_DEVICE && idx < d->n_bufs &&
-        d->bufs[idx].state == KONT_SLOT_LIVE && d->bufs[idx].dptr) {
+        d->bufs[idx].state == KONT_SLOT_LIVE && !d->bufs[idx].is_pinned_host && d->bufs[idx].dptr) {
         *out_dptr = d->bufs[idx].dptr;
         *out_rem  = d->bufs[idx].length;
         return 1;
@@ -308,16 +312,27 @@ extern "C" int32_t kont_gpu_dev_alloc_buf(kont_gpu_device_t *d, uint64_t n_bytes
             d->bufs[bid].retire_epoch = d->submit_epoch.load(std::memory_order_acquire);
             d->n_quarantined_slots.fetch_add(1u, std::memory_order_release);
         } else {
-            if (d->bufs[bid].dptr) d->api.cuMemFree(d->bufs[bid].dptr);
+            if (d->bufs[bid].is_pinned_host && d->bufs[bid].host_ptr && d->api.cuMemFreeHost) {
+                d->api.cuMemFreeHost(d->bufs[bid].host_ptr);
+            } else if (d->bufs[bid].dptr) {
+                d->api.cuMemFree(d->bufs[bid].dptr);
+            }
             memset(&d->bufs[bid], 0, sizeof(d->bufs[bid]));
         }
         return 0;
     }
     CUdeviceptr dptr = 0ULL;
-    if (d->api.cuMemAlloc(&dptr, (size_t)n_bytes) != KONT_CUDA_SUCCESS || !dptr) return -1;
-    if (storage_kind == 0u) {
-        d->api.cuMemsetD8Async(dptr, 0, (size_t)n_bytes, d->stream);
-        d->api.cuStreamSynchronize(d->stream);
+    void *hptr = NULL;
+    uint8_t is_pin = (storage_kind == KONT_STORAGE_PINNED_HOST) ? 1u : 0u;
+    if (is_pin) {
+        if (!d->api.cuMemHostAlloc ||
+            d->api.cuMemHostAlloc(&hptr, (size_t)n_bytes, 0u) != KONT_CUDA_SUCCESS || !hptr) return -1;
+    } else {
+        if (d->api.cuMemAlloc(&dptr, (size_t)n_bytes) != KONT_CUDA_SUCCESS || !dptr) return -1;
+        if (storage_kind == 0u) {
+            d->api.cuMemsetD8Async(dptr, 0, (size_t)n_bytes, d->stream);
+            d->api.cuStreamSynchronize(d->stream);
+        }
     }
     cuda_drain_quarantined_locked(d);
     int32_t reuse_id = -1;
@@ -329,15 +344,18 @@ extern "C" int32_t kont_gpu_dev_alloc_buf(kont_gpu_device_t *d, uint64_t n_bytes
         id = (uint32_t)reuse_id;
     } else {
         if (!cuda_grow_array(&d->bufs, &d->cap_bufs, d->n_bufs + 1u, KONT_INIT_BUF_CAP)) {
-            d->api.cuMemFree(dptr);
+            if (is_pin && d->api.cuMemFreeHost) d->api.cuMemFreeHost(hptr);
+            else if (dptr) d->api.cuMemFree(dptr);
             return -1;
         }
         id = d->n_bufs++;
     }
-    d->bufs[id].dptr         = dptr;
-    d->bufs[id].length       = n_bytes;
-    d->bufs[id].state        = KONT_SLOT_LIVE;
-    d->bufs[id].retire_epoch = 0ULL;
+    d->bufs[id].dptr           = dptr;
+    d->bufs[id].host_ptr       = hptr;
+    d->bufs[id].length         = n_bytes;
+    d->bufs[id].state          = KONT_SLOT_LIVE;
+    d->bufs[id].is_pinned_host = is_pin;
+    d->bufs[id].retire_epoch   = 0ULL;
     return (int32_t)id;
 }
 

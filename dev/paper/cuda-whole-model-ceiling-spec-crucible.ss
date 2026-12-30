@@ -14,15 +14,15 @@
 (import :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c/audit
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-find-sub)
-        (only-in :tao3k/kontinuum/runtime/inference-engine/cuda-whole-model-fused-ops-ast
+        (only-in :tao3k/kontinuum/runtime/inference-engine/features/cuda/ast/whole-model-fused-ops
                  build-cuda-whole-model-fused-ops-cst render-cuda-whole-model-fused-ops-source)
-        (only-in :tao3k/kontinuum/runtime/inference-engine/cuda-vce-exact-lmhead-ast
+        (only-in :tao3k/kontinuum/runtime/inference-engine/features/cuda/ast/vce-exact-lmhead
                  build-cuda-vce-exact-lmhead-cst render-cuda-vce-exact-lmhead-source)
-        (only-in :tao3k/kontinuum/runtime/inference-engine/cuda-whole-model-spec-prefill-ast
+        (only-in :tao3k/kontinuum/runtime/inference-engine/features/cuda/ast/spec-prefill-ops
                  build-cuda-whole-model-spec-prefill-cst render-cuda-whole-model-spec-prefill-source)
-        (only-in :tao3k/kontinuum/runtime/inference-engine/cuda-whole-model-spec-moe-ast
+        (only-in :tao3k/kontinuum/runtime/inference-engine/features/cuda/ast/spec-moe-ops
                  build-cuda-whole-model-spec-moe-cst render-cuda-whole-model-spec-moe-source)
-        (only-in :tao3k/kontinuum/runtime/inference-engine/cuda-resident-whole-model-graph
+        (only-in :tao3k/kontinuum/runtime/inference-engine/features/cuda/resident-graph
                  +cuda-l2-persist-flag+)
         (only-in :tao3k/kontinuum/runtime/inference-engine/execution-engine cuda-available)
         (only-in :tao3k/kontinuum/runtime/substrate-actuators/blind-gpu-device-adapter

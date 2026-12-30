@@ -15,15 +15,15 @@
 (import :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c/audit
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-find-sub)
-        (only-in :tao3k/kontinuum/runtime/inference-engine/cuda-vce-exact-lmhead-ast
+        (only-in :tao3k/kontinuum/runtime/inference-engine/features/cuda/ast/vce-exact-lmhead
                  build-cuda-vce-exact-lmhead-cst render-cuda-vce-exact-lmhead-source
                  vce-conformal-z-from-tau vce-concentration-barrier-exceeded?)
-        (only-in :tao3k/kontinuum/runtime/inference-engine/cuda-autonomous-spec-drafter
+        (only-in :tao3k/kontinuum/runtime/inference-engine/features/cuda/spec-drafter
                  create-cuda-autonomous-drafter cuda-autonomous-drafter-ingest-list!
                  cuda-autonomous-drafter-propose)
-        (only-in :tao3k/kontinuum/runtime/inference-engine/cuda-silicon-probe
+        (only-in :tao3k/kontinuum/runtime/inference-engine/features/cuda/silicon-probe
                  make-cuda-silicon-caps probe-cuda-silicon-caps cuda-silicon-caps-cc-major)
-        (only-in :tao3k/kontinuum/runtime/inference-engine/cuda-multiturn-prefix-and-adaptive-prefill
+        (only-in :tao3k/kontinuum/runtime/inference-engine/features/cuda/prefix-adaptive-prefill
                  cuda-derive-adaptive-prefill-crossover cuda-select-adaptive-prefill-path
                  cuda-prefix-tokens-hash64 cuda-exact-prefix-match?)
         (only-in :tao3k/kontinuum/runtime/inference-engine/execution-engine cuda-available)
