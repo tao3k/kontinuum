@@ -23,6 +23,8 @@
   +kgs4-bucket3-max-payload+
   +kgs4-margin-bias+
   +kgs4-tail-replay-limit+
+  +kgs4-targeted-block-width+
+  +kgs4-cross-vocab-max-tokens+
   quaternary-sgpt-fault-dispatch-mode
   quaternary-cot-turn-compaction-plan
   quaternary-plasticity-commit-gate
@@ -32,6 +34,10 @@
   bucket3-pingpong-takeover-select
   bucket3-failover-replay-plan
   bucket1-heterogeneous-cartridge-verdict
+  targeted-lmhead-margin-probe-mode
+  cross-vocab-sequence-margin-step
+  cross-vocab-sequence-margin-verdict
+  federated-l0-promotion-admissible?
   quaternary-manifold-contract-admissible?)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -44,6 +50,8 @@
 (def +kgs4-margin-bias+                1000000)
 (def +kgs4-tail-replay-limit+          16)
 (def +kgs4-tail-replay-ceil+           256)
+(def +kgs4-targeted-block-width+       16)
+(def +kgs4-cross-vocab-max-tokens+     64)
 
 ;; Law 11 (`QGM-1`): Bit-exact mirror of Lean 4 `sgptFaultDispatchMode`.
 ;; Returns `0` on certified Cauchy-Schwarz Gramian SRAM hit (`0` KV fault workgroups),
@@ -159,6 +167,54 @@
            ((fx> biased-recv-margin (fx+ +kgs4-margin-bias+ two-eps)) 1)
            ((fx>= (fx+ biased-recv-margin two-eps) +kgs4-margin-bias+) 2)
            (else 3)))))))
+
+;; Law 19 (`XVF-1`): Bit-exact mirror of Lean 4 `targetedMarginProbeMode`.
+;; Returns `0` fail-closed, `1` non-Top-1 single-row probe, `2` Top-1 block-sibling probe.
+(def (targeted-lmhead-margin-probe-mode
+       (target-tok : :fixnum) (top1-tok : :fixnum)
+       (vocab-size : :fixnum) (block-width : :fixnum)) => :fixnum
+  (if (and (fx>= vocab-size 2) (fx> block-width 0)
+           (fx>= target-tok 0) (fx< target-tok vocab-size)
+           (fx>= top1-tok 0) (fx< top1-tok vocab-size))
+    (if (fx= target-tok top1-tok) 2 1)
+    0))
+
+;; Law 20 (`XVF-2`): Bit-exact mirror of Lean 4 `crossVocabSeqMarginStep`.
+;; Returns `next-min * 2 + (if short-circuit? 1 0)`.
+(def (cross-vocab-sequence-margin-step
+       (has-prev? : :boolean) (prev-biased-min : :fixnum)
+       (cur-biased-margin : :fixnum) (eps-hw-milli : :fixnum)) => :fixnum
+  (let* ((nm (if has-prev? (fxmin prev-biased-min cur-biased-margin) cur-biased-margin))
+         (sc (if (fx< (fx+ nm (fx* 2 eps-hw-milli)) +kgs4-margin-bias+) 1 0)))
+    (fx+ (fx* nm 2) sc)))
+
+;; Law 21 (`XVF-2`): Bit-exact mirror of Lean 4 `crossVocabSeqMarginVerdict`.
+;; Returns `0=reject-drop`, `1=mount-zero-gpu`, `2=tie-reanchor-one-wave`, `3=slash-byzantine`.
+(def (cross-vocab-sequence-margin-verdict
+       (token-count : :fixnum) (max-tokens-cap : :fixnum)
+       (biased-min-margin : :fixnum) (eps-hw-milli : :fixnum)) => :fixnum
+  (if (and (fx> token-count 0) (fx<= token-count max-tokens-cap))
+    (let ((two-eps (fx* 2 eps-hw-milli)))
+      (cond
+        ((fx> biased-min-margin (fx+ +kgs4-margin-bias+ two-eps)) 1)
+        ((fx>= (fx+ biased-min-margin two-eps) +kgs4-margin-bias+) 2)
+        (else 3)))
+    0))
+
+;; Law 22 (`XVF-3`): Bit-exact mirror of Lean 4 `federatedL0PromotionAdmitted`.
+(def (federated-l0-promotion-admissible?
+       (verdict-code : :fixnum) (prompt-nonempty? : :boolean) (lemma-nonempty? : :boolean)
+       (claimed-risk : :fixnum) (tau-cert : :fixnum)
+       (cart-dred-epoch : :fixnum) (live-dred-epoch : :fixnum)
+       (cart-plast-epoch : :fixnum) (live-plast-epoch : :fixnum)) => :boolean
+  (if (and (fx= verdict-code 1)
+           prompt-nonempty?
+           lemma-nonempty?
+           (fx>= claimed-risk 0)
+           (fx<= claimed-risk tau-cert)
+           (fx>= cart-dred-epoch live-dred-epoch)
+           (fx>= cart-plast-epoch live-plast-epoch))
+    #t #f))
 
 (def (quaternary-manifold-contract-admissible?
        (proto :~ object? := QuaternaryGpuManifoldProto.)) => :boolean

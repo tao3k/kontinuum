@@ -41,6 +41,10 @@
    gpu-dispatches-box
    epoch-fenced-box
    last-hit-ns-box
+   attached-peer-box
+   fed-promoted-box
+   fed-rejected-box
+   fed-hits-box
    (max-entries : :fixnum)
    (tau-cert-mnats : :fixnum))
   transparent: #t final: #t

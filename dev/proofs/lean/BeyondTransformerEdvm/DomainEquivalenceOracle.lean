@@ -6,6 +6,7 @@ import BeyondTransformerEdvm.MconeStreamingCalibratorAndZeroAllocTreeSoundness
 import BeyondTransformerEdvm.UnifiedSpeculativeSpacetimeAndCoexistentElasticMoeLaw
 import BeyondTransformerEdvm.QuaternaryGpuManifoldAndL0MorphismLaw
 import BeyondTransformerEdvm.Bucket3GpuFailoverAndHeterogeneousFederationLaw
+import BeyondTransformerEdvm.CrossVocabTargetedMarginAndFederatedL0Law
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -31,6 +32,7 @@ open BeyondTransformerEdvm.MconeStreamingCalibratorAndZeroAllocTreeSoundness
 open BeyondTransformerEdvm.UnifiedSpeculativeSpacetimeAndCoexistentElasticMoeLaw
 open BeyondTransformerEdvm.QuaternaryGpuManifoldAndL0MorphismLaw
 open BeyondTransformerEdvm.Bucket3GpuFailoverAndHeterogeneousFederationLaw
+open BeyondTransformerEdvm.CrossVocabTargetedMarginAndFederatedL0Law
 
 /-- Canonical 2-bit C-ABI encoding of `ResyncAction`:
     `0 = noop`, `1 = syncPrefill`, `2 = rollbackPrefix`, `3 = purgeReset`. -/
@@ -188,6 +190,38 @@ def kontEqBucket1HeterogeneousCartridgeVerdict
       (isUniversal != 0) encodingKind.toNat payloadBytes.toNat (macOk != 0)
       claimedRisk.toNat tauCert.toNat (sameVocab != 0) (sameWeightLayout != 0)
       (hasTier0Ascent != 0) (ascentVerified != 0) biasedRecvMargin.toNat epsHwMilli.toNat)
+
+@[export kont_eq_targeted_margin_mode]
+def kontEqTargetedMarginMode
+    (targetTok top1Tok vocabSize blockWidth : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (targetedMarginProbeMode
+      targetTok.toNat top1Tok.toNat vocabSize.toNat blockWidth.toNat)
+
+@[export kont_eq_cross_vocab_seq_step]
+def kontEqCrossVocabSeqStep
+    (hasPrev : UInt8)
+    (prevBiasedMin curBiasedMargin epsHwMilli : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (crossVocabSeqMarginStep
+      (hasPrev != 0) prevBiasedMin.toNat curBiasedMargin.toNat epsHwMilli.toNat)
+
+@[export kont_eq_cross_vocab_seq_verdict]
+def kontEqCrossVocabSeqVerdict
+    (tokenCount maxTokensCap biasedMinMargin epsHwMilli : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (crossVocabSeqMarginVerdict
+      tokenCount.toNat maxTokensCap.toNat biasedMinMargin.toNat epsHwMilli.toNat)
+
+@[export kont_eq_federated_l0_promotion_admitted]
+def kontEqFederatedL0PromotionAdmitted
+    (promptNonEmpty lemmaNonEmpty : UInt8)
+    (verdictCode claimedRisk tauCert cartDred liveDred cartPlast livePlast : UInt64) : UInt64 :=
+  if federatedL0PromotionAdmitted
+       verdictCode.toNat (promptNonEmpty != 0) (lemmaNonEmpty != 0)
+       claimedRisk.toNat tauCert.toNat
+       cartDred.toNat liveDred.toNat cartPlast.toNat livePlast.toNat
+  then 1 else 0
 
 /-- `encodeResyncAction` is injective across all 4 `ResyncAction` constructors. -/
 theorem encode_resync_action_injective (a b : ResyncAction)

@@ -41,7 +41,11 @@
         %lean-b3-slab-admitted
         %lean-b3-takeover-select
         %lean-b3-replay-plan
-        %lean-b1-cartridge-verdict)
+        %lean-b1-cartridge-verdict
+        %lean-targeted-margin-mode
+        %lean-cross-vocab-seq-step
+        %lean-cross-vocab-seq-verdict
+        %lean-federated-l0-promotion)
 
 (begin-foreign
   (namespace ("tao3k/kontinuum/dev/verify-lean-scheme-equivalence#"
@@ -63,7 +67,11 @@
               %lean-b3-slab-admitted
               %lean-b3-takeover-select
               %lean-b3-replay-plan
-              %lean-b1-cartridge-verdict))
+              %lean-b1-cartridge-verdict
+              %lean-targeted-margin-mode
+              %lean-cross-vocab-seq-step
+              %lean-cross-vocab-seq-verdict
+              %lean-federated-l0-promotion))
   (c-declare #<<END-C
 #include <dlfcn.h>
 #include <stdint.h>
@@ -90,6 +98,10 @@ static uint64_t (*g_fn_b3_slab)(uint8_t, uint8_t, uint8_t, uint8_t, uint64_t, ui
 static uint64_t (*g_fn_b3_sel)(uint8_t, uint8_t, uint64_t, uint64_t) = NULL;
 static uint64_t (*g_fn_b3_rep)(uint8_t, uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
 static uint64_t (*g_fn_b1_verd)(uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_tmode)(uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_xv_step)(uint8_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_xv_verd)(uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_fed_l0)(uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
 
 static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     if (g_fn_resync != NULL) return 1;
@@ -135,11 +147,16 @@ static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     g_fn_b3_sel     = dlsym(h, "kont_eq_bucket3_pingpong_takeover_select");
     g_fn_b3_rep     = dlsym(h, "kont_eq_bucket3_failover_replay_plan");
     g_fn_b1_verd    = dlsym(h, "kont_eq_bucket1_heterogeneous_cartridge_verdict");
+    g_fn_tmode      = dlsym(h, "kont_eq_targeted_margin_mode");
+    g_fn_xv_step    = dlsym(h, "kont_eq_cross_vocab_seq_step");
+    g_fn_xv_verd    = dlsym(h, "kont_eq_cross_vocab_seq_verdict");
+    g_fn_fed_l0     = dlsym(h, "kont_eq_federated_l0_promotion_admitted");
     return (g_fn_resync && g_fn_root_w && g_fn_horizon &&
             g_fn_scratch && g_fn_ewma && g_fn_regime &&
             g_fn_sc3_ucap && g_fn_quot_acc && g_fn_coexist && g_fn_latent &&
             g_fn_sgpt_mode && g_fn_cot_plan && g_fn_plast_gate && g_fn_l0_admit &&
-            g_fn_b3_slab && g_fn_b3_sel && g_fn_b3_rep && g_fn_b1_verd) ? 1 : 0;
+            g_fn_b3_slab && g_fn_b3_sel && g_fn_b3_rep && g_fn_b1_verd &&
+            g_fn_tmode && g_fn_xv_step && g_fn_xv_verd && g_fn_fed_l0) ? 1 : 0;
 }
 
 static int64_t kont_call_resync(int so, int es, int cg, int64_t db, int64_t da, int64_t tp) {
@@ -205,6 +222,18 @@ static int64_t kont_call_b3_rep(int cc, int wo, int lo, int64_t cp, int64_t tp, 
 static int64_t kont_call_b1_verd(int u, int m, int sv, int sw, int ht, int av, int64_t ek, int64_t pb, int64_t rk, int64_t tc, int64_t bm, int64_t eh) {
     return (int64_t)g_fn_b1_verd((uint8_t)u, (uint8_t)m, (uint8_t)sv, (uint8_t)sw, (uint8_t)ht, (uint8_t)av, (uint64_t)ek, (uint64_t)pb, (uint64_t)rk, (uint64_t)tc, (uint64_t)bm, (uint64_t)eh);
 }
+static int64_t kont_call_tmode(int64_t tt, int64_t t1, int64_t vs, int64_t bw) {
+    return (int64_t)g_fn_tmode((uint64_t)tt, (uint64_t)t1, (uint64_t)vs, (uint64_t)bw);
+}
+static int64_t kont_call_xv_step(int hp, int64_t pm, int64_t cm, int64_t eh) {
+    return (int64_t)g_fn_xv_step((uint8_t)hp, (uint64_t)pm, (uint64_t)cm, (uint64_t)eh);
+}
+static int64_t kont_call_xv_verd(int64_t tc, int64_t mc, int64_t bm, int64_t eh) {
+    return (int64_t)g_fn_xv_verd((uint64_t)tc, (uint64_t)mc, (uint64_t)bm, (uint64_t)eh);
+}
+static int64_t kont_call_fed_l0(int pn, int ln, int64_t vc, int64_t rk, int64_t tc, int64_t cd, int64_t ld, int64_t cp, int64_t lp) {
+    return (int64_t)g_fn_fed_l0((uint8_t)pn, (uint8_t)ln, (uint64_t)vc, (uint64_t)rk, (uint64_t)tc, (uint64_t)cd, (uint64_t)ld, (uint64_t)cp, (uint64_t)lp);
+}
 END-C
 )
   (define %oracle-load! (c-lambda (UTF-8-string UTF-8-string) int "kont_oracle_load"))
@@ -225,7 +254,11 @@ END-C
   (define %lean-b3-slab-admitted (c-lambda (int int int int int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_b3_slab"))
   (define %lean-b3-takeover-select (c-lambda (int int int64 int64) int64 "kont_call_b3_sel"))
   (define %lean-b3-replay-plan (c-lambda (int int int int64 int64 int64 int64 int64) int64 "kont_call_b3_rep"))
-  (define %lean-b1-cartridge-verdict (c-lambda (int int int int int int int64 int64 int64 int64 int64 int64) int64 "kont_call_b1_verd")))
+  (define %lean-b1-cartridge-verdict (c-lambda (int int int int int int int64 int64 int64 int64 int64 int64) int64 "kont_call_b1_verd"))
+  (define %lean-targeted-margin-mode (c-lambda (int64 int64 int64 int64) int64 "kont_call_tmode"))
+  (define %lean-cross-vocab-seq-step (c-lambda (int int64 int64 int64) int64 "kont_call_xv_step"))
+  (define %lean-cross-vocab-seq-verdict (c-lambda (int64 int64 int64 int64) int64 "kont_call_xv_verd"))
+  (define %lean-federated-l0-promotion (c-lambda (int int int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_fed_l0")))
 
 (def (%lcg-next (s : :fixnum)) => :fixnum
   (fxand (fx+ (fx* (fxand s #x7fffff) 1103515245) 12345) #x3fffffff))
@@ -415,8 +448,43 @@ END-C
                   (%lean-b1-cartridge-verdict (if u? 1 0) (if m? 1 0) (if sv? 1 0) (if sw? 1 0)
                                               (if ht? 1 0) (if av? 1 0) ek pb rk tc bm eh)
                   (list u? ek pb m? rk tc sv? sw? ht? av? bm eh)))
+          ;; 19. `targetedMarginProbeMode`
+          (let* ((vs (if (fx= (next-r! 8) 0) (next-r! 3) (fx+ 2 (next-r! 262200))))
+                 (bw (if (fx= (next-r! 10) 0) 0 16))
+                 (t1 (if (fx> vs 0) (next-r! (fx+ vs 4)) 0))
+                 (tt (if (fx= (next-r! 3) 0) t1 (next-r! (fx+ vs 8)))))
+            (chk! "targeted-margin-mode"
+                  (qsm.targeted-lmhead-margin-probe-mode tt t1 vs bw)
+                  (%lean-targeted-margin-mode tt t1 vs bw)
+                  (list tt t1 vs bw)))
+          ;; 20. `crossVocabSeqMarginStep`
+          (let* ((hp? (fx= (next-r! 2) 1))
+                 (pm  (fx+ 999500 (next-r! 1000)))
+                 (cm  (fx+ 999500 (next-r! 1000)))
+                 (eh  (fx+ 1 (next-r! 40))))
+            (chk! "cross-vocab-seq-step"
+                  (qsm.cross-vocab-sequence-margin-step hp? pm cm eh)
+                  (%lean-cross-vocab-seq-step (if hp? 1 0) pm cm eh)
+                  (list hp? pm cm eh)))
+          ;; 21. `crossVocabSeqMarginVerdict`
+          (let* ((tc (next-r! 72)) (mc 64)
+                 (bm (fx+ 999800 (next-r! 400)))
+                 (eh (fx+ 1 (next-r! 40))))
+            (chk! "cross-vocab-seq-verdict"
+                  (qsm.cross-vocab-sequence-margin-verdict tc mc bm eh)
+                  (%lean-cross-vocab-seq-verdict tc mc bm eh)
+                  (list tc mc bm eh)))
+          ;; 22. `federatedL0PromotionAdmitted`
+          (let* ((vc (next-r! 4)) (pn? (fx= (next-r! 2) 1)) (ln? (fx= (next-r! 2) 1))
+                 (rk (next-r! 140)) (tc 105)
+                 (cd (next-r! 12)) (ld (next-r! 12))
+                 (cp (next-r! 12)) (lp (next-r! 12)))
+            (chk! "federated-l0-promotion-admitted"
+                  (if (qsm.federated-l0-promotion-admissible? vc pn? ln? rk tc cd ld cp lp) 1 0)
+                  (%lean-federated-l0-promotion (if pn? 1 0) (if ln? 1 0) vc rk tc cd ld cp lp)
+                  (list vc pn? ln? rk tc cd ld cp lp)))
           (lp (fx+ i 1))))
-      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=18 samples_per_law=" samples
+      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=22 samples_per_law=" samples
                  " total_checks=" total " mismatches=" mismatches)
       total)))
 

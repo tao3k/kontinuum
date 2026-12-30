@@ -301,16 +301,28 @@
              (if (eq? vsym 'mount-zero-gpu) p.b1-tier0-mount-af p.b1-slashed-af) 1 (memory-order release))
            (make-epistemic-bucket1-rx-verdict vsym 'tier-0-ascent 0 0 ec)))
         (else
-         (let* ((rmargin (:- (recv-margin-fn c.prompt-utf8 c.lemma-utf8) :fixnum))
-                (vsym    (zero-trust-envelope-verify-verdict
-                           'universal 1 c.encoding plen mac-ok? c.claimed-risk-mnats p.tau-cert-mnats
-                           c.vocab-digest-u32 p.local-vocab-digest c.weight-merkle-lo p.local-weight-merkle
-                           c.layout-digest-u32 p.local-layout-digest #f #f rmargin p.eps-hw-milli)))
+         (let* ((probe-res (recv-margin-fn c.prompt-utf8 c.lemma-utf8))
+                (seq-res?  (qsm.cross-vocab-seq-verify-result? probe-res))
+                (rmargin   (if seq-res?
+                             (qsm.cross-vocab-seq-verify-result-min-margin-milli (:- probe-res qsm.cross-vocab-seq-verify-result))
+                             (:- probe-res :fixnum)))
+                (waves-u   (if seq-res?
+                             (qsm.cross-vocab-seq-verify-result-tokens-checked (:- probe-res qsm.cross-vocab-seq-verify-result))
+                             1))
+                (vsym      (if (and seq-res?
+                                    (eq? (qsm.cross-vocab-seq-verify-result-verdict-sym (:- probe-res qsm.cross-vocab-seq-verify-result))
+                                         'reject-drop))
+                             'reject-drop
+                             (zero-trust-envelope-verify-verdict
+                               'universal 1 c.encoding plen mac-ok? c.claimed-risk-mnats p.tau-cert-mnats
+                               c.vocab-digest-u32 p.local-vocab-digest c.weight-merkle-lo p.local-weight-merkle
+                               c.layout-digest-u32 p.local-layout-digest #f #f rmargin p.eps-hw-milli))))
            (atomic-fxbox-fetch-add!
              (cond ((eq? vsym 'mount-zero-gpu) p.b1-tier1-mount-af)
                    ((eq? vsym 'tie-reanchor-one-wave) p.b1-tie-reanchor-af)
+                   ((eq? vsym 'reject-drop) p.b1-reject-drop-af)
                    (else p.b1-slashed-af)) 1 (memory-order release))
-           (make-epistemic-bucket1-rx-verdict vsym 'tier-1-margin 1 rmargin ec)))))))
+           (make-epistemic-bucket1-rx-verdict vsym (if seq-res? 'tier-1-cross-vocab-seq 'tier-1-margin) waves-u rmargin ec)))))))
 
 (def (epistemic-federation-harvest-bucket1-frames!
        (peer : epistemic-federation-peer)

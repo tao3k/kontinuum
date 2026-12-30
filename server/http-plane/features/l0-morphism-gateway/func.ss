@@ -86,7 +86,8 @@
        (req-id : :string) (model-name : :string) (is-chat? : :boolean)
        (answer-text : :string) (motif-kind : :symbol)
        (cache-hit? : :boolean) (dred-ep : :fixnum) (plast-ep : :fixnum)
-       (latency-ns : :fixnum))
+       (latency-ns : :fixnum)
+       provenance: (prov : :symbol := 'local-symbolic-distiller))
   (let ((choice
           (if is-chat?
             (hash ("index" 0)
@@ -107,6 +108,7 @@
            (hash ("epistemic_short_circuit" #t)
                  ("tier" "l0-morphism-tlb")
                  ("motif_kind" (symbol->string motif-kind))
+                 ("provenance" (symbol->string prov))
                  ("cache_hit" cache-hit?)
                  ("gpu_invoked" #f)
                  ("gpu_wave_dispatches" 0)

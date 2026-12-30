@@ -21,5 +21,6 @@ roots = [
   "BeyondTransformerEdvm.UnifiedSpeculativeSpacetimeAndCoexistentElasticMoeLaw",
   "BeyondTransformerEdvm.QuaternaryGpuManifoldAndL0MorphismLaw",
   "BeyondTransformerEdvm.Bucket3GpuFailoverAndHeterogeneousFederationLaw",
+  "BeyondTransformerEdvm.CrossVocabTargetedMarginAndFederatedL0Law",
   "BeyondTransformerEdvm.DomainEquivalenceOracle"
 ]
