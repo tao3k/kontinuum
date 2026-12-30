@@ -72,8 +72,9 @@
 
 (def +tile-family-set+
   (%make-eq-sym-set
-    '(compact-sram-mma coalesced-narrow-mma bank-free-half-staging-simd
-      zero-shift-hoisted-gemv register-specialized-gemv ternary-lut-simd)))
+    '(compact-sram-mma coalesced-narrow-mma coalesced-ktrans-notrans-mma
+      bank-free-half-staging-simd zero-shift-hoisted-gemv
+      register-specialized-gemv ternary-lut-simd)))
 
 (def +batch-coverage-mode-set+
   (%make-eq-sym-set '(exact-single-pass multi-pass-tiled)))
@@ -150,6 +151,11 @@
        ((or (eq? family 'compact-sram-mma) (eq? family 'coalesced-narrow-mma))
         ;; sA[tile-m][stride] + staged-weights * sB[tile-n][stride]
         (fx* (fx+ tile-m (fx* staged-weights tile-n)) (fx* stride elem-bytes)))
+       ((eq? family 'coalesced-ktrans-notrans-mma)
+        ;; K-major non-transposed: sA[tile-m][tile-k + pad] + staged-weights * sB[tile-k][tile-n + pad]
+        (fx* (fx+ (fx* tile-m stride)
+                  (fx* staged-weights (fx* tile-k (fx+ tile-n bank-pad))))
+             elem-bytes))
        ((eq? family 'bank-free-half-staging-simd)
         ;; sX[tile-m][tile-k + bank-pad]
         (fx* tile-m (fx* stride elem-bytes)))
@@ -171,7 +177,9 @@
                                     (mma-n : :fixnum := 8)
                                     (acc-prec : :symbol := 'fp32-zero-ulp))
   => :fixnum
-  (if (and (or (eq? family 'compact-sram-mma) (eq? family 'coalesced-narrow-mma))
+  (if (and (or (eq? family 'compact-sram-mma)
+               (eq? family 'coalesced-narrow-mma)
+               (eq? family 'coalesced-ktrans-notrans-mma))
            (tile-mma-inputs-valid? family tile-m tile-n warps-per-tg staged-weights mma-m mma-n acc-prec))
     (let* ((m-tiles (fxmax 1 (fxquotient (fx+ tile-m (fx- mma-m 1)) mma-m)))
            (n-tiles (fxmax 1 (fxquotient (fx+ tile-n (fx- mma-n 1)) mma-n)))

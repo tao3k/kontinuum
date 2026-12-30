@@ -175,38 +175,41 @@
         (+= a2 (call mg_q4_0_zshift_blk8 (+ p2 bo) y0 y1 y2 y3 xs off))
         (+= a3 (call mg_q4_0_zshift_blk8 (+ p3 bo) y0 y1 y2 y3 xs off)))
       (return (call float4 (call simd_sum a0) (call simd_sum a1) (call simd_sum a2) (call simd_sum a3))))
-    (inline-fn float mg_q5_0_blk4 (((device const uchar *) bp) (float4 x0) (float4 x1) (float xsum) (uint off))
+    (inline-fn float mg_q5_0_blk4 (((device const uchar *) bp) (float4 x0) (float4 x1) (uint off))
       (decl float d (call float (deref-cast (device const half *) bp)))
-      (decl uint qh (bit-or (call uint (deref-cast (device const ushort *) (+ bp (u 2))))
-                            (shl (call uint (deref-cast (device const ushort *) (+ bp (u 4)))) (u 16))))
-      (decl (device const ushort *) qp (cast (device const ushort *) (+ (+ bp (u 6)) off)))
-      (decl uint w0 (call uint (ref qp (int 0)))) (decl uint w1 (call uint (ref qp (int 1))))
+      (decl uint qh (call-t as_type (uint) (deref-cast (device const packed_ushort2 *) (+ bp (u 2)))))
+      (decl uint q4 (call-t as_type (uint) (deref-cast (device const packed_ushort2 *) (+ (+ bp (u 6)) off))))
       (decl uint hlo (shr qh off))
       (decl uint hhi (shr qh (+ off (u 16))))
       (decl half2 h1040 (call half2 (call half (f 1040.0))))
-      (decl half2 l01 (- (call-t as_type (half2)
-                           (bit-or (bit-or (bit-or (bit-and w0 (u 15)) (shl (bit-and hlo (u 1)) (u 4)))
-                                           (bit-or (shl (bit-and w0 (u 3840)) (u 8)) (shl (bit-and hlo (u 2)) (u 19))))
+      (decl half2 l02 (- (call-t as_type (half2)
+                           (bit-or (bit-or (bit-and q4 (u 983055))
+                                           (bit-or (shl (bit-and hlo (u 1)) (int 4))
+                                                   (shl (bit-and hlo (u 4)) (int 18))))
                                    (u 1677747200)))
                          h1040))
-      (decl half2 l23 (- (call-t as_type (half2)
-                           (bit-or (bit-or (bit-or (bit-and w1 (u 15)) (shl (bit-and hlo (u 4)) (u 2)))
-                                           (bit-or (shl (bit-and w1 (u 3840)) (u 8)) (shl (bit-and hlo (u 8)) (u 17))))
+      (decl half2 l13 (- (call-t as_type (half2)
+                           (bit-or (bit-or (bit-and (shr q4 (int 8)) (u 983055))
+                                           (bit-or (shl (bit-and hlo (u 2)) (int 3))
+                                                   (shl (bit-and hlo (u 8)) (int 17))))
                                    (u 1677747200)))
                          h1040))
-      (decl uint r0 (shr w0 (u 4))) (decl uint r1 (shr w1 (u 4)))
-      (decl half2 h01 (- (call-t as_type (half2)
-                           (bit-or (bit-or (bit-or (bit-and r0 (u 15)) (shl (bit-and hhi (u 1)) (u 4)))
-                                           (bit-or (shl (bit-and r0 (u 3840)) (u 8)) (shl (bit-and hhi (u 2)) (u 19))))
+      (decl half2 u02 (- (call-t as_type (half2)
+                           (bit-or (bit-or (bit-and (shr q4 (int 4)) (u 983055))
+                                           (bit-or (shl (bit-and hhi (u 1)) (int 4))
+                                                   (shl (bit-and hhi (u 4)) (int 18))))
                                    (u 1677747200)))
                          h1040))
-      (decl half2 h23 (- (call-t as_type (half2)
-                           (bit-or (bit-or (bit-or (bit-and r1 (u 15)) (shl (bit-and hhi (u 4)) (u 2)))
-                                           (bit-or (shl (bit-and r1 (u 3840)) (u 8)) (shl (bit-and hhi (u 8)) (u 17))))
+      (decl half2 u13 (- (call-t as_type (half2)
+                           (bit-or (bit-or (bit-and (shr q4 (int 12)) (u 983055))
+                                           (bit-or (shl (bit-and hhi (u 2)) (int 3))
+                                                   (shl (bit-and hhi (u 8)) (int 17))))
                                    (u 1677747200)))
                          h1040))
-      (decl float4 lo (call float4 (call float2 l01) (call float2 l23)))
-      (decl float4 hi (call float4 (call float2 h01) (call float2 h23)))
+      (decl float4 lo (call float4 (call float (field l02 x)) (call float (field l13 x))
+                                   (call float (field l02 y)) (call float (field l13 y))))
+      (decl float4 hi (call float4 (call float (field u02 x)) (call float (field u13 x))
+                                   (call float (field u02 y)) (call float (field u13 y))))
       (return (* d (+ (call dot lo x0) (call dot hi x1)))))
     (inline-fn float4 mg_dot4_q5_0 (((device const uchar *) W) (ulong rb) (uint r0) (uint N) ((device const float *) x) (uint K) (uint lane))
       (decl uint nb (shr K (int 5)))
@@ -224,14 +227,11 @@
         (decl (device const float *) xp (+ (+ x (* b (u 32))) off))
         (decl float4 x0 (deref-cast (device const float4 *) xp))
         (decl float4 x1 (deref-cast (device const float4 *) (+ xp (u 16))))
-        (decl float xsum
-          (+ (+ (+ (field x0 x) (field x0 y)) (+ (field x0 z) (field x0 w)))
-             (+ (+ (field x1 x) (field x1 y)) (+ (field x1 z) (field x1 w)))))
         (decl ulong bo (* (call ulong b) (ul 22)))
-        (+= a0 (call mg_q5_0_blk4 (+ p0 bo) x0 x1 xsum off))
-        (+= a1 (call mg_q5_0_blk4 (+ p1 bo) x0 x1 xsum off))
-        (+= a2 (call mg_q5_0_blk4 (+ p2 bo) x0 x1 xsum off))
-        (+= a3 (call mg_q5_0_blk4 (+ p3 bo) x0 x1 xsum off)))
+        (+= a0 (call mg_q5_0_blk4 (+ p0 bo) x0 x1 off))
+        (+= a1 (call mg_q5_0_blk4 (+ p1 bo) x0 x1 off))
+        (+= a2 (call mg_q5_0_blk4 (+ p2 bo) x0 x1 off))
+        (+= a3 (call mg_q5_0_blk4 (+ p3 bo) x0 x1 off)))
       (return (call float4 (call simd_sum a0) (call simd_sum a1) (call simd_sum a2) (call simd_sum a3))))
     ;; Alignment-safe `packed_char4` (`alignof = 1` on 34-byte Q8_0 blocks) native
     ;; `s8 -> f32` vector conversion: 2 loads + 2 native converts vs 4 ushort + 24 bit-ops (0-ULP exact).
@@ -539,55 +539,43 @@
       (decl (device const uchar *) ql (+ (+ p (* hi_i (u 64))) off))
       (decl (device const uchar *) qh (+ (+ (+ p (u 128)) (* hi_i (u 32))) off))
       (decl (device const char *) sc (cast (device const char *) (+ (+ (+ p (u 192)) (* hi_i (u 8))) is)))
-      (decl ushort ql0 (deref-cast (device const ushort *) ql))
-      (decl ushort ql1 (deref-cast (device const ushort *) (+ ql (u 32))))
-      (decl ushort qhb (deref-cast (device const ushort *) qh))
-      (decl
-        float2
-        q0
-        (call
-          float2
-          (- (call int (bit-or (bit-and ql0 (u 15)) (shl (bit-and (shr qhb (u 0)) (u 3)) (u 4)))) (int 32))
-          (-
-            (call int (bit-or (bit-and (shr ql0 (u 8)) (u 15)) (shl (bit-and (shr qhb (u 8)) (u 3)) (u 4))))
-            (int 32))))
-      (decl
-        float2
-        q1
-        (call
-          float2
-          (- (call int (bit-or (bit-and ql1 (u 15)) (shl (bit-and (shr qhb (u 2)) (u 3)) (u 4)))) (int 32))
-          (-
-            (call
-              int
-              (bit-or (bit-and (shr ql1 (u 8)) (u 15)) (shl (bit-and (shr qhb (u 10)) (u 3)) (u 4))))
-            (int 32))))
-      (decl
-        float2
-        q2
-        (call
-          float2
-          (-
-            (call int (bit-or (bit-and (shr ql0 (u 4)) (u 15)) (shl (bit-and (shr qhb (u 4)) (u 3)) (u 4))))
-            (int 32))
-          (-
-            (call
-              int
-              (bit-or (bit-and (shr ql0 (u 12)) (u 15)) (shl (bit-and (shr qhb (u 12)) (u 3)) (u 4))))
-            (int 32))))
-      (decl
-        float2
-        q3
-        (call
-          float2
-          (-
-            (call int (bit-or (bit-and (shr ql1 (u 4)) (u 15)) (shl (bit-and (shr qhb (u 6)) (u 3)) (u 4))))
-            (int 32))
-          (-
-            (call
-              int
-              (bit-or (bit-and (shr ql1 (u 12)) (u 15)) (shl (bit-and (shr qhb (u 14)) (u 3)) (u 4))))
-            (int 32))))
+      (decl uint ql0 (call uint (deref-cast (device const ushort *) ql)))
+      (decl uint ql1 (call uint (deref-cast (device const ushort *) (+ ql (u 32)))))
+      (decl uint qhb (call uint (deref-cast (device const ushort *) qh)))
+      (decl half2 h1056 (call half2 (call half (f 1056.0))))
+      (decl float2 q0 (call float2 (- (call-t as_type (half2)
+                                        (bit-or (bit-or (bit-and ql0 (u 15))
+                                                        (shl (bit-and ql0 (u 3840)) (u 8)))
+                                                (bit-or (bit-or (shl (bit-and qhb (u 3)) (u 4))
+                                                                (shl (bit-and qhb (u 768)) (u 12)))
+                                                        (u 1677747200))))
+                                      h1056)))
+      (decl uint qhb1 (shr qhb (u 2)))
+      (decl float2 q1 (call float2 (- (call-t as_type (half2)
+                                        (bit-or (bit-or (bit-and ql1 (u 15))
+                                                        (shl (bit-and ql1 (u 3840)) (u 8)))
+                                                (bit-or (bit-or (shl (bit-and qhb1 (u 3)) (u 4))
+                                                                (shl (bit-and qhb1 (u 768)) (u 12)))
+                                                        (u 1677747200))))
+                                      h1056)))
+      (decl uint ql0h (shr ql0 (u 4)))
+      (decl uint qhb2 (shr qhb (u 4)))
+      (decl float2 q2 (call float2 (- (call-t as_type (half2)
+                                        (bit-or (bit-or (bit-and ql0h (u 15))
+                                                        (shl (bit-and ql0h (u 3840)) (u 8)))
+                                                (bit-or (bit-or (shl (bit-and qhb2 (u 3)) (u 4))
+                                                                (shl (bit-and qhb2 (u 768)) (u 12)))
+                                                        (u 1677747200))))
+                                      h1056)))
+      (decl uint ql1h (shr ql1 (u 4)))
+      (decl uint qhb3 (shr qhb (u 6)))
+      (decl float2 q3 (call float2 (- (call-t as_type (half2)
+                                        (bit-or (bit-or (bit-and ql1h (u 15))
+                                                        (shl (bit-and ql1h (u 3840)) (u 8)))
+                                                (bit-or (bit-or (shl (bit-and qhb3 (u 3)) (u 4))
+                                                                (shl (bit-and qhb3 (u 768)) (u 12)))
+                                                        (u 1677747200))))
+                                      h1056)))
       (return
         (*
           d

@@ -5,10 +5,12 @@
 ;;; Yuanxu Feature declaration for `(actor-protocol +staging-transport)`.
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" StagingTransportFeatureContract)
-        (only-in "./objects.ss" EnableStagingTransport))
+        "./types.ss"
+        "./objects.ss")
 
-(export Feature)
+(export Feature
+        (import: "./types.ss")
+        (import: "./objects.ss"))
 
 (.def Feature
   requires: '()

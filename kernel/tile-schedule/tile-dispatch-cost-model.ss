@@ -370,10 +370,11 @@
            (x-groups     (if staged?
                            pass-x
                            (exact->inexact (%cdiv N (fxmax 1 (fxquotient bn warps))))))
+           (l2-window    (max (* 6.0 l1-window) (* 2.0 (exact->inexact cus) l1-window)))
            (eff-x-groups (cond
                            ((<= act-bytes (* 1.5 l1-window))
                             (min x-groups (max 1.0 (* 16.0 (/ act-bytes l1-window)))))
-                           ((<= act-bytes (* 6.0 l1-window))
+                           ((<= act-bytes l2-window)
                             (* 0.25 x-groups))
                            (else x-groups)))
            (x-bytes      (* eff-x-groups act-bytes reuse-k stream-x-k))

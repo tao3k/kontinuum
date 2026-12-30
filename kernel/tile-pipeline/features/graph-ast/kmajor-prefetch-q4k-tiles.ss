@@ -96,7 +96,7 @@
   op-family: 'kmajor-prefetch-q4k-mma
   feature-name: 'kmajor-prefetch-q4k-mma
   impl-name: 'zero-repack-kmajor-prefetch-q4k-fp32
-  tile-family: 'coalesced-narrow-mma
+  tile-family: 'coalesced-ktrans-notrans-mma
   op-kind: 'linear
   staged-weights: 1
   dtype-sym: 'q4_k
@@ -191,7 +191,7 @@
   op-family: 'kmajor-prefetch-q4k-mma
   feature-name: 'kmajor-prefetch-q4k-mma
   impl-name: 'zero-repack-kmajor-prefetch-q4k-glu-fp32
-  tile-family: 'coalesced-narrow-mma
+  tile-family: 'coalesced-ktrans-notrans-mma
   op-kind: 'gated-linear-unit
   staged-weights: 2
   dtype-sym: 'q4_k

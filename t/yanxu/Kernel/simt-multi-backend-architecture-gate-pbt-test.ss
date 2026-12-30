@@ -539,6 +539,9 @@
              (reasoning-ifaces
                (filter (lambda (p) (%string-suffix? "/interface.ss" p))
                        (%list-ss-files "reasoning")))
+             (server-ifaces
+               (filter (lambda (p) (%string-suffix? "/interface.ss" p))
+                       (%list-ss-files "server")))
              (missing-kernel-reexport
                (filter (lambda (p) (not (has-import-reexport? p))) kernel-ifaces))
              (missing-compiler-reexport
@@ -551,6 +554,8 @@
                (filter (lambda (p) (not (has-import-reexport? p))) ie-ifaces))
              (missing-reasoning-reexport
                (filter (lambda (p) (not (has-import-reexport? p))) reasoning-ifaces))
+             (missing-server-reexport
+               (filter (lambda (p) (not (has-import-reexport? p))) server-ifaces))
              (all-feature-ifaces
                (apply append
                  (map (lambda (root)
@@ -573,5 +578,7 @@
         (check missing-ie-reexport => '())
         (check (fx>= (length reasoning-ifaces) 18) => #t)
         (check missing-reasoning-reexport => '())
+        (check (fx>= (length server-ifaces) 39) => #t)
+        (check missing-server-reexport => '())
         (check (fx>= (length all-feature-ifaces) 100) => #t)
         (check bad-feature-ifaces => '())))))

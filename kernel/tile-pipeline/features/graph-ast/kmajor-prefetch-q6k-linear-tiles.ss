@@ -35,6 +35,10 @@
   KMajorPrefetchQ8LinearM16Op.
   KMajorPrefetchQ5LinearOp.
   KMajorPrefetchQ5LinearM16Op.
+  KMajorPrefetchQ40LinearOp.
+  KMajorPrefetchQ40LinearM16Op.
+  KMajorPrefetchQ40GluOp.
+  KMajorPrefetchQ40GluM16Op.
   +kmajor-prefetch-q6k-dense-op-catalog+
   emit-kmajor-prefetch-q6k-linear-tiles-ast)
 
@@ -454,12 +458,12 @@
   op-kind: 'linear staged-weights: 1 dtype-sym: 'q8_0 qname: "q8_0" pso-prefix: "mg_qmm"
   accum-prec: 'fp32-zero-ulp
   bm: 8 bn: 32 bk: 64 bank-pad: 4 warps: 4 min-batch: 5 max-batch: 8
-  operand-a-reuse: 4
+  operand-a-reuse: 4 sram-bytes: 5696
   pso-name: "mg_qmm_kmajor_pf_f32_q8_0_m8"
   .emit-ast: (lambda (L) (%emit-kmajor-pf-dense-q8 L 8)))
 
 (.def (KMajorPrefetchQ8LinearM16Op. self [KMajorPrefetchQ8LinearOp.])
-  bm: 16 min-batch: 9 max-batch: 16
+  bm: 16 min-batch: 9 max-batch: 16 sram-bytes: 6784
   pso-name: "mg_qmm_kmajor_pf_f32_q8_0_m16"
   .emit-ast: (lambda (L) (%emit-kmajor-pf-dense-q8 L 16)))
 
@@ -470,14 +474,232 @@
   op-kind: 'linear staged-weights: 1 dtype-sym: 'q5_0 qname: "q5_0" pso-prefix: "mg_qmm"
   accum-prec: 'fp32-zero-ulp
   bm: 8 bn: 32 bk: 64 bank-pad: 4 warps: 4 min-batch: 5 max-batch: 8
-  operand-a-reuse: 4
+  operand-a-reuse: 4 sram-bytes: 5696
   pso-name: "mg_qmm_kmajor_pf_f32_q5_0_m8"
   .emit-ast: (lambda (L) (%emit-kmajor-pf-dense-q5 L 8)))
 
 (.def (KMajorPrefetchQ5LinearM16Op. self [KMajorPrefetchQ5LinearOp.])
-  bm: 16 min-batch: 9 max-batch: 16
+  bm: 16 min-batch: 9 max-batch: 16 sram-bytes: 6784
   pso-name: "mg_qmm_kmajor_pf_f32_q5_0_m16"
   .emit-ast: (lambda (L) (%emit-kmajor-pf-dense-q5 L 16)))
+
+;; Fast `(0,2)/(1,3)` byte-interleaved `0x000F000F` (`983055`) + `0x64006400 - 1032.0h`
+;; Q4_0 K-major half unpack (`0-ULP` bit-exact).
+(def (%emit-kmajor-q40-unpack-half L s0-sym s1-sym d-sym q-sym)
+  (let ((q4-pair (lambda (u-expr hd)
+                   `(* (- ,(.call L .u32-as-f16x2
+                             `(bit-or (bit-and ,u-expr (u 983055)) (u 1677747200)))
+                          h1032) ,hd))))
+    (tile-ir-stmts L
+      (scope
+        (decl half2 hd (call half2 ,d-sym))
+        (decl half2 l02 ,(q4-pair q-sym                'hd))
+        (decl half2 l13 ,(q4-pair `(shr ,q-sym (int 8))  'hd))
+        (decl half2 u02 ,(q4-pair `(shr ,q-sym (int 4))  'hd))
+        (decl half2 u13 ,(q4-pair `(shr ,q-sym (int 12)) 'hd))
+        (set! (ref ,s0-sym 0)   (field l02 x))
+        (set! (ref ,s0-sym 36)  (field l13 x))
+        (set! (ref ,s0-sym 72)  (field l02 y))
+        (set! (ref ,s0-sym 108) (field l13 y))
+        (set! (ref ,s1-sym 0)   (field u02 x))
+        (set! (ref ,s1-sym 36)  (field u13 x))
+        (set! (ref ,s1-sym 72)  (field u02 y))
+        (set! (ref ,s1-sym 108) (field u13 y))))))
+
+;; Dense `Q4_0` (`36 B / 64w`) K-major prefetched Linear `BN=32, BK=64, BM in {8, 16}, 128t`.
+(def (%emit-kmajor-pf-dense-q40 L (BM 8))
+  (let ((m16? (fx= BM 16))
+        (nm   (if (fx= BM 16) 'mg_qmm_kmajor_pf_f32_q4_0_m16 'mg_qmm_kmajor_pf_f32_q4_0_m8)))
+    (tile-kernel-2d-tid L nm
+      ((ro uchar W 0) (ro float X 1) (rw float Y 2)
+       (const uint N 3) (const uint K 4) (const uint B 5) (const uint add_y 6))
+      (decl uint n0 (* (gid-x) (u 32)))
+      (decl uint b0 (* (gid-y) (u ,BM)))
+      (if (or (>= n0 N) (>= b0 B)) ((return)))
+      (decl uint bm (call min (u ,BM) (- B b0)))
+      (decl uint nk64 (shr K (int 6)))
+      (local-array half sA (* BM +kmajor-pf-sa-stride+))
+      (local-array half sB (* 64 +kmajor-pf-sb-stride+))
+      (mma-acc-typed #f c0)
+      (when-compile m16? (mma-acc-typed #f c1))
+      (decl uint lr   (shr tid (int 2)))
+      (decl uint wq   (bit-and tid (u 3)))
+      (decl uint sh   (shl wq (int 2)))
+      (decl uint a_r  (shr tid (int 4)))
+      (decl uint a_c  (shl (bit-and tid (u 15)) (int 2)))
+      (decl uint sg_n (* sg (u 8)))
+      (decl uint row  (call min (+ n0 lr) (- N (u 1))))
+      (decl (gptr-ro uchar) wrow (+ W (* (* (call ulong row) (call ulong nk64)) (ul 36))))
+      (decl (lptr-rw half) sb0 (+ sB (+ (* sh (u ,+kmajor-pf-sb-stride+)) lr)))
+      (decl (lptr-rw half) sb1 (+ sb0 (u 576)))
+      (decl (lptr-rw half) sb2 (+ sb0 (u 1152)))
+      (decl (lptr-rw half) sb3 (+ sb0 (u 1728)))
+      (decl half2 h1032 (call half2 ,(.call L .f16-lit 1032.0)))
+      (decl half d0  ,(.call L .ld-f16-raw 'wrow))
+      (decl uint q40 ,(.call L .ld-packed-u16x2 '(+ (+ wrow (u 2)) sh)))
+      (decl half d1  ,(.call L .ld-f16-raw '(+ wrow (u 18))))
+      (decl uint q41 ,(.call L .ld-packed-u16x2 '(+ (+ wrow (u 20)) sh)))
+      (for (decl uint kp (u 0)) (< kp nk64) (++ kp)
+        (decl uint k0 (shl kp (int 6)))
+        (if (< a_r bm)
+          ((st-local half4 (+ sA (+ (* a_r (u ,+kmajor-pf-sa-stride+)) a_c))
+             (f32x4->f16x4 (ld-ro float4 (+ (+ X (* (call ulong (+ b0 a_r)) (call ulong K))) (+ k0 a_c))))))
+          ((st-local half4 (+ sA (+ (* a_r (u ,+kmajor-pf-sa-stride+)) a_c)) (call half4 (f16-lit 0.0)))))
+        (when-compile m16?
+          (decl uint a_r1 (+ a_r (u 8)))
+          (if (< a_r1 bm)
+            ((st-local half4 (+ sA (+ (* a_r1 (u ,+kmajor-pf-sa-stride+)) a_c))
+               (f32x4->f16x4 (ld-ro float4 (+ (+ X (* (call ulong (+ b0 a_r1)) (call ulong K))) (+ k0 a_c))))))
+            ((st-local half4 (+ sA (+ (* a_r1 (u ,+kmajor-pf-sa-stride+)) a_c)) (call half4 (f16-lit 0.0))))))
+        (splice (%emit-kmajor-q40-unpack-half L 'sb0 'sb1 'd0 'q40))
+        (splice (%emit-kmajor-q40-unpack-half L 'sb2 'sb3 'd1 'q41))
+        (barrier)
+        (decl uint kp1 (+ kp (u 1)))
+        (if (< kp1 nk64)
+          ((decl (gptr-ro uchar) bnx (+ wrow (* (call ulong kp1) (ul 36))))
+           (set! d0  ,(.call L .ld-f16-raw 'bnx))
+           (set! q40 ,(.call L .ld-packed-u16x2 '(+ (+ bnx (u 2)) sh)))
+           (set! d1  ,(.call L .ld-f16-raw '(+ bnx (u 18))))
+           (set! q41 ,(.call L .ld-packed-u16x2 '(+ (+ bnx (u 20)) sh)))))
+        (pragma-unroll)
+        (for (decl uint kk (u 0)) (< kk (u 64)) (+= kk (u 8))
+          (mma-frag mb)  (mma-load mb sB +kmajor-pf-sb-stride+ sg_n kk #f)
+          (mma-frag ma0) (mma-load ma0 sA +kmajor-pf-sa-stride+ kk (u 0) #f)
+          (mma-mulacc c0 ma0 mb)
+          (when-compile m16?
+            (mma-frag ma1) (mma-load ma1 sA +kmajor-pf-sa-stride+ kk (u 8) #f)
+            (mma-mulacc c1 ma1 mb)))
+        (barrier))
+      (decl (lptr-rw float) sC (lcast float sB))
+      (mma-store c0 sC 32 sg_n (u 0))
+      (when-compile m16? (mma-store c1 sC 32 sg_n (u 8)))
+      (barrier)
+      (for (decl uint i tid) (< i (* bm (u 32))) (+= i (u 128))
+        (decl uint r (shr i (int 5)))
+        (decl uint c (bit-and i (u 31)))
+        (if (< (+ n0 c) N)
+          ((decl ulong idx (+ (* (call ulong (+ b0 r)) (call ulong N)) (call ulong (+ n0 c))))
+           (decl float val (ref sC i))
+           (set! (ref Y idx) (?: (!= add_y (u 0)) (+ (ref Y idx) val) val))))))))
+
+;; Dense `Q4_0` (`36 B / 64w`) K-major prefetched Dual-Weight GLU `BN=32, BK=64, BM in {8, 16}, 256t`.
+(def (%emit-kmajor-pf-dense-glu-q40 L (BM 8))
+  (let ((m16? (fx= BM 16))
+        (nm   (if (fx= BM 16) 'mg_glu_kmajor_pf_f32_q4_0_m16 'mg_glu_kmajor_pf_f32_q4_0_m8)))
+    (tile-kernel-2d-tid L nm
+      ((ro uchar Wg 0) (ro uchar Wu 1) (ro float X 2) (rw float Y 3)
+       (const uint N 4) (const uint K 5) (const uint B 6) (const uint act_kind 7))
+      (decl uint n0 (* (gid-x) (u 32)))
+      (decl uint b0 (* (gid-y) (u ,BM)))
+      (if (or (>= n0 N) (>= b0 B)) ((return)))
+      (decl uint bm (call min (u ,BM) (- B b0)))
+      (decl uint nk64 (shr K (int 6)))
+      (local-array half sA  (* BM +kmajor-pf-sa-stride+))
+      (local-array half sBg (* 64 +kmajor-pf-sb-stride+))
+      (local-array half sBu (* 64 +kmajor-pf-sb-stride+))
+      (mma-acc-typed #f c0)
+      (when-compile m16? (mma-acc-typed #f c1))
+      (decl uint is_up (shr tid (int 7)))
+      (decl uint t128  (bit-and tid (u 127)))
+      (decl uint lr    (shr t128 (int 2)))
+      (decl uint wq    (bit-and t128 (u 3)))
+      (decl uint sh    (shl wq (int 2)))
+      (decl uint a_r   (shr tid (int 4)))
+      (decl uint a_c   (shl (bit-and tid (u 15)) (int 2)))
+      (decl uint sg_up (shr sg (int 2)))
+      (decl uint sg_n  (* (bit-and sg (u 3)) (u 8)))
+      (decl uint row   (call min (+ n0 lr) (- N (u 1))))
+      (decl (gptr-ro uchar) wptr (?: (== is_up (u 0)) Wg Wu))
+      (decl (lptr-rw half)  wdst (?: (== is_up (u 0)) sBg sBu))
+      (decl (gptr-ro uchar) wrow (+ wptr (* (* (call ulong row) (call ulong nk64)) (ul 36))))
+      (decl (lptr-rw half) sb0 (+ wdst (+ (* sh (u ,+kmajor-pf-sb-stride+)) lr)))
+      (decl (lptr-rw half) sb1 (+ sb0 (u 576)))
+      (decl (lptr-rw half) sb2 (+ sb0 (u 1152)))
+      (decl (lptr-rw half) sb3 (+ sb0 (u 1728)))
+      (decl half2 h1032 (call half2 ,(.call L .f16-lit 1032.0)))
+      (decl half d0  ,(.call L .ld-f16-raw 'wrow))
+      (decl uint q40 ,(.call L .ld-packed-u16x2 '(+ (+ wrow (u 2)) sh)))
+      (decl half d1  ,(.call L .ld-f16-raw '(+ wrow (u 18))))
+      (decl uint q41 ,(.call L .ld-packed-u16x2 '(+ (+ wrow (u 20)) sh)))
+      (decl (lptr-rw half) sb_my (?: (== sg_up (u 0)) sBg sBu))
+      (for (decl uint kp (u 0)) (< kp nk64) (++ kp)
+        (decl uint k0 (shl kp (int 6)))
+        (when-compile (not m16?)
+          (if (< a_r (u 8))
+            ((if (< a_r bm)
+               ((st-local half4 (+ sA (+ (* a_r (u ,+kmajor-pf-sa-stride+)) a_c))
+                  (f32x4->f16x4 (ld-ro float4 (+ (+ X (* (call ulong (+ b0 a_r)) (call ulong K))) (+ k0 a_c))))))
+               ((st-local half4 (+ sA (+ (* a_r (u ,+kmajor-pf-sa-stride+)) a_c)) (call half4 (f16-lit 0.0))))))))
+        (when-compile m16?
+          (if (< a_r bm)
+            ((st-local half4 (+ sA (+ (* a_r (u ,+kmajor-pf-sa-stride+)) a_c))
+               (f32x4->f16x4 (ld-ro float4 (+ (+ X (* (call ulong (+ b0 a_r)) (call ulong K))) (+ k0 a_c))))))
+            ((st-local half4 (+ sA (+ (* a_r (u ,+kmajor-pf-sa-stride+)) a_c)) (call half4 (f16-lit 0.0))))))
+        (splice (%emit-kmajor-q40-unpack-half L 'sb0 'sb1 'd0 'q40))
+        (splice (%emit-kmajor-q40-unpack-half L 'sb2 'sb3 'd1 'q41))
+        (barrier)
+        (decl uint kp1 (+ kp (u 1)))
+        (if (< kp1 nk64)
+          ((decl (gptr-ro uchar) bnx (+ wrow (* (call ulong kp1) (ul 36))))
+           (set! d0  ,(.call L .ld-f16-raw 'bnx))
+           (set! q40 ,(.call L .ld-packed-u16x2 '(+ (+ bnx (u 2)) sh)))
+           (set! d1  ,(.call L .ld-f16-raw '(+ bnx (u 18))))
+           (set! q41 ,(.call L .ld-packed-u16x2 '(+ (+ bnx (u 20)) sh)))))
+        (pragma-unroll)
+        (for (decl uint kk (u 0)) (< kk (u 64)) (+= kk (u 8))
+          (mma-frag mb)  (mma-load mb sb_my +kmajor-pf-sb-stride+ sg_n kk #f)
+          (mma-frag ma0) (mma-load ma0 sA +kmajor-pf-sa-stride+ kk (u 0) #f)
+          (mma-mulacc c0 ma0 mb)
+          (when-compile m16?
+            (mma-frag ma1) (mma-load ma1 sA +kmajor-pf-sa-stride+ kk (u 8) #f)
+            (mma-mulacc c1 ma1 mb)))
+        (barrier))
+      (decl (lptr-rw float) sCg (lcast float sBg))
+      (decl (lptr-rw float) sCu (lcast float sBu))
+      (if (== sg_up (u 0))
+        ((mma-store c0 sCg 32 sg_n (u 0))
+         (when-compile m16? (mma-store c1 sCg 32 sg_n (u 8))))
+        ((mma-store c0 sCu 32 sg_n (u 0))
+         (when-compile m16? (mma-store c1 sCu 32 sg_n (u 8)))))
+      (barrier)
+      (for (decl uint i tid) (< i (* bm (u 32))) (+= i (u 256))
+        (decl uint r (shr i (int 5)))
+        (decl uint c (bit-and i (u 31)))
+        (if (< (+ n0 c) N)
+          ((decl ulong idx (+ (* (call ulong (+ b0 r)) (call ulong N)) (call ulong (+ n0 c))))
+           (set! (ref Y idx) (* (call mg_act (ref sCg i) act_kind) (ref sCu i)))))))))
+
+(.def (KMajorPrefetchQ40LinearOp. self [TileOpBase.])
+  op-family: 'kmajor-prefetch-dense-mma
+  feature-name: 'kmajor-prefetch-dense-mma
+  tile-family: 'coalesced-ktrans-notrans-mma
+  op-kind: 'linear staged-weights: 1 dtype-sym: 'q4_0 qname: "q4_0" pso-prefix: "mg_qmm"
+  accum-prec: 'fp32-zero-ulp
+  bm: 8 bn: 32 bk: 64 bank-pad: 4 warps: 4 min-batch: 5 max-batch: 8
+  operand-a-reuse: 4 sram-bytes: 5696
+  pso-name: "mg_qmm_kmajor_pf_f32_q4_0_m8"
+  .emit-ast: (lambda (L) (%emit-kmajor-pf-dense-q40 L 8)))
+
+(.def (KMajorPrefetchQ40LinearM16Op. self [KMajorPrefetchQ40LinearOp.])
+  bm: 16 min-batch: 9 max-batch: 16 sram-bytes: 6784
+  pso-name: "mg_qmm_kmajor_pf_f32_q4_0_m16"
+  .emit-ast: (lambda (L) (%emit-kmajor-pf-dense-q40 L 16)))
+
+(.def (KMajorPrefetchQ40GluOp. self [TileOpBase.])
+  op-family: 'kmajor-prefetch-dense-mma
+  feature-name: 'kmajor-prefetch-dense-mma
+  tile-family: 'coalesced-ktrans-notrans-mma
+  op-kind: 'gated-linear-unit staged-weights: 2 dtype-sym: 'q4_0 qname: "q4_0" pso-prefix: "mg_glu"
+  accum-prec: 'fp32-zero-ulp
+  bm: 8 bn: 32 bk: 64 bank-pad: 4 warps: 8 min-batch: 5 max-batch: 8
+  operand-a-reuse: 2 sram-bytes: 10304
+  pso-name: "mg_glu_kmajor_pf_f32_q4_0_m8"
+  .emit-ast: (lambda (L) (%emit-kmajor-pf-dense-glu-q40 L 8)))
+
+(.def (KMajorPrefetchQ40GluM16Op. self [KMajorPrefetchQ40GluOp.])
+  bm: 16 min-batch: 9 max-batch: 16 sram-bytes: 11392
+  pso-name: "mg_glu_kmajor_pf_f32_q4_0_m16"
+  .emit-ast: (lambda (L) (%emit-kmajor-pf-dense-glu-q40 L 16)))
 
 (def +kmajor-prefetch-q6k-dense-op-catalog+
   (list KMajorPrefetchQ6kLinearOp.
@@ -487,7 +709,11 @@
         KMajorPrefetchQ8LinearOp.
         KMajorPrefetchQ8LinearM16Op.
         KMajorPrefetchQ5LinearOp.
-        KMajorPrefetchQ5LinearM16Op.))
+        KMajorPrefetchQ5LinearM16Op.
+        KMajorPrefetchQ40LinearOp.
+        KMajorPrefetchQ40LinearM16Op.
+        KMajorPrefetchQ40GluOp.
+        KMajorPrefetchQ40GluM16Op.))
 
 (def (emit-kmajor-prefetch-q6k-linear-tiles-ast (lowering MetalTileLowering.))
   (append

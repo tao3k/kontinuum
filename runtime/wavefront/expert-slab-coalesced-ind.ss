@@ -194,8 +194,9 @@
                             (if (and ok? w4v16dn-fb) (gpu-prog-resolve-pso! prog 1 w4v16dn-fb -1 0 0 0 0) -1))))
                (regpg (if (and ok? reggn) (gpu-prog-resolve-pso! prog 1 reggn -1 0 0 0 0) -1))
                (regpd (if (and ok? regdn) (gpu-prog-resolve-pso! prog 1 regdn -1 0 0 0 0) -1))
-               (fgn (case gt ((12) "mg_moe_gu_ind_pk_f32_q4_k") (else #f)))
-               (fdn (case dt ((6) "mg_moe_dn_ind_pk_f32_q5_0") ((8) "mg_moe_dn_ind_pk_f32_q8_0") ((12) "mg_moe_dn_ind_pk_f32_q4_k") (else #f)))
+               (fgn (case gt ((2) "mg_moe_gu_ind_pk_f32_q4_0") ((12) "mg_moe_gu_ind_pk_f32_q4_k") (else #f)))
+               (fdn (case dt ((2) "mg_moe_dn_ind_pk_f32_q4_0") ((6) "mg_moe_dn_ind_pk_f32_q5_0") ((8) "mg_moe_dn_ind_pk_f32_q8_0")
+                             ((12) "mg_moe_dn_ind_pk_f32_q4_k") ((14) "mg_moe_dn_ind_pk_f32_q6_k") (else #f)))
                (fpg (if (and pf-ok? fgn) (gpu-prog-resolve-pso! prog 1 fgn -1 0 0 0 0) -1))
                (fpd (if (and pf-ok? fdn) (gpu-prog-resolve-pso! prog 1 fdn -1 0 0 0 0) -1)))
           (if (wavefront-moe-coal-layer-ready?

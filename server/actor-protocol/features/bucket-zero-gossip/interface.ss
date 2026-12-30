@@ -5,10 +5,12 @@
 ;;; Yuanxu Feature declaration for `(epistemic-plane +bucket-zero-gossip)`.
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" BucketZeroGossipFeatureContract)
-        (only-in "./objects.ss" EnableBucketZeroGossip))
+        "./types.ss"
+        "./objects.ss")
 
-(export Feature)
+(export Feature
+        (import: "./types.ss")
+        (import: "./objects.ss"))
 
 (.def Feature
   requires: '()

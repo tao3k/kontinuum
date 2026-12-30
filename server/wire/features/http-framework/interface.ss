@@ -5,10 +5,12 @@
 ;;; Yuanxu Feature Interface for `(server/wire +http-framework)`.
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" HttpFrameworkFeatureContract)
-        (only-in "./objects.ss" EnableHttpFramework))
+        "./types.ss"
+        "./objects.ss")
 
-(export Feature)
+(export Feature
+        (import: "./types.ss")
+        (import: "./objects.ss"))
 
 (.def Feature
   requires: '()
