@@ -1,0 +1,119 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 26.02 ORG Style Record: mighty-gerbils (Vyzo) Idiomatic Gerbil Scheme
+#+PROPERTY: header-args :eval never-export
+#+PROPERTY: ARTIFACT_CLASS contrib-guide
+
+* 26.02 ORG Style Record: mighty-gerbils (Vyzo) Idiomatic Gerbil Scheme :contrib:guide:sdd:
+:PROPERTIES:
+:ID: kont-contrib-26-02-style-mighty-gerbils-vyzo
+:CUSTOM_ID: jd-26-02
+:JD_AREA: 20-29
+:JD_ID: 26.02
+:ARTIFACT_KIND: contrib-guide
+:PROPERTY_SCHEMA: kontinuum.sdd.contrib-guide.v1
+:CONTRACT_REF: kontinuum.contrib-guide.v1
+:SDD_KIND: guide
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: compiler
+:ABSTRACTION_LEVEL: scheme-engine
+:POO_CONTRACT: kernel/s-tile-lang/interface.ss::STileLang.
+:SETTLEMENT_FIXTURE: t/yanxu/Docs/org-contract-adversarial-test.ss
+:SDD_PARENT: [[id:kont-contrib-26-01-coding-style][26.01 Modular Coding Style Governance & Per-ORG Style Registry]]
+:END:
+
+:RELATIONS:
+- UPSTREAM_REGISTRY :: [[id:kont-contrib-26-01-coding-style][26.01 Modular Coding Style Governance & Per-ORG Style Registry]]
+- UPSTREAM_INDEX :: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+- POO_CONTRACT :: [[file:../../../kernel/s-tile-lang/interface.ss::STileLang.][STileLang.]]
+- SETTLEMENT_GATE :: [[file:../../../t/yanxu/Docs/org-contract-adversarial-test.ss::org-contract-adversarial-test][org-contract-adversarial-test]]
+:END:
+
+Primary-source style record distilled strictly from direct inspection of Vyzo's
+Gerbil Scheme compiler code in the =mighty-gerbils= organization:
+- Primary Source: =https://git.cons.io/mighty-gerbils/gernel/src/branch/compiler/first-ir/compiler/lower.ss=
+- Scope: Pure Gerbil Scheme compiler, runtime, and AST-lowering modules.
+
+** 26.02.10 Abstraction Boundary & Observed Idiom Contract
+:PROPERTIES:
+:CUSTOM_ID: jd-26-02-10
+:END:
+
+#+begin_invariant
+Every idiom recorded in =26.02= is directly observed in =mighty-gerbils/gernel=
+(=compiler/lower.ss=). Contributors writing or refactoring Gerbil Scheme modules
+under this style record SHALL obey five structural disciplines:
+1. *Flat Internal =def= Over Nested =let*= Pyramids*: Bind sequential locals
+   and cohesive helper closures via flat internal =(def name expr)= and
+   =(def (helper ...) ...)= rather than deeply nested =(let* (...) (let (...) ...))=
+   staircases.
+2. *Declarative =match= / =with= & Bracket Literals*: Destructure AST and IR
+   records via =(match x (['tag a b] ...) ...)= and =(with (['unit a . body] u) ...)=;
+   construct lists/IR nodes with bracket literals =[]= , =[a b]=, and ellipsis
+   splicing =['make-closure child (reverse captures) ...]=.
+3. *Concise Gerbil/Racket Shorthands*: Prefer single-binding =(let (v expr) ...)=,
+   =(when ...)= / =(unless ...)= early guard clauses, =(begin0 val (set! ...))=,
+   =(agetq k env)=, =(cut fn arg <>)=, dot-accessors (=ast.id=, =ast.units=),
+   and typed signatures =(def (f (x : T)) => R ...)=.
+4. *Small Single-Responsibility Procedures (=15--45= lines)*: Decompose complex
+   passes into sharp named local procedures (=fresh-label=, =start!=, =finish!=,
+   =extend=, =location=, =reference=, =bind-local=, =capture!=) instead of
+   monolithic 200-line bodies.
+5. *Invariant-Only Comments (2--3 lines max)*: Document *why* an invariant holds
+   or what edge case it guards; never narrate literal syntax or restate names.
+#+end_invariant
+
+** 26.02.20 Verified Before/After Authoring Patterns
+:PROPERTIES:
+:CUSTOM_ID: jd-26-02-20
+:END:
+
+The following patterns contrast verbose nested Scheme against the idiomatic
+=mighty-gerbils/gernel= style directly audited in =compiler/lower.ss=:
+
+#+name: jd-26-02-src-1
+#+begin_src scheme
+;; AVOID: deep let* staircasing, manual car/cadr/assq plumbing, noisy comments.
+;; (let* ((binding (binding-at ast id))
+;;        (p (assq id env)))
+;;   (if (and (pair? binding) (eq? (car binding) 'global))
+;;     (let ((owner (cadr binding)))
+;;       (if (not (eq? owner (packet-id ast)))
+;;         (error "wrong owner" binding)
+;;         binding))
+;;     (error "expected global" binding)))
+
+;; PREFER (mighty-gerbils/gernel lower.ss style):
+;; Validate ownership before any form leaves its packet. Numeric IDs in
+;; an imported definition have no meaning in the importing packet.
+(def (runtime-definition-binding (ast : packet) (id : :fixnum)) => List
+  (def binding (binding-at ast id))
+  (match binding
+    (['global owner 0 _]
+     (unless (eq? owner ast.id)
+       (error "definition belongs to another module" binding))
+     binding)
+    (else (error "expected a runtime global" binding))))
+
+;; PREFER: flat internal defs, begin0, agetq, cut, and bracket splicing.
+(def (build-closure-ir node env captures-fn)
+  (def next-id 0)
+  (def (fresh-id)
+    (begin0 next-id (set! next-id (fx1+ next-id))))
+  (def (lookup id)
+    (or (agetq id env) (error "unbound local" id)))
+  (let (caps (map (cut lookup <>) (captures-fn node)))
+    ['make-closure (fresh-id) caps ...]))
+#+end_src
+
+** 26.02.30 Settlement Gate & Verification
+:PROPERTIES:
+:CUSTOM_ID: jd-26-02-30
+:END:
+
+This ORG style record settles via
+[[file:../../../t/yanxu/Docs/org-contract-adversarial-test.ss][org-contract-adversarial-test.ss]]
+and is enforced during code review and refactoring of modules under =compiler/=,
+=kernel/=, and =runtime/=.

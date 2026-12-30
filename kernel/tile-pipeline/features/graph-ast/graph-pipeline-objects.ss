@@ -445,13 +445,8 @@
                 miss
                 (cons sym miss))))))))
 
-;; Complete 0-omission dependency closure (`AR-10` / `FI-2`): dynamically enumerates EVERY `.ss`
-;; file in `kernel/tile-pipeline/features/graph-ast/` in deterministic sorted order.
-(def (kmsl-generator-tracked-files (root-dir #f))
-  (let* ((cwd  (if (and (string? root-dir) (fx> (string-length root-dir) 0))
-                 root-dir
-                 (host-process-current-directory)))
-         (adir (host-storage-path-expand +kmsl-graph-ast-dir+ cwd)))
+(def (%kmsl-dir-ss-files rel-dir cwd)
+  (let ((adir (host-storage-path-expand rel-dir cwd)))
     (with-catch
       (lambda (e) (%msl-disk-cache-record-fault! e) '())
       (lambda ()
@@ -463,17 +458,27 @@
                            (let ((nm (car xs)))
                              (lp (cdr xs)
                                  (if (and (string? nm) (%kmsl-str-suffix? nm ".ss"))
-                                   (cons (string-append +kmsl-graph-ast-dir+ "/" nm) acc)
+                                   (cons (string-append rel-dir "/" nm) acc)
                                    acc)))))))
             (%kmsl-sort-strings ss))
           '())))))
+
+;; Complete 0-omission dependency closure (`AR-10` / `FI-2`): dynamically enumerates EVERY `.ss`
+;; file in `kernel/tile-pipeline/features/graph-ast/` in deterministic sorted order.
+(def (kmsl-generator-tracked-files (root-dir #f))
+  (let ((cwd (if (and (string? root-dir) (fx> (string-length root-dir) 0))
+               root-dir
+               (host-process-current-directory))))
+    (%kmsl-dir-ss-files +kmsl-graph-ast-dir+ cwd)))
 
 (def (%kmsl-source-stamp)
   (with-catch
     (lambda (e) (%msl-disk-cache-record-fault! e) (values 0 -1))
     (lambda ()
       (let* ((cwd   (host-process-current-directory))
-             (rels  (kmsl-generator-tracked-files cwd))
+             (rels  (append (kmsl-generator-tracked-files cwd)
+                            (%kmsl-dir-ss-files "kernel/tile-pipeline/features/tile-op-lattice" cwd)
+                            (%kmsl-dir-ss-files "kernel/s-tile-lang" cwd)))
              (cnt   0)
              (mt-acc 0)
              (sig-parts '()))

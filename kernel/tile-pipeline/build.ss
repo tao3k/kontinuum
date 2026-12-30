@@ -152,6 +152,8 @@
         "features/graph-ast/per-expert-sliced-moe-coalesced-ind-tiles"
         "features/graph-ast/per-expert-sliced-moe-split-tiles"
         "features/graph-ast/per-expert-sliced-moe-split-grouped-tiles"
+        "features/graph-ast/per-expert-sliced-moe-grouped-gemm-buckets"
+        "features/graph-ast/per-expert-sliced-moe-grouped-gemm-dequant"
         "features/graph-ast/per-expert-sliced-moe-grouped-gemm-tiles"
         "features/graph-ast/expert-grouped-moe-tiles"
         "features/graph-ast/q4-zero-shift-and-narrow-tiles"

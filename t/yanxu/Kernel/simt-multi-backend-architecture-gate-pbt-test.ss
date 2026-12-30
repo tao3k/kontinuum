@@ -580,6 +580,11 @@
              (concurrency-ifaces
                (filter (lambda (p) (%string-suffix? "/interface.ss" p))
                        (%list-ss-files "runtime/concurrency")))
+             (epistemic-collapse-ifaces
+               (filter (lambda (p)
+                         (or (%string-suffix? "/interface.ss" p)
+                             (%string-suffix? "/core-interface.ss" p)))
+                       (%list-ss-files "runtime/epistemic-collapse")))
              (missing-kernel-reexport
                (filter (lambda (p) (not (has-import-reexport? p))) kernel-ifaces))
              (missing-compiler-reexport
@@ -602,6 +607,8 @@
                (filter (lambda (p) (not (has-import-reexport? p))) continuation-ifaces))
              (missing-concurrency-reexport
                (filter (lambda (p) (not (has-import-reexport? p))) concurrency-ifaces))
+             (missing-epistemic-collapse-reexport
+               (filter (lambda (p) (not (has-import-reexport? p))) epistemic-collapse-ifaces))
              (all-feature-ifaces
                (apply append
                  (map (lambda (root)
@@ -634,6 +641,8 @@
         (check missing-continuation-reexport => '())
         (check (fx>= (length concurrency-ifaces) 12) => #t)
         (check missing-concurrency-reexport => '())
+        (check (fx>= (length epistemic-collapse-ifaces) 22) => #t)
+        (check missing-epistemic-collapse-reexport => '())
         (check (fx>= (length all-feature-ifaces) 100) => #t)
         (check bad-feature-ifaces => '())))
 

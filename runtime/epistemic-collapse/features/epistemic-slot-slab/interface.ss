@@ -5,10 +5,11 @@
 ;;; Yuanxu Feature declaration for `(decode +epistemic-slot-slab)`.
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" DecodeEpistemicSlotSlabFeatureContract)
-        (only-in "./objects.ss" EnableDecodeEpistemicSlotSlab))
+        "./types.ss"
+        "./objects.ss")
 
-(export Feature)
+(export Feature
+        (import: "./types.ss" "./objects.ss"))
 
 (.def Feature
   requires: '()

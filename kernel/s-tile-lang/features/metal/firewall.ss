@@ -79,7 +79,11 @@
     (wgg-q6k-bm16-sub4-reorder-reg-spill
      . ((scope . wgg-q6k-down)
         (severity . block)
-        (reason . "Reordering Q6_K sub4=0,2,1,3 with live ql+qh across MMA in BM=16 Wave Grouped GEMM Down regresses +15.0% via register pressure and introduces K-reorder FP32 drift")))))
+        (reason . "Reordering Q6_K sub4=0,2,1,3 with live ql+qh across MMA in BM=16 Wave Grouped GEMM Down regresses +15.0% via register pressure and introduces K-reorder FP32 drift")))
+    (wgg-dn-q4k-256t-bk64-2tg-occupancy-cliff
+     . ((scope . wgg-q4k-down)
+        (severity . block)
+        (reason . "Scaling single-weight WGG Down Q4_K to 256t BK=64 balloons SRAM from 6,656 B (4 TGs/core) to 13,056 B (2 TGs/core), losing ~14% at B=128 vs 128t BK=32 K-major sB[32][68] with sb-outer hoisted header (-10.6% to -16.0%)")))))
 
 (def (resolve-metal-knowledge-ledger (physics MetalAppleSiliconPhysics.))
   +metal-knowledge-ledger+)

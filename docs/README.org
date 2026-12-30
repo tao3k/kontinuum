@@ -46,7 +46,7 @@ chronological LLM construction diaries (=Wave-N=, =Phase N=, burndown logs).
 |---------+-------------------+--------------------------------+----------------|
 | =00-09= | =docs/README.org=, =docs/00-09-rfcs/=, =contracts/=, =templates/= | =kontinuum.rfc.v1= / =kontinuum.johnny-decimal.v1= | =00.00= root index, 23 capability RFCs (=01.01..01.23=), 10 contracts, 5 templates |
 | =10-19= | =docs/10-19-users/= | =kontinuum.user-guide.v1= / =kontinuum.sdd.user-guide.v1= | 3 topology & SDK user guides (=11.01..13.01=) |
-| =20-29= | =docs/20-29-contributing/= | =kontinuum.contrib-guide.v1= / =kontinuum.sdd.contrib-guide.v1= | 5 POO abstraction-ladder contributor guides (=21.01..25.01=) |
+| =20-29= | =docs/20-29-contributing/= | =kontinuum.contrib-guide.v1= / =kontinuum.sdd.contrib-guide.v1= | 5 POO abstraction-ladder guides (=21.01..25.01=) + modular per-ORG coding-style registry (=26.01= + =coding-style/=) |
 | =30-39= | =docs/30-39-architecture/= | =kontinuum.arch-spec.v1= / =kontinuum.sdd.architecture.v1= | 10 consolidated architectural views (=31.01..31.10=) |
 | =40-49= | =docs/40-49-specs/= | =kontinuum.settled-spec.v1= / =kontinuum.sdd.settled-spec.v1= | 20 settled subsystem specs (=41.01..48.07=, 286 SysML =REQ-*=s) |
 | =50-59= | =docs/50-59-decisions/= | =kontinuum.adr-strict.v1= / =kontinuum.sdd.adr.v1= | 8 binding domain decision records (=51.01..58.01=) |
@@ -70,6 +70,7 @@ chronological LLM construction diaries (=Wave-N=, =Phase N=, burndown logs).
 - [[file:20-29-contributing/23.01-tile-ir-primitives-and-wave-schedule.org][23.01 Authoring & Contributing S-Tile-Lang Operators and Schedules]] — =tile-ir-primitive= ([[file:../kernel/s-tile-lang/objects.ss::STileLang.][STileLang.]]).
 - [[file:20-29-contributing/24.01-pure-scheme-subsystems-and-formal-closure.org][24.01 Pure-Scheme Control-Plane Subsystems & Mechanized Formal Closure]] — =scheme-engine= ([[file:../runtime/residency/composable-residency-mesh.ss::ResidencyBoundaryContract.][ResidencyBoundaryContract.]]).
 - [[file:20-29-contributing/25.01-blind-gpu-actuators-and-provider-boundary.org][25.01 Blind GPU Hardware Actuators & Sealed 13-Symbol Provider Boundary]] — =hardware-actuator= ([[file:../dev/check-actuator-boundary.ss::assert-pure-scheme-control-plane-boundary!][assert-pure-scheme-control-plane-boundary!]]).
+- [[file:20-29-contributing/26.01-coding-style-and-org-style-registry.org][26.01 Modular Coding Style Governance & Per-ORG Style Registry]] — =scheme-engine= ([[file:20-29-contributing/coding-style/26.02-mighty-gerbils-vyzo-gerbil-scheme.org][26.02 mighty-gerbils / Vyzo Gerbil Scheme]]).
 
 ** 00.00.40 System Architecture & RFC Capability Plane (30-39)
 :PROPERTIES:

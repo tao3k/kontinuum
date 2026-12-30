@@ -5,10 +5,11 @@
 ;;; Yuanxu Feature declaration for `(decode +jacobi-lookahead)`.
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" DecodeJacobiLookaheadFeatureContract)
-        (only-in "./objects.ss" EnableDecodeJacobiLookahead))
+        "./types.ss"
+        "./objects.ss")
 
-(export Feature)
+(export Feature
+        (import: "./types.ss" "./objects.ss"))
 
 (.def Feature
   requires: '()

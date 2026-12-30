@@ -8,11 +8,10 @@
 ;;; `thought-graph-*` research module imports.
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./core-ir.ss"
-                 StructuredIrCoreFeatureContract
-                 EnableStructuredIrCore))
+        "./core-ir.ss")
 
-(export Feature)
+(export Feature
+        (import: "./core-ir.ss"))
 
 (.def Feature
   requires: '()

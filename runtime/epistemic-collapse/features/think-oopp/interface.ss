@@ -5,10 +5,11 @@
 ;;; Yuanxu Feature declaration for `(epistemic-collapse +think-oopp)`.
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" EpistemicCollapseThinkOoppFeatureContract)
-        (only-in "./objects.ss" EnableEpistemicCollapseThinkOopp))
+        "./types.ss"
+        "./objects.ss")
 
-(export Feature)
+(export Feature
+        (import: "./types.ss" "./objects.ss"))
 
 (.def Feature
   requires: '()

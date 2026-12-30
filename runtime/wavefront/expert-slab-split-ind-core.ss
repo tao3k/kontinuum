@@ -269,7 +269,7 @@
             (if (and (fx>= pg 0) (fx>= pd 0))
               (begin
                 (s32vector-set! gv l pg)
-                (s32vector-set! gtv l (if (fx= gt 12) 256 128))
+                (s32vector-set! gtv l (if (or (fx= gt 12) (fx= gt 2) (fx= gt 8)) 256 128))
                 (s32vector-set! dv l pd))
               (set! ok? #f))))
         (values ok? pc pr gv gtv dv)))))

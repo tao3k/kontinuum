@@ -5,11 +5,11 @@
 ;;; Canonical Yuanxu Module Interface (`runtime/epistemic-collapse/interface.ss`).
 
 (import (only-in :clan/poo/object .def .o)
-        :tao3k/kontinuum/compiler/abi/interface-macro
         "types.ss"
-        (prefix-in "objects.ss" impl.))
+        "objects.ss")
 
-(export EpistemicCollapse)
+(export EpistemicCollapse
+        (import: "types.ss" "objects.ss"))
 
 (.def EpistemicCollapse
   identity: 'epistemic-collapse
@@ -23,11 +23,10 @@
   (.o admissions: (.o)
       scope-contract: EpistemicCollapseScopeType
       exports:
-      (export-impl-slots impl.
-        registered-decode-strategies
-        resolve-decode-strategy
-        entropy-governed-wave-width
-        run-decode-lossless-parity-check))
+      (.o registered-decode-strategies: registered-decode-strategies
+          resolve-decode-strategy: resolve-decode-strategy
+          entropy-governed-wave-width: entropy-governed-wave-width
+          run-decode-lossless-parity-check: run-decode-lossless-parity-check))
   features: '(speculative-draft
               dflash-runtime
               eagle-runtime

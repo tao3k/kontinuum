@@ -5,10 +5,11 @@
 ;;; Yuanxu Feature declaration for `(decode +kbp-bilinear-decoder)`.
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" DecodeKbpBilinearDecoderFeatureContract)
-        (only-in "./objects.ss" EnableDecodeKbpBilinearDecoder))
+        "./types.ss"
+        "./objects.ss")
 
-(export Feature)
+(export Feature
+        (import: "./types.ss" "./objects.ss"))
 
 (.def Feature
   requires: '(epistemic-collapse/bitplane-fastweight)

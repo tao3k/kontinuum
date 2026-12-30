@@ -3,10 +3,11 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" DflashRuntimeFeatureScopeType)
-        (only-in "./objects.ss" EnableDflashRuntime))
+        "./types.ss"
+        "./objects.ss")
 
-(export Feature)
+(export Feature
+        (import: "./types.ss" "./objects.ss"))
 
 (.def Feature
   requires: '()

@@ -113,7 +113,11 @@
                  (p-gu (if gnm (gpu-prog-resolve-pso! prog 1 gnm -1 0 0 0 0) -1))
                  (p-dn (if dnm (gpu-prog-resolve-pso! prog 1 dnm -1 0 0 0 0) -1)))
             (s32vector-set! gu-v l p-gu)
-            (s32vector-set! gtg-v l (if (fx= gt +split-ggml-q4-k+) 256 128))
+            (s32vector-set! gtg-v l
+                            (if (or (fx= gt +split-ggml-q4-k+)
+                                    (fx= gt +split-ggml-q4-0+)
+                                    (fx= gt +split-ggml-q8-0+))
+                              256 128))
             (s32vector-set! dn-v l p-dn)
             (when (and (fx>= p-gu 0) (fx>= p-dn 0)) (set! any? #t))))
         (if (not any?)

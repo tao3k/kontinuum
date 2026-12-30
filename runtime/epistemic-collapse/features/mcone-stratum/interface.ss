@@ -5,10 +5,11 @@
 ;;; Yuanxu Feature declaration for `(decode +mcone-stratum)`.
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" DecodeMconeStratumFeatureContract)
-        (only-in "./objects.ss" EnableDecodeMconeStratum))
+        "./types.ss"
+        "./objects.ss")
 
-(export Feature)
+(export Feature
+        (import: "./types.ss" "./objects.ss"))
 
 (.def Feature
   requires: '()

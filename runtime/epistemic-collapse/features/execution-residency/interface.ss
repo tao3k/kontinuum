@@ -5,10 +5,11 @@
 ;;; Yuanxu Feature declaration for `(decode +execution-residency)`.
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" DecodeExecutionResidencyFeatureContract)
-        (only-in "./objects.ss" EnableDecodeExecutionResidency))
+        "./types.ss"
+        "./objects.ss")
 
-(export Feature)
+(export Feature
+        (import: "./types.ss" "./objects.ss"))
 
 (.def Feature
   requires: '()
