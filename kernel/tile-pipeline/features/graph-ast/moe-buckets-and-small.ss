@@ -182,93 +182,59 @@
       (set! (ref (ptr-field Bkt indir_gu_pk) (int 0)) (/ (+ ff_e (u 31)) (u 32)))
       (set! (ref (ptr-field Bkt indir_gu_pk) (int 1)) na)
       (set! (ref (ptr-field Bkt indir_gu_pk) (int 2)) (u 1)))
-    (inline-fn float4 mg_q4_0_dot_csmall_v4 (((device const uchar *) W)
-  (ulong rb)
-  (uint r)
-  (uint K)
-  ((device const float *) x0)
-  ((device const float *) x1)
-  ((device const float *) x2)
-  ((device const float *) x3)
-  (uint cnt)
-  (uint lane))
+    ;; 4-lane 2xNR=2 Q4_0 c_small helper (cnt in 2..4): half2 magic-bias `-8` + zeroed-X unconditional FMAs.
+    (inline-fn void mg_q4_0_dot4_csmall (((device const uchar *) W) (ulong rb) (uint r0) (uint N) (uint K)
+      ((device const float *) x0) ((device const float *) x1) ((device const float *) x2) ((device const float *) x3)
+      (uint cnt) (uint lane)
+      ((thread float4 &) o0) ((thread float4 &) o1) ((thread float4 &) o2) ((thread float4 &) o3))
       (decl uint nb (shr K (int 5)))
       (decl uint blk0 (shr lane (int 2)))
       (decl uint off (* (bit-and lane (u 3)) (u 4)))
-      (decl (device const uchar *) row (+ W (* (call ulong r) rb)))
-      (decl float a0 (f 0.0))
-      (decl float a1 (f 0.0))
-      (decl float a2 (f 0.0))
-      (decl float a3 (f 0.0))
-      (for (decl uint b blk0) (< b nb) (+= b (u 8))
-        (decl (device const uchar *) bp (+ row (* (call ulong b) (ul 18))))
-        (decl float d (call float (deref-cast (device const half *) bp)))
-        (decl ushort w0 (deref-cast (device const ushort *) (+ (+ bp (u 2)) off)))
-        (decl ushort w1 (deref-cast (device const ushort *) (+ (+ bp (u 4)) off)))
-        (decl uchar q0 (call uchar w0))
-        (decl uchar q1 (call uchar (shr w0 (int 8))))
-        (decl uchar q2 (call uchar w1))
-        (decl uchar q3 (call uchar (shr w1 (int 8))))
-        (decl
-          float4
-          lo
-          (call float4 (bit-and q0 (u 15)) (bit-and q1 (u 15)) (bit-and q2 (u 15)) (bit-and q3 (u 15))))
-        (decl float4 hi (call float4 (shr q0 (u 4)) (shr q1 (u 4)) (shr q2 (u 4)) (shr q3 (u 4))))
-        (decl uint xoff (+ (* b (u 32)) off))
-        (decl float4 x0l (deref-cast (device const float4 *) (+ x0 xoff)))
-        (decl float4 x0h (deref-cast (device const float4 *) (+ (+ x0 xoff) (u 16))))
-        (decl
-          float
-          s0
-          (+
-            (+
-              (+ (+ (field x0l x) (field x0l y)) (+ (field x0l z) (field x0l w)))
-              (+ (field x0h x) (field x0h y)))
-            (+ (field x0h z) (field x0h w))))
-        (+= a0 (* d (- (+ (call dot lo x0l) (call dot hi x0h)) (* (f 8.0) s0))))
-        (if (> cnt (u 1))
-          ((decl float4 x1l (deref-cast (device const float4 *) (+ x1 xoff)))
-            (decl float4 x1h (deref-cast (device const float4 *) (+ (+ x1 xoff) (u 16))))
-            (decl
-              float
-              s1
-              (+
-                (+
-                  (+ (+ (field x1l x) (field x1l y)) (+ (field x1l z) (field x1l w)))
-                  (+ (field x1h x) (field x1h y)))
-                (+ (field x1h z) (field x1h w))))
-            (+= a1 (* d (- (+ (call dot lo x1l) (call dot hi x1h)) (* (f 8.0) s1))))))
-        (if (> cnt (u 2))
-          ((decl float4 x2l (deref-cast (device const float4 *) (+ x2 xoff)))
-            (decl float4 x2h (deref-cast (device const float4 *) (+ (+ x2 xoff) (u 16))))
-            (decl
-              float
-              s2
-              (+
-                (+
-                  (+ (+ (field x2l x) (field x2l y)) (+ (field x2l z) (field x2l w)))
-                  (+ (field x2h x) (field x2h y)))
-                (+ (field x2h z) (field x2h w))))
-            (+= a2 (* d (- (+ (call dot lo x2l) (call dot hi x2h)) (* (f 8.0) s2))))))
-        (if (> cnt (u 3))
-          ((decl float4 x3l (deref-cast (device const float4 *) (+ x3 xoff)))
-            (decl float4 x3h (deref-cast (device const float4 *) (+ (+ x3 xoff) (u 16))))
-            (decl
-              float
-              s3
-              (+
-                (+
-                  (+ (+ (field x3l x) (field x3l y)) (+ (field x3l z) (field x3l w)))
-                  (+ (field x3h x) (field x3h y)))
-                (+ (field x3h z) (field x3h w))))
-            (+= a3 (* d (- (+ (call dot lo x3l) (call dot hi x3h)) (* (f 8.0) s3)))))))
-      (return
-        (call
-          float4
-          (call simd_sum a0)
-          (?: (> cnt (u 1)) (call simd_sum a1) (f 0.0))
-          (?: (> cnt (u 2)) (call simd_sum a2) (f 0.0))
-          (?: (> cnt (u 3)) (call simd_sum a3) (f 0.0)))))
+      (decl half2 h1032 (call half2 (call half (f 1032.0))))
+      ,@(map (lambda (hr)
+               (let ((f0 (if (= hr 0) 'x 'z)) (f1 (if (= hr 0) 'y 'w)))
+                 `(scope
+                    (decl uint rb0 (+ r0 (u ,hr)))
+                    (decl (device const uchar *) p0 (+ W (* (call ulong (call min (+ rb0 (u 0)) (- N (u 1)))) rb)))
+                    (decl (device const uchar *) p1 (+ W (* (call ulong (call min (+ rb0 (u 1)) (- N (u 1)))) rb)))
+                    (decl float a00 (f 0.0)) (decl float a01 (f 0.0))
+                    (decl float a10 (f 0.0)) (decl float a11 (f 0.0))
+                    (decl float a20 (f 0.0)) (decl float a21 (f 0.0))
+                    (decl float a30 (f 0.0)) (decl float a31 (f 0.0))
+                    (for (decl uint b blk0) (< b nb) (+= b (u 8))
+                      (decl uint xoff (+ (* b (u 32)) off))
+                      (decl float4 l0 (deref-cast (device const float4 *) (+ x0 xoff)))
+                      (decl float4 h0 (deref-cast (device const float4 *) (+ (+ x0 xoff) (u 16))))
+                      (decl float4 l1 (call float4 (f 0.0))) (decl float4 h1 (call float4 (f 0.0)))
+                      (if (> cnt (u 1)) ((set! l1 (deref-cast (device const float4 *) (+ x1 xoff))) (set! h1 (deref-cast (device const float4 *) (+ (+ x1 xoff) (u 16))))))
+                      (decl float4 l2 (call float4 (f 0.0))) (decl float4 h2 (call float4 (f 0.0)))
+                      (if (> cnt (u 2)) ((set! l2 (deref-cast (device const float4 *) (+ x2 xoff))) (set! h2 (deref-cast (device const float4 *) (+ (+ x2 xoff) (u 16))))))
+                      (decl float4 l3 (call float4 (f 0.0))) (decl float4 h3 (call float4 (f 0.0)))
+                      (if (> cnt (u 3)) ((set! l3 (deref-cast (device const float4 *) (+ x3 xoff))) (set! h3 (deref-cast (device const float4 *) (+ (+ x3 xoff) (u 16))))))
+                      (decl ulong bo (* (call ulong b) (ul 18)))
+                      ,@(map (lambda (r psym a0s a1s a2s a3s)
+                               `(scope
+                                  (decl (device const uchar *) bp (+ ,psym bo))
+                                  (decl float d (call float (deref-cast (device const half *) bp)))
+                                  (decl ushort w0 (deref-cast (device const ushort *) (+ (+ bp (u 2)) off)))
+                                  (decl ushort w1 (deref-cast (device const ushort *) (+ (+ bp (u 4)) off)))
+                                  (decl uint pq (bit-or (call uint w0) (shl (call uint w1) (u 16))))
+                                  (decl half2 l02 (- (call-t as_type (half2) (bit-or (bit-and pq (u 983055)) (u 1677747200))) h1032))
+                                  (decl half2 l13 (- (call-t as_type (half2) (bit-or (bit-and (shr pq (u 8)) (u 983055)) (u 1677747200))) h1032))
+                                  (decl half2 h02 (- (call-t as_type (half2) (bit-or (bit-and (shr pq (u 4)) (u 983055)) (u 1677747200))) h1032))
+                                  (decl half2 h13 (- (call-t as_type (half2) (bit-or (bit-and (shr pq (u 12)) (u 983055)) (u 1677747200))) h1032))
+                                  (decl float4 lo (call float4 (call float (field l02 x)) (call float (field l13 x)) (call float (field l02 y)) (call float (field l13 y))))
+                                  (decl float4 hi (call float4 (call float (field h02 x)) (call float (field h13 x)) (call float (field h02 y)) (call float (field h13 y))))
+                                  (+= ,a0s (* d (+ (call dot lo l0) (call dot hi h0))))
+                                  (+= ,a1s (* d (+ (call dot lo l1) (call dot hi h1))))
+                                  (+= ,a2s (* d (+ (call dot lo l2) (call dot hi h2))))
+                                  (+= ,a3s (* d (+ (call dot lo l3) (call dot hi h3))))))
+                             '(0 1) '(p0 p1) '(a00 a01) '(a10 a11) '(a20 a21) '(a30 a31)))
+                    (set! (field o0 ,f0) (call simd_sum a00)) (set! (field o0 ,f1) (call simd_sum a01))
+                    (if (> cnt (u 1)) ((set! (field o1 ,f0) (call simd_sum a10)) (set! (field o1 ,f1) (call simd_sum a11))))
+                    (if (> cnt (u 2)) ((set! (field o2 ,f0) (call simd_sum a20)) (set! (field o2 ,f1) (call simd_sum a21))))
+                    (if (> cnt (u 3)) ((set! (field o3 ,f0) (call simd_sum a30)) (set! (field o3 ,f1) (call simd_sum a31)))))))
+             '(0 2)))
     (kernel mg_moe_gu_c1_q4_0 (((device const uchar *) W_gu (buffer 0))
   ((device const float *) X (buffer 1))
   ((device const MgMoeBuckets *) Bkt (buffer 2))
@@ -320,18 +286,20 @@
       (decl (device const float *) x1 (+ X (* t1 H)))
       (decl (device const float *) x2 (+ X (* t2 H)))
       (decl (device const float *) x3 (+ X (* t3 H)))
-      (for (decl uint rr (u 0)) (< rr (u 4)) (++ rr)
-        (decl uint r (+ r0 rr))
-        (if (>= r ff_e) ((break)))
-        (decl float4 g (call mg_q4_0_dot_csmall_v4 Wg rb r H x0 x1 x2 x3 cnt lane))
-        (decl float4 u4 (call mg_q4_0_dot_csmall_v4 Wu rb r H x0 x1 x2 x3 cnt lane))
-        (if (== lane (u 0))
-          ((set! (ref moe_act (+ (* p0 ff_e) r)) (* (call mg_act (field g x) act_kind) (field u4 x)))
-            (set! (ref moe_act (+ (* p1 ff_e) r)) (* (call mg_act (field g y) act_kind) (field u4 y)))
-            (if (> cnt (u 2))
-              ((set! (ref moe_act (+ (* p2 ff_e) r)) (* (call mg_act (field g z) act_kind) (field u4 z)))))
-            (if (> cnt (u 3))
-              ((set! (ref moe_act (+ (* p3 ff_e) r)) (* (call mg_act (field g w) act_kind) (field u4 w)))))))))
+      (if (>= r0 ff_e) ((return)))
+      (decl float4 g0) (decl float4 g1) (decl float4 g2) (decl float4 g3)
+      (decl float4 u0) (decl float4 u1) (decl float4 u2) (decl float4 u3)
+      (call-stmt mg_q4_0_dot4_csmall Wg rb r0 ff_e H x0 x1 x2 x3 cnt lane g0 g1 g2 g3)
+      (call-stmt mg_q4_0_dot4_csmall Wu rb r0 ff_e H x0 x1 x2 x3 cnt lane u0 u1 u2 u3)
+      (if (== lane (u 0))
+        (,@(apply append
+             (map (lambda (rr f)
+                    `((if (< (+ r0 (u ,rr)) ff_e)
+                        ((set! (ref moe_act (+ (+ (* p0 ff_e) r0) (u ,rr))) (* (call mg_act (field g0 ,f) act_kind) (field u0 ,f)))
+                         (set! (ref moe_act (+ (+ (* p1 ff_e) r0) (u ,rr))) (* (call mg_act (field g1 ,f) act_kind) (field u1 ,f)))
+                         (if (> cnt (u 2)) ((set! (ref moe_act (+ (+ (* p2 ff_e) r0) (u ,rr))) (* (call mg_act (field g2 ,f) act_kind) (field u2 ,f)))))
+                         (if (> cnt (u 3)) ((set! (ref moe_act (+ (+ (* p3 ff_e) r0) (u ,rr))) (* (call mg_act (field g3 ,f) act_kind) (field u3 ,f)))))))))
+                  '(0 1 2 3) '(x y z w))))))
     (kernel mg_moe_gu_amx_q4_0 (((device const uchar *) W_gu (buffer 0))
   ((device const float *) X (buffer 1))
   ((device const MgMoeBuckets *) Bkt (buffer 2))
@@ -434,110 +402,55 @@
     (* (call mg_act (ref sCg (+ (+ (* wr (u 64)) wc) j)) act_kind) (ref sCu (+ (+ (* wr (u 64)) wc) j))))
                       )))))
             (tg-barrier)))))
-    (inline-fn float4 mg_iq4_xs_dot_csmall_v4 (((device const uchar *) W)
-  (ulong rb)
-  (uint r)
-  (uint K)
-  ((device const float *) x0)
-  ((device const float *) x1)
-  ((device const float *) x2)
-  ((device const float *) x3)
-  (uint cnt)
-  (uint lane))
+    ;; 32-lane 2xNR=2 IQ4_XS c_small helper (cnt in 2..4): zeroed-X unconditional FMAs (-15.2% to -46.3%, 0-ULP).
+    (inline-fn void mg_iq4_xs_dot4_csmall (((device const uchar *) W) (ulong rb) (uint r0) (uint N) (uint K)
+      ((device const float *) x0) ((device const float *) x1) ((device const float *) x2) ((device const float *) x3)
+      (uint cnt) (uint lane)
+      ((thread float4 &) o0) ((thread float4 &) o1) ((thread float4 &) o2) ((thread float4 &) o3))
       (decl uint nb (shr K (int 8)))
       (decl uint ib (shr lane (int 2)))
       (decl uint off (* (bit-and lane (u 3)) (u 4)))
-      (decl (device const uchar *) row (+ W (* (call ulong r) rb)))
-      (decl float a0 (f 0.0))
-      (decl float a1 (f 0.0))
-      (decl float a2 (f 0.0))
-      (decl float a3 (f 0.0))
-      (for (decl uint bi (u 0)) (< bi nb) (++ bi)
-        (decl (device const uchar *) p (+ row (* (call ulong bi) (ul 136))))
-        (decl float d (call float (deref-cast (device const half *) p)))
-        (decl uint sl32 (deref-cast (device const uint *) (+ p (u 4))))
-        (decl ushort sh (deref-cast (device const ushort *) (+ p (u 2))))
-        (decl
-          float
-          dl
-          (*
-            d
-            (call
-              float
-              (-
-                (call
-                  int
-                  (bit-or
-                    (bit-and (shr sl32 (* ib (u 4))) (u 15))
-                    (shl (bit-and (shr sh (* (u 2) ib)) (u 3)) (u 4))))
-                (int 32)))))
-        (decl (device const uchar *) qp (+ (+ (+ p (u 8)) (* ib (u 16))) off))
-        (decl ushort w0 (deref-cast (device const ushort *) qp))
-        (decl ushort w1 (deref-cast (device const ushort *) (+ qp (u 2))))
-        (decl uchar q0 (call uchar w0))
-        (decl uchar q1 (call uchar (shr w0 (int 8))))
-        (decl uchar q2 (call uchar w1))
-        (decl uchar q3 (call uchar (shr w1 (int 8))))
-        (decl
-          float4
-          lo
-          (call
-            float4
-            (ref kMgIq4Nl (bit-and q0 (u 15)))
-            (ref kMgIq4Nl (bit-and q1 (u 15)))
-            (ref kMgIq4Nl (bit-and q2 (u 15)))
-            (ref kMgIq4Nl (bit-and q3 (u 15)))))
-        (decl
-          float4
-          hi
-          (call
-            float4
-            (ref kMgIq4Nl (shr q0 (u 4)))
-            (ref kMgIq4Nl (shr q1 (u 4)))
-            (ref kMgIq4Nl (shr q2 (u 4)))
-            (ref kMgIq4Nl (shr q3 (u 4)))))
-        (decl uint xoff (+ (+ (* bi (u 256)) (* ib (u 32))) off))
-        (+=
-          a0
-          (*
-            dl
-            (+
-              (call dot lo (deref-cast (device const float4 *) (+ x0 xoff)))
-              (call dot hi (deref-cast (device const float4 *) (+ (+ x0 xoff) (u 16)))))))
-        (if (> cnt (u 1))
-          ((+=
-  a1
-  (*
-    dl
-    (+
-      (call dot lo (deref-cast (device const float4 *) (+ x1 xoff)))
-      (call dot hi (deref-cast (device const float4 *) (+ (+ x1 xoff) (u 16)))))))
-            ))
-        (if (> cnt (u 2))
-          ((+=
-  a2
-  (*
-    dl
-    (+
-      (call dot lo (deref-cast (device const float4 *) (+ x2 xoff)))
-      (call dot hi (deref-cast (device const float4 *) (+ (+ x2 xoff) (u 16)))))))
-            ))
-        (if (> cnt (u 3))
-          ((+=
-  a3
-  (*
-    dl
-    (+
-      (call dot lo (deref-cast (device const float4 *) (+ x3 xoff)))
-      (call dot hi (deref-cast (device const float4 *) (+ (+ x3 xoff) (u 16)))))))
-            )))
-      (return
-        (call
-          float4
-          (call simd_sum a0)
-          (?: (> cnt (u 1)) (call simd_sum a1) (f 0.0))
-          (?: (> cnt (u 2)) (call simd_sum a2) (f 0.0))
-          (?: (> cnt (u 3)) (call simd_sum a3) (f 0.0)))))
+      ,@(map (lambda (hr)
+               (let ((f0 (if (= hr 0) 'x 'z)) (f1 (if (= hr 0) 'y 'w)))
+                 `(scope
+                    (decl uint rb0 (+ r0 (u ,hr)))
+                    (decl (device const uchar *) p0 (+ W (* (call ulong (call min (+ rb0 (u 0)) (- N (u 1)))) rb)))
+                    (decl (device const uchar *) p1 (+ W (* (call ulong (call min (+ rb0 (u 1)) (- N (u 1)))) rb)))
+                    (decl float a00 (f 0.0)) (decl float a01 (f 0.0))
+                    (decl float a10 (f 0.0)) (decl float a11 (f 0.0))
+                    (decl float a20 (f 0.0)) (decl float a21 (f 0.0))
+                    (decl float a30 (f 0.0)) (decl float a31 (f 0.0))
+                    (for (decl uint bi (u 0)) (< bi nb) (++ bi)
+                      (decl uint xoff (+ (+ (* bi (u 256)) (* ib (u 32))) off))
+                      (decl float4 l0 (deref-cast (device const float4 *) (+ x0 xoff)))
+                      (decl float4 h0 (deref-cast (device const float4 *) (+ (+ x0 xoff) (u 16))))
+                      (decl float4 l1 (call float4 (f 0.0))) (decl float4 h1 (call float4 (f 0.0)))
+                      (if (> cnt (u 1)) ((set! l1 (deref-cast (device const float4 *) (+ x1 xoff))) (set! h1 (deref-cast (device const float4 *) (+ (+ x1 xoff) (u 16))))))
+                      (decl float4 l2 (call float4 (f 0.0))) (decl float4 h2 (call float4 (f 0.0)))
+                      (if (> cnt (u 2)) ((set! l2 (deref-cast (device const float4 *) (+ x2 xoff))) (set! h2 (deref-cast (device const float4 *) (+ (+ x2 xoff) (u 16))))))
+                      (decl float4 l3 (call float4 (f 0.0))) (decl float4 h3 (call float4 (f 0.0)))
+                      (if (> cnt (u 3)) ((set! l3 (deref-cast (device const float4 *) (+ x3 xoff))) (set! h3 (deref-cast (device const float4 *) (+ (+ x3 xoff) (u 16))))))
+                      (decl ulong bo (* (call ulong bi) (ul 136)))
+                      ,@(map (lambda (psym a0s a1s a2s a3s)
+                               `(scope
+                                  (decl (device const uchar *) p (+ ,psym bo))
+                                  (decl float d (call float (deref-cast (device const half *) p)))
+                                  (decl ushort sh (deref-cast (device const ushort *) (+ p (u 2))))
+                                  (decl uint sl32 (deref-cast (device const uint *) (+ p (u 4))))
+                                  (decl float dl (* d (call float (- (call int (bit-or (bit-and (shr sl32 (* ib (u 4))) (u 15)) (shl (bit-and (shr sh (* (u 2) ib)) (u 3)) (u 4)))) (int 32)))))
+                                  (decl uint q32 (deref-cast (device const uint *) (+ (+ (+ p (u 8)) (* ib (u 16))) off)))
+                                  (decl float4 lo (call float4 (ref kMgIq4Nl (bit-and q32 (u 15))) (ref kMgIq4Nl (bit-and (shr q32 (u 8)) (u 15))) (ref kMgIq4Nl (bit-and (shr q32 (u 16)) (u 15))) (ref kMgIq4Nl (bit-and (shr q32 (u 24)) (u 15)))))
+                                  (decl float4 hi (call float4 (ref kMgIq4Nl (bit-and (shr q32 (u 4)) (u 15))) (ref kMgIq4Nl (bit-and (shr q32 (u 12)) (u 15))) (ref kMgIq4Nl (bit-and (shr q32 (u 20)) (u 15))) (ref kMgIq4Nl (bit-and (shr q32 (u 28)) (u 15)))))
+                                  (+= ,a0s (* dl (+ (call dot lo l0) (call dot hi h0))))
+                                  (+= ,a1s (* dl (+ (call dot lo l1) (call dot hi h1))))
+                                  (+= ,a2s (* dl (+ (call dot lo l2) (call dot hi h2))))
+                                  (+= ,a3s (* dl (+ (call dot lo l3) (call dot hi h3))))))
+                             '(p0 p1) '(a00 a01) '(a10 a11) '(a20 a21) '(a30 a31)))
+                    (set! (field o0 ,f0) (call simd_sum a00)) (set! (field o0 ,f1) (call simd_sum a01))
+                    (if (> cnt (u 1)) ((set! (field o1 ,f0) (call simd_sum a10)) (set! (field o1 ,f1) (call simd_sum a11))))
+                    (if (> cnt (u 2)) ((set! (field o2 ,f0) (call simd_sum a20)) (set! (field o2 ,f1) (call simd_sum a21))))
+                    (if (> cnt (u 3)) ((set! (field o3 ,f0) (call simd_sum a30)) (set! (field o3 ,f1) (call simd_sum a31)))))))
+             '(0 2)))
     (kernel mg_moe_gu_c1_iq4xs (((device const uchar *) Wg_all (buffer 0))
   ((device const uchar *) Wu_all (buffer 1))
   ((device const float *) X (buffer 2))
@@ -590,17 +503,19 @@
       (decl (device const float *) x1 (+ X (* t1 H)))
       (decl (device const float *) x2 (+ X (* t2 H)))
       (decl (device const float *) x3 (+ X (* t3 H)))
-      (for (decl uint rr (u 0)) (< rr (u 4)) (++ rr)
-        (decl uint r (+ r0 rr))
-        (if (>= r ff_e) ((break)))
-        (decl float4 g (call mg_iq4_xs_dot_csmall_v4 Wg rb r H x0 x1 x2 x3 cnt lane))
-        (decl float4 u4 (call mg_iq4_xs_dot_csmall_v4 Wu rb r H x0 x1 x2 x3 cnt lane))
-        (if (== lane (u 0))
-          ((set! (ref moe_act (+ (* p0 ff_e) r)) (* (call mg_act (field g x) act_kind) (field u4 x)))
-            (set! (ref moe_act (+ (* p1 ff_e) r)) (* (call mg_act (field g y) act_kind) (field u4 y)))
-            (if (> cnt (u 2))
-              ((set! (ref moe_act (+ (* p2 ff_e) r)) (* (call mg_act (field g z) act_kind) (field u4 z)))))
-            (if (> cnt (u 3))
-              ((set! (ref moe_act (+ (* p3 ff_e) r)) (* (call mg_act (field g w) act_kind) (field u4 w))))))))))
+      (if (>= r0 ff_e) ((return)))
+      (decl float4 g0) (decl float4 g1) (decl float4 g2) (decl float4 g3)
+      (decl float4 u0) (decl float4 u1) (decl float4 u2) (decl float4 u3)
+      (call-stmt mg_iq4_xs_dot4_csmall Wg rb r0 ff_e H x0 x1 x2 x3 cnt lane g0 g1 g2 g3)
+      (call-stmt mg_iq4_xs_dot4_csmall Wu rb r0 ff_e H x0 x1 x2 x3 cnt lane u0 u1 u2 u3)
+      (if (== lane (u 0))
+        (,@(apply append
+             (map (lambda (rr f)
+                    `((if (< (+ r0 (u ,rr)) ff_e)
+                        ((set! (ref moe_act (+ (+ (* p0 ff_e) r0) (u ,rr))) (* (call mg_act (field g0 ,f) act_kind) (field u0 ,f)))
+                         (set! (ref moe_act (+ (+ (* p1 ff_e) r0) (u ,rr))) (* (call mg_act (field g1 ,f) act_kind) (field u1 ,f)))
+                         (if (> cnt (u 2)) ((set! (ref moe_act (+ (+ (* p2 ff_e) r0) (u ,rr))) (* (call mg_act (field g2 ,f) act_kind) (field u2 ,f)))))
+                         (if (> cnt (u 3)) ((set! (ref moe_act (+ (+ (* p3 ff_e) r0) (u ,rr))) (* (call mg_act (field g3 ,f) act_kind) (field u3 ,f)))))))))
+                  '(0 1 2 3) '(x y z w)))))))
 )
 

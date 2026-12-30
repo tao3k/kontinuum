@@ -107,7 +107,15 @@
     (amx-bn16-kmajor-scalar-store-penalty
      . ((scope . hc-ssm-amx-bn16)
         (severity . block)
-        (reason . "Converting small-BN=16 AMX tiles (sB[16][40] = 1,280 B already at max occupancy) to K-major scalar SRAM stores regresses +7.2% vs vectorized half4 N-major stores; reserve K-major sB[32][68] for BN >= 64 tiles")))))
+        (reason . "Converting small-BN=16 AMX tiles (sB[16][40] = 1,280 B already at max occupancy) to K-major scalar SRAM stores regresses +7.2% vs vectorized half4 N-major stores; reserve K-major sB[32][68] for BN >= 64 tiles")))
+    (mv-b4-sb2-wide-x-reg-spill
+     . ((scope . mv-b4-quant-decode)
+        (severity . block)
+        (reason . "Widening multi-vector B=2..4 quantized GEMV/mrow4 from 32-lane (b+=1) to 16-lane sb2 (b+=2) or 2-lane Q4_0 doubles live activation registers across 4 batches (64 FP32 X regs + 16 accs), regressing Q4_K +19.6%, Q5_K +25.8%, Q6_K +9.6%, Q4_0 +9.6% on Apple Silicon; keep 32-lane/4-lane lanes for B=2..4")))
+    (mv-b4-inner-branch-predication-cliff
+     . ((scope . mv-b4-quant-decode)
+        (severity . block)
+        (reason . "Keeping per-batch if (B > bi) branches inside the per-row inner K-loop of B=2..4 multi-vector GEMV/mrow4 stalls Metal LLVM instruction scheduling by +22% to +56%; zero-init inactive X lanes outside the row loop and issue unconditional FMAs while guarding final output stores by if (B > bi)")))))
 
 (def (resolve-metal-knowledge-ledger (physics MetalAppleSiliconPhysics.))
   +metal-knowledge-ledger+)
