@@ -115,7 +115,15 @@
     (mv-b4-inner-branch-predication-cliff
      . ((scope . mv-b4-quant-decode)
         (severity . block)
-        (reason . "Keeping per-batch if (B > bi) branches inside the per-row inner K-loop of B=2..4 multi-vector GEMV/mrow4 stalls Metal LLVM instruction scheduling by +22% to +56%; zero-init inactive X lanes outside the row loop and issue unconditional FMAs while guarding final output stores by if (B > bi)")))))
+        (reason . "Keeping per-batch if (B > bi) branches inside the per-row inner K-loop of B=2..4 multi-vector GEMV/mrow4 stalls Metal LLVM instruction scheduling by +22% to +56%; zero-init inactive X lanes outside the row loop and issue unconditional FMAs while guarding final output stores by if (B > bi)")))
+    (q80-grouped-cnt2-uncond-4slot-lsu-cliff
+     . ((scope . moe-8slice-grouped-q8-0)
+        (severity . block)
+        (reason . "Unconditionally loading 4 moe_act slots (ap0..ap3) inside LSU-bound Q8_0 8-slice grouped Down when cnt <= 2 regresses +33.96% on Apple Silicon via doubled L1 activation load pressure; hoist if (cnt <= 2) outside the K-loop into branchless 2-slot vs 4-slot paths (-14.1% cnt=4, -17.0% cnt=2, 0-ULP)")))
+    (dflash-q6k-16ptr-reg-spill
+     . ((scope . dflash-frspec-blk-q6-k)
+        (severity . block)
+        (reason . "Hoisting 16 64-bit device const float* row pointers into registers in mg_dflash_frspec_blk_q6_k_b consumes 32 GPRs and regresses +3.55% at Bd=16 on Apple Silicon; index from a single base pointer xbp + ulong(min(r, bdm1)) * H inside Bd <= 8 vs Bd > 8 branchless loops (-7.0% Bd=8, -8.3% Bd=16, 0-ULP)")))))
 
 (def (resolve-metal-knowledge-ledger (physics MetalAppleSiliconPhysics.))
   +metal-knowledge-ledger+)

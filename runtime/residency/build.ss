@@ -392,6 +392,7 @@
         "features/idwr-context-folding/objects"
         "features/idwr-context-folding/interface"
         "features/idwr-tape-prewarm/types"
+        "features/idwr-tape-prewarm/tape-prewarm-moe"
         "features/idwr-tape-prewarm/tape-prewarm"
         "features/idwr-tape-prewarm/objects"
         "features/idwr-tape-prewarm/interface"

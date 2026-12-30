@@ -76,6 +76,7 @@
         "batch-causal-ssm"
         "batch-gqa-attention"
         "batch-moe-row-shard"
+        "batch-layer-major-moe"
         "batch-layer-major"
         "execution-engine-batch"
         "execution-engine"
