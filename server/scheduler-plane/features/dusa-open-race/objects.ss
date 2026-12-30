@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Canonical Yuanxu Feature Object for `(delimited-control +dusa-open-race)`
-;;; (`server/delimited-control/features/dusa-open-race/objects.ss`, `Theorems 169a-169c`).
+;;; (`server/scheduler-plane/features/dusa-open-race/objects.ss`, `Theorems 169a-169c`).
 ;;;
 ;;; Implements the 3-Stage Hybrid Control Calculus strictly inside Kontinuum's
 ;;; SINGLE `Server.delimited-control` plane (ZERO duplicate control module!):
@@ -329,7 +329,8 @@
                         (values nxt-ctx urec cw-rec cut-n)))
                     max-waves: max-w unfold-budget: ubud
                     swa-ring-slack: swa-slack prefix-bpe: pfx-bpe)))
-      (if (not (and empty-unfold? (pair? cand-dids)))
+      (if (not (and (or empty-unfold? (fx= (string-length (string-trim ans)) 0))
+                    (pair? cand-dids)))
         (values ans mrec #f)
         (let* ((spec (make-base-ascent-ontology-spec))
                (crec (solve-ascent-ontology-finite-choice
@@ -362,14 +363,12 @@
                         (let ((ut (ics-dred-gql-unfold-context-receipt-unfold-tokens urec)))
                           (when (fx= ut 0)
                             (abort! "empty-l2-unfold-branch" 0))
-                          (let ((b-ans (string-trim (llm-turn-fn b-ctx question 2))))
-                            (values b-ans (if (fx> (string-length b-ans) 8) 880 300) #f #f b-ctx))))))
-                  choice-receipt: crec
-                  mimo-free-lanes: mimo-lanes
-                  swa-branch-cap: swa-cap
-                  prune-thresh-milli: 450)))
-          (if (and (dusa-open-race-receipt-ok? rrec)
-                   (fx> (string-length (dusa-open-race-receipt-winner-answer rrec)) 0))
+                          (let* ((b-ans (string-trim (llm-turn-fn b-ctx question 2))) (low (string-downcase b-ans))
+                                 (unk?  (let lp-u ((i 0)) (and (fx<= (fx+ i 15) (string-length low))
+                                                               (or (string=? (substring low i (fx+ i 15)) "\\boxed{unknown}") (lp-u (fx+ i 1)))))))
+                            (values (if unk? ans b-ans) (if (and (not unk?) (fx> (string-length b-ans) 8)) 880 300) #f #f b-ctx))))))
+                  choice-receipt: crec mimo-free-lanes: mimo-lanes swa-branch-cap: swa-cap prune-thresh-milli: 450)))
+          (if (and (dusa-open-race-receipt-ok? rrec) (fx> (string-length (dusa-open-race-receipt-winner-answer rrec)) 0))
             (values (dusa-open-race-receipt-winner-answer rrec) mrec rrec)
             (values ans mrec rrec)))))))
 

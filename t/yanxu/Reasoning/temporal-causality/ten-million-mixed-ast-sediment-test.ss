@@ -22,9 +22,9 @@
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/recursive-pyramidal-org-fold
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/equivariance-ast-verifier
         :tao3k/kontinuum/runtime/inference-context/features/graphar-sediment/objects
-        :tao3k/kontinuum/server/delimited-control/epistemic-collapse-gateway
-        :tao3k/kontinuum/server/delimited-control/stratum-graph-wire
-        :tao3k/kontinuum/server/delimited-control/features/ontology-dred-cone/objects)
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/epistemic-collapse-gateway
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/stratum-graph-wire
+        :tao3k/kontinuum/server/http-plane/features/delimited-gateway/features/ontology-dred-cone/objects)
 
 (export ten-million-mixed-ast-sediment-test)
 

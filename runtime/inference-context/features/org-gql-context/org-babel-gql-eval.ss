@@ -744,53 +744,34 @@
               (set! active-chgs (cons e active-chgs)))))
         chgs)
       ;; Cross-timestamp bitemporal change activation (`Theorem 149b`):
-      ;; If an entity `e` held value `v1` at `ts1` and later receives a distinct
-      ;; non-premature `INSERT` `(e, v2)` at strictly later `ts2 > ts1`, activate
-      ;; `changed(e)` cleanly even when the model used `INSERT` instead of `SET`!
       (let ((first-by-e (make-hash-table)))
         (for-each
           (lambda (f)
-            (let* ((e  (car f))
-                   (v  (cadr f))
+            (let* ((e (car f)) (v (cadr f))
                    (ts (if (and (pair? (cddr f)) (integer? (caddr f))) (caddr f) 0))
                    (prev (hash-ref first-by-e e #f)))
               (if (not prev)
                 (hash-put! first-by-e e (cons v ts))
                 (let ((premature?
                        (let lp ((rs (hash-ref rule-target-vals e '())))
-                         (and (pair? rs)
-                              (or (and (string-ci=? (cdar rs) v)
-                                       (not (hash-key? active-chg-ht (caar rs))))
-                                  (lp (cdr rs)))))))
-                  (when (and (> ts (cdr prev))
-                             (not (string-ci=? v (car prev)))
-                             (not premature?)
-                             (not (hash-key? active-chg-ht e)))
+                         (and (pair? rs) (or (and (string-ci=? (cdar rs) v) (not (hash-key? active-chg-ht (caar rs)))) (lp (cdr rs)))))))
+                  (when (and (> ts (cdr prev)) (not (string-ci=? v (car prev))) (not premature?) (not (hash-key? active-chg-ht e)))
                     (hash-put! active-chg-ht e #t)
                     (set! active-chgs (cons e active-chgs)))))))
           chron-facts)))
-    ;; Law 133a-2: Block premature conditional consequence `(dst, nv)` while
-    ;; upstream `src` is unchanged and `dst` already has another distinct value.
+    ;; Law 133a-2: Block premature conditional consequence `(dst, nv)` while upstream `src` is unchanged.
     (let ((blocked-rule-vals (make-hash-table)))
       (for-each
         (lambda (r)
           (let ((src (car r)) (dst (cadr r)) (nv (caddr r)))
             (unless (hash-key? active-chg-ht src)
-              (let ((dvals (hash-ref distinct-vals-ht dst '())))
-                (when (let has-other? ((xs dvals))
-                        (and (pair? xs)
-                             (or (not (string-ci=? (car xs) nv))
-                                 (has-other? (cdr xs)))))
-                  (hash-put! blocked-rule-vals dst
-                    (cons nv (hash-ref blocked-rule-vals dst '()))))))))
+              (when (let has-other? ((xs (hash-ref distinct-vals-ht dst '())))
+                      (and (pair? xs) (or (not (string-ci=? (car xs) nv)) (has-other? (cdr xs)))))
+                (hash-put! blocked-rule-vals dst (cons nv (hash-ref blocked-rule-vals dst '())))))))
         rules)
       (let ((eff-facts
-             (filter
-               (lambda (f)
-                 (let ((bvs (hash-ref blocked-rule-vals (car f) '())))
-                   (not (let lp ((xs bvs))
-                          (and (pair? xs)
-                               (or (string-ci=? (car xs) (cadr f))
-                                   (lp (cdr xs))))))))
-               chron-facts)))
+             (filter (lambda (f)
+                       (not (let lp ((xs (hash-ref blocked-rule-vals (car f) '())))
+                              (and (pair? xs) (or (string-ci=? (car xs) (cadr f)) (lp (cdr xs)))))))
+                     chron-facts)))
         (values eff-facts (reverse active-chgs))))))

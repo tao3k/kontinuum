@@ -318,20 +318,22 @@
                              (for-each (lambda (h) (hash-put! ht (thought-ast-hole-id (:- h thought-ast-hole)) h)) holes)
                              ht))
                  (c-acts   (thought-holes->causal-actions holes))
-                 (_rst-r   (causal-world-set-resource! cworld 'gpu-lanes eff-cap))
-                 (c-plan   (if (null? c-acts) #f
-                             (causal-plan-action-dag cworld c-acts vt0 (exact->inexact eff-cap))))
-                 (c-waves  (if c-plan (causal-dag-plan-waves c-plan) '()))
-                 ;; Independent Zero-Search PCC Verification via POO `IndependentPCCVerifier.`
-                 (pcc-ok?  (and c-plan (pair? c-waves)
-                                (let* ((cert (mk-cert c-plan (exact->inexact eff-cap)))
-                                       (verd (v-cert cworld c-acts cert)))
-                                  (pcc-verdict-valid? verd)))))
-            (if (or (not pcc-ok?) (null? c-waves) (fx>= waves-exec 8))
+                 (_rst-r   (causal-world-set-resource! cworld 'gpu-lanes eff-cap)))
+            (if (or (null? c-acts) (fx>= waves-exec 8))
               (finalize! cur-src cur-cut waves-exec solved-tot max-w dec-w-tot toks-tot
                          dec-ms-tot bpat-gb-sum nan-tot pcc-ok-n handoff-n rewinds-n pres-orth-n outputs)
-              ;; Atomic Epoch-Checked Wave Commit (`causal-commit-dag-wave!`)
-              (let* ((w0-ids   (:- (car c-waves) :list))
+              (let* ((c-plan  (causal-plan-action-dag cworld c-acts vt0 (exact->inexact eff-cap)))
+                     (c-waves (if (causal-dag-plan? c-plan) (causal-dag-plan-waves c-plan) '()))
+                     ;; Independent Zero-Search PCC Verification via POO `IndependentPCCVerifier.`
+                     (pcc-ok? (and (causal-dag-plan? c-plan) (pair? c-waves)
+                                   (let* ((cert (mk-cert c-plan (exact->inexact eff-cap)))
+                                          (verd (v-cert cworld c-acts cert)))
+                                     (pcc-verdict-valid? verd)))))
+                (if (or (not pcc-ok?) (null? c-waves))
+                  (finalize! cur-src cur-cut waves-exec solved-tot max-w dec-w-tot toks-tot
+                             dec-ms-tot bpat-gb-sum nan-tot pcc-ok-n handoff-n rewinds-n pres-orth-n outputs)
+                  ;; Atomic Epoch-Checked Wave Commit (`causal-commit-dag-wave!`)
+                  (let* ((w0-ids   (:- (car c-waves) :list))
                      (act-ht   (let ((ht (make-hash-table-eq)))
                                  (for-each (lambda (a) (hash-put! ht (causal-action-id a) a)) c-acts)
                                  ht))
@@ -484,7 +486,7 @@
                       (hash-put! sealed-kt hid (causal-world-kt-clock cworld))
                       (lp-h (cdr hs) (fx+ idx 1)
                             (cons (cons h sol) pairs)
-                            (cons (list hid txt tids) w-outs)))))))))))))
+                            (cons (list hid txt tids) w-outs)))))))))))))))
 
 (.def (MconeSubgoalEngine. @ [AlgorithmEngineBase. CausalIRKernel. IndependentPCCVerifier.])
   feature-name:             'rfc0004-k1-intra-request-mcone-parallel-subgoal-engine

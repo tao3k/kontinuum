@@ -33,6 +33,8 @@
         "./symbolic-dred-proof-projector.ss"
         "./counterfactual-gotcha-consolidator.ss"
         "./abductive-multiwave-gql-controller.ss"
+        "./zero-fold-hierarchical-gql-planner.ss"
+        "./recursive-pyramidal-org-fold.ss"
         "./org-babel-gql-compressor.ss"
         "./residency-resonance.ss"
         "./holographic-corouting.ss"

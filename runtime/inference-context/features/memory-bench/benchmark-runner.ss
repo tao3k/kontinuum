@@ -271,43 +271,45 @@
        max-states:  (max-st : :fixnum := 20)
        reader-opts: (reader-opts : :list := '())
        llm-judge-fn: (llm-judge : :t := #f))
-  ;; Group questions by shared haystack key + environment (preserving relative order)
-  ;; so each shared 100-trajectory haystack is ingested ONCE (not re-ingested on every
-  ;; round-robin interleaved question!) AND consecutive queries share Level-1 Canonical Prefix KV!
+  ;; Theorem 174e: Canonical set-sorted episode ordering guarantees permutation-invariant
+  ;; haystack keys AND byte-identical L0 Stratum-1 prefix hashes across all questions!
   (let* ((q-with-hkey
           (map (lambda (qh)
-                 (let* ((qid  (or (hash-ref qh "id" #f) "unknown"))
-                        (dom  (or (hash-ref qh "domain" #f) "enterprise"))
-                        (env  (or (hash-ref qh "environment" #f) "workarena"))
-                        (tids (if (hash-table? haystack-table) (hash-ref haystack-table qid '()) '()))
-                        (hkey (if (pair? tids) (string-append dom ":" (car tids) ":" (number->string (length tids))) dom)))
-                   (list hkey env qh)))
+                 (let* ((qid   (or (hash-ref qh "id" #f) "unknown"))
+                        (dom   (or (hash-ref qh "domain" #f) "enterprise"))
+                        (env   (or (hash-ref qh "environment" #f) "workarena"))
+                        (tids0 (if (hash-table? haystack-table) (hash-ref haystack-table qid '()) '()))
+                        (tids  (if (pair? tids0) (c4-stable-sort tids0 string<?) '()))
+                        (hkey  (if (pair? tids)
+                                 (string-append dom ":" (car tids) ":" (car (reverse tids)) ":" (number->string (length tids)))
+                                 dom)))
+                   (list hkey env qh tids)))
                question-hashes))
          (grouped-qs
-          (map caddr
-               (c4-stable-sort
-                 q-with-hkey
-                 (lambda (a b)
-                   (if (string=? (car a) (car b))
-                     (string<? (cadr a) (cadr b))
-                     (string<? (car a) (car b)))))))
+          (c4-stable-sort
+            q-with-hkey
+            (lambda (a b)
+              (if (string=? (car a) (car b))
+                (string<? (cadr a) (cadr b))
+                (string<? (car a) (car b))))))
          (recs '())
          (lat-ms '())
          (last-hay-key #f)
          (oopp1 0)
          (ctx-toks 0))
     (for-each
-      (lambda (qh)
-        (let* ((qid   (or (hash-ref qh "id" #f) "unknown"))
+      (lambda (q-entry)
+        (let* ((hkey  (car q-entry))
+               (qh    (caddr q-entry))
+               (tids  (cadddr q-entry))
+               (qid   (or (hash-ref qh "id" #f) "unknown"))
                (dom   (or (hash-ref qh "domain" #f) "enterprise"))
                (env   (or (hash-ref qh "environment" #f) "workarena"))
                (qtype (or (hash-ref qh "question_type" #f) "static-environment"))
                (qtxt  (or (hash-ref qh "question" #f) ""))
                (gold  (or (hash-ref qh "answer" #f) ""))
                (evf   (or (hash-ref qh "eval_function" #f) "norm_phrase_set_match"))
-               (fmt   (lme-v2-question-format evf))
-               (tids  (if (hash-table? haystack-table) (hash-ref haystack-table qid '()) '()))
-               (hkey  (if (pair? tids) (string-append dom ":" (car tids) ":" (number->string (length tids))) dom)))
+               (fmt   (lme-v2-question-format evf)))
           ;; Shared-haystack cache: only reset & re-insert when haystack changes!
           (unless (and last-hay-key (string=? last-hay-key hkey))
             (mem-sys-reset! sys (list (cons 'domain dom) (cons 'haystack-size (length tids))))

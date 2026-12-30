@@ -14,6 +14,7 @@
         (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-multilingual-structural-atoms
                  epistemic-extract-multilingual-atoms
                  epistemic-extract-quoted-anchors
+                 epistemic-extract-structural-bigrams
                  epistemic-estimate-calibrated-bpe-tokens
                  epistemic-truncate-to-calibrated-bpe)
         "./open-ontology-gql-contract.ss"
@@ -113,7 +114,17 @@
          (dfht  (ics-unified-org-fold-store-df-table st))
          (n-sec (max 1 (ics-unified-org-fold-store-total-sections st)))
          (q-raw (epistemic-extract-multilingual-atoms question))
-         (q-phs (let-values (((phs _a) (epistemic-extract-quoted-anchors question))) phs))
+         ;; Theorem 174b: Extract concrete prefix before `{...}` templates (`author:{name}` -> `author:`)!
+         (q-phs (let-values (((phs0 _a) (epistemic-extract-quoted-anchors question))
+                             ((pbgs _abgs) (epistemic-extract-structural-bigrams question)))
+                  (let ((phs (let lp ((xs phs0) (acc '()))
+                               (if (null? xs) (reverse acc)
+                                 (let* ((p (car xs)) (n (string-length p))
+                                        (bp (let f ((i 0)) (cond ((fx>= i n) #f) ((char=? (string-ref p i) #\{) i) (else (f (fx+ i 1)))))))
+                                   (if (and bp (fx>= bp 3))
+                                     (lp (cdr xs) (cons (string-trim (substring p 0 bp)) acc))
+                                     (lp (cdr xs) (cons p acc))))))))
+                    (append phs pbgs))))
          (q-atoms (filter (lambda (a)
                             (let ((df (hash-ref dfht a 0)))
                               (and (fx> (hash-ref idf-ht a 0) 0)
@@ -130,49 +141,71 @@
                       h))
          (fail-cands '())
          (seen-fdoc  (make-hash-table)))
-    (for-each
-      (lambda (pr)
-        (let* ((sec (hash-ref sht (car pr) #f))
-               (doc (and sec (hash-ref dht (ics-org-fold-section-doc-id sec) #f))))
-          (when (and sec doc (%doc-is-failure? doc) (not (hash-key? seen-fdoc (ics-org-fold-document-doc-id doc))))
-            (hash-put! seen-fdoc (ics-org-fold-document-doc-id doc) #t)
-            (set! fail-cands (cons (list doc sec (cdr pr)) fail-cands)))))
-      ranked-secs)
-    ;; Theorem 169d: Global `outcome_failure` inverted-anchor recall (fires even when fail_doc is outside top-K L2!)
-    (when (and (fx< (length fail-cands) max-w) (hash-table? finv) (fx> (hash-length finv) 0))
-      (let ((fsc-ht (make-hash-table)) (best-by-fdoc (make-hash-table)))
+    ;; Theorems 169d & 170c: Unified rare-atom + quoted-phrase failure scoring across BOTH
+    ;; global `finv` AND `ranked-secs` failures (so generic ranked-secs failures NEVER crowd out exact rare traps!).
+    (let* ((fsc-ht (make-hash-table))
+           (fhit-ht (make-hash-table))
+           (best-by-fdoc (make-hash-table))
+           (rare-df (max 16 (fxquotient n-sec 20))))
+      (when (and (hash-table? finv) (fx> (hash-length finv) 0))
         (for-each
           (lambda (w)
-            (let ((wt (max 4 (hash-ref idf-ht w 4))))
-              (for-each (lambda (sk) (hash-put! fsc-ht sk (fx+ wt (hash-ref fsc-ht sk 0))))
-                        (hash-ref finv w '()))))
-          q-raw)
-        (hash-for-each
-          (lambda (sk sc0)
-            (let* ((sec (hash-ref sht sk #f))
-                   (doc (and sec (hash-ref dht (ics-org-fold-section-doc-id sec) #f)))
-                   (did (and doc (ics-org-fold-document-doc-id doc))))
-              (when (and sec doc (%doc-is-failure? doc) (not (hash-key? seen-fdoc did)))
-                (let* ((ttl (ics-org-fold-document-title doc))
-                       (nt  (ics-org-fold-section-note sec))
-                       (ph-b (let lp ((ps q-phs) (b 0))
-                               (if (null? ps) b
+            (let ((wt (hash-ref idf-ht w 0))
+                  (rare? (fx<= (hash-ref dfht w 999999) rare-df)))
+              (when (fx> wt 0)
+                (for-each (lambda (sk)
+                            (hash-put! fsc-ht sk (fx+ wt (hash-ref fsc-ht sk 0)))
+                            (when rare? (hash-put! fhit-ht sk (fx+ 1 (hash-ref fhit-ht sk 0)))))
+                          (hash-ref finv w '())))))
+          q-atoms))
+      (for-each
+        (lambda (pr)
+          (let* ((sk (car pr)) (sec (hash-ref sht sk #f))
+                 (doc (and sec (hash-ref dht (ics-org-fold-section-doc-id sec) #f))))
+            (when (and sec doc (%doc-is-failure? doc) (not (hash-key? fsc-ht sk)))
+              (hash-put! fsc-ht sk (max 1 (fxquotient (cdr pr) 4))))))
+        ranked-secs)
+      (hash-for-each
+        (lambda (sk sc0)
+          (let* ((sec (hash-ref sht sk #f))
+                 (doc (and sec (hash-ref dht (ics-org-fold-section-doc-id sec) #f)))
+                 (did (and doc (ics-org-fold-document-doc-id doc))))
+            (when (and sec doc (%doc-is-failure? doc))
+              (let* ((ttl (ics-org-fold-document-title doc))
+                     (hdg (ics-org-fold-section-heading sec))
+                     (nt  (ics-org-fold-section-note sec))
+                     (blob (org-fold-section-searchable-blob doc sec))
+                     (step0? (and (fx= (ics-org-fold-section-sec-idx sec) 0)
+                                  (string-prefix? "step_" (string-downcase (string-trim hdg)))
+                                  (pair? (cdr (ics-org-fold-document-sections doc)))))
+                     (flen (max 16 (length (hash-ref saht sk '()))))
+                     (sc-n (max 1 (fxquotient (fx* sc0 48) (fx+ 16 flen))))
+                     (ph-b (let lp ((ps q-phs) (b 0))
+                             (if (null? ps) b
+                               (let* ((p (car ps))
+                                      (pas (epistemic-extract-multilingual-atoms p))
+                                      (pw (let sum ((ts pas) (s 0))
+                                            (if (null? ts) (max 96 s) (sum (cdr ts) (fx+ s (hash-ref idf-ht (car ts) 32))))))
+                                      (mul (if (and (pair? pas) (pair? (cdr pas))) 4 3)))
                                  (lp (cdr ps)
-                                     (if (or (org-fold-ci-contains? ttl (car ps))
-                                             (org-fold-ci-contains? nt (car ps))
-                                             (org-fold-ci-contains? (ics-org-fold-section-heading sec) (car ps)))
-                                       (fx+ b 120) b)))))
-                       (sc  (fx+ sc0 ph-b))
-                       (cur (hash-ref best-by-fdoc did #f)))
-                  (when (and (fx>= sc 8) (or (not cur) (fx> sc (caddr cur))))
-                    (hash-put! best-by-fdoc did (list doc sec sc)))))))
-          fsc-ht)
-        (for-each (lambda (it)
-                    (when (fx< (length fail-cands) max-w)
-                      (hash-put! seen-fdoc (ics-org-fold-document-doc-id (car it)) #t)
-                      (set! fail-cands (cons it fail-cands))))
-                  (c4-stable-sort (map cdr (hash->list best-by-fdoc))
-                                  (lambda (a b) (fx> (caddr a) (caddr b)))))))
+                                     (if (or (org-fold-ci-contains? ttl p)
+                                             (org-fold-ci-contains? hdg p)
+                                             (org-fold-ci-contains? nt p)
+                                             (org-fold-ci-contains? blob p))
+                                       (fx+ b (fx* pw mul)) b))))))
+                     (rh  (min 4 (hash-ref fhit-ht sk 0)))
+                     (sc  (if step0? 0 (fx+ (fxquotient (fx* sc-n (fx+ 3 rh)) 4) ph-b)))
+                     (cur (hash-ref best-by-fdoc did #f)))
+                (when (and (fx> sc 0) (or (not cur) (fx> sc (caddr cur))))
+                  (hash-put! best-by-fdoc did (list doc sec sc)))))))
+        fsc-ht)
+      (for-each (lambda (it)
+                  (when (fx< (length fail-cands) max-w)
+                    (hash-put! seen-fdoc (ics-org-fold-document-doc-id (car it)) #t)
+                    (set! fail-cands (cons it fail-cands))))
+                (c4-stable-sort (map cdr (hash->list best-by-fdoc))
+                                (lambda (a b) (fx> (caddr a) (caddr b))))))
+    (set! fail-cands (reverse fail-cands))
     (if (null? fail-cands)
       (make-ics-gotcha-consolidation-receipt '() 0 0 0)
       (let* ((q-ht (let ((h (make-hash-table))) (for-each (lambda (a) (hash-put! h a #t)) q-atoms) h))
@@ -285,11 +318,18 @@
                               (if ok? pevd "")
                               (max (caddr fc) pscr))
                             witnesses)))))
-              (reverse fail-cands))
+              fail-cands)
             (let* ((wlist (reverse witnesses))
                    (txt   (ics-render-counterfactual-gotcha-section wlist max-bpe: 300))
                    (bpe   (if (fx> (string-length txt) 0) (epistemic-estimate-calibrated-bpe-tokens txt) 0)))
               (make-ics-gotcha-consolidation-receipt wlist n-pairs n-traps bpe))))))))
+
+(def (%actionable-step? (act : :string)) => :boolean
+  (let ((s (string-downcase (string-trim act))))
+    (if (and (fx> (string-length s) 0)
+             (not (string-prefix? "noop(" s))
+             (not (string=? s "noop")))
+      #t #f)))
 
 (def (%render-dusa-gotcha-choice-table (witnesses : :list)) => :string
   (let ((cand-rows '()) (fail-rows '()))
@@ -297,6 +337,7 @@
       (lambda (w)
         (using (gw w :- ics-gotcha-contrast-witness)
           (when (and (fx> (string-length gw.pass-doc-id) 0)
+                     (%actionable-step? gw.pass-action)
                      (not (string-ci=? gw.fail-action gw.pass-action)))
             (set! cand-rows (cons (list gw.fail-sec-key gw.fail-action)
                                   (cons (list gw.fail-sec-key gw.pass-action) cand-rows)))
@@ -315,28 +356,29 @@
           (string-trim (format-ontology-proofs-org-table #f crec results-for: "dusa_gotcha_choice"))
           "")))))
 
+;;; Theorem 174b: Trap-First Precedence — render concrete `[EMPIRICAL_FAILURE_TRAP]`
+;;; with `obs=` FIRST so tight BPE budgets NEVER clip away the empirical failure witness!
 (def (ics-render-counterfactual-gotcha-section (witnesses : :list) max-bpe: (cap : :fixnum := 300)) => :string
   (if (null? witnesses) ""
     (let ((lines '())
           (dtbl  (%render-dusa-gotcha-choice-table witnesses)))
-      (when (fx> (string-length dtbl) 0)
-        (set! lines (cons dtbl lines)))
       (for-each
         (lambda (w)
           (using (gw w :- ics-gotcha-contrast-witness)
             (let ((trap (string-append
-                          "- [EMPIRICAL_FAILURE_TRAP id='" gw.fail-sec-key "'] goal=" gw.fail-goal
-                          " | action=" gw.fail-action
+                          "- [EMPIRICAL_FAILURE_TRAP VETOED_FAILED_ACTION id='" gw.fail-sec-key "'] FAILED_ACTION=" gw.fail-action
+                          " (DO NOT RECOMMEND)"
+                          (if (fx> (string-length gw.fail-post-note) 0) (string-append " | obs=" gw.fail-post-note) "")
                           (if (fx> (string-length gw.fail-post-anchor) 0) (string-append " => landed_on=" gw.fail-post-anchor) "")
-                          (if (fx> (string-length gw.fail-post-diff) 0) (string-append " | +diff=" gw.fail-post-diff) "")
-                          (if (fx> (string-length gw.fail-post-note) 0) (string-append " | agent_observation=" gw.fail-post-note) "")))
-                  (res  (if (fx> (string-length gw.pass-doc-id) 0)
+                          (if (fx> (string-length gw.fail-post-diff) 0) (string-append " | +diff=" gw.fail-post-diff) "")))
+                  (res  (if (and (fx> (string-length gw.pass-doc-id) 0) (%actionable-step? gw.pass-action))
                           (string-append
-                            "\n  [CONTRASTS_WITH_VERIFIED_SUCCESS id='" gw.pass-sec-key "'] goal=" gw.pass-goal
-                            " | action=" gw.pass-action
-                            (if (fx> (string-length gw.pass-evidence) 0) (string-append " | matched_control=" gw.pass-evidence) ""))
+                            "\n  [CONTRASTS_WITH_VERIFIED_SUCCESS id='" gw.pass-sec-key "'] action=" gw.pass-action
+                            (if (fx> (string-length gw.pass-evidence) 0) (string-append " | control=" gw.pass-evidence) ""))
                           "")))
               (set! lines (cons (string-append trap res) lines)))))
         witnesses)
+      (when (fx> (string-length dtbl) 0)
+        (set! lines (cons dtbl lines)))
       (let-values (((cl _r _f) (epistemic-truncate-to-calibrated-bpe (string-join (reverse lines) "\n") cap)))
         cl))))

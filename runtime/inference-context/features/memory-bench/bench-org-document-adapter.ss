@@ -42,6 +42,24 @@
               (string-trim (substring txt start e))
               (string-trim (substring txt start tl)))))))))
 
+(def (%extract-url-origin (url : :string)) => :string
+  (let* ((u (string-trim url)) (n (string-length u)) (p (str-find-sub u "://")))
+    (if (not (and (fixnum? p) (fx>= p 0)))
+      ""
+      (let* ((st (fx+ p 3))
+             (en (let lp ((i st))
+                   (if (or (fx>= i n) (char=? (string-ref u i) #\/) (char=? (string-ref u i) #\?)) i (lp (fx+ i 1)))))
+             (auth (string-downcase (substring u st en))))
+        (if (fx= (string-length auth) 0) ""
+          ;; Keep explicit host:port verbatim (separates :9080 / :9082 / :9083);
+          ;; collapse multi-subdomain SaaS hosts (e.g. a.service-now.com) to 2-label root domain!
+          (let ((has-colon? (let sc ((i 0)) (and (fx< i (string-length auth)) (or (char=? (string-ref auth i) #\:) (sc (fx+ i 1)))))))
+            (if has-colon? auth
+              (let ((parts (string-split auth #\.)))
+                (if (fx>= (length parts) 2)
+                  (let ((rev (reverse parts))) (string-append (cadr rev) "." (car rev)))
+                  auth)))))))))
+
 (def (%extract-page-title (lines : :list) (url : :string)) => :string
   (let lp ((ls lines))
     (cond
@@ -117,12 +135,20 @@
                            #f))
                (eff-tags (if (and outc-tag (not (member outc-tag tags)))
                            (cons outc-tag tags)
-                           tags)))
+                           tags))
+               (first-url (let lp ((ss steps))
+                            (if (null? ss) ""
+                              (let ((u (%parse-field (cdr (car ss)) "URL=" " | ")))
+                                (if (fx> (string-length u) 0) u (lp (cdr ss)))))))
+               (orig (let ((o (%extract-url-origin first-url)))
+                       (if (fx> (string-length o) 0) o "")))
+               (base-env (if (fx> (string-length env) 0) env "workspace"))
+               (dom-id   (if (fx> (string-length orig) 0) (string-append base-env "|" orig) base-env)))
           (make-ics-org-fold-document
             sid
             (string-append "[" (if (fx> (string-length outc) 0) outc "trace") "] " goal)
             ts dstr ten
-            (if (fx> (string-length env) 0) env "workspace")
+            dom-id
             eff-tags
             (reverse secs)
             toks)))

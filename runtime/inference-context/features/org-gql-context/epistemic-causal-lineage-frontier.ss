@@ -263,8 +263,10 @@
     (if (null? links)
       ""
       (let ((lns (map (lambda (lnk)
-                        (string-append "  [" (car lnk) "] --(" (symbol->string (list-ref lnk 4))
-                                       ":" (caddr lnk) ")--> [" (cadr lnk) "]"))
+                        (let* ((raw (caddr lnk))
+                               (lbl (if (fx> (string-length raw) 28) (string-append (substring raw 0 25) "...") raw)))
+                          (string-append "  [" (car lnk) "] --(" (symbol->string (list-ref lnk 4))
+                                         ":" lbl ")--> [" (cadr lnk) "]")))
                       links)))
         (string-append
           "LINEAGE_DAG_CERTIFIED: " (if dag? "ascent-scc-0" "unchecked")

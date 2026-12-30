@@ -72,13 +72,22 @@
   (if (fx<= (string-length s) cap) s (string-append (substring s 0 (max 0 (fx- cap 3))) "...")))
 
 (def (org-fold-ci-contains? (hay : :string) (needle : :string)) => :boolean
-  (let* ((h (string-downcase hay)) (n (string-downcase needle))
-         (hl (string-length h)) (nl (string-length n)))
-    (if (fx= nl 0) #t
-        (let lp ((i 0))
-          (cond ((fx> (fx+ i nl) hl) #f)
-                ((string=? (substring h i (fx+ i nl)) n) #t)
-                (else (lp (fx+ i 1))))))))
+  (let ((hl (string-length hay)) (nl (string-length needle)))
+    (cond
+      ((fx= nl 0) #t)
+      ((fx< hl nl) #f)
+      (else
+       (let ((lim (fx- hl nl)) (n0 (char-downcase (string-ref needle 0))))
+         (let lp ((i 0))
+           (cond
+             ((fx> i lim) #f)
+             ((and (char=? (char-downcase (string-ref hay i)) n0)
+                   (let chk ((k 1))
+                     (cond ((fx>= k nl) #t)
+                           ((char-ci=? (string-ref hay (fx+ i k)) (string-ref needle k)) (chk (fx+ k 1)))
+                           (else #f))))
+              #t)
+             (else (lp (fx+ i 1))))))))))
 
 (def (%dedup-atoms (raw : :list)) => :list
   (let ((seen (make-hash-table)) (acc '()))

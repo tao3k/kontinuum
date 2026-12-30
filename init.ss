@@ -471,7 +471,8 @@
       +oopp-hybrid-wave
       +sse-zero-rollback
       +speculative-cascade
-      +continuation-session)
+      +continuation-session
+      +dusa-open-race)
     (http-plane
       +decision-stream
       +escalation-stream

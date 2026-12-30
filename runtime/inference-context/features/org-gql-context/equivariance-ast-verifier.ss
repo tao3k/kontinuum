@@ -71,25 +71,26 @@
 (def (%string-is-multiword-prose-literal? (s : :string)) => :boolean
   (let* ((t (string-trim s))
          (n (string-length t)))
-    (and (fx>= n 8)
-         ;; Exclude Org/GQL/SQL/protocol syntax tokens starting with structural punctuation
-         (let ((c0 (string-ref t 0)))
-           (and (char-alphabetic? c0)
-                ;; Must contain at least one internal space separating two alphabetic words
-                (let lp ((i 1) (saw-space? #f) (words 1) (in-word? #t))
-                  (if (fx>= i n)
-                    (and saw-space? (fx>= words 2))
-                    (let ((c (string-ref t i)))
-                      (cond
-                        ((or (char=? c #\:) (char=? c #\[) (char=? c #\{)
-                             (char=? c #\/) (char=? c #\_) (char=? c #\=))
-                         #f)
-                        ((char=? c #\space)
-                         (lp (fx+ i 1) #t words #f))
-                        ((char-alphabetic? c)
-                         (lp (fx+ i 1) saw-space? (if in-word? words (fx+ words 1)) #t))
-                        (else
-                         (lp (fx+ i 1) saw-space? words in-word?)))))))))))
+    (if (and (fx>= n 8)
+             ;; Exclude Org/GQL/SQL/protocol syntax tokens starting with structural punctuation
+             (let ((c0 (string-ref t 0)))
+               (and (char-alphabetic? c0)
+                    ;; Must contain at least one internal space separating two alphabetic words
+                    (let lp ((i 1) (saw-space? #f) (words 1) (in-word? #t))
+                      (if (fx>= i n)
+                        (and saw-space? (fx>= words 2))
+                        (let ((c (string-ref t i)))
+                          (cond
+                            ((or (char=? c #\:) (char=? c #\[) (char=? c #\{)
+                                 (char=? c #\/) (char=? c #\_) (char=? c #\=))
+                             #f)
+                            ((char=? c #\space)
+                             (lp (fx+ i 1) #t words #f))
+                            ((char-alphabetic? c)
+                             (lp (fx+ i 1) saw-space? (if in-word? words (fx+ words 1)) #t))
+                            (else
+                             (lp (fx+ i 1) saw-space? words in-word?)))))))))
+      #t #f)))
 
 (def (%is-raw-org-display-form? form) => :boolean
   (and (pair? form)
@@ -154,41 +155,44 @@
          (fx>= markers 3))))
 
 (def (%is-string-typo-bandage-call? form) => :boolean
-  (and (pair? form)
-       (symbol? (car form))
-       (let ((nm (string-downcase (symbol->string (car form)))))
-         (or (string=? nm "%replace-substr")
-             (string=? nm "string-subst")
-             (string=? nm "gql-str-prefix-ci?")))
-       (let lp ((args (cdr form)))
-         (and (pair? args)
-              (or (and (string? (car args))
-                       (member (car args)
-                               '("{id '" ", value '" ", text '" ", new_value '"
-                                 "#+BEGIN_SRC_gql" "#+BEGIN_SRC gqldialect"
-                                 "'});'}" "'});'})")))
-                  (lp (cdr args)))))))
+  (if (and (pair? form)
+           (symbol? (car form))
+           (let ((nm (string-downcase (symbol->string (car form)))))
+             (or (string=? nm "%replace-substr")
+                 (string=? nm "string-subst")
+                 (string=? nm "gql-str-prefix-ci?")))
+           (let lp ((args (cdr form)))
+             (and (pair? args)
+                  (or (and (string? (car args))
+                           (member (car args)
+                                   '("{id '" ", value '" ", text '" ", new_value '"
+                                     "#+BEGIN_SRC_gql" "#+BEGIN_SRC gqldialect"
+                                     "'});'}" "'});'})")))
+                      (lp (cdr args))))))
+    #t #f))
 
 (def (%is-arbitrary-min-len-filter-call? form (_source-label : :string)) => :boolean
-  (and (pair? form)
-       (symbol? (car form))
-       (string=? (symbol->string (car form)) "epistemic-extract-multilingual-atoms")
-       (let lp ((xs (cdr form)))
-         (and (pair? xs)
-              (or (and (keyword? (car xs)) (string=? (keyword->string (car xs)) "min-len"))
-                  (lp (cdr xs)))))))
+  (if (and (pair? form)
+           (symbol? (car form))
+           (string=? (symbol->string (car form)) "epistemic-extract-multilingual-atoms")
+           (let lp ((xs (cdr form)))
+             (and (pair? xs)
+                  (or (and (keyword? (car xs)) (string=? (keyword->string (car xs)) "min-len"))
+                      (lp (cdr xs))))))
+    #t #f))
 
 (def (%is-benchmark-modality-leak-literal? form (source-label : :string)) => :boolean
-  (and (let ((low (string-downcase source-label)))
-         ;; Enforce strictly inside core `org-gql-context/` modules (adapters live outside core!)
-         (let scan ((i 0) (n (string-length low)))
-           (and (fx<= (fx+ i 15) n)
-                (or (string=? (substring low i (fx+ i 15)) "org-gql-context")
-                    (scan (fx+ i 1) n)))))
-       (or (and (string? form)
-                (member form '("AXTREE=" "RootWebArea" "trajectory_meta")))
-           (and (symbol? form)
-                (memq form '(has-lmev2-trajs? ics-blind-memory-state-has-lmev2-trajs?))))))
+  (if (and (let ((low (string-downcase source-label)))
+             ;; Enforce strictly inside core `org-gql-context/` modules (adapters live outside core!)
+             (let scan ((i 0) (n (string-length low)))
+               (and (fx<= (fx+ i 15) n)
+                    (or (string=? (substring low i (fx+ i 15)) "org-gql-context")
+                        (scan (fx+ i 1) n)))))
+           (or (and (string? form)
+                    (member form '("AXTREE=" "RootWebArea" "trajectory_meta")))
+               (and (symbol? form)
+                    (memq form '(has-lmev2-trajs? ics-blind-memory-state-has-lmev2-trajs?)))))
+    #t #f))
 
 ;;; Walks an arbitrary Scheme S-expression AST (`form`) and returns a list of
 ;;; structural anti-hardcoding violations (`'()` when clean):
