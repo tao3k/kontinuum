@@ -12,6 +12,7 @@
         "continuation-core"
         "continuation-registry"
         "continuation-watch-index"
+        "credit-takeover-flight"
         "credit-stock"
         "features/actor-coordination/interface"
         "features/actor-coordination/types"

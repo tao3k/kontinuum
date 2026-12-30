@@ -153,6 +153,7 @@
         "features/graph-ast/moe-coalesced-ind-cold-kernels"
         "features/graph-ast/moe-coalesced-ind-cold-tiles"
         "features/graph-ast/moe-coalesced-ind-hot-amx-tiles"
+        "features/graph-ast/moe-coalesced-ind-hot-wide-and-reg-tiles"
         "features/graph-ast/moe-coalesced-ind-hot-pk-tiles"
         "features/graph-ast/moe-coalesced-ind-hot-w4-v16-tiles"
         "features/graph-ast/per-expert-sliced-moe-coalesced-ind-tiles"

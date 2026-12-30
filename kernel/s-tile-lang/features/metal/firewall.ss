@@ -131,7 +131,15 @@
     (q40-zshift-alu-overhead-vs-half2-bias
      . ((scope . q4-0-gemv-decode)
         (severity . block)
-        (reason . "The 20-ALU-op xs horizontal sum plus y0..y3 reciprocal scaling in mg_q4_0_zshift_blk8 underperforms native dual-issue FP16 half2 magic-bias -8 (h1032, mg_q4_0_h2_blk8) on Apple Silicon by +9.46% on NR=4 GEMV (-8.64% win) and +13.88% on NR=2 dual-stream Gate+Up (-12.19% win); use mg_q4_0_h2_blk8 across all 2-lane Q4_0 decode kernels")))))
+        (reason . "The 20-ALU-op xs horizontal sum plus y0..y3 reciprocal scaling in mg_q4_0_zshift_blk8 underperforms native dual-issue FP16 half2 magic-bias -8 (h1032, mg_q4_0_h2_blk8) on Apple Silicon by +9.46% on NR=4 GEMV (-8.64% win) and +13.88% on NR=2 dual-stream Gate+Up (-12.19% win); use mg_q4_0_h2_blk8 across all 2-lane Q4_0 decode kernels")))
+    (gdn-b1-16warp-float4-sram-reduction-overhead
+     . ((scope . gdn-recurrence-b1)
+        (severity . block)
+        (reason . "Repartitioning mg_gdn_recurrence_b1 (dk=128, 512t) from 4x128 scalar columns into 16 warps x 32 float4 columns forces every thread to sum 16 float4 values (64 floats) from SRAM instead of 4 scalars, regressing +6.24% on Apple Silicon despite 8 float4 global R/W ops; keep 4x128 4-way SRAM reduction")))
+    (dflash-frspec-q4-q8-bd16-zero-bar-l1-thrash
+     . ((scope . dflash-frspec-blk-q4-q8)
+        (severity . block)
+        (reason . "Removing sA[512] threadgroup staging in mg_dflash_frspec_blk_{q4_0,q8_0}_b at Bd > 8 (Bd=16) causes 8 warps x 16 rows of unshared float4 L1 misses and register pressure, regressing +59.94% (Q4_0) and +21.26% (Q8_0) on Apple Silicon; use zero-barrier direct float4 strictly for Bd <= 8 (-20.5% to -26.7% at Bd=4) and preserve sA[512] broadcast for Bd > 8")))))
 
 (def (resolve-metal-knowledge-ledger (physics MetalAppleSiliconPhysics.))
   +metal-knowledge-ledger+)
