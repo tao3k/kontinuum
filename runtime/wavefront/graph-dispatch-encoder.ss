@@ -30,6 +30,7 @@
         graph-tape-submit-range-raw! graph-tape-submit-range!
         save-recur-compute-copy-admissible?
         graph-tape-dag-lookup graph-tape-compile-stitched-concurrent-tape!
+        graph-tape-clone-template-with-dag!
         *graph-tape-enable-concurrent-dag* graph-tape-dag-stats graph-tape-dag-reset-stats!)
 
 ;; Direct single-CB OOPP wave emission primitives for `oopp-wave-planner.ss`.

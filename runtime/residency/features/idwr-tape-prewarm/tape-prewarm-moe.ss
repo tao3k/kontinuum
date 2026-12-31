@@ -22,15 +22,16 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner
                  oopp-prefill-enabled? oopp-prewarm-psos!)
         (only-in :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
-                 graph-tape-encoder graph-tape-encoder? graph-tape-compile-or-patch-range!
+                 graph-tape-encoder graph-tape-encoder?
+                 graph-tape-compile-or-patch-concurrent-range!
+                 graph-tape-clone-template-with-dag!
                  graph-tape-encoder-tape-cache graph-tape-run-pre-submit!)
         (only-in :tao3k/kontinuum/runtime/wavefront/certified-super32-driver
                  certified-super32-bank certified-super32-bank?)
         (only-in :tao3k/kontinuum/runtime/wavefront/unified-wave-compiler
                  compiled-tape-template? compiled-tape-template-n-dispatches
                  compiled-tape-template-tape-u8
-                 clone-raw-tape-u8-rebind-handles
-                 clone-compiled-tape-template-rebind-handles)
+                 clone-raw-tape-u8-rebind-handles)
         (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy
                  wave-gov-prewarm-batch-cap)
         (only-in :tao3k/kontinuum/profiles/inference/wave-execution-governor
@@ -110,7 +111,7 @@
                           (let ((body
                                   (lambda ()
                                     (set! (gpu-program-last-plan-linear? prog) lin?)
-                                    (graph-tape-compile-or-patch-range! tenc 0 (pre-wired-slab-layer-moe-gu-op lay0) bw pos-h #f 0)
+                                    (graph-tape-compile-or-patch-concurrent-range! tenc 0 (pre-wired-slab-layer-moe-gu-op lay0) bw pos-h #f 0)
                                     (set! ncmp (fx+ ncmp 1))
                                     (do ((i 0 (fx+ i 1))) ((fx>= i nl))
                                       (let* ((lay   (:- (vector-ref lays i) pre-wired-slab-layer))
@@ -118,13 +119,13 @@
                                              (last? (fx= (fx+ i 1) nl)))
                                         (if (not last?)
                                           (let ((ngu (pre-wired-slab-layer-moe-gu-op (:- (vector-ref lays (fx+ i 1)) pre-wired-slab-layer))))
-                                            (graph-tape-compile-or-patch-range! tenc mlo ngu bw pos-h #f 0)
+                                            (graph-tape-compile-or-patch-concurrent-range! tenc mlo ngu bw pos-h #f 0)
                                             (set! ncmp (fx+ ncmp 1)))
                                           (begin
-                                            (graph-tape-compile-or-patch-range! tenc mlo nops bw pos-h lm-last? 0)
+                                            (graph-tape-compile-or-patch-concurrent-range! tenc mlo nops bw pos-h lm-last? 0)
                                             (set! ncmp (fx+ ncmp 1))
                                             (when (and lm-last? (fx= bw 1) (fx> nops 1))
-                                              (graph-tape-compile-or-patch-range! tenc mlo (fx- nops 1) 1 pos-h #f 0)
+                                              (graph-tape-compile-or-patch-concurrent-range! tenc mlo (fx- nops 1) 1 pos-h #f 0)
                                               (set! ncmp (fx+ ncmp 1))))))))))
                             (if cs32
                               (with-super32-fn cs32 tenc lm-last? lin? bw pos-h body)
@@ -259,7 +260,7 @@
                                               (else (cons (car xs) (rep (cdr xs) (fx+ i 1))))))))
                               (unless (hash-get ht k1)
                                 (set! to-add
-                                  (cons (cons k1 (clone-compiled-tape-template-rebind-handles tpl swaps))
+                                  (cons (cons k1 (graph-tape-clone-template-with-dag! tpl swaps))
                                         to-add))))))
                         ht)
                       (for-each (lambda (p) (hash-put! ht (car p) (cdr p))) to-add)))
@@ -426,7 +427,7 @@
                            (body
                              (lambda ()
                                (set! (gpu-program-last-plan-linear? prog) lin?)
-                               (graph-tape-compile-or-patch-range! tenc 0 (pre-wired-slab-layer-router-end lay0) bw 0 #f 0)
+                               (graph-tape-compile-or-patch-concurrent-range! tenc 0 (pre-wired-slab-layer-router-end lay0) bw 0 #f 0)
                                (set! ncmp (fx+ ncmp 1))
                                (do ((i 0 (fx+ i 1))) ((fx>= i nl))
                                  (let* ((lay  (:- (vector-ref lays i) pre-wired-slab-layer))
@@ -435,20 +436,20 @@
                                         (last? (and lm-last? (fx= (fx+ i 1) nl)))
                                         (tend (if (fx= (fx+ i 1) nl) nops (pre-wired-slab-layer-router-end (:- (vector-ref lays (fx+ i 1)) pre-wired-slab-layer)))))
                                    (when (fx< dlo dhi)
-                                     (graph-tape-compile-or-patch-range! tenc dlo dhi bw 0 #f 0)
+                                     (graph-tape-compile-or-patch-concurrent-range! tenc dlo dhi bw 0 #f 0)
                                      (set! ncmp (fx+ ncmp 1)))
-                                   (graph-tape-compile-or-patch-range! tenc (pre-wired-slab-layer-merge-lo lay) tend bw 0 last? 0)
+                                   (graph-tape-compile-or-patch-concurrent-range! tenc (pre-wired-slab-layer-merge-lo lay) tend bw 0 last? 0)
                                    (set! ncmp (fx+ ncmp 1))
                                    (when lm-last?
                                      (when (fx= i 0)
-                                       (graph-tape-compile-or-patch-range! tenc 0 (pre-wired-slab-layer-moe-gu-op lay) bw 0 #f 0)
+                                       (graph-tape-compile-or-patch-concurrent-range! tenc 0 (pre-wired-slab-layer-moe-gu-op lay) bw 0 #f 0)
                                        (set! ncmp (fx+ ncmp 1)))
                                      (if (fx< (fx+ i 1) nl)
                                        (let ((ngu (pre-wired-slab-layer-moe-gu-op (:- (vector-ref lays (fx+ i 1)) pre-wired-slab-layer))))
-                                         (graph-tape-compile-or-patch-range! tenc (pre-wired-slab-layer-merge-lo lay) ngu bw 0 #f 0)
+                                         (graph-tape-compile-or-patch-concurrent-range! tenc (pre-wired-slab-layer-merge-lo lay) ngu bw 0 #f 0)
                                          (set! ncmp (fx+ ncmp 1)))
                                        (when (and (fx= bw 1) (fx> nops 1))
-                                         (graph-tape-compile-or-patch-range! tenc (pre-wired-slab-layer-merge-lo lay) (fx- nops 1) 1 0 #f 0)
+                                         (graph-tape-compile-or-patch-concurrent-range! tenc (pre-wired-slab-layer-merge-lo lay) (fx- nops 1) 1 0 #f 0)
                                          (set! ncmp (fx+ ncmp 1))))))))))
                       (if cs32
                         (begin

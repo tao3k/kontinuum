@@ -93,7 +93,7 @@
          (use-ig?  (and want-ig? (expert-slab-split-ind-table-ind-gate-ready? tbl)))
          (use-cmp? (and use-ig? (not use-gg?) (expert-slab-split-ind-table-compact-plan-ready? tbl)))
          (cross-fuse? (and use-ig? use-cmp?))
-         (use-conc? (and use-ig? (not use-gg?) (wavefront-inram-concurrent-dag-enabled?)))
+         (use-conc? (wavefront-inram-concurrent-dag-enabled?))
          (moe-nd  (cond ((and use-gg? use-ig?) 5) (use-gg? 4) (use-ig? 3) (else 2)))
          (gbufs   (expert-slab-split-ind-table-e2addr-g-bufs tbl))
          (ubufs   (expert-slab-split-ind-table-e2addr-u-bufs tbl))
@@ -133,7 +133,8 @@
                 (set! segs (cons (vector 'moe lay) (cons (vector 'seg u2 n2) segs)))
                 (set! tot-nd (fx+ tot-nd (fx+ n2 moe-nd)))))
             (let-values (((tu8 nd _sr) (graph-tape-compile-or-patch-range! enc cur-op gu-op B pos0 #f akb)))
-              (set! segs (cons (vector 'moe lay) (cons (vector 'seg-pre tu8 nd li) segs)))
+              (let ((prev-li (if (fx> k 0) (:- (lay-idx-fn (vector-ref lvec (fx+ s (fx- k 1)))) :fixnum) -1)))
+                (set! segs (cons (vector 'moe lay) (cons (vector 'seg-pre tu8 nd li prev-li) segs))))
               (set! tot-nd (fx+ tot-nd (fx+ nd moe-nd)))))
           (if (fx< (fx+ k 1) cnt)
             (let ((le (s32vector-ref ends li)))
@@ -180,17 +181,24 @@
                      (unless (%patch-seg-recurrent-gates! tbl B tape boff nd h-mf)
                        (set! ok-g? #f))
                      (when (and ok-g? dnodes)
-                       (let ((al-acc (cond
-                                       ((and pre? use-ig?)  (make-dag-access h-alive (fx* 2 seg-li)))
-                                       ((and post? use-ig?) (make-dag-access h-alive (fx+ (fx* 2 seg-li) 1)))
-                                       (else #f))))
+                       (let* ((prev-li (if (and pre? (fx>= (vector-length it) 5)) (:- (vector-ref it 4) :fixnum) -1))
+                              (al-extra
+                                (cond
+                                  ((and pre? use-ig?)
+                                   (let ((a-cur (make-dag-access h-alive (fx* 2 seg-li))))
+                                     (if (fx>= prev-li 0)
+                                       (list a-cur (make-dag-access h-alive (fx+ (fx* 2 prev-li) 1)))
+                                       (list a-cur))))
+                                  ((and post? use-ig?)
+                                   (list (make-dag-access h-alive (fx+ (fx* 2 seg-li) 1))))
+                                  (else '()))))
                          (do ((j 0 (fx+ j 1))) ((fx>= j nd))
                            (let ((dn0 (if (and (vector? snv) (fx< j (vector-length snv)))
                                         (vector-ref snv j)
                                         (dag-extract-conservative-node tape (fx+ cur j)))))
                              (vector-set! dnodes (fx+ cur j)
-                               (if (and al-acc (not (dag-node-hard-fence? dn0)))
-                                 (make-dag-node (cons al-acc (dag-node-reads dn0))
+                               (if (and (pair? al-extra) (not (dag-node-hard-fence? dn0)))
+                                 (make-dag-node (append al-extra (dag-node-reads dn0))
                                                 (dag-node-writes dn0) #f)
                                  dn0))))))
                      (when (and ok-g? ok-tpl?)
@@ -268,6 +276,30 @@
                       (pack-gpu-dispatch-256b! tape (fx+ cur (fx+ 3 ag-d)) +dev-disp-tg+ (expert-slab-split-ind-table-pso-redk-renorm tbl) (%cdiv H 256) B 1 256 1 1
                         (list (list 0 h-ymp) (list 1 h-tw) (list 2 h-bkv) (list 3 h-ym) (list 4 h-mf))
                         (list (list 5 H) (list 6 K)))
+                      (when dnodes
+                        (vector-set! dnodes cur
+                          (make-dag-node
+                            (list (make-dag-access h-ids 'all) (make-dag-access h-tw 'all) (make-dag-access h-mf 'all))
+                            (list (make-dag-access h-bkt 'all) (make-dag-access h-bkv 'all) (make-dag-access h-mf 'all)) #f))
+                        (when use-ig?
+                          (vector-set! dnodes (fx+ cur 1)
+                            (make-dag-node
+                              (list (make-dag-access h-mf 'all))
+                              (list al-pre al-post) #f)))
+                        (let ((post-rd (if use-ig? (list al-post) '())))
+                          (vector-set! dnodes (fx+ cur (fx+ 1 ag-d))
+                            (make-dag-node
+                              (append post-rd (list (make-dag-access h-hm 'all) (make-dag-access h-bkt 'all) (make-dag-access h-mf 'all)))
+                              (list (make-dag-access h-ma 'all)) #f))
+                          (vector-set! dnodes (fx+ cur (fx+ 2 ag-d))
+                            (make-dag-node
+                              (append post-rd (list (make-dag-access h-ma 'all) (make-dag-access h-bkt 'all) (make-dag-access h-mf 'all)))
+                              (list (make-dag-access h-ymp 'all)) #f))
+                          (vector-set! dnodes (fx+ cur (fx+ 3 ag-d))
+                            (make-dag-node
+                              (append post-rd (list (make-dag-access h-ymp 'all) (make-dag-access h-tw 'all)
+                                                    (make-dag-access h-bkv 'all) (make-dag-access h-mf 'all)))
+                              (list (make-dag-access h-ym 'all)) #f))))
                       (set! cur (fx+ cur (fx+ 4 ag-d)))))
                    (use-cmp?
                     ;; 1-TG Fused Plan/Gate + Zero-Spill Compact Indirect GU + 4-Warp Compact Down (`B in 1..8`).
@@ -345,13 +377,24 @@
                       (list (list 0 h-e2d) (list 1 h-ids) (list 2 h-ma) (list 3 h-ew)
                             (list 4 h-ym) (list 5 h-mf))
                       (list (list 6 H) (list 7 ff-e) (list 8 E) (list 9 K)))
+                    (when dnodes
+                      (vector-set! dnodes cur
+                        (make-dag-node
+                          (list (make-dag-access h-ids 'all) (make-dag-access h-tw 'all)
+                                (make-dag-access h-hm 'all) (make-dag-access h-mf 'all))
+                          (list (make-dag-access h-ma 'all) (make-dag-access h-ew 'all) (make-dag-access h-mf 'all)) #f))
+                      (vector-set! dnodes (fx+ cur 1)
+                        (make-dag-node
+                          (list (make-dag-access h-ids 'all) (make-dag-access h-ma 'all)
+                                (make-dag-access h-ew 'all) (make-dag-access h-mf 'all))
+                          (list (make-dag-access h-ym 'all)) #f)))
                     (set! cur (fx+ cur 2)))))))))
         (reverse segs))
       ;; Per-layer concurrent DAG compilation (Gambit SMP parallel)
       (let* ((p0v0 (list->u32vector (reverse p0-acc)))
              (p1v0 (list->u32vector (reverse p1-acc)))
              (flv0 (list->u32vector (reverse fl-acc)))
-             (do-conc? (and ok-g? ok-tpl? use-conc? dnodes (not use-gg?) (fx> cur 2))))
+             (do-conc? (and ok-g? ok-tpl? use-conc? dnodes (fx> cur 2))))
         (let-values (((ftape fnd fp0 fp1 ffl fsd conc-used?)
                       (if do-conc?
                         (let* ((nv  (make-vector cur #f))
@@ -372,10 +415,11 @@
                               (vector-set! nv k (or (vector-ref dnodes k) (dag-extract-conservative-node tape k))))
                             (let-values (((du8 dnd dp0 dp1 dfl dsd nbars nsav)
                                           (dag-compile-concurrent-blocks-with-marks! tape nv p0v0 p1v0 flv0 sd-v par)))
-                              ;; Concurrent encoder flush-tax profitability gate (`concurrent_dag_flush_tax_profitability_law`):
-                              ;; adopt `MTLDispatchTypeConcurrent` strictly when `>= 35%` barriers are eliminated,
-                              ;; avoiding Metal `MTLBarrierScopeBuffers` flush tax on serial-dominated 40-layer chains.
-                              (if (dag-concurrent-profitable? n-cmp nbars 35)
+                              ;; Unified concurrent encoder profitability gate (`10%`, matching
+                              ;; `graph-tape-dag.ss` and `pre-wired-inram-strided-core.ss`):
+                              ;; prevents post-superstage-fusion superblocks (`25%..33%` barrier
+                              ;; savings) from silently falling back to serial dispatch.
+                              (if (dag-concurrent-profitable? n-cmp nbars 10)
                                 (begin
                                   (set! (expert-slab-split-ind-table-conc-dag-tapes tbl)
                                     (fx+ (expert-slab-split-ind-table-conc-dag-tapes tbl) 1))

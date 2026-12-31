@@ -14,7 +14,9 @@
 (import :std/sync/concurrent
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-ref-u32-le)
         (only-in :tao3k/kontinuum/std/algorithms/concurrent-tape-dag
-                 make-dag-access make-dag-node dag-mutable-device-handle?
+                 make-dag-access dag-access? dag-access-buf-id dag-access-region
+                 make-dag-node dag-node? dag-node-reads dag-node-writes dag-node-hard-fence?
+                 dag-mutable-device-handle?
                  dag-extract-conservative-node
                  dag-compile-segmented-concurrent-template!)
         (only-in :tao3k/kontinuum/runtime/concurrency/ws-steal-pool
@@ -31,6 +33,7 @@
   graph-tape-compile-stitched-concurrent-tape!
   graph-tape-compile-oopp-concurrent-tape!
   graph-tape-resolve-concurrent-tape!
+  graph-tape-clone-template-with-dag!
   graph-tape-dag-stats
   graph-tape-dag-reset-stats!)
 
@@ -344,6 +347,65 @@
 
 (def +oopp-dag-empty-u32+ (make-u32vector 0))
 
+;; Shared Gambit SMP `ws-steal-pool` parallel mapper for multi-layer DAG block
+;; compilation (`nd >= 48`): eliminates single-threaded cold DAG compile stalls
+;; across both stitched superblocks and cached full-graph templates.
+(def (%dag-ws-par-mapper (nd : :fixnum))
+  (and (fx>= nd 48)
+       (lambda (fn items)
+         (let* ((v   (list->vector items))
+                (m   (vector-length v))
+                (out (make-vector m #f)))
+           (default-ws-pool-for-each-range! 4 m
+             (lambda (_wid _scratch lo hi)
+               (do ((idx lo (fx+ idx 1))) ((fx>= idx hi))
+                 (vector-set! out idx (fn (vector-ref v idx))))))
+           (vector->list out)))))
+
+;; Rebind a `dag-access` list through `(old-id . new-id)` swap pairs (`stage-slot = 0 -> 1`),
+;; preserving exact Coffman-Bernstein regions and hard-fence metadata with O(1) allocation.
+(def (%rebind-dag-access-list accs (swap-pairs : :list))
+  (let lp ((xs accs) (out '()))
+    (if (null? xs)
+      (reverse out)
+      (let* ((a  (car xs))
+             (h  (dag-access-buf-id a))
+             (pr (assv h swap-pairs)))
+        (lp (cdr xs)
+            (cons (if pr (make-dag-access (cdr pr) (dag-access-region a)) a) out))))))
+
+(def (%clone-rebind-dag-nodes (nodes : :vector) (swap-pairs : :list)) => :vector
+  (let* ((n   (vector-length nodes))
+         (out (make-vector n #f)))
+    (do ((i 0 (fx+ i 1))) ((fx>= i n) out)
+      (let ((dn (vector-ref nodes i)))
+        (vector-set! out i
+          (if (and (dag-node? dn) (not (dag-node-hard-fence? dn)))
+            (make-dag-node (%rebind-dag-access-list (dag-node-reads dn) swap-pairs)
+                           (%rebind-dag-access-list (dag-node-writes dn) swap-pairs)
+                           #f)
+            dn))))))
+
+;; O(1)-per-dispatch template handle-rebind clone with full DAG & Concurrent-DAG
+;; cache propagation (`stage-slot = 0 -> 1`): prevents double-buffered streaming
+;; prefill from silently falling back to serial dispatch on `stage-slot = 1`.
+(def (graph-tape-clone-template-with-dag!
+       (tpl : compiled-tape-template) (swap-pairs : :list)) => compiled-tape-template
+  (let* ((src-u8 (compiled-tape-template-tape-u8 tpl))
+         (cloned (clone-compiled-tape-template-rebind-handles tpl swap-pairs))
+         (dst-u8 (compiled-tape-template-tape-u8 cloned))
+         (nodes  (graph-tape-dag-lookup src-u8))
+         (chit   (graph-tape-conc-tpl-lookup src-u8)))
+    (when (vector? nodes)
+      (graph-tape-dag-put-meta! dst-u8 (%clone-rebind-dag-nodes nodes swap-pairs)))
+    (cond
+      ((eq? chit 'serial)
+       (graph-tape-conc-tpl-put! dst-u8 'serial))
+      ((compiled-tape-template? chit)
+       (graph-tape-conc-tpl-put! dst-u8
+         (clone-compiled-tape-template-rebind-handles (:- chit compiled-tape-template) swap-pairs))))
+    cloned))
+
 ;; Reusable profitability-gated Concurrent-DAG compiler for dynamic stitched
 ;; single-CB tapes (OOPP pyramidal prefill + `expert-slab-prefill-amx-ind`).
 ;; Uses `ws-steal-pool` parallel block compilation for multi-layer tapes (`nd >= 48`)
@@ -356,16 +418,7 @@
           (fx<= raw-nd 3)
           (not (fx= (vector-length nodes) raw-nd)))
     (values raw-tape raw-nd #f)
-    (let* ((par (and (fx>= raw-nd 48)
-                     (lambda (fn items)
-                       (let* ((v   (list->vector items))
-                              (m   (vector-length v))
-                              (out (make-vector m #f)))
-                         (default-ws-pool-for-each-range! 4 m
-                           (lambda (_wid _scratch lo hi)
-                             (do ((idx lo (fx+ idx 1))) ((fx>= idx hi))
-                               (vector-set! out idx (fn (vector-ref v idx))))))
-                         (vector->list out)))))
+    (let* ((par (%dag-ws-par-mapper raw-nd))
            (st  (%dag-stats-for enc)))
       (let-values (((cu8 cnd _cp0 _cp1 _cbt nbars nsav conc?)
                     (dag-compile-segmented-concurrent-template!
@@ -436,7 +489,7 @@
                                 (compiled-tape-template-pos0-offs rtpl)
                                 (compiled-tape-template-pos0p1-offs rtpl)
                                 (compiled-tape-template-batch-quads rtpl)
-                                10 #f)))
+                                10 (%dag-ws-par-mapper raw-nd))))
                   (using (s st :- dag-conc-stats)
                     (set! s.conc-compiles (fx+ s.conc-compiles 1))
                     (if conc?

@@ -413,7 +413,7 @@
             (8 2048 4 4 0  1)
             (1 2048 4 4 19 30)
             (1 5120 2 4 19 1)))
-        ;; G2a: Live Metal 3 41-layer Qwen4 warm interleaved A/B benchmark (B=1 decode & B=4 spec-verify)
+        ;; G2a: Live Metal 3 41-layer Qwen4 warm interleaved A/B benchmark (B=1 & B=2 dispatch-bound decode)
         (for-each
           (lambda (B)
             (let-values (((mb mf sp)
@@ -421,7 +421,7 @@
               (displayln "G2a LIVE_METAL3_41L_PLE_HC_NORM B=" B
                          " base_us=" mb " fused_us=" mf " speedup=" sp "x")
               (check (fl> sp 1.05) => #t)))
-          '(1 4))
+          '(1 2))
         (gpu-prog-close! prog)))
 
     (test-case "G2b: 41L HC-4stream full-graph Pattern 4b + Pattern 4 + shexp||Router/MoE + PLE||HC_POST DAG"

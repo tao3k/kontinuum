@@ -49,7 +49,7 @@
   %enc-patch-oopp-kv-pos! graph-tape-patch-oopp-kv-pos!
   graph-tape-append-raw-tape!
   graph-tape-dag-reset! graph-tape-dag-set-node!
-  graph-tape-dag-freeze! graph-tape-dag-lookup
+  graph-tape-dag-freeze! graph-tape-dag-lookup graph-tape-dag-put-meta!
   graph-tape-conc-tpl-lookup graph-tape-conc-tpl-put!
   %clear-enc-dag-meta!)
 
@@ -120,6 +120,9 @@
 
 (def (graph-tape-dag-lookup (u8 : :u8vector))
   (concurrent-table-ref +graph-tape-dag-meta-by-u8+ u8 #f))
+
+(def (graph-tape-dag-put-meta! (u8 : :u8vector) nodes)
+  (concurrent-table-set! +graph-tape-dag-meta-by-u8+ u8 nodes))
 
 (def (%clear-enc-dag-meta! (enc : graph-tape-encoder))
   (let ((ht (graph-tape-encoder-tape-cache enc)))

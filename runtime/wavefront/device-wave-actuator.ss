@@ -759,7 +759,7 @@
                       (warm!    (lambda (B run-lm? save? ro-mode)
                                   (set! (gpu-program-wave-save-recur-in? prog) save?)
                                   (set! (gpu-program-wave-gdn-readonly? prog) ro-mode)
-                                  (graph-tape-compile-or-patch-range! tenc 0 nops B 0 run-lm? 0)
+                                  (graph-tape-compile-or-patch-concurrent-range! tenc 0 nops B 0 run-lm? 0)
                                   (set! tcount (fx+ tcount 1)))))
                  (dynamic-wind
                    void

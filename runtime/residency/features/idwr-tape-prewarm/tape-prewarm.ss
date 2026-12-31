@@ -41,7 +41,9 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/graph-dispatch-spec
                  prefill-audit-exact? set-prefill-audit-exact!)
         (only-in :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
-                 graph-tape-encoder graph-tape-encoder? graph-tape-compile-or-patch-range!
+                 graph-tape-encoder graph-tape-encoder?
+                 graph-tape-compile-or-patch-concurrent-range!
+                 graph-tape-clone-template-with-dag!
                  graph-tape-encoder-tape-cache graph-tape-encoder-pre-submit-hook
                  graph-tape-run-pre-submit!
                  graph-tape-encoder-cache-hits graph-tape-encoder-cache-misses
@@ -62,8 +64,7 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/unified-wave-compiler
                  compiled-tape-template? compiled-tape-template-n-dispatches
                  compiled-tape-template-tape-u8
-                 clone-raw-tape-u8-rebind-handles
-                 clone-compiled-tape-template-rebind-handles)
+                 clone-raw-tape-u8-rebind-handles)
         (only-in :clan/poo/object .@)
         (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy
                  wave-gov-prewarm-mode
@@ -381,7 +382,7 @@
                                               (else (cons (car xs) (rep (cdr xs) (fx+ i 1))))))))
                               (unless (hash-get ht k1)
                                 (set! to-add
-                                  (cons (cons k1 (clone-compiled-tape-template-rebind-handles tpl swaps))
+                                  (cons (cons k1 (graph-tape-clone-template-with-dag! tpl swaps))
                                         to-add))))))
                         ht)
                       (for-each (lambda (p) (hash-put! ht (car p) (cdr p))) to-add)))
@@ -391,7 +392,7 @@
                     (lambda ()
                       (for-each
                         (lambda (pb)
-                          (graph-tape-compile-or-patch-range! tenc 0 nops pb 0 #f 0)
+                          (graph-tape-compile-or-patch-concurrent-range! tenc 0 nops pb 0 #f 0)
                           (set! ncmp (fx+ ncmp 1)))
                         '(1 2 4 8 16 32 64))))
                   (gpu-prog-set-stage-slot! prog 0)
@@ -401,12 +402,12 @@
                       (lambda (bw)
                         (run-m #f #f bw 0
                           (lambda ()
-                            (graph-tape-compile-or-patch-range! tenc 0 nops bw 0 #t 0)
+                            (graph-tape-compile-or-patch-concurrent-range! tenc 0 nops bw 0 #t 0)
                             (set! ncmp (fx+ ncmp 1)))))
                       widths)
                     (run-m #f #t 1 0
                       (lambda ()
-                        (graph-tape-compile-or-patch-range! tenc 0 nops 1 0 #t 0)
+                        (graph-tape-compile-or-patch-concurrent-range! tenc 0 nops 1 0 #t 0)
                         (set! ncmp (fx+ ncmp 1)))))
                   ;; Prewarm body-only `0..(nops-1)` for fused `ExactBitplaneLmHeadPruner.`
                   ;; (`Q6_K` pruner runs on `B = 1` linear/non-linear & suffix-verify `B in widths`).
@@ -416,20 +417,20 @@
                       (lambda (bw)
                         (run-m #t #f bw 256
                           (lambda ()
-                            (graph-tape-compile-or-patch-range! tenc 0 (fx- nops 1) bw 256 #f 0)
+                            (graph-tape-compile-or-patch-concurrent-range! tenc 0 (fx- nops 1) bw 256 #f 0)
                             (set! ncmp (fx+ ncmp 1))))
                         (when (and (fx= bw 1) (procedure? mode-fn))
                           (run-m #t #t 1 256
                             (lambda ()
-                              (graph-tape-compile-or-patch-range! tenc 0 (fx- nops 1) 1 256 #f 0)
+                              (graph-tape-compile-or-patch-concurrent-range! tenc 0 (fx- nops 1) 1 256 #f 0)
                               (set! ncmp (fx+ ncmp 1))))
                           (run-m #f #f 1 0
                             (lambda ()
-                              (graph-tape-compile-or-patch-range! tenc 0 (fx- nops 1) 1 0 #f 0)
+                              (graph-tape-compile-or-patch-concurrent-range! tenc 0 (fx- nops 1) 1 0 #f 0)
                               (set! ncmp (fx+ ncmp 1))))
                           (run-m #f #t 1 0
                             (lambda ()
-                              (graph-tape-compile-or-patch-range! tenc 0 (fx- nops 1) 1 0 #f 0)
+                              (graph-tape-compile-or-patch-concurrent-range! tenc 0 (fx- nops 1) 1 0 #f 0)
                               (set! ncmp (fx+ ncmp 1))))))
                       widths)))
                 (lambda ()
@@ -454,22 +455,22 @@
                             (when (fx> bw 1)
                               (run-m #t #f bw 256
                                 (lambda ()
-                                  (graph-tape-compile-or-patch-range! tenc 0 nops bw 256 #t 0)
+                                  (graph-tape-compile-or-patch-concurrent-range! tenc 0 nops bw 256 #t 0)
                                   (set! ncmp (fx+ ncmp 1))))
                               (when (and (fx> nops 1) (or full-splitk? pruner-enabled?))
                                 (run-m #t #f bw 256
                                   (lambda ()
-                                    (graph-tape-compile-or-patch-range! tenc 0 (fx- nops 1) bw 256 #f 0)
+                                    (graph-tape-compile-or-patch-concurrent-range! tenc 0 (fx- nops 1) bw 256 #f 0)
                                     (set! ncmp (fx+ ncmp 1)))))
                               (when (procedure? mode-fn)
                                 (run-m #f #f bw 0
                                   (lambda ()
-                                    (graph-tape-compile-or-patch-range! tenc 0 nops bw 0 #t 0)
+                                    (graph-tape-compile-or-patch-concurrent-range! tenc 0 nops bw 0 #t 0)
                                     (set! ncmp (fx+ ncmp 1))))
                                 (when (and (fx> nops 1) (or full-splitk? pruner-enabled?))
                                   (run-m #f #f bw 0
                                     (lambda ()
-                                      (graph-tape-compile-or-patch-range! tenc 0 (fx- nops 1) bw 0 #f 0)
+                                      (graph-tape-compile-or-patch-concurrent-range! tenc 0 (fx- nops 1) bw 0 #f 0)
                                       (set! ncmp (fx+ ncmp 1))))))))
                           widths))
                       '(0 1 2)))

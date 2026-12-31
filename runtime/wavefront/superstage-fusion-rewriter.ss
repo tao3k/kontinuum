@@ -324,11 +324,12 @@
                    (set! b.hc-post-norm-hits (fx+ b.hc-post-norm-hits 1))
                    (set! b.dispatches-saved (fx+ b.dispatches-saved 1))
                    2))
-                ;; Pattern 4b: Fused `PLE_GATE_CONV + HC_GROUP_RMSNORM` (`B < 32`, `0-ULP` exact).
-                ;; At `B >= 32`, standalone `mg_ple_conv_fir_b` keeps 0 B TG SRAM & 0 barriers for
-                ;; peak GPU occupancy while `Concurrent-DAG` overlaps `hist_commit ∥ HC_GROUP_RMSNORM`!
+                ;; Pattern 4b: Fused `PLE_GATE_CONV + HC_GROUP_RMSNORM` (`B <= 2`, `0-ULP` exact).
+                ;; At `B <= 2`, dispatch latency dominates (`1.21x` on Apple Silicon); at `B >= 4`,
+                ;; standalone kernels preserve peak TG occupancy (and at `B >= 32`, `Concurrent-DAG`
+                ;; overlaps `hist_commit ∥ HC_GROUP_RMSNORM`).
                 ((and fp (eq? (vector-ref fp 0) 'ple-conv-hc-norm)
-                      (fx< B 32) (fx>= b.p-ple-gc-hc-norm 0))
+                      (fx<= B 2) (fx>= b.p-ple-gc-hc-norm 0))
                  (let* ((h4-b  (vector-ref fp 1))  (k-b   (vector-ref fp 2))
                         (v-b   (vector-ref fp 3))  (hst-b (vector-ref fp 4))
                         (w-nq  (vector-ref fp 5))  (w-nk  (vector-ref fp 6))

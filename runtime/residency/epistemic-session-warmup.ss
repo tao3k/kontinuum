@@ -119,10 +119,10 @@
     (when (fx> nops 0)
       (for-each
         (lambda (B)
-          (graph-tape-compile-or-patch-range! tenc 0 nops B 0 #t 0))
+          (graph-tape-compile-or-patch-concurrent-range! tenc 0 nops B 0 #t 0))
         bs)
       (when (fx> nops 1)
-        (graph-tape-compile-or-patch-range! tenc 0 (fx- nops 1) 1 0 #f 0))
+        (graph-tape-compile-or-patch-concurrent-range! tenc 0 (fx- nops 1) 1 0 #f 0))
       (let ((pso-names
               (append
                 '("mg_lmhead_shortlist" "mg_kv_compact_tree" "mg_compact_rows_by_plan"

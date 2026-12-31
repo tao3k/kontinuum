@@ -48,6 +48,7 @@
         "dflash-ground-tapes"
         "dflash-diffusion-tapes"
         "dflash-ckpt-binding"
+        "dflash-tau-and-context"
         "dflash-block-drafter"
         "features/dflash-runtime/types"
         "features/dflash-runtime/objects"
