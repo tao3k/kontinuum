@@ -180,8 +180,8 @@
           ([] (reverse (if cur-t (cons [s0 s1 cur-t] acc) acc)))
           ([sec . tail]
            (using (s sec :- ics-org-fold-section)
-             (def pt  (%clean-anchor-title s.anchor d.date-str 18))
-             (def lbl (if (fx> (string-length pt) 0) pt (org-fold-clip-str s.heading 18)))
+             (def pt  (%clean-anchor-title s.anchor d.date-str 26))
+             (def lbl (if (fx> (string-length pt) 0) pt (org-fold-clip-str s.heading 22)))
              (cond ((not cur-t)          (scan tail lbl s.sec-idx s.sec-idx acc))
                    ((string=? lbl cur-t) (scan tail cur-t s0 s.sec-idx acc))
                    (else                 (scan tail lbl s.sec-idx s.sec-idx (cons [s0 s1 cur-t] acc)))))))))
@@ -273,7 +273,7 @@
     (def nxt-clip (org-fold-clip-str nxt-val 96))
     (def base-props [["ID" . sk] ["ANCHOR" . anc-s]])
     (def base-hdr (%emit-orgize-subsection leaf-title todo tags base-props ""))
-    (def meta-cap (min (fxmax 72 (fxquotient (fx* max-bpe 46) 100)) (fx- max-bpe 24)))
+    (def meta-cap (min (fxmax 76 (fxquotient (fx* max-bpe 50) 100)) (fx- max-bpe 24)))
     (def note-clip (org-fold-clip-str note-v 150))
     (def nobs-clip (org-fold-clip-str next-obs-v 140))
     (def opt-props
@@ -289,7 +289,17 @@
                   (cand-s (%emit-orgize-subsection leaf-title todo tags cand-p "")))
              (if (fx<= (epistemic-estimate-calibrated-bpe-tokens cand-s) meta-cap)
                (admit tail cand-p cand-s)
-               (admit tail acc best)))))))
+               (let* ((best-b (epistemic-estimate-calibrated-bpe-tokens best))
+                      (slack  (fx- meta-cap (fx+ best-b 6)))
+                      (v      (cdr pr)))
+                 (if (and (fx>= slack 14) (fx> (string-length v) 44))
+                   (let* ((sh-pr (cons (car pr) (org-fold-clip-str v (min (string-length v) (fx* slack 3)))))
+                          (sh-p  (append acc [sh-pr]))
+                          (sh-s  (%emit-orgize-subsection leaf-title todo tags sh-p "")))
+                     (if (fx<= (epistemic-estimate-calibrated-bpe-tokens sh-s) meta-cap)
+                       (admit tail sh-p sh-s)
+                       (admit tail acc best)))
+                   (admit tail acc best)))))))))
     (def rem-b    (fx- max-bpe (fx+ (epistemic-estimate-calibrated-bpe-tokens meta-c) 4)))
     (def aria-b   (cond ((fx>= rem-b 88) (min 220 (fxquotient (fx* rem-b 56) 100)))
                         ((fx>= rem-b 52) (min 56 (fx- rem-b 10)))
@@ -380,14 +390,13 @@
                                   (cdr sp)))
                       (cands (filter (lambda (sk) (andmap (cut hash-key? <> sk) osets))
                                      (hash-ref store.inv-sec-by-atom (car sp) []))))
-                 (let scan ((xs cands) (k 0))
-                   (cond ((null? xs) #f)
-                         ((fx>= k 2000) #t)
-                         (else
-                          (or (alet* ((s (hash-ref store.section-by-key (car xs) #f))
-                                      (d (hash-ref store.doc-by-id (ics-org-fold-section-doc-id s) #f)))
-                                (org-fold-ci-contains? (org-fold-section-searchable-blob d s) p))
-                              (scan (cdr xs) (fx1+ k))))))))))))
+                 (let ((p-lc (string-downcase p)))
+                   (let scan ((xs cands) (k 0))
+                     (cond ((null? xs) #f)
+                           ((fx>= k 2000) #t)
+                           (else
+                            (or (org-fold-lc-contains? (org-fold-store-section-lc-blob st (car xs)) p-lc)
+                                (scan (cdr xs) (fx1+ k)))))))))))))
 
 ;; Queries Unified Org-Fold memory and projects a prefix-conserving native Org document.
 (def (ics-unified-org-fold-query
@@ -459,6 +468,9 @@
         (ormap (lambda (r)
                  (let (v (caddr r))
                    (or (org-fold-ci-contains? v "ABSENT_FROM_MEMORY")
+                       (org-fold-ci-contains? v "OPTION_ABSENT_FROM_CLOSED_SET")
+                       (org-fold-ci-contains? v "COLUMN_ABSENT_FROM_CLOSED_SET")
+                       (org-fold-ci-contains? v "ONLY_1_LINK_IN_SCOPE")
                        (org-fold-ci-contains? v "ZERO_ELEMENTS_BETWEEN")
                        (org-fold-ci-contains? v "ONLY_1_FIELD_HERE"))))
                cw-rows))
@@ -507,15 +519,41 @@
                "l1_matched_outlines" "L1 STRUCTURAL OUTLINES (CHRONOLOGICAL, GQL UNFOLDABLE)"
                (string-join l1-blocks "\n\n") 50 [])]
             []))
+        (def ont-sec  [(make-ics-star-causal-section-input "stratum1_ascent_dusa_ontology" "ASCENT & DUSA FINITE-CHOICE ONTOLOGY" ont-txt 12 [])])
+        (def s1-secs  (append l0-secs ont-sec
+                              (if (fx> (string-length d-s1) 0)
+                                [(make-ics-star-causal-section-input "stratum1_three_plane_ledger" "THREE-PLANE EPISTEMIC STATE LEDGER" d-s1 15 [])] [])))
+        (def dred-secs
+          (if (fx> (string-length d-s2) 0)
+            [(make-ics-star-causal-section-input "dred_epistemic_overlay" "SYMBOLIC PROOF-AST CERTIFICATES (AUTHORITATIVE CURRENT STATE)" d-s2 20 [])] []))
+        (def anc-body
+          (%join-nonempty
+            [(string-join ["UNIFIED_ORG_FOLD: entries=" (number->string (length store.documents))
+                           " sections=" (number->string store.total-sections)] "")
+             "Lossless 3-Level Org-Fold Memory (L0 Directory -> L1 Outlines -> L2 Exact Leaves). Stratum-0/1 is query-invariant for EMUU-KV prefix reuse; to unfold any id/doc_id emit a #+BEGIN_SRC gql block: MATCH (n:Entity {id: '<id>'}) RETURN n;"]))
         (def lin-hdr (if (lin.ics-reasoning-lineage-receipt? lin-rec)
                        (lin.render-lineage-evidence-header lin-rec rendered-sk-ht: rendered-sk-ht) ""))
         (def lin-bpe (if (fx> (string-length lin-hdr) 0) (epistemic-estimate-calibrated-bpe-tokens lin-hdr) 0))
-        (def l2-eff  (fxmax (if swa-mode? 360 440) (fx- l2-bud (fx+ lin-bpe (fx* 8 (fxmax 1 (length scored-ds)))))))
+        ;; Measure exact rendered BPE of all non-L2 strata + Org framing so the waterfill
+        ;; L2 budget strictly prevents tail-truncating the final chronological L2 leaf.
+        (def pre-org
+          (ics-project-star-causal-org-context
+            "anchor_unified_org_fold_memory" "KONTINUUM UNIFIED LOSSLESS ORG-FOLD ANCHOR" anc-body
+            (append l1-secs dred-secs cw-secs got-secs)
+            canonical-prefix-levels: (if (pair? s1-secs) [(cons 1 s1-secs)] [])
+            tenant-domain: "kontinuum-unified-org-fold" verify-track: "measure-conserving-splice"))
+        (def pre-used (epistemic-estimate-calibrated-bpe-tokens pre-org))
+        (def n-sd-eff (fxmax 1 (length scored-ds)))
+        (def l2-eff
+          (if swa-mode?
+            (fxmax 320 (fx- l2-bud (fx+ lin-bpe (fx* 8 n-sd-eff))))
+            (fxmax 380 (fx- eff-bud (fx+ pre-used lin-bpe 64 (fx* 8 n-sd-eff))))))
+        (def sec-floor (fxmax 64 (min 110 (fxquotient l2-eff n-sd-eff))))
         (def l2-secs
           (if (null? scored-ds)
             []
-            (let* ((n-sd   (fxmax 1 (length scored-ds)))
-                   (fl-tgt (fxmax 110 (min 180 (fxquotient l2-eff (fx* 2 n-sd)))))
+            (let* ((n-sd   n-sd-eff)
+                   (fl-tgt (fxmax sec-floor (min 180 (fxquotient l2-eff (fx* 2 n-sd)))))
                    (max-sc (apply fxmax 1 (map caddr scored-ds)))
                    (lin-wts
                     (let mk-w ((xs scored-ds) (rk 0) (acc []))
@@ -532,7 +570,7 @@
                            (def sk  (org-fold-sec-key did idx))
                            (def nxt (hash-ref sht (org-fold-sec-key did (fx1+ idx)) #f))
                            (def ban (lin.format-l2-dred-status-banner sk lin-rec rendered-sk-ht: rendered-sk-ht))
-                           [doc sec (%select-l2-section-body doc sec idf-ht phrases (fxmax 110 share)
+                           [doc sec (%select-l2-section-body doc sec idf-ht phrases (fxmax sec-floor share)
                                       dred-banner: ban next-sec: nxt suppress-fail-note?: (hash-key? veto-ok-ht sk))]))
                        scored-ds allocs))
                 (def chron-rendered
@@ -544,18 +582,6 @@
                 [(make-ics-star-causal-section-input
                    "l2_matched_evidence" "L2 LOSSLESS EVIDENCE LEAVES (CHRONOLOGICAL + CAUSAL LINEAGE)"
                    (%join-nonempty [lin-hdr (string-join (map caddr chron-rendered) "\n\n")] "\n\n") 200 [])]))))
-        (def ont-sec  [(make-ics-star-causal-section-input "stratum1_ascent_dusa_ontology" "ASCENT & DUSA FINITE-CHOICE ONTOLOGY" ont-txt 12 [])])
-        (def s1-secs  (append l0-secs ont-sec
-                              (if (fx> (string-length d-s1) 0)
-                                [(make-ics-star-causal-section-input "stratum1_three_plane_ledger" "THREE-PLANE EPISTEMIC STATE LEDGER" d-s1 15 [])] [])))
-        (def dred-secs
-          (if (fx> (string-length d-s2) 0)
-            [(make-ics-star-causal-section-input "dred_epistemic_overlay" "SYMBOLIC PROOF-AST CERTIFICATES (AUTHORITATIVE CURRENT STATE)" d-s2 20 [])] []))
-        (def anc-body
-          (%join-nonempty
-            [(string-join ["UNIFIED_ORG_FOLD: entries=" (number->string (length store.documents))
-                           " sections=" (number->string store.total-sections)] "")
-             "Lossless 3-Level Org-Fold Memory (L0 Directory -> L1 Outlines -> L2 Exact Leaves). Stratum-0/1 is query-invariant for EMUU-KV prefix reuse; to unfold any id/doc_id emit a #+BEGIN_SRC gql block: MATCH (n:Entity {id: '<id>'}) RETURN n;"]))
         (def raw-org
           (ics-project-star-causal-org-context
             "anchor_unified_org_fold_memory" "KONTINUUM UNIFIED LOSSLESS ORG-FOLD ANCHOR" anc-body

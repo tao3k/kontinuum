@@ -134,6 +134,67 @@
          (loop tail ln sc)
          (loop tail best best-sc))))))
 
+(def (%interactive-control-line? (ln : :string)) => :boolean
+  (def t (string-trim ln))
+  (def n (string-length t))
+  (and (fx>= n 6)
+       (let scan ((i 0))
+         (if (or (fx>= i n) (memv (string-ref t i) '(#\space #\' #\, #\:)))
+           (and (member (string-downcase (substring t 0 i))
+                        '("checkbox" "radio" "option" "textbox" "combobox" "menuitem"))
+                #t)
+           (scan (fx1+ i))))))
+
+;; Composes a verified destination recovery sequence when the contrasting success
+;; navigation step (`pact`) lands on a scope exposing a query-matched interactive
+;; control (`checkbox`/`radio`/`option`/`textbox`) not yet named in `pact`, plus
+;; its observed follow-up action (`idx+1`). Strictly domain-agnostic and multilingual.
+(def (%compose-verified-recovery-action
+       (sht : :t) (pdoc : ics-org-fold-document) (psec : ics-org-fold-section)
+       (pact : :string) (idf-ht : :t)) => :string
+  (using ((pd pdoc :- ics-org-fold-document) (ps psec :- ics-org-fold-section))
+    (def base-a (org-fold-clip-str pact 72))
+    (def pact-ht
+      (let ((h (make-hash-table)))
+        (for-each (lambda (w) (hash-put! h w #t)) (epistemic-extract-multilingual-atoms pact))
+        h))
+    (def min-ctrl-sc
+      (let ((mx 0))
+        (hash-for-each (lambda (_k v) (when (fx> v mx) (set! mx v))) idf-ht)
+        (fxmax 16 (fxmin 200 (fxquotient mx 2)))))
+    (def best-ctrl
+      (let lp ((xs (append ps.appeared ps.lines)) (best "") (bsc 0))
+        (match xs
+          ([] best)
+          ([raw . tail]
+           (def t (string-trim raw))
+           (if (not (%interactive-control-line? t))
+             (lp tail best bsc)
+             (let ((sc 0) (seen (make-hash-table)))
+               (for-each
+                 (lambda (w)
+                   (when (and (hash-key? idf-ht w) (not (hash-key? pact-ht w)) (not (hash-key? seen w)))
+                     (hash-put! seen w #t)
+                     (set! sc (fx+ sc (hash-ref idf-ht w 0)))))
+                 (epistemic-extract-multilingual-atoms t))
+               (if (and (fx>= sc min-ctrl-sc) (fx> sc bsc))
+                 (lp tail (org-fold-clip-str t 56) sc)
+                 (lp tail best bsc))))))))
+    (if (fx= (string-length best-ctrl) 0)
+      (org-fold-clip-str pact 96)
+      (let* ((anc   (org-fold-clip-str (%anchor-page-title ps.anchor) 32))
+             (nxt   (hash-ref sht (org-fold-sec-key pd.doc-id (fx1+ ps.sec-idx)) #f))
+             (nhdg  (if (and (ics-org-fold-section? nxt)
+                             (%callable-action-syntax? (ics-org-fold-section-heading nxt)))
+                      (org-fold-clip-str (string-trim (ics-org-fold-section-heading nxt)) 40)
+                      ""))
+             (mid   (if (fx> (string-length anc) 0)
+                      (string-join ["[" anc ": " best-ctrl "]"] "")
+                      (string-join ["[" best-ctrl "]"] ""))))
+        (if (fx> (string-length nhdg) 0)
+          (string-join [base-a mid nhdg] " -> ")
+          (string-join [base-a mid] " -> "))))))
+
 (def (%best-section-evidence (sec : ics-org-fold-section) (idf-ht : :t)) => :string
   (using (s sec :- ics-org-fold-section)
     (def nt   (string-trim s.note))
@@ -305,13 +366,14 @@
                 (doc (hash-ref dht did #f)))
           (when (and (%doc-is-failure? doc)
                      (or (null? ranked-secs) (hash-key? rk-fail-docs did))
-                     (or (not dom-cons) (string=? dom-cons (string-downcase (ics-org-fold-document-domain doc)))))
+                     (or (not dom-cons) (string=? dom-cons (string-downcase (ics-org-fold-document-domain doc))))
+                     (not (%pre-transition-baseline? sht doc sec)))
             (using ((d doc :- ics-org-fold-document) (s sec :- ics-org-fold-section))
-              (def blob (org-fold-section-searchable-blob doc sec))
               (def flen (fxmax 48 (length (hash-ref saht sk []))))
               (def sc-n (fxmax 1 (fxquotient (fx* sc0 96) (fx+ 48 flen))))
               (def hd-ph-hit? #f)
               (def ph-b 0)
+              (def blob-lc #f)
               (for-each
                 (lambda (p)
                   (def pas (epistemic-extract-multilingual-atoms p))
@@ -319,7 +381,10 @@
                   (def mul (if (and (pair? pas) (pair? (cdr pas))) 4 3))
                   (def hd? (org-fold-ci-contains? s.heading p))
                   (when hd? (set! hd-ph-hit? #t))
-                  (when (or hd? (org-fold-ci-contains? d.title p) (org-fold-ci-contains? s.note p) (org-fold-ci-contains? blob p))
+                  (when (or hd? (org-fold-ci-contains? d.title p) (org-fold-ci-contains? s.note p)
+                            (begin
+                              (unless blob-lc (set! blob-lc (org-fold-store-section-lc-blob st sk)))
+                              (org-fold-lc-contains? blob-lc (string-downcase p))))
                     (set! ph-b (fx+ ph-b (fx* pw mul) (if hd? 1200 0)))))
                 q-phs)
               (let ()
@@ -327,7 +392,7 @@
                 (def rh (min 4 (hash-ref fhit-ht sk 0)))
                 (def rel-ok? (or (fx<= n-sec 32) (fx>= rh 2) (fx> ph-b 0)))
                 (def dom-ok? (or (not top1-ok?) hd-ph-hit? (fx> loop-b 0)))
-                (def sc (if (or (%pre-transition-baseline? sht doc sec) (not rel-ok?) (not dom-ok?))
+                (def sc (if (or (not rel-ok?) (not dom-ok?))
                           0 (fx+ (fxquotient (fx* sc-n (fx+ 3 rh)) 4) ph-b loop-b)))
                 (def cur (hash-ref best-by-fdoc did #f))
                 (when (and (fx> sc 0) (or (not cur) (fx> sc (list-ref cur 2))))
@@ -484,13 +549,14 @@
                   (def ok0? (and pdoc psec (ics-is-admitted-gotcha-contrast? fd.doc-id pdid #f #t #t (not (string-ci=? fs.heading pact)))))
                   (def ok?  (and ok0? (not (and loop-trap? piv))))
                   (def nclip (if (or ok? piv) 140 220))
+                  (def comp-pact (if ok? (%compose-verified-recovery-action sht pdoc psec pact idf-ht) ""))
                   (def w (make-ics-gotcha-contrast-witness
                            fd.doc-id fsk (org-fold-clip-str fd.title 96) (org-fold-clip-str fs.heading 96)
                            (org-fold-clip-str panc 96) (org-fold-clip-str pnote0 nclip) pdiff
                            (if ok? pdid "")
                            (cond (ok? psk) (piv (car piv)) (else ""))
                            (if ok? (org-fold-clip-str (ics-org-fold-document-title pdoc) 96) "")
-                           (cond (ok? (org-fold-clip-str pact 96)) (piv (org-fold-clip-str (cadr piv) 96)) (else ""))
+                           (cond (ok? comp-pact) (piv (org-fold-clip-str (cadr piv) 96)) (else ""))
                            (cond (ok? (%best-section-evidence psec idf-ht)) (piv (caddr piv)) (else ""))
                            (fxmax fscr pscr)))
                   [ok? (and (or ok? piv) #t) w]))))

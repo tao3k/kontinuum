@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Stage 8 PBT Suite: Indentation-Aware Hierarchical AST Scope Projection,
+;;; PBT Suite: Indentation-Aware Hierarchical AST Scope Projection,
 ;;; Sibling LabelText -> InputControl Binding, Container-Disjoint Link Partitioning,
 ;;; Native `:gerbil-ascent` Closed-AST `adjacent_no_mid` Why-Not Proofs, and
 ;;; `CURRENT_SCOPE` vs `NEXT_SCOPE_AFTER_ACTION` Separation.
@@ -123,7 +123,7 @@
              (opts (cdr (assq 'options inv)))
              (menus (cdr (assq 'menus inv))))
         (check (length opts) => 5)
-        (check (and (member "Set Ascending Direction" opts) #t) => #t)
+        (check (and (member "[link:Set Ascending Direction]" opts) #t) => #t)
         (check (and (member "Clothing" opts) #t) => #f)
         (check (and (member "Clothing" menus) #t) => #t))
       (let ((plain (ics-extract-structural-ast-inventory '("用户说：项目代号是星辰计划，预算 50 万元。" "User confirmed the launch date is May 12."))))

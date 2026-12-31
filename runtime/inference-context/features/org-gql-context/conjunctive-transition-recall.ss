@@ -169,6 +169,24 @@
           cand-gain)
         (and best-sk (cons best-sk best-mg))))))
 
+(def (%prefix-idf-weight (idf-ht : :t) (w : :string)) => :fixnum
+  (def exact (hash-ref idf-ht w 0))
+  (if (fx> exact 0)
+    exact
+    (let ((wl (string-length w)) (best 0))
+      (when (fx>= wl 4)
+        (hash-for-each
+          (lambda (qw qwt)
+            (when (fx> qwt 0)
+              (let* ((ql (string-length qw))
+                     (mn (min wl ql)))
+                (when (and (fx>= mn 4) (fx<= (abs (fx- wl ql)) 1)
+                           (string-ci=? (substring w 0 mn) (substring qw 0 mn)))
+                  (let ((scaled (fxquotient (fx* qwt 3) 4)))
+                    (when (fx> scaled best) (set! best scaled)))))))
+          idf-ht))
+      best)))
+
 ;; 3. Intra-doc causal `idx+1` successor & low-DF action-heading recall.
 (def (ics-select-intra-doc-action-transition
        (st : ics-unified-org-fold-store) (eff-q : :string)
@@ -183,7 +201,7 @@
     (def c-ht (make-hash-table))
     (def seen-d (make-hash-table))
     (def (bump! k v) (hash-put! c-ht k (fxmax (hash-ref c-ht k 0) v)))
-    (def (score-successor! did cur-idx ok-bon rk cur-app-ht)
+    (def (score-successor! did cur-idx cur-anc ok-bon rk cur-app-ht)
       (def nsk (org-fold-sec-key did (fx1+ cur-idx)))
       (unless (hash-key? seen-sk nsk)
         (alet (nxt (hash-ref sht nsk #f))
@@ -192,6 +210,10 @@
             (def body-s (string-join ns.lines "\n"))
             (def seen-a (make-hash-table))
             (def ov 0)
+            (def page-ent-b
+              (if (and (fx> (string-length ns.anchor) 0) (not (string-ci=? ns.anchor cur-anc)))
+                (if (pair? ns.appeared) 1100 550)
+                0))
             (for-each
               (lambda (w)
                 (when (and (hash-key? idf-ht w) (not (hash-key? seen-a w)))
@@ -208,8 +230,8 @@
             (for-each
               (lambda (pb) (when (org-fold-ci-contains? app-s pb) (set! ov (fx+ ov 900))))
               prop-bgs)
-            (when (or (pair? ns.appeared) (fx> ov 0))
-              (bump! nsk (fx- (fx+ 1000 ok-bon ov) (fx* rk 20))))))))
+            (when (or (pair? ns.appeared) (fx> ov 0) (fx> page-ent-b 0))
+              (bump! nsk (fx- (fx+ 1000 page-ent-b ok-bon ov) (fx* rk 20))))))))
     (def (score-intra-headings! doc did cur-idx ok-bon ph-bon rk cur-hd-ht)
       (def doc-hd-df (make-hash-table))
       (def (score-sec! s2)
@@ -224,12 +246,13 @@
               (def uniq-hit? #f)
               (for-each
                 (lambda (w)
-                  (when (and (hash-key? idf-ht w) (not (hash-key? cur-hd-ht w)) (not (hash-key? seen-h w)))
-                    (let ((wt  (hash-ref idf-ht w 0))
+                  (when (and (not (hash-key? cur-hd-ht w)) (not (hash-key? seen-h w)))
+                    (let ((wt  (%prefix-idf-weight idf-ht w))
                           (hdf (hash-ref doc-hd-df w 99))
                           (df  (hash-ref dfht w 999999)))
-                      (when (or (and fwd? (fx<= df max-df) (fx>= wt 32))
-                                (and (fx>= (string-length w) 4) (fx<= hdf (if fwd? 2 1))))
+                      (when (and (fx> wt 0)
+                                 (or (and fwd? (fx<= df max-df) (fx>= wt 32))
+                                     (and (fx>= (string-length w) 4) (fx<= hdf (if fwd? 2 1)))))
                         (when (fx<= hdf 1) (set! uniq-hit? #t))
                         (hash-put! seen-h w #t)
                         (set! h-gain (fx+ h-gain (fx+ (if (fx<= hdf 2) 260 0) (fx* wt 4))))))))
@@ -270,7 +293,7 @@
                        800 0))
                    (def cur-hd-ht  (%atom-set (epistemic-extract-multilingual-atoms s.heading)))
                    (def cur-app-ht (%atom-set (epistemic-extract-multilingual-atoms (string-join s.lines "\n"))))
-                   (score-successor! did s.sec-idx ok-bon rk cur-app-ht)
+                   (score-successor! did s.sec-idx s.anchor ok-bon rk cur-app-ht)
                    (score-intra-headings! doc did s.sec-idx ok-bon ph-bon rk cur-hd-ht))
                  (loop tail (fx1+ rk)))))))
         (_ (void))))

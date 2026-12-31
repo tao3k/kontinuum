@@ -12,7 +12,7 @@
 
 (import :std/sync/atomic
         (only-in :clan/poo/object .def)
-        (only-in :std/string/misc string-trim string-join)
+        (only-in :std/string/misc string-trim string-join string-contains)
         (only-in :tao3k/kontinuum/compiler/stratum-graph-kv/core c4-fnv1a-64-string)
         (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-multilingual-structural-atoms
                  epistemic-extract-multilingual-atoms)
@@ -27,7 +27,9 @@
   org-fold-sec-key
   org-fold-clip-str
   org-fold-ci-contains?
+  org-fold-lc-contains?
   org-fold-section-searchable-blob
+  org-fold-store-section-lc-blob
   org-fold-group-atomic-blocks
   ics-unified-org-fold-ingest-document!
   ics-org-fold-compile-micro-graphar)
@@ -70,6 +72,27 @@
 
 (def (org-fold-clip-str (s : :string) (cap : :fixnum)) => :string
   (if (fx<= (string-length s) cap) s (string-append (substring s 0 (max 0 (fx- cap 3))) "...")))
+
+(def (org-fold-lc-contains? (hay-lc : :string) (needle-lc : :string)) => :boolean
+  (if (fx= (string-length needle-lc) 0)
+    #t
+    (and (string-contains hay-lc needle-lc) #t)))
+
+(def (org-fold-store-section-lc-blob (st : ics-unified-org-fold-store) (sk : :string)) => :string
+  (let* ((l0c (ics-unified-org-fold-store-l0-atlas-cache st))
+         (bht (or (hash-ref l0c '__lc_blob_cache__ #f)
+                  (let ((h (make-hash-table)))
+                    (hash-put! l0c '__lc_blob_cache__ h)
+                    h))))
+    (or (hash-ref bht sk #f)
+        (let* ((sec (hash-ref (ics-unified-org-fold-store-section-by-key st) sk #f))
+               (doc (and sec (hash-ref (ics-unified-org-fold-store-doc-by-id st)
+                                       (ics-org-fold-section-doc-id sec) #f)))
+               (val (if (and sec doc)
+                      (string-downcase (org-fold-section-searchable-blob doc sec))
+                      "")))
+          (hash-put! bht sk val)
+          val))))
 
 (def (org-fold-ci-contains? (hay : :string) (needle : :string)) => :boolean
   (let ((hl (string-length hay)) (nl (string-length needle)))
