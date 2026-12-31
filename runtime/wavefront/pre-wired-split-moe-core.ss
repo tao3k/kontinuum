@@ -45,6 +45,7 @@
   pre-wired-split-sync-ind-bind-surge-u64!
   pre-wired-split-sync-ind-unbind-eid!
   pre-wired-split-set-surge-cap-extra!
+  pre-wired-split-set-q2-surge-cap-extra!
   pre-wired-split-try-ind!
   pre-wired-split-try-ind-b1!
   pre-wired-split-ind-batch-ready?
@@ -277,16 +278,21 @@
            (pre-wired-split-up-staging-up-stride su)
            (pre-wired-transient-staging-dn-stride st)))))
 
-(def (pre-wired-split-sync-ind-t2-unbind-slot! stg-up prog pool (s : :fixnum) (surge-lookup-fn #f)) => :void
+(def (pre-wired-split-sync-ind-t2-unbind-slot!
+       stg-up prog pool (s : :fixnum) (surge-lookup-fn #f) (q2-restore-fn #f)) => :void
   (when (pre-wired-split-up-staging? stg-up)
     (expert-slab-split-ind-t2-unbind-slot!
-      (pre-wired-split-up-staging-ind-table (:- stg-up pre-wired-split-up-staging)) prog pool s surge-lookup-fn))
+      (pre-wired-split-up-staging-ind-table (:- stg-up pre-wired-split-up-staging))
+      prog pool s surge-lookup-fn q2-restore-fn))
   (void))
 
-(def (pre-wired-split-sync-ind-t2-bind-slot! stg-up prog pool (s : :fixnum) (li : :fixnum) (eid : :fixnum) (surge-lookup-fn #f)) => :void
+(def (pre-wired-split-sync-ind-t2-bind-slot!
+       stg-up prog pool (s : :fixnum) (li : :fixnum) (eid : :fixnum)
+       (surge-lookup-fn #f) (q2-restore-fn #f)) => :void
   (when (pre-wired-split-up-staging? stg-up)
     (expert-slab-split-ind-t2-bind-slot!
-      (pre-wired-split-up-staging-ind-table (:- stg-up pre-wired-split-up-staging)) prog pool s li eid surge-lookup-fn))
+      (pre-wired-split-up-staging-ind-table (:- stg-up pre-wired-split-up-staging))
+      prog pool s li eid surge-lookup-fn q2-restore-fn))
   (void))
 
 (def (pre-wired-split-sync-ind-unbind! stg-up prog (li : :fixnum) (slot : :fixnum)) => :void
@@ -317,6 +323,11 @@
 (def (pre-wired-split-set-surge-cap-extra! stg-up (extra : :fixnum)) => :void
   (when (pre-wired-split-up-staging? stg-up)
     (expert-slab-split-ind-set-surge-cap-extra! (pre-wired-split-up-staging-ind-table (:- stg-up pre-wired-split-up-staging)) extra))
+  (void))
+
+(def (pre-wired-split-set-q2-surge-cap-extra! stg-up (extra : :fixnum)) => :void
+  (when (pre-wired-split-up-staging? stg-up)
+    (expert-slab-split-ind-set-q2-surge-cap-extra! (pre-wired-split-up-staging-ind-table (:- stg-up pre-wired-split-up-staging)) extra))
   (void))
 
 (def (pre-wired-split-try-ind! stg-up prog enc lvec B os oe pos0 lm? akb rfq live-hot live-h-mbits sub! . fns)

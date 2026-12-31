@@ -84,6 +84,7 @@
   pre-wired-split-sync-ind-bind-surge-u64!
   pre-wired-split-sync-ind-unbind-eid!
   pre-wired-split-set-surge-cap-extra!
+  pre-wired-split-set-q2-surge-cap-extra!
   pre-wired-split-try-ind!
   pre-wired-split-try-ind-b1!
   pre-wired-split-ind-batch-ready?
@@ -167,8 +168,16 @@
               (when (and pool-opt (async-lookahead-gpu-bind-safe? #t #f))
                 (let* ((lslab (pre-wired-transient-staging-lumi-slab stg))
                        (sg-fn (and (lumi-nocache-slab? lslab)
-                                   (lambda (l e) (lumi-nocache-slab-lookup-surge-slot lslab l e)))))
-                  (pre-wired-split-sync-ind-t2-bind-slot! stg-up prog pool-opt s tli te sg-fn)))
+                                   (lambda (l e) (lumi-nocache-slab-lookup-surge-slot lslab l e))))
+                       (q2-rf (and (lumi-nocache-slab? lslab)
+                                   (lambda (l e)
+                                     (let ((q2s (lumi-nocache-slab-lookup-q2-surge-slot lslab l e)))
+                                       (if (fx>= q2s 0)
+                                         (let-values (((ga ua da) (lumi-nocache-slab-q2-surge-slot-gpu-addrs lslab l q2s)))
+                                           (pre-wired-split-sync-ind-bind-surge-u64! stg-up prog l e ga ua da)
+                                           #t)
+                                         #f))))))
+                  (pre-wired-split-sync-ind-t2-bind-slot! stg-up prog pool-opt s tli te sg-fn q2-rf)))
               (set! (pre-wired-transient-staging-madvise-prefetches stg)
                 (fx+ (pre-wired-transient-staging-madvise-prefetches stg) 1))
               (set! (pre-wired-transient-staging-async-la-reaped stg)
@@ -236,6 +245,14 @@
                    (lslab    (pre-wired-transient-staging-lumi-slab stg))
                    (sg-fn    (and (lumi-nocache-slab? lslab)
                                   (lambda (l e) (lumi-nocache-slab-lookup-surge-slot lslab l e))))
+                   (q2-rf    (and (lumi-nocache-slab? lslab)
+                                  (lambda (l e)
+                                    (let ((q2s (lumi-nocache-slab-lookup-q2-surge-slot lslab l e)))
+                                      (if (fx>= q2s 0)
+                                        (let-values (((ga ua da) (lumi-nocache-slab-q2-surge-slot-gpu-addrs lslab l q2s)))
+                                          (pre-wired-split-sync-ind-bind-surge-u64! stg-up prog l e ga ua da)
+                                          #t)
+                                        #f)))))
                    (rle2s    (pre-wired-transient-staging-ring-le2s stg))
                    (rle2s-li (and (fx>= li 0) (fx< li (vector-length rle2s))
                                   (:- (vector-ref rle2s li) :s32vector)))
@@ -267,7 +284,7 @@
                        (s32vector-set! e2s e s)
                        (s32vector-set! rused used-n s)
                        (when pool-opt
-                         (pre-wired-split-sync-ind-t2-bind-slot! stg-up prog pool-opt s li e sg-fn))
+                         (pre-wired-split-sync-ind-t2-bind-slot! stg-up prog pool-opt s li e sg-fn q2-rf))
                        (set! used-n (fx+ used-n 1))
                        (set! hit-n (fx+ hit-n 1)))
                       (else
@@ -289,7 +306,7 @@
                                miss-n sc completed-epoch)
                         (begin
                           (when pool-opt
-                            (pre-wired-split-sync-ind-t2-unbind-slot! stg-up prog pool-opt best-fb sg-fn))
+                            (pre-wired-split-sync-ind-t2-unbind-slot! stg-up prog pool-opt best-fb sg-fn q2-rf))
                           (u8vector-set! pinned best-fb 1)
                           (%t2-ring-replace-slot-map! rlayer reid rcred rle2s best-fb li e)
                           (s32vector-set! e2s e best-fb)
@@ -307,7 +324,7 @@
                         (cond
                           ((eq? act 'evict)
                            (when pool-opt
-                             (pre-wired-split-sync-ind-t2-unbind-slot! stg-up prog pool-opt cur sg-fn))
+                             (pre-wired-split-sync-ind-t2-unbind-slot! stg-up prog pool-opt cur sg-fn q2-rf))
                            (u8vector-set! pinned cur 1)
                            (%t2-ring-replace-slot-map! rlayer reid rcred rle2s cur li e)
                            (s32vector-set! e2s e cur)
@@ -382,7 +399,7 @@
                                           (not (fx= (u8vector-ref pinned cur) 0)) (not (fx= (u8vector-ref rinf cur) 0))
                                           (s32vector-ref rep cur) completed-epoch (s32vector-ref rlayer cur) li (s32vector-ref rcred cur))
                                       (begin
-                                        (pre-wired-split-sync-ind-t2-unbind-slot! stg-up prog pool-opt cur sg-fn)
+                                        (pre-wired-split-sync-ind-t2-unbind-slot! stg-up prog pool-opt cur sg-fn q2-rf)
                                         (u8vector-set! pinned cur 1)
                                         (%t2-ring-replace-slot-map! rlayer reid rcred rle2s cur tli cand-e)
                                         (when (fx< used-n sc) (s32vector-set! rused used-n cur) (set! used-n (fx+ used-n 1)))
@@ -424,7 +441,7 @@
                             (error "pre-wired-split-stage-chunk-with-preadvise!: async direct staging failed" li n-tks arc))))
                       (when (and (fx> la-n 0) pool-opt (async-lookahead-gpu-bind-safe? #t #f))
                         (do ((i 0 (fx+ i 1))) ((fx>= i la-n))
-                          (pre-wired-split-sync-ind-t2-bind-slot! stg-up prog pool-opt (s32vector-ref la-s i) (s32vector-ref la-li i) (s32vector-ref la-e i) sg-fn))
+                          (pre-wired-split-sync-ind-t2-bind-slot! stg-up prog pool-opt (s32vector-ref la-s i) (s32vector-ref la-li i) (s32vector-ref la-e i) sg-fn q2-rf))
                         (set! (pre-wired-transient-staging-madvise-prefetches stg)
                           (fx+ (pre-wired-transient-staging-madvise-prefetches stg) la-n)))))
                   ;; Warm in-RAM page-cache memcpy path (`ev-chunk? = #f`) via N:M Actor pool.
@@ -462,7 +479,7 @@
                 (when pool-opt
                   (do ((i 0 (fx+ i 1))) ((fx>= i miss-n))
                     (pre-wired-split-sync-ind-t2-bind-slot!
-                      stg-up prog pool-opt (s32vector-ref miss-s i) li (s32vector-ref miss-e i) sg-fn)))
+                      stg-up prog pool-opt (s32vector-ref miss-s i) li (s32vector-ref miss-e i) sg-fn q2-rf)))
                 (set! (pre-wired-transient-staging-stage-copies stg)
                   (fx+ (pre-wired-transient-staging-stage-copies stg) miss-n))))))
         e2s))))

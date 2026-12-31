@@ -56,6 +56,7 @@
   entropy-governor-calibrate-t1!
   entropy-governor-seed-t1!
   entropy-governor-invalidate-t1!
+  entropy-governor-clear-live-h!
   entropy-governor-tau-for-width
   entropy-governor-select-width
   entropy-governor-observe-silicon-entropy!
@@ -383,6 +384,14 @@
 ;; clean warm `B=1` observation snaps `t1-ms-ewma` 100% to the new context bucket.
 (def (entropy-governor-invalidate-t1! (gov : entropy-tree-governor)) => :void
   (set! (entropy-tree-governor-t1-obs-count gov) 0)
+  (void))
+
+;; Clear stale cross-turn live entropy latch (`AQS-3a`) while preserving calibrated
+;; `t1-ms-ewma` and `tau-b{2,4,8,16}` so prior-turn spikes never throttle a new turn.
+(def (entropy-governor-clear-live-h! (gov : entropy-tree-governor)) => :void
+  (using (g gov :- entropy-tree-governor)
+    (set! g.live-h-valid? #f)
+    (set! g.live-h-ewma 0.0))
   (void))
 
 (def (entropy-governor-reset! (gov : entropy-tree-governor)) => :void

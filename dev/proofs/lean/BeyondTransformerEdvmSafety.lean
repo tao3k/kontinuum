@@ -126,6 +126,7 @@ import BeyondTransformerEdvm.CudaSTileMpe32Q8Gdn16OoppF16GatewayLaw
 import BeyondTransformerEdvm.ElasticSurgeDflashAndMtpWidthLaw
 import BeyondTransformerEdvm.SurgeWaveUnionDagAndMidturnBlitLaw
 import BeyondTransformerEdvm.ElasticQ2DualTierSurgeLaw
+import BeyondTransformerEdvm.AdaptiveWaterfillQ2SpilloverLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors

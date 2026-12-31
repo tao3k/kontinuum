@@ -24,7 +24,8 @@
                  pre-wired-pool-state pre-wired-pool-state?
                  pre-wired-pool-state-cap-per-layer
                  pre-wired-pool-state-completed-epoch
-                 pre-wired-pool-lookup-slot pre-wired-pool-complete-epoch!)
+                 pre-wired-pool-lookup-slot pre-wired-pool-complete-epoch!
+                 pre-wired-pool-corouter-predict-confident)
         (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
                  host-os-detailed-memory-telemetry
                  host-memory-telemetry-kernel-pressure-level
@@ -290,11 +291,13 @@
 (def (%load-or-requant-q2-plans!
        (drv : pre-wired-expert-slab-driver) (ls : lumi-nocache-slab)
        (l : :fixnum) (lay : pre-wired-slab-layer) (plans : :list)
-       owner-tag ufn bfn (tmp-gu : :fixnum) (tmp-dn : :fixnum)) => :fixnum
+       owner-tag ufn bfn (tmp-gu : :fixnum) (tmp-up : :fixnum) (tmp-dn : :fixnum)) => :fixnum
   (if (or (null? plans) (not (lumi-nocache-slab-q2-supported? ls)))
     0
     (let* ((stg     (:- (pre-wired-expert-slab-driver-staging drv) pre-wired-transient-staging))
+           (sup     (pre-wired-expert-slab-driver-split-up drv))
            (pool    (:- (pre-wired-expert-slab-driver-pool drv) pre-wired-pool-state))
+           (sp?     (pre-wired-slab-layer-split-gu? lay))
            (sc      (pre-wired-transient-staging-stage-cap stg))
            (rlayer  (pre-wired-transient-staging-ring-slot-layer stg))
            (reid    (pre-wired-transient-staging-ring-slot-eid stg))
@@ -305,8 +308,14 @@
                          (:- (vector-ref rle2s l) :s32vector)))
            (comp-ep (pre-wired-pool-state-completed-epoch pool))
            (t2-gu   (pre-wired-transient-staging-stage-gu-buf stg))
+           (t2-up   (if (and sp? (pre-wired-split-up-staging? sup))
+                      (pre-wired-split-up-staging-stage-up-buf (:- sup pre-wired-split-up-staging))
+                      -1))
            (t2-dn   (pre-wired-transient-staging-stage-dn-buf stg))
            (t2-gs   (pre-wired-transient-staging-gu-stride stg))
+           (t2-us   (if (and sp? (pre-wired-split-up-staging? sup))
+                      (pre-wired-split-up-staging-up-stride (:- sup pre-wired-split-up-staging))
+                      0))
            (t2-ds   (pre-wired-transient-staging-dn-stride stg))
            (q2cap   (lumi-nocache-slab-q2-surge-cap ls))
            (nvme-ps '())
@@ -319,6 +328,7 @@
                          (s32vector-ref rle2-l eid)
                          -1)))
             (if (and (fx>= t2s 0) (fx< t2s sc)
+                     (or (not sp?) (fx>= t2-up 0))
                      (ewm.srm-t2-to-surge-blit-admissible?
                        (lumi-nocache-slab-closed? ls)
                        (not (fx= (u8vector-ref rinf t2s) 0))
@@ -328,7 +338,8 @@
                        (s32vector-ref rep t2s) comp-ep)
                      (lumi-nocache-slab-requant-buf-to-q2-surge!
                        ls l eid slot owner-tag
-                       t2-gu (* t2s t2-gs) t2-dn (* t2s t2-ds) ufn bfn #f))
+                       t2-gu (* t2s t2-gs) t2-dn (* t2s t2-ds) ufn bfn #f
+                       t2-up (* t2s t2-us)))
               (set! reqed (fx+ reqed 1))
               (set! nvme-ps (cons mp nvme-ps)))))
         plans)
@@ -337,30 +348,37 @@
              (lumi-nocache-slab-load-q2-surge-plans!
                ls l (pre-wired-slab-layer-gu-base-off lay)
                (pre-wired-slab-layer-dn-base-off lay)
-               (reverse nvme-ps) owner-tag ufn bfn tmp-gu tmp-dn 4)
+               (reverse nvme-ps) owner-tag ufn bfn tmp-gu tmp-dn 4
+               (pre-wired-slab-layer-up-base-off lay) tmp-up)
              0)))))
 
-;; Allocate a reusable transient 4-slot Q4 staging pair (`storage_kind = 2`, `~13 MiB`)
-;; across the 30-layer mount/refresh loop and free unconditionally on exit (`0 B` persistent).
+;; Allocate a reusable transient 4-slot Q4 staging set (`storage_kind = 2`) across the
+;; layer mount/refresh loop and free unconditionally on exit (`0 B` persistent overhead).
 (def (%with-q2-transient-stg ls (want-q2? : :boolean) body-fn)
   (if (not (and want-q2? (lumi-nocache-slab-q2-supported? ls)))
-    (body-fn -1 -1)
+    (body-fn -1 -1 -1)
     (let* ((prog (lumi-nocache-slab-prog ls))
            (nl   (lumi-nocache-slab-n-layers ls))
+           (sp?  (lumi-nocache-slab-split-gu? ls))
            (gsv  (lumi-nocache-slab-gu-strides ls))
+           (usv  (lumi-nocache-slab-up-strides ls))
            (dsv  (lumi-nocache-slab-dn-strides ls))
            (mgs  (let lp ((l 0) (m 0)) (if (fx>= l nl) m (lp (fx+ l 1) (max m (vector-ref gsv l))))))
+           (mus  (if sp? (let lp ((l 0) (m 0)) (if (fx>= l nl) m (lp (fx+ l 1) (max m (vector-ref usv l))))) 0))
            (mds  (let lp ((l 0) (m 0)) (if (fx>= l nl) m (lp (fx+ l 1) (max m (vector-ref dsv l))))))
            (tgu  (gpu-prog-alloc-raw-buf! prog (* 4 mgs) 2))
-           (tdn  (if (fx>= tgu 0) (gpu-prog-alloc-raw-buf! prog (* 4 mds) 2) -1)))
+           (tup  (if (and sp? (fx>= tgu 0)) (gpu-prog-alloc-raw-buf! prog (* 4 mus) 2) -1))
+           (tdn  (if (and (fx>= tgu 0) (or (not sp?) (fx>= tup 0))) (gpu-prog-alloc-raw-buf! prog (* 4 mds) 2) -1)))
       (try
-        (body-fn tgu tdn)
+        (body-fn tgu tup tdn)
         (finally
           (when (fx>= tgu 0) (gpu-prog-free-buf! prog tgu))
+          (when (and sp? (fx>= tup 0)) (gpu-prog-free-buf! prog tup))
           (when (fx>= tdn 0) (gpu-prog-free-buf! prog tdn)))))))
 
-;; Compute Dual-Tier (`Q4` Hot Core + `Q2_0_OPT` Warm Tail) Surge caps via `EQD-1`
-;; inside the exact calm `OEH-1` Surge RAM envelope (`0 B` extra RAM, `0` empty Surge!).
+;; Compute Dual-Tier (`Q4` Hot Core + `Q2_0_OPT` Warm Tail) Surge caps via `AQS-1`
+;; exact integer water-filling (`100%` exact `Q4` when compact, minimal `Q4->Q2`
+;; trade-off when wide, strictly inside calm `OEH-1` Surge RAM envelope!).
 (def (%compute-dual-tier-surge-caps
        (bk : ontology-intent-residency-bank) (ls : lumi-nocache-slab)
        env (max-c : :fixnum))
@@ -378,22 +396,13 @@
                    (pre-wired-slab-layer-up-stride lay0)
                    (pre-wired-slab-layer-dn-stride lay0)))
          (q4k   (:- (quotient (+ sbyte 1023) 1024) :fixnum))
-         (q2k   (ewm.eqd-q2-slice-kib H ffe))
+         (q2k   (ewm.aqs-split-gu-q2-slice-kib H ffe))
          (smib  (ewm.oeh-adaptive-envelope-plan-surge-extra-mib env))
-         (q2ok? (and (lumi-nocache-slab-q2-supported? ls) (fx> q2k 0))))
-    (let-values (((raw-q4 raw-q2)
-                  (ewm.eqd-dual-tier-surge-partition q2ok? smib bcap nl E K q4k q2k)))
-      (let ((tot-max (fx+ raw-q4 raw-q2)))
-        (cond
-          ((or (fx<= max-c 0) (fx<= tot-max 0))
-           (values 0 0))
-          ((fx<= raw-q2 0)
-           (values (ewm.swu-working-set-surge-target raw-q4 bcap E K max-c #t) 0))
-          (else
-           (let* ((want-tot (ewm.swu-working-set-surge-target tot-max bcap E K (fx+ max-c K) #t))
-                  (want-q4  (fxmin raw-q4 want-tot))
-                  (want-q2  (fxmin raw-q2 (fxmax 0 (fx- want-tot want-q4)))))
-             (values want-q4 want-q2))))))))
+         (q2ok?   (and (lumi-nocache-slab-q2-supported? ls) (fx> q2k 0)))
+         (ws-need (if (fx<= max-c 0)
+                    0
+                    (ewm.swu-working-set-surge-target (fxmax 0 (fx- E bcap)) bcap E K (fx+ max-c K) #t))))
+    (ewm.aqs-waterfill-dual-tier-partition q2ok? smib bcap nl E K q4k q2k ws-need)))
 
 (def (%sync-driver-surge-extra! (drv : pre-wired-expert-slab-driver)
                                 (q4-extra : :fixnum) (q2-extra : :fixnum := 0)) => :void
@@ -403,7 +412,8 @@
       (pre-wired-transient-set-surge-cap-extra! (:- stg pre-wired-transient-staging) q4-extra)
       (pre-wired-transient-set-q2-surge-cap-extra! (:- stg pre-wired-transient-staging) q2-extra))
     (when (pre-wired-split-up-staging? sup)
-      (pre-wired-split-set-surge-cap-extra! sup q4-extra)))
+      (pre-wired-split-set-surge-cap-extra! sup q4-extra)
+      (pre-wired-split-set-q2-surge-cap-extra! sup q2-extra)))
   (void))
 
 (def (%driver-surge-bind/unbind (drv : pre-wired-expert-slab-driver))
@@ -498,7 +508,7 @@
                  (let ((owner-tag (if (pair? focal-concepts) (car focal-concepts) "intent"))
                        (rle2s     (pre-wired-transient-staging-ring-le2s stg)))
                    (%with-q2-transient-stg ls (fx> want-q2 0)
-                     (lambda (tgu tdn)
+                     (lambda (tgu tup tdn)
                        (do ((l 0 (fx+ l 1))) ((fx>= l nl))
                          (let* ((lay     (:- (vector-ref lays l) pre-wired-slab-layer))
                                 (cands   (vector-ref cands-v l))
@@ -567,6 +577,31 @@
                                           (u8vector-set! seen e 1)
                                           (set! q2-ps (cons (cons e fs) q2-ps))
                                           (set! q2-i (fx+ fs 1))))))))))
+                           ;; Phase C (`AQS-2c`): Co-Router transition backfill into any remaining empty
+                           ;; allocated `Q2` slots (`0 B` extra RAM -> pushes Q2 occupancy toward `100%`!).
+                           (when (and q2seid (fx< q2-i want-q2) (fx> l 0))
+                             (let ((anchors (vector-ref cands-v (fx- l 1))))
+                               (for-each
+                                 (lambda (apr)
+                                   (when (fx< q2-i want-q2)
+                                     (for-each
+                                       (lambda (cpr)
+                                         (let ((ce (:- (car cpr) :fixnum)))
+                                           (when (and (fx< q2-i want-q2) (fx>= ce 0) (fx< ce E)
+                                                      (fx= (u8vector-ref seen ce) 0)
+                                                      (fx< (pre-wired-pool-lookup-slot pool l ce) 0)
+                                                      (fx< (lumi-nocache-slab-lookup-any-surge-slot ls l ce) 0))
+                                             (let ((fs (let flp ((s q2-i))
+                                                         (cond ((fx>= s want-q2) -1)
+                                                               ((fx< (s32vector-ref q2seid s) 0) s)
+                                                               (else (flp (fx+ s 1)))))))
+                                               (when (fx>= fs 0)
+                                                 (u8vector-set! seen ce 1)
+                                                 (set! q2-ps (cons (cons ce fs) q2-ps))
+                                                 (set! q2-i (fx+ fs 1)))))))
+                                       (pre-wired-pool-corouter-predict-confident
+                                         pool (fx- l 1) (:- (car apr) :fixnum) 1 (fx- want-q2 q2-i)))))
+                                 anchors)))
                            (when (pair? q4-ps)
                              (set! loaded
                                (fx+ loaded
@@ -576,7 +611,7 @@
                              (set! loaded
                                (fx+ loaded
                                     (%load-or-requant-q2-plans!
-                                      drv ls l lay (reverse q2-ps) owner-tag ufn bfn tgu tdn))))))))
+                                      drv ls l lay (reverse q2-ps) owner-tag ufn bfn tgu tup tdn))))))))
                    (%sync-driver-surge-extra!
                      drv (lumi-nocache-slab-surge-cap ls) (lumi-nocache-slab-q2-surge-cap ls))
                    (set! (ontology-intent-residency-bank-hot-loaded-exps bk)
@@ -705,7 +740,7 @@
           (pre-wired-transient-reap-async-lookahead! stg pool -1))
         (let-values (((bfn ufn) (%driver-surge-bind/unbind drv)))
           (%with-q2-transient-stg ls (fx> cur-q2 0)
-            (lambda (tgu tdn)
+            (lambda (tgu tup tdn)
               (do ((l 0 (fx+ l 1))) ((fx>= l nl))
                 (let* ((lay      (:- (vector-ref lays l) pre-wired-slab-layer))
                        (seid4    (and (fx> cur-q4 0)
@@ -795,8 +830,30 @@
                                                     #f #f #f prs swp rep2 cur-q2 c-aff va2 hyst))
                                          (u8vector-set! pin2 vic2 1)
                                          (set! q2-plans (cons (cons eid vic2) q2-plans))
-                                         (set! rep2 (fx+ rep2 1))))))))))))
+                                         (set! rep2 (fx+ rep2 1)))))))))))))
                     cands)
+                  ;; `AQS-2c`: Backfill any remaining empty `Q2` slots via co-router successors (`0 B` RAM).
+                  (when (and seid2 (fx> l 0))
+                    (let ((E0 (ontology-intent-residency-bank-n-experts bk))
+                          (prev-c (%top-concept-experts-for-layer bk pool (fx- l 1) focal-concepts 8)))
+                      (for-each
+                        (lambda (apr)
+                          (for-each
+                            (lambda (cpr)
+                              (let ((ce (:- (car cpr) :fixnum)))
+                                (when (and (fx>= ce 0) (fx< ce E0)
+                                           (fx< (pre-wired-pool-lookup-slot pool l ce) 0)
+                                           (fx< (lumi-nocache-slab-lookup-any-surge-slot ls l ce) 0)
+                                           (not (assv ce q2-plans)))
+                                  (let ((fs (let flp ((s 0))
+                                              (cond ((fx>= s cur-q2) -1)
+                                                    ((and (fx= (u8vector-ref pin2 s) 0) (fx< (s32vector-ref seid2 s) 0)) s)
+                                                    (else (flp (fx+ s 1)))))))
+                                    (when (fx>= fs 0)
+                                      (u8vector-set! pin2 fs 1)
+                                      (set! q2-plans (cons (cons ce fs) q2-plans)))))))
+                            (pre-wired-pool-corouter-predict-confident pool (fx- l 1) (:- (car apr) :fixnum) 1 6)))
+                        prev-c)))
                   (when (pair? q4-plans)
                     (set! loaded
                       (fx+ loaded
@@ -806,11 +863,11 @@
                     (set! loaded
                       (fx+ loaded
                            (%load-or-requant-q2-plans!
-                             drv ls l lay (reverse q2-plans) owner ufn bfn tgu tdn))))
+                             drv ls l lay (reverse q2-plans) owner ufn bfn tgu tup tdn))))
                   (vector-set! preds-v l
                     (let plp ((xs cands) (k 0) (out '()))
                       (if (or (null? xs) (fx>= k 6)) (reverse out)
-                        (plp (cdr xs) (fx+ k 1) (cons (car (car xs)) out)))))))))))
+                        (plp (cdr xs) (fx+ k 1) (cons (car (car xs)) out))))))))))
         (pre-wired-transient-set-ontology-preds! stg preds-v)
         (set! (ontology-intent-residency-bank-hot-loaded-exps bk)
           (fx+ (ontology-intent-residency-bank-hot-loaded-exps bk) loaded))
@@ -996,7 +1053,8 @@
                                 ((and (or (fx= act 3) (fx= act 4)) (fx>= vic2 0) (fx< vic2 q2cap))
                                  (when (lumi-nocache-slab-requant-buf-to-q2-surge!
                                          ls li e vic2 owner
-                                         t2-gu (* t2s t2-gs) t2-dn (* t2s t2-ds) ufn bfn #f)
+                                         t2-gu (* t2s t2-gs) t2-dn (* t2s t2-ds) ufn bfn #f
+                                         t2-up (* t2s t2-us))
                                    (set! blitted (fx+ blitted 1))
                                    (set! (ontology-intent-residency-bank-midturn-wave-cnt bk)
                                      (fx+ (ontology-intent-residency-bank-midturn-wave-cnt bk) 1))

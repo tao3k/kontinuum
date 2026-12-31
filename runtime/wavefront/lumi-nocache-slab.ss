@@ -31,9 +31,11 @@
   lumi-nocache-slab-create!
   lumi-nocache-slab-configure-q2-meta!
   lumi-nocache-slab-tier1-arg
+  lumi-nocache-slab-t1-slot-eid
   lumi-nocache-slab-slot-gpu-addrs
   lumi-nocache-slab-load-plans!
   lumi-nocache-slab-blit-t2-to-t1!
+  lumi-nocache-slab-blit-q4-surge-to-t1!
   lumi-nocache-slab-record-evicts!
   lumi-nocache-slab-mount-dual-surge!
   lumi-nocache-slab-mount-surge!
@@ -43,6 +45,7 @@
   lumi-nocache-slab-evict-q2-eid!
   lumi-nocache-slab-requant-buf-to-q2-surge!
   lumi-nocache-slab-demote-q4-slot-to-q2!
+  lumi-nocache-slab-demote-t1-slot-to-q2!
   lumi-nocache-slab-load-q2-surge-plans!
   lumi-nocache-slab-causal-unload-owner!
   lumi-nocache-slab-lookup-surge-slot
@@ -99,14 +102,17 @@
    (q2-surge-cap       : :fixnum)
    (q2-surge-mib       : :fixnum)
    (q2-gu-strides      : :t)
+   (q2-up-strides      : :t)
    (q2-dn-strides      : :t)
    (q2-gu-types        : :t)
    (q2-dn-types        : :t)
    (q2-gu-nblks        : :t)
    (q2-dn-nblks        : :t)
    (q2-surge-gu-bufs   : :t)
+   (q2-surge-up-bufs   : :t)
    (q2-surge-dn-bufs   : :t)
    (q2-surge-gu-bases  : :t)
+   (q2-surge-up-bases  : :t)
    (q2-surge-dn-bases  : :t)
    (q2-surge-e2s-vec   : :t)
    (q2-surge-slot-eids : :t)
@@ -116,9 +122,13 @@
    (pso-req-q4-k       : :fixnum)
    (pso-req-q5-0       : :fixnum)
    (pso-req-q8-0       : :fixnum)
+   (pso-req-q6-k       : :fixnum)
    (req-tape-u8        : :t)
    (q2-requants        : :fixnum)
    (q2-demotions       : :fixnum)
+   (q2-t1-spills       : :fixnum)
+   (q4-to-t1-blits     : :fixnum)
+   (t1-slot-eids       : :t)
    (q2-causal-u        : :fixnum)
    ;; Telemetry
    (nocache-loads   : :fixnum)
@@ -251,7 +261,9 @@
                           (lambda (l) (s32vector-ref lcaps l)) gstrs ustrs dstrs)))
             (if (not ok?)
               (begin (gpu-prog-free-buf! prog tbuf) #f)
-              (begin
+              (let ((t1se (make-vector nl #f)))
+                (do ((l 0 (fx+ l 1))) ((fx>= l nl))
+                  (vector-set! t1se l (make-s32vector (fxmax 1 (s32vector-ref lcaps l)) -1)))
                 (gpu-prog-set-suppress-mmap-advise! prog #t)
                 (make-lumi-nocache-slab
                   prog mmap-idx nl split-gu?
@@ -261,7 +273,7 @@
                   lcaps gbufs ubufs dbufs gbases ubases dbases gstrs ustrs dstrs
                   tbuf tmp2
                   0 0 0 #f #f #f #f #f #f #f #f #f #f
-                  #f 0 0 #f #f #f #f #f #f #f #f #f #f #f #f #f #f -1 -1 -1 -1 #f 0 0 0
+                  #f 0 0 #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f -1 -1 -1 -1 -1 #f 0 0 0 0 t1se 0
                   0 0 0 0 0 0 0 0 0 0 0 #f)))))))))
 
 (def (%q2-ceil-div (a : :fixnum) (b : :fixnum)) => :fixnum
@@ -273,6 +285,7 @@
     ((6)  (lumi-nocache-slab-pso-req-q5-0 slab))
     ((8)  (lumi-nocache-slab-pso-req-q8-0 slab))
     ((12) (lumi-nocache-slab-pso-req-q4-k slab))
+    ((14) (lumi-nocache-slab-pso-req-q6-k slab))
     (else -1)))
 
 (def (%q2-src-stride-matches? (qt : :fixnum) (row-dim : :fixnum) (nblks : :fixnum) (stride : :integer)) => :boolean
@@ -283,28 +296,35 @@
     ((12) (and (fx= (fxand row-dim 255) 0)
                (fx= (fxand nblks 7) 0)
                (= (* (quotient nblks 8) 144) stride)))
+    ((14) (and (fx= (fxand row-dim 255) 0)
+               (fx= (fxand nblks 7) 0)
+               (= (* (quotient nblks 8) 210) stride)))
     (else #f)))
 
 ;; Probe per-layer shapes, exact source quant strides, and online GPU Lloyd-Max
-;; requantizer PSOs so `Q2_0_OPT` Dual-Tier Surge activates strictly when exact.
+;; requantizer PSOs (`Q4_0`, `Q4_K`, `Q5_0`, `Q8_0`, `Q6_K`) for BOTH Fused-GU
+;; AND Split-GU (`AQS-5`) so `Q2_0_OPT` Dual-Tier Surge activates strictly when exact.
 (def (lumi-nocache-slab-configure-q2-meta!
        (slab : lumi-nocache-slab)
        (H-fn : :procedure) (ffe-fn : :procedure)
        (gu-type-fn : :procedure) (dn-type-fn : :procedure)) => :boolean
-  (if (or (lumi-nocache-slab-closed? slab)
-          (lumi-nocache-slab-split-gu? slab))
+  (if (lumi-nocache-slab-closed? slab)
     (begin
       (set! (lumi-nocache-slab-q2-supported? slab) #f)
       #f)
     (let* ((prog   (lumi-nocache-slab-prog slab))
            (nl     (lumi-nocache-slab-n-layers slab))
+           (sp?    (lumi-nocache-slab-split-gu? slab))
            (gstrs  (lumi-nocache-slab-gu-strides slab))
+           (ustrs  (lumi-nocache-slab-up-strides slab))
            (dstrs  (lumi-nocache-slab-dn-strides slab))
            (p-q40  (gpu-prog-resolve-pso! prog 1 "mg_requant_q4_0_to_q2_0" -1 0 0 0 0))
            (p-q4k  (gpu-prog-resolve-pso! prog 1 "mg_requant_q4_k_to_q2_0" -1 0 0 0 0))
            (p-q50  (gpu-prog-resolve-pso! prog 1 "mg_requant_q5_0_to_q2_0" -1 0 0 0 0))
            (p-q80  (gpu-prog-resolve-pso! prog 1 "mg_requant_q8_0_to_q2_0" -1 0 0 0 0))
+           (p-q6k  (gpu-prog-resolve-pso! prog 1 "mg_requant_q6_k_to_q2_0" -1 0 0 0 0))
            (q2gs   (make-vector nl 0))
+           (q2us   (make-vector (if sp? nl 0) 0))
            (q2ds   (make-vector nl 0))
            (q2gt   (make-s32vector nl -1))
            (q2dt   (make-s32vector nl -1))
@@ -315,6 +335,7 @@
       (set! (lumi-nocache-slab-pso-req-q4-k slab) p-q4k)
       (set! (lumi-nocache-slab-pso-req-q5-0 slab) p-q50)
       (set! (lumi-nocache-slab-pso-req-q8-0 slab) p-q80)
+      (set! (lumi-nocache-slab-pso-req-q6-k slab) p-q6k)
       (do ((l 0 (fx+ l 1))) ((or (not ok?) (fx>= l nl)))
         (let* ((H    (:- (H-fn l) :fixnum))
                (ffe  (:- (ffe-fn l) :fixnum))
@@ -323,16 +344,18 @@
                (pg   (%q2-pso-for-type slab gt))
                (pd   (%q2-pso-for-type slab dt))
                (gnb  (if (and (fx> H 0) (fx> ffe 0) (fx= (fxand H 31) 0))
-                       (fx* (fx* 2 ffe) (fxarithmetic-shift-right H 5))
+                       (fx* (if sp? ffe (fx* 2 ffe)) (fxarithmetic-shift-right H 5))
                        0))
                (dnb  (if (and (fx> H 0) (fx> ffe 0) (fx= (fxand ffe 31) 0))
                        (fx* H (fxarithmetic-shift-right ffe 5))
                        0)))
           (if (and (fx>= pg 0) (fx>= pd 0) (fx> gnb 0) (fx> dnb 0)
                    (%q2-src-stride-matches? gt H gnb (vector-ref gstrs l))
+                   (or (not sp?) (%q2-src-stride-matches? gt H gnb (vector-ref ustrs l)))
                    (%q2-src-stride-matches? dt ffe dnb (vector-ref dstrs l)))
             (begin
               (vector-set! q2gs l (* gnb 10))
+              (when sp? (vector-set! q2us l (* gnb 10)))
               (vector-set! q2ds l (* dnb 10))
               (s32vector-set! q2gt l gt)
               (s32vector-set! q2dt l dt)
@@ -342,12 +365,13 @@
       (if ok?
         (begin
           (set! (lumi-nocache-slab-q2-gu-strides slab) q2gs)
+          (set! (lumi-nocache-slab-q2-up-strides slab) q2us)
           (set! (lumi-nocache-slab-q2-dn-strides slab) q2ds)
           (set! (lumi-nocache-slab-q2-gu-types slab) q2gt)
           (set! (lumi-nocache-slab-q2-dn-types slab) q2dt)
           (set! (lumi-nocache-slab-q2-gu-nblks slab) q2gnb)
           (set! (lumi-nocache-slab-q2-dn-nblks slab) q2dnb)
-          (set! (lumi-nocache-slab-req-tape-u8 slab) (make-u8vector (fx* 16 +dev-disp-bytes+) 0))
+          (set! (lumi-nocache-slab-req-tape-u8 slab) (make-u8vector (fx* 24 +dev-disp-bytes+) 0))
           (set! (lumi-nocache-slab-q2-supported? slab) #t)
           #t)
         (begin
@@ -366,6 +390,25 @@
                 ((up) (vector-ref (lumi-nocache-slab-up-strides slab) li))
                 (else (vector-ref (lumi-nocache-slab-dn-strides slab) li)))))
     (list arg-slot (%h-dev bid) (* slot str))))
+
+(def (lumi-nocache-slab-t1-slot-eid (slab : :t) (li : :fixnum) (slot : :fixnum)) => :fixnum
+  (if (not (lumi-nocache-slab? slab))
+    -1
+    (let ((tv (lumi-nocache-slab-t1-slot-eids (:- slab lumi-nocache-slab))))
+      (if (and (vector? tv) (fx>= li 0) (fx< li (vector-length tv)))
+        (let ((v (:- (vector-ref tv li) :s32vector)))
+          (if (and (fx>= slot 0) (fx< slot (s32vector-length v)))
+            (s32vector-ref v slot)
+            -1))
+        -1))))
+
+(def (%record-t1-slot-eid! (slab : lumi-nocache-slab) (li : :fixnum) (slot : :fixnum) (eid : :fixnum)) => :void
+  (let ((tv (lumi-nocache-slab-t1-slot-eids slab)))
+    (when (and (vector? tv) (fx>= li 0) (fx< li (vector-length tv)))
+      (let ((v (:- (vector-ref tv li) :s32vector)))
+        (when (and (fx>= slot 0) (fx< slot (s32vector-length v)))
+          (s32vector-set! v slot eid)))))
+  (void))
 
 (def (lumi-nocache-slab-slot-gpu-addrs
        (slab : lumi-nocache-slab) (li : :fixnum) (slot : :fixnum))
@@ -422,6 +465,7 @@
           (when (not (fx= arc 0))
             (error "lumi-nocache-slab-load-plans!: async F_NOCACHE Tier-1 DMA failed"
                    li n-tks arc))))
+      (for-each (lambda (mp) (%record-t1-slot-eid! slab li (:- (cdr mp) :fixnum) (:- (car mp) :fixnum))) bind-plans)
       (set! (lumi-nocache-slab-nocache-loads slab)
         (fx+ (lumi-nocache-slab-nocache-loads slab) cnt))
       (set! (lumi-nocache-slab-nocache-bytes slab)
@@ -433,7 +477,8 @@
 (def (lumi-nocache-slab-blit-t2-to-t1!
        (slab : lumi-nocache-slab) (li : :fixnum) (t1-slot : :fixnum)
        (t2-gu-buf : :fixnum) (t2-up-buf : :fixnum) (t2-dn-buf : :fixnum)
-       (t2-slot : :fixnum) (t2-gs : :integer) (t2-us : :integer) (t2-ds : :integer)) => :boolean
+       (t2-slot : :fixnum) (t2-gs : :integer) (t2-us : :integer) (t2-ds : :integer)
+       (eid : :fixnum := -1)) => :boolean
   (if (lumi-nocache-slab-closed? slab)
     #f
     (let* ((prog (lumi-nocache-slab-prog slab))
@@ -448,8 +493,40 @@
       (when (and sp? (fx>= t2-up-buf 0) (fx>= ubuf 0) (> us 0))
         (gpu-prog-copy-buf! prog t2-up-buf (* t2-slot t2-us) prog ubuf (* t1-slot us) us))
       (gpu-prog-copy-buf! prog t2-dn-buf (* t2-slot t2-ds) prog dbuf (* t1-slot ds) ds)
+      (when (fx>= eid 0) (%record-t1-slot-eid! slab li t1-slot eid))
       (set! (lumi-nocache-slab-t2-to-t1-blits slab)
         (fx+ (lumi-nocache-slab-t2-to-t1-blits slab) 1))
+      (set! (lumi-nocache-slab-t2-blit-bytes slab)
+        (+ (lumi-nocache-slab-t2-blit-bytes slab) gs us ds))
+      #t)))
+
+;; Zero-NVMe GPU-to-GPU Promotion (`AQS-2b`):
+;; copies an exact `Q4` expert already resident in `Q4` Surge directly into Tier-1 (`~5 us, 0 B NVMe!`).
+(def (lumi-nocache-slab-blit-q4-surge-to-t1!
+       (slab : lumi-nocache-slab) (li : :fixnum) (t1-slot : :fixnum)
+       (q4-slot : :fixnum) (eid : :fixnum := -1)) => :boolean
+  (if (or (lumi-nocache-slab-closed? slab)
+          (fx<= (lumi-nocache-slab-surge-cap slab) 0)
+          (fx< q4-slot 0) (fx>= q4-slot (lumi-nocache-slab-surge-cap slab)))
+    #f
+    (let* ((prog  (lumi-nocache-slab-prog slab))
+           (sp?   (lumi-nocache-slab-split-gu? slab))
+           (sgbuf (s32vector-ref (:- (lumi-nocache-slab-surge-gu-bufs slab) :s32vector) li))
+           (subuf (if sp? (s32vector-ref (:- (lumi-nocache-slab-surge-up-bufs slab) :s32vector) li) -1))
+           (sdbuf (s32vector-ref (:- (lumi-nocache-slab-surge-dn-bufs slab) :s32vector) li))
+           (gbuf  (s32vector-ref (lumi-nocache-slab-gu-bufs slab) li))
+           (ubuf  (if sp? (s32vector-ref (lumi-nocache-slab-up-bufs slab) li) -1))
+           (dbuf  (s32vector-ref (lumi-nocache-slab-dn-bufs slab) li))
+           (gs    (vector-ref (lumi-nocache-slab-gu-strides slab) li))
+           (us    (if sp? (vector-ref (lumi-nocache-slab-up-strides slab) li) 0))
+           (ds    (vector-ref (lumi-nocache-slab-dn-strides slab) li)))
+      (gpu-prog-copy-buf! prog sgbuf (* q4-slot gs) prog gbuf (* t1-slot gs) gs)
+      (when (and sp? (fx>= subuf 0) (fx>= ubuf 0) (> us 0))
+        (gpu-prog-copy-buf! prog subuf (* q4-slot us) prog ubuf (* t1-slot us) us))
+      (gpu-prog-copy-buf! prog sdbuf (* q4-slot ds) prog dbuf (* t1-slot ds) ds)
+      (when (fx>= eid 0) (%record-t1-slot-eid! slab li t1-slot eid))
+      (set! (lumi-nocache-slab-q4-to-t1-blits slab)
+        (fx+ (lumi-nocache-slab-q4-to-t1-blits slab) 1))
       (set! (lumi-nocache-slab-t2-blit-bytes slab)
         (+ (lumi-nocache-slab-t2-blit-bytes slab) gs us ds))
       #t)))
@@ -496,13 +573,13 @@
                          (values #t #f #f #f #f #f #f 0))))
            (if (not ok4?)
              #f
-             (let-values (((ok2? q2gb _q2ub q2db q2ga _q2ua q2da tot2-b)
+             (let-values (((ok2? q2gb q2ub q2db q2ga q2ua q2da tot2-b)
                            (if (fx> eff-q2 0)
                              (%alloc-layer-slabs!
-                               prog tbuf tmp2 nl #f
+                               prog tbuf tmp2 nl sp?
                                (lambda (_l) eff-q2)
                                (:- (lumi-nocache-slab-q2-gu-strides slab) :vector)
-                               '#()
+                               (if sp? (:- (lumi-nocache-slab-q2-up-strides slab) :vector) '#())
                                (:- (lumi-nocache-slab-q2-dn-strides slab) :vector))
                              (values #t #f #f #f #f #f #f 0))))
                (if (not ok2?)
@@ -543,8 +620,10 @@
                    (set! (lumi-nocache-slab-q2-surge-cap slab) eff-q2)
                    (set! (lumi-nocache-slab-q2-surge-mib slab) (:- (quotient (+ tot2-b 1048575) 1048576) :fixnum))
                    (set! (lumi-nocache-slab-q2-surge-gu-bufs slab) q2gb)
+                   (set! (lumi-nocache-slab-q2-surge-up-bufs slab) q2ub)
                    (set! (lumi-nocache-slab-q2-surge-dn-bufs slab) q2db)
                    (set! (lumi-nocache-slab-q2-surge-gu-bases slab) q2ga)
+                   (set! (lumi-nocache-slab-q2-surge-up-bases slab) q2ua)
                    (set! (lumi-nocache-slab-q2-surge-dn-bases slab) q2da)
                    (set! (lumi-nocache-slab-q2-surge-e2s-vec slab) q2e2sv)
                    (set! (lumi-nocache-slab-q2-surge-slot-eids slab) q2seid)
@@ -621,12 +700,17 @@
 
 (def (lumi-nocache-slab-q2-surge-slot-gpu-addrs
        (slab : lumi-nocache-slab) (li : :fixnum) (slot : :fixnum))
-  (let* ((ga (+ (vector-ref (:- (lumi-nocache-slab-q2-surge-gu-bases slab) :vector) li)
-                (* slot (vector-ref (:- (lumi-nocache-slab-q2-gu-strides slab) :vector) li))))
-         (da (+ (vector-ref (:- (lumi-nocache-slab-q2-surge-dn-bases slab) :vector) li)
-                (* slot (vector-ref (:- (lumi-nocache-slab-q2-dn-strides slab) :vector) li)))))
+  (let* ((sp? (lumi-nocache-slab-split-gu? slab))
+         (ga  (+ (vector-ref (:- (lumi-nocache-slab-q2-surge-gu-bases slab) :vector) li)
+                 (* slot (vector-ref (:- (lumi-nocache-slab-q2-gu-strides slab) :vector) li))))
+         (ua  (if sp?
+                (+ (vector-ref (:- (lumi-nocache-slab-q2-surge-up-bases slab) :vector) li)
+                   (* slot (vector-ref (:- (lumi-nocache-slab-q2-up-strides slab) :vector) li)))
+                0))
+         (da  (+ (vector-ref (:- (lumi-nocache-slab-q2-surge-dn-bases slab) :vector) li)
+                 (* slot (vector-ref (:- (lumi-nocache-slab-q2-dn-strides slab) :vector) li)))))
     (values (bitwise-ior ga +eqd-q2-addr-tag+)
-            0
+            (if sp? (bitwise-ior ua +eqd-q2-addr-tag+) 0)
             (bitwise-ior da +eqd-q2-addr-tag+))))
 
 (def (lumi-nocache-slab-surge-live-at (slab : :t) (li : :fixnum)) => :fixnum
@@ -838,78 +922,95 @@
        (src-gu-buf : :fixnum) (src-gu-off : :integer)
        (src-dn-buf : :fixnum) (src-dn-off : :integer)
        unbind-ind-fn bind-ind-fn
-       (is-demotion? : :boolean := #f)) => :boolean
-  (if (or (lumi-nocache-slab-closed? slab)
-          (not (lumi-nocache-slab-q2-supported? slab))
-          (fx<= (lumi-nocache-slab-q2-surge-cap slab) 0)
-          (fx< q2-slot 0) (fx>= q2-slot (lumi-nocache-slab-q2-surge-cap slab))
-          (fx< src-gu-buf 0) (fx< src-dn-buf 0))
-    #f
-    (let* ((prog  (lumi-nocache-slab-prog slab))
-           (gt    (s32vector-ref (:- (lumi-nocache-slab-q2-gu-types slab) :s32vector) li))
-           (dt    (s32vector-ref (:- (lumi-nocache-slab-q2-dn-types slab) :s32vector) li))
-           (p-gu  (%q2-pso-for-type slab gt))
-           (p-dn  (%q2-pso-for-type slab dt))
-           (gnb   (s32vector-ref (:- (lumi-nocache-slab-q2-gu-nblks slab) :s32vector) li))
-           (dnb   (s32vector-ref (:- (lumi-nocache-slab-q2-dn-nblks slab) :s32vector) li))
-           (q2gs  (vector-ref (:- (lumi-nocache-slab-q2-gu-strides slab) :vector) li))
-           (q2ds  (vector-ref (:- (lumi-nocache-slab-q2-dn-strides slab) :vector) li))
-           (dst-g (s32vector-ref (:- (lumi-nocache-slab-q2-surge-gu-bufs slab) :s32vector) li))
-           (dst-d (s32vector-ref (:- (lumi-nocache-slab-q2-surge-dn-bufs slab) :s32vector) li))
-           (e2s   (:- (vector-ref (:- (lumi-nocache-slab-q2-surge-e2s-vec slab) :vector) li) :s32vector))
-           (seid  (:- (vector-ref (:- (lumi-nocache-slab-q2-surge-slot-eids slab) :vector) li) :s32vector))
-           (sown  (:- (vector-ref (:- (lumi-nocache-slab-q2-surge-slot-own slab) :vector) li) :vector))
-           (lv    (:- (lumi-nocache-slab-q2-surge-live-v slab) :s32vector))
-           (tape  (:- (lumi-nocache-slab-req-tape-u8 slab) :u8vector))
-           (old   (s32vector-ref seid q2-slot)))
-      (if (or (fx< p-gu 0) (fx< p-dn 0) (fx< dst-g 0) (fx< dst-d 0))
-        #f
-        (begin
-          ;; Pass 1: Strict S4 unbind of displaced Q2 occupant before GPU overwrite!
-          (when (fx>= old 0)
-            (s32vector-set! e2s old -1)
-            (s32vector-set! seid q2-slot -1)
-            (vector-set! sown q2-slot #f)
-            (s32vector-set! lv li (fxmax 0 (fx- (s32vector-ref lv li) 1)))
-            (when (and (not (fx= old eid))
-                       (fx< (lumi-nocache-slab-lookup-surge-slot slab li old) 0)
-                       (procedure? unbind-ind-fn))
-              (unbind-ind-fn li old))
-            (set! (lumi-nocache-slab-surge-replacements slab)
-              (fx+ (lumi-nocache-slab-surge-replacements slab) 1)))
-          ;; Pass 2: 2-pass Lloyd-Max GPU requantization (`~80 us`, `0 B` NVMe!)
-          (pack-gpu-dispatch-256b! tape 0 +dev-disp-tg+ p-gu (%q2-ceil-div gnb 4) 1 1 128 1 1
-            (list (list 0 (%h-dev src-gu-buf) src-gu-off)
-                  (list 1 (%h-dev dst-g) (* q2-slot q2gs)))
-            (list (list 2 gnb)))
-          (pack-gpu-dispatch-256b! tape 1 +dev-disp-tg+ p-dn (%q2-ceil-div dnb 4) 1 1 128 1 1
-            (list (list 0 (%h-dev src-dn-buf) src-dn-off)
-                  (list 1 (%h-dev dst-d) (* q2-slot q2ds)))
-            (list (list 2 dnb)))
-          (let ((tk (gpu-prog-submit-tape! prog tape 2 0)))
-            (if (or (fx< tk 0) (not (fx= (gpu-prog-wait-ticket! prog tk) 0)))
-              #f
-              (begin
-                ;; Pass 3: Publish Q2 metadata + Bit-63-tagged `e2addr` strictly AFTER GPU requant!
-                (s32vector-set! e2s eid q2-slot)
-                (s32vector-set! seid q2-slot eid)
-                (vector-set! sown q2-slot owner-tag)
-                (s32vector-set! lv li (fx+ (s32vector-ref lv li) 1))
-                (when (procedure? bind-ind-fn)
-                  (let-values (((ga ua da) (lumi-nocache-slab-q2-surge-slot-gpu-addrs slab li q2-slot)))
-                    (bind-ind-fn li eid ga ua da)))
-                (set! (lumi-nocache-slab-q2-requants slab)
-                  (fx+ (lumi-nocache-slab-q2-requants slab) 1))
-                (when is-demotion?
-                  (set! (lumi-nocache-slab-q2-demotions slab)
-                    (fx+ (lumi-nocache-slab-q2-demotions slab) 1)))
-                (set! (lumi-nocache-slab-surge-hot-loads slab)
-                  (fx+ (lumi-nocache-slab-surge-hot-loads slab) 1))
-                #t))))))))
+       (is-demotion? : :boolean := #f)
+       (src-up-buf : :fixnum := -1) (src-up-off : :integer := 0)) => :boolean
+  (let ((sp? (lumi-nocache-slab-split-gu? slab)))
+    (if (or (lumi-nocache-slab-closed? slab)
+            (not (lumi-nocache-slab-q2-supported? slab))
+            (fx<= (lumi-nocache-slab-q2-surge-cap slab) 0)
+            (fx< q2-slot 0) (fx>= q2-slot (lumi-nocache-slab-q2-surge-cap slab))
+            (fx< src-gu-buf 0) (fx< src-dn-buf 0)
+            (and sp? (fx< src-up-buf 0)))
+      #f
+      (let* ((prog  (lumi-nocache-slab-prog slab))
+             (gt    (s32vector-ref (:- (lumi-nocache-slab-q2-gu-types slab) :s32vector) li))
+             (dt    (s32vector-ref (:- (lumi-nocache-slab-q2-dn-types slab) :s32vector) li))
+             (p-gu  (%q2-pso-for-type slab gt))
+             (p-dn  (%q2-pso-for-type slab dt))
+             (gnb   (s32vector-ref (:- (lumi-nocache-slab-q2-gu-nblks slab) :s32vector) li))
+             (dnb   (s32vector-ref (:- (lumi-nocache-slab-q2-dn-nblks slab) :s32vector) li))
+             (q2gs  (vector-ref (:- (lumi-nocache-slab-q2-gu-strides slab) :vector) li))
+             (q2us  (if sp? (vector-ref (:- (lumi-nocache-slab-q2-up-strides slab) :vector) li) 0))
+             (q2ds  (vector-ref (:- (lumi-nocache-slab-q2-dn-strides slab) :vector) li))
+             (dst-g (s32vector-ref (:- (lumi-nocache-slab-q2-surge-gu-bufs slab) :s32vector) li))
+             (dst-u (if sp? (s32vector-ref (:- (lumi-nocache-slab-q2-surge-up-bufs slab) :s32vector) li) -1))
+             (dst-d (s32vector-ref (:- (lumi-nocache-slab-q2-surge-dn-bufs slab) :s32vector) li))
+             (e2s   (:- (vector-ref (:- (lumi-nocache-slab-q2-surge-e2s-vec slab) :vector) li) :s32vector))
+             (seid  (:- (vector-ref (:- (lumi-nocache-slab-q2-surge-slot-eids slab) :vector) li) :s32vector))
+             (sown  (:- (vector-ref (:- (lumi-nocache-slab-q2-surge-slot-own slab) :vector) li) :vector))
+             (lv    (:- (lumi-nocache-slab-q2-surge-live-v slab) :s32vector))
+             (tape  (:- (lumi-nocache-slab-req-tape-u8 slab) :u8vector))
+             (old   (s32vector-ref seid q2-slot)))
+        (if (or (fx< p-gu 0) (fx< p-dn 0) (fx< dst-g 0) (fx< dst-d 0) (and sp? (fx< dst-u 0)))
+          #f
+          (begin
+            ;; Pass 1: Strict S4 unbind of displaced Q2 occupant before GPU overwrite!
+            (when (fx>= old 0)
+              (s32vector-set! e2s old -1)
+              (s32vector-set! seid q2-slot -1)
+              (vector-set! sown q2-slot #f)
+              (s32vector-set! lv li (fxmax 0 (fx- (s32vector-ref lv li) 1)))
+              (when (and (not (fx= old eid))
+                         (fx< (lumi-nocache-slab-lookup-surge-slot slab li old) 0)
+                         (procedure? unbind-ind-fn))
+                (unbind-ind-fn li old))
+              (set! (lumi-nocache-slab-surge-replacements slab)
+                (fx+ (lumi-nocache-slab-surge-replacements slab) 1)))
+            ;; Pass 2: 2-pass Lloyd-Max GPU requantization (`~80 us`, `0 B` NVMe!)
+            (pack-gpu-dispatch-256b! tape 0 +dev-disp-tg+ p-gu (%q2-ceil-div gnb 4) 1 1 128 1 1
+              (list (list 0 (%h-dev src-gu-buf) src-gu-off)
+                    (list 1 (%h-dev dst-g) (* q2-slot q2gs)))
+              (list (list 2 gnb)))
+            (let ((n-ops
+                    (if sp?
+                      (begin
+                        (pack-gpu-dispatch-256b! tape 1 +dev-disp-tg+ p-gu (%q2-ceil-div gnb 4) 1 1 128 1 1
+                          (list (list 0 (%h-dev src-up-buf) src-up-off)
+                                (list 1 (%h-dev dst-u) (* q2-slot q2us)))
+                          (list (list 2 gnb)))
+                        (pack-gpu-dispatch-256b! tape 2 +dev-disp-tg+ p-dn (%q2-ceil-div dnb 4) 1 1 128 1 1
+                          (list (list 0 (%h-dev src-dn-buf) src-dn-off)
+                                (list 1 (%h-dev dst-d) (* q2-slot q2ds)))
+                          (list (list 2 dnb)))
+                        3)
+                      (begin
+                        (pack-gpu-dispatch-256b! tape 1 +dev-disp-tg+ p-dn (%q2-ceil-div dnb 4) 1 1 128 1 1
+                          (list (list 0 (%h-dev src-dn-buf) src-dn-off)
+                                (list 1 (%h-dev dst-d) (* q2-slot q2ds)))
+                          (list (list 2 dnb)))
+                        2))))
+              (let ((tk (gpu-prog-submit-tape! prog tape n-ops 0)))
+                (if (or (fx< tk 0) (not (fx= (gpu-prog-wait-ticket! prog tk) 0)))
+                  #f
+                  (begin
+                    ;; Pass 3: Publish Q2 metadata + Bit-63-tagged `e2addr` strictly AFTER GPU requant!
+                    (s32vector-set! e2s eid q2-slot)
+                    (s32vector-set! seid q2-slot eid)
+                    (vector-set! sown q2-slot owner-tag)
+                    (s32vector-set! lv li (fx+ (s32vector-ref lv li) 1))
+                    (when (procedure? bind-ind-fn)
+                      (let-values (((ga ua da) (lumi-nocache-slab-q2-surge-slot-gpu-addrs slab li q2-slot)))
+                        (bind-ind-fn li eid ga ua da)))
+                    (set! (lumi-nocache-slab-q2-requants slab)
+                      (fx+ (lumi-nocache-slab-q2-requants slab) 1))
+                    (when is-demotion?
+                      (set! (lumi-nocache-slab-q2-demotions slab)
+                        (fx+ (lumi-nocache-slab-q2-demotions slab) 1)))
+                    (set! (lumi-nocache-slab-surge-hot-loads slab)
+                      (fx+ (lumi-nocache-slab-surge-hot-loads slab) 1))
+                    #t))))))))))
 
-;; Zero-NVMe `Q4-Surge -> Q2-Surge` Victim Demotion:
-;; requants `q4-slot`'s current occupant directly from `Q4` GPU buffer into `Q2[q2-slot]`,
-;; atomically swings `e2addr[old]` to Bit-63 `Q2`, and clears `q4-slot` for immediate reuse.
+;; Zero-NVMe `Q4-Surge -> Q2-Surge` Victim Demotion (Fused-GU & Split-GU):
 (def (lumi-nocache-slab-demote-q4-slot-to-q2!
        (slab : lumi-nocache-slab) (li : :fixnum)
        (q4-slot : :fixnum) (q2-slot : :fixnum) owner-tag
@@ -928,14 +1029,17 @@
            (old     (s32vector-ref q4-seid q4-slot)))
       (if (fx< old 0)
         #f
-        (let* ((gbuf (s32vector-ref (:- (lumi-nocache-slab-surge-gu-bufs slab) :s32vector) li))
+        (let* ((sp?  (lumi-nocache-slab-split-gu? slab))
+               (gbuf (s32vector-ref (:- (lumi-nocache-slab-surge-gu-bufs slab) :s32vector) li))
+               (ubuf (if sp? (s32vector-ref (:- (lumi-nocache-slab-surge-up-bufs slab) :s32vector) li) -1))
                (dbuf (s32vector-ref (:- (lumi-nocache-slab-surge-dn-bufs slab) :s32vector) li))
                (gs   (vector-ref (lumi-nocache-slab-gu-strides slab) li))
+               (us   (if sp? (vector-ref (lumi-nocache-slab-up-strides slab) li) 0))
                (ds   (vector-ref (lumi-nocache-slab-dn-strides slab) li))
                (ok?  (lumi-nocache-slab-requant-buf-to-q2-surge!
                        slab li old q2-slot (or (vector-ref q4-sown q4-slot) owner-tag)
                        gbuf (* q4-slot gs) dbuf (* q4-slot ds)
-                       unbind-ind-fn bind-ind-fn #t)))
+                       unbind-ind-fn bind-ind-fn #t ubuf (* q4-slot us))))
           (when ok?
             (s32vector-set! q4-e2s old -1)
             (s32vector-set! q4-seid q4-slot -1)
@@ -943,15 +1047,45 @@
             (s32vector-set! q4-lv li (fxmax 0 (fx- (s32vector-ref q4-lv li) 1))))
           ok?)))))
 
+;; Zero-NVMe `Tier-1 -> Q2-Surge` Eviction Spillover (`AQS-2a`):
+;; called strictly AFTER Tier-1 unbind and BEFORE Tier-1 GPU overwrite, requanting
+;; the still-intact Tier-1 `Q4` weights into `Q2[q2-slot]` (`~80 us`, `0 B` NVMe!).
+(def (lumi-nocache-slab-demote-t1-slot-to-q2!
+       (slab : lumi-nocache-slab) (li : :fixnum)
+       (t1-slot : :fixnum) (old-eid : :fixnum) (q2-slot : :fixnum) owner-tag
+       unbind-ind-fn bind-ind-fn) => :boolean
+  (if (or (lumi-nocache-slab-closed? slab)
+          (not (lumi-nocache-slab-q2-supported? slab))
+          (fx<= (lumi-nocache-slab-q2-surge-cap slab) 0)
+          (fx< old-eid 0) (fx< t1-slot 0)
+          (fx< q2-slot 0) (fx>= q2-slot (lumi-nocache-slab-q2-surge-cap slab)))
+    #f
+    (let* ((sp?  (lumi-nocache-slab-split-gu? slab))
+           (gbuf (s32vector-ref (lumi-nocache-slab-gu-bufs slab) li))
+           (ubuf (if sp? (s32vector-ref (lumi-nocache-slab-up-bufs slab) li) -1))
+           (dbuf (s32vector-ref (lumi-nocache-slab-dn-bufs slab) li))
+           (gs   (vector-ref (lumi-nocache-slab-gu-strides slab) li))
+           (us   (if sp? (vector-ref (lumi-nocache-slab-up-strides slab) li) 0))
+           (ds   (vector-ref (lumi-nocache-slab-dn-strides slab) li))
+           (ok?  (lumi-nocache-slab-requant-buf-to-q2-surge!
+                   slab li old-eid q2-slot owner-tag
+                   gbuf (* t1-slot gs) dbuf (* t1-slot ds)
+                   unbind-ind-fn bind-ind-fn #t ubuf (* t1-slot us))))
+      (when ok?
+        (set! (lumi-nocache-slab-q2-t1-spills slab)
+          (fx+ (lumi-nocache-slab-q2-t1-spills slab) 1)))
+      ok?)))
+
 ;; Stream `plans = ((eid . q2-slot) ...)` via 4-expert transient staging (`storage_kind = 2`,
 ;; freed immediately if locally allocated -> `0 B` persistent overhead) + batched GPU Lloyd-Max
-;; requantization, binding Bit-63-tagged `Q2_0_OPT` addresses into `e2addr`.
+;; requantization, binding Bit-63-tagged `Q2_0_OPT` addresses into `e2addr` (Fused-GU & Split-GU!).
 (def (lumi-nocache-slab-load-q2-surge-plans!
        (slab : lumi-nocache-slab) (li : :fixnum)
        (gu-base-off : :integer) (dn-base-off : :integer)
        (plans : :list) owner-tag unbind-ind-fn bind-ind-fn
        (tmp-gu-opt : :fixnum := -1) (tmp-dn-opt : :fixnum := -1)
-       (tmp-slots-opt : :fixnum := 4)) => :fixnum
+       (tmp-slots-opt : :fixnum := 4)
+       (up-base-off : :integer := 0) (tmp-up-opt : :fixnum := -1)) => :fixnum
   (if (or (lumi-nocache-slab-closed? slab)
           (not (lumi-nocache-slab-q2-supported? slab))
           (fx<= (lumi-nocache-slab-q2-surge-cap slab) 0)
@@ -959,9 +1093,12 @@
     0
     (let* ((prog  (lumi-nocache-slab-prog slab))
            (mi    (lumi-nocache-slab-mmap-idx slab))
+           (sp?   (lumi-nocache-slab-split-gu? slab))
            (gs    (vector-ref (lumi-nocache-slab-gu-strides slab) li))
+           (us    (if sp? (vector-ref (lumi-nocache-slab-up-strides slab) li) 0))
            (ds    (vector-ref (lumi-nocache-slab-dn-strides slab) li))
            (q2gs  (vector-ref (:- (lumi-nocache-slab-q2-gu-strides slab) :vector) li))
+           (q2us  (if sp? (vector-ref (:- (lumi-nocache-slab-q2-up-strides slab) :vector) li) 0))
            (q2ds  (vector-ref (:- (lumi-nocache-slab-q2-dn-strides slab) :vector) li))
            (gt    (s32vector-ref (:- (lumi-nocache-slab-q2-gu-types slab) :s32vector) li))
            (dt    (s32vector-ref (:- (lumi-nocache-slab-q2-dn-types slab) :s32vector) li))
@@ -970,6 +1107,7 @@
            (gnb   (s32vector-ref (:- (lumi-nocache-slab-q2-gu-nblks slab) :s32vector) li))
            (dnb   (s32vector-ref (:- (lumi-nocache-slab-q2-dn-nblks slab) :s32vector) li))
            (dst-g (s32vector-ref (:- (lumi-nocache-slab-q2-surge-gu-bufs slab) :s32vector) li))
+           (dst-u (if sp? (s32vector-ref (:- (lumi-nocache-slab-q2-surge-up-bufs slab) :s32vector) li) -1))
            (dst-d (s32vector-ref (:- (lumi-nocache-slab-q2-surge-dn-bufs slab) :s32vector) li))
            (e2s   (:- (vector-ref (:- (lumi-nocache-slab-q2-surge-e2s-vec slab) :vector) li) :s32vector))
            (seid  (:- (vector-ref (:- (lumi-nocache-slab-q2-surge-slot-eids slab) :vector) li) :s32vector))
@@ -977,17 +1115,20 @@
            (lv    (:- (lumi-nocache-slab-q2-surge-live-v slab) :s32vector))
            (tape  (:- (lumi-nocache-slab-req-tape-u8 slab) :u8vector))
            (cmax  (fxmax 1 (fxmin 4 tmp-slots-opt)))
-           (own-t? (or (fx< tmp-gu-opt 0) (fx< tmp-dn-opt 0)))
+           (own-t? (or (fx< tmp-gu-opt 0) (fx< tmp-dn-opt 0) (and sp? (fx< tmp-up-opt 0))))
            (tgu   (if own-t? (gpu-prog-alloc-raw-buf! prog (* cmax gs) 2) tmp-gu-opt))
-           (tdn   (if own-t? (if (fx>= tgu 0) (gpu-prog-alloc-raw-buf! prog (* cmax ds) 2) -1) tmp-dn-opt))
+           (tup   (if own-t? (if (and sp? (fx>= tgu 0)) (gpu-prog-alloc-raw-buf! prog (* cmax us) 2) 0) tmp-up-opt))
+           (tdn   (if own-t? (if (and (fx>= tgu 0) (or (not sp?) (fx>= tup 0))) (gpu-prog-alloc-raw-buf! prog (* cmax ds) 2) -1) tmp-dn-opt))
            (st-sz +actor-staging-nvme-stripe-bytes+)
            (ng    (actor-staging-stripe-count gs st-sz))
+           (nu    (if sp? (actor-staging-stripe-count us st-sz) 0))
            (nd    (actor-staging-stripe-count ds st-sz))
-           (eb    (+ gs ds))
+           (eb    (+ gs us ds))
            (done  0))
-      (if (or (fx< tgu 0) (fx< tdn 0) (fx< p-gu 0) (fx< p-dn 0))
+      (if (or (fx< tgu 0) (fx< tdn 0) (and sp? (fx< tup 0)) (fx< p-gu 0) (fx< p-dn 0))
         (begin
           (when (and own-t? (fx>= tgu 0)) (gpu-prog-free-buf! prog tgu))
+          (when (and own-t? sp? (fx>= tup 0)) (gpu-prog-free-buf! prog tup))
           (when (and own-t? (fx>= tdn 0)) (gpu-prog-free-buf! prog tdn))
           0)
         (begin
@@ -1014,14 +1155,19 @@
                 (if (or (null? xs) (fx>= k cmax))
                   (let* ((ch    (reverse chunk))
                          (cn    (length ch))
-                         (tks   (make-s32vector (fxmax 1 (fx* cn (fx+ ng nd))) -1))
-                         (n-tks 0))
+                         (tks   (make-s32vector (fxmax 1 (fx* cn (fx+ ng (fx+ nu nd)))) -1))
+                         (n-tks 0)
+                         (ops-per (if sp? 3 2)))
                     (let dlp ((ys ch) (j 0))
                       (when (pair? ys)
                         (let ((eid (:- (caar ys) :fixnum)))
                           (set! n-tks
                             (gpu-prog-copy-mmap-stripes-async!
                               prog mi (+ gu-base-off (* eid gs)) tgu (* j gs) gs tks n-tks st-sz))
+                          (when sp?
+                            (set! n-tks
+                              (gpu-prog-copy-mmap-stripes-async!
+                                prog mi (+ up-base-off (* eid us)) tup (* j us) us tks n-tks st-sz)))
                           (set! n-tks
                             (gpu-prog-copy-mmap-stripes-async!
                               prog mi (+ dn-base-off (* eid ds)) tdn (* j ds) ds tks n-tks st-sz))
@@ -1029,21 +1175,35 @@
                     (when (fx> n-tks 0)
                       (let ((arc (gpu-prog-await-async-io-tickets! prog tks n-tks)))
                         (when (not (fx= arc 0))
-                          (when own-t? (gpu-prog-free-buf! prog tgu) (gpu-prog-free-buf! prog tdn))
+                          (when own-t?
+                            (gpu-prog-free-buf! prog tgu)
+                            (when sp? (gpu-prog-free-buf! prog tup))
+                            (gpu-prog-free-buf! prog tdn))
                           (error "lumi-nocache-slab-load-q2-surge-plans!: async F_NOCACHE DMA failed" li n-tks arc))))
                     (let qlp ((ys ch) (j 0))
                       (when (pair? ys)
-                        (let ((slot (:- (cdar ys) :fixnum)))
-                          (pack-gpu-dispatch-256b! tape (fx* j 2) +dev-disp-tg+ p-gu (%q2-ceil-div gnb 4) 1 1 128 1 1
+                        (let ((slot (:- (cdar ys) :fixnum))
+                              (base (fx* j ops-per)))
+                          (pack-gpu-dispatch-256b! tape base +dev-disp-tg+ p-gu (%q2-ceil-div gnb 4) 1 1 128 1 1
                             (list (list 0 (%h-dev tgu) (* j gs))
                                   (list 1 (%h-dev dst-g) (* slot q2gs)))
                             (list (list 2 gnb)))
-                          (pack-gpu-dispatch-256b! tape (fx+ (fx* j 2) 1) +dev-disp-tg+ p-dn (%q2-ceil-div dnb 4) 1 1 128 1 1
-                            (list (list 0 (%h-dev tdn) (* j ds))
-                                  (list 1 (%h-dev dst-d) (* slot q2ds)))
-                            (list (list 2 dnb)))
+                          (if sp?
+                            (begin
+                              (pack-gpu-dispatch-256b! tape (fx+ base 1) +dev-disp-tg+ p-gu (%q2-ceil-div gnb 4) 1 1 128 1 1
+                                (list (list 0 (%h-dev tup) (* j us))
+                                      (list 1 (%h-dev dst-u) (* slot q2us)))
+                                (list (list 2 gnb)))
+                              (pack-gpu-dispatch-256b! tape (fx+ base 2) +dev-disp-tg+ p-dn (%q2-ceil-div dnb 4) 1 1 128 1 1
+                                (list (list 0 (%h-dev tdn) (* j ds))
+                                      (list 1 (%h-dev dst-d) (* slot q2ds)))
+                                (list (list 2 dnb))))
+                            (pack-gpu-dispatch-256b! tape (fx+ base 1) +dev-disp-tg+ p-dn (%q2-ceil-div dnb 4) 1 1 128 1 1
+                              (list (list 0 (%h-dev tdn) (* j ds))
+                                    (list 1 (%h-dev dst-d) (* slot q2ds)))
+                              (list (list 2 dnb))))
                           (qlp (cdr ys) (fx+ j 1)))))
-                    (let ((tk (gpu-prog-submit-tape! prog tape (fx* cn 2) 0)))
+                    (let ((tk (gpu-prog-submit-tape! prog tape (fx* cn ops-per) 0)))
                       (when (and (fx>= tk 0) (fx= (gpu-prog-wait-ticket! prog tk) 0))
                         (for-each
                           (lambda (mp)
@@ -1070,6 +1230,7 @@
                   (take (cdr xs) (fx+ k 1) (cons (car xs) chunk))))))
           (when own-t?
             (gpu-prog-free-buf! prog tgu)
+            (when sp? (gpu-prog-free-buf! prog tup))
             (gpu-prog-free-buf! prog tdn))
           done)))))
 
@@ -1181,6 +1342,8 @@
           (%free-s32-bufs! prog (lumi-nocache-slab-surge-up-bufs slab)))
         (%free-s32-bufs! prog (lumi-nocache-slab-surge-dn-bufs slab))
         (%free-s32-bufs! prog (lumi-nocache-slab-q2-surge-gu-bufs slab))
+        (when (lumi-nocache-slab-split-gu? slab)
+          (%free-s32-bufs! prog (lumi-nocache-slab-q2-surge-up-bufs slab)))
         (%free-s32-bufs! prog (lumi-nocache-slab-q2-surge-dn-bufs slab))
         (when (gpu-program? prog)
           (let ((ftape (make-u8vector +dev-disp-bytes+ 0))
@@ -1208,8 +1371,10 @@
       (set! (lumi-nocache-slab-q2-surge-cap slab) 0)
       (set! (lumi-nocache-slab-q2-surge-mib slab) 0)
       (set! (lumi-nocache-slab-q2-surge-gu-bufs slab) #f)
+      (set! (lumi-nocache-slab-q2-surge-up-bufs slab) #f)
       (set! (lumi-nocache-slab-q2-surge-dn-bufs slab) #f)
       (set! (lumi-nocache-slab-q2-surge-gu-bases slab) #f)
+      (set! (lumi-nocache-slab-q2-surge-up-bases slab) #f)
       (set! (lumi-nocache-slab-q2-surge-dn-bases slab) #f)
       (set! (lumi-nocache-slab-q2-surge-e2s-vec slab) #f)
       (set! (lumi-nocache-slab-q2-surge-slot-eids slab) #f)
@@ -1265,6 +1430,8 @@
         (oeh-q2-surge-live-slots . ,(lumi-nocache-slab-q2-surge-live-count s))
         (oeh-q2-requants        . ,(lumi-nocache-slab-q2-requants s))
         (oeh-q2-demotions       . ,(lumi-nocache-slab-q2-demotions s))
+        (oeh-q2-t1-spills       . ,(lumi-nocache-slab-q2-t1-spills s))
+        (oeh-q4-to-t1-blits     . ,(lumi-nocache-slab-q4-to-t1-blits s))
         (oeh-surge-mounts       . ,(lumi-nocache-slab-surge-mounts s))
         (oeh-surge-unloads      . ,(lumi-nocache-slab-surge-unloads s))
         (oeh-surge-hot-loads    . ,(lumi-nocache-slab-surge-hot-loads s))

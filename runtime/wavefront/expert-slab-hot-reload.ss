@@ -618,7 +618,8 @@
             #f))
         #f))))
 
-(def (expert-slab-ind-t2-unbind-slot! tbl prog pool (s : :fixnum) (surge-lookup-fn #f)) => :void
+(def (expert-slab-ind-t2-unbind-slot!
+       tbl prog pool (s : :fixnum) (surge-lookup-fn #f) (q2-restore-fn #f)) => :void
   (when (and (expert-slab-ind-table? tbl) (pre-wired-pool-state? pool))
     (let ((t (:- tbl expert-slab-ind-table)))
       (when (and (not (expert-slab-ind-table-closed? t))
@@ -634,13 +635,16 @@
             (when (and (fx< (pre-wired-pool-lookup-slot pool oli oe) 0)
                        (or (not (procedure? surge-lookup-fn))
                            (fx< (:- (surge-lookup-fn oli oe) :fixnum) 0)))
-              (gpu-prog-write-handle-gpu-addr! prog (s32vector-ref (expert-slab-ind-table-e2addr-gu-bufs t) oli) oe +dev-buf-dummy+)
-              (gpu-prog-write-handle-gpu-addr! prog (s32vector-ref (expert-slab-ind-table-e2addr-dn-bufs t) oli) oe +dev-buf-dummy+)
+              (unless (and (procedure? q2-restore-fn) (q2-restore-fn oli oe))
+                (gpu-prog-write-handle-gpu-addr! prog (s32vector-ref (expert-slab-ind-table-e2addr-gu-bufs t) oli) oe +dev-buf-dummy+)
+                (gpu-prog-write-handle-gpu-addr! prog (s32vector-ref (expert-slab-ind-table-e2addr-dn-bufs t) oli) oe +dev-buf-dummy+))
               (set! (expert-slab-ind-table-t2-evicts t)
                 (fx+ (expert-slab-ind-table-t2-evicts t) 1))))))))
   (void))
 
-(def (expert-slab-ind-t2-bind-slot! tbl prog pool (s : :fixnum) (li : :fixnum) (eid : :fixnum) (surge-lookup-fn #f)) => :void
+(def (expert-slab-ind-t2-bind-slot!
+       tbl prog pool (s : :fixnum) (li : :fixnum) (eid : :fixnum)
+       (surge-lookup-fn #f) (q2-restore-fn #f)) => :void
   (when (and (expert-slab-ind-table? tbl) (pre-wired-pool-state? pool))
     (let ((t (:- tbl expert-slab-ind-table)))
       (when (and (not (expert-slab-ind-table-closed? t))
@@ -654,7 +658,7 @@
         (let ((oli (s32vector-ref (expert-slab-ind-table-t2-slot-layer t) s))
               (oe  (s32vector-ref (expert-slab-ind-table-t2-slot-eid t) s)))
           (when (and (fx>= oli 0) (fx>= oe 0) (not (and (fx= oli li) (fx= oe eid))))
-            (expert-slab-ind-t2-unbind-slot! tbl prog pool s surge-lookup-fn)))
+            (expert-slab-ind-t2-unbind-slot! tbl prog pool s surge-lookup-fn q2-restore-fn)))
         (let ((tmp2 (expert-slab-ind-table-t2-tmp2 t)))
           (%ind-write-u64-addr! prog (s32vector-ref (expert-slab-ind-table-e2addr-gu-bufs t) li) eid
             (+ (expert-slab-ind-table-t2-base-gu t) (* s (expert-slab-ind-table-t2-gs t))) tmp2)

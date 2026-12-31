@@ -38,7 +38,12 @@
                  overram-fused-shortlist-spine-bounded-kl-admissible?)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate coerce-information-certificate cert-moe-corouting-alpha-q16 cert-residency-mass-floor-q16)
         "gguf-mmap-store.ss" "device-program.ss" "graph-dispatch-encoder.ss" "wavefront-residency-algebra.ss" "lumi-nocache-slab.ss" "pre-wired-transient-staging.ss" "pre-wired-split-moe-ops.ss" "pre-wired-grouped-gemm-dispatch.ss" "pre-wired-inram-strided.ss" "residency-stratum-governor.ss" "layer-residency-pipeline.ss"
-        (only-in "expert-slab-hot-reload.ss" expert-slab-ind-table expert-slab-ind-table? expert-slab-ind-table-coal-st)
+        (only-in "expert-slab-hot-reload.ss"
+                 expert-slab-ind-table expert-slab-ind-table?
+                 expert-slab-ind-table-coal-st
+                 expert-slab-ind-table-cooldown-left-set!
+                 expert-slab-ind-table-roi-score
+                 expert-slab-ind-table-roi-score-set!)
         (only-in "expert-slab-split-ind.ss" current-split-ind-plan-resume-stager split-ind-plan-select-non-t1)
         (only-in "expert-slab-coalesced-ind.ss" expert-slab-coal-ind-state expert-slab-coal-ind-state? expert-slab-coal-ind-state-ready?)
         (only-in "per-expert-sliced-driver.ss" +lazy-expert-wid-base+ current-per-expert-sliced-moe-mode current-per-expert-sliced-cap-per-layer gguf-header-requests-per-expert-sliced? gguf-store-supports-per-expert-sliced?))
@@ -118,20 +123,37 @@
   (set! (pre-wired-expert-slab-driver-bt-mcde-active? drv) active?)
   (void))
 
+(def (%reset-ind-cooldown-on-relax! (drv : pre-wired-expert-slab-driver)
+                                    (old-fl : :fixnum) (new-fl : :fixnum)) => :void
+  (when (fx< new-fl old-fl)
+    (let* ((stg (pre-wired-expert-slab-driver-staging drv))
+           (ind (and (pre-wired-transient-staging? stg)
+                     (pre-wired-transient-staging-ind-table (:- stg pre-wired-transient-staging)))))
+      (when (expert-slab-ind-table? ind)
+        (let ((t (:- ind expert-slab-ind-table)))
+          (expert-slab-ind-table-cooldown-left-set! t 0)
+          (when (fx< (expert-slab-ind-table-roi-score t) 2)
+            (expert-slab-ind-table-roi-score-set! t 2))))))
+  (void))
+
 (def (pre-wired-expert-slab-driver-set-certificate! (drv : pre-wired-expert-slab-driver) cert) => :fixnum
-  (let* ((c  (coerce-information-certificate cert))
-         (aq (cert-moe-corouting-alpha-q16 c))
-         (fl (cert-residency-mass-floor-q16 c)))
+  (let* ((old (pre-wired-expert-slab-driver-res-mass-floor-q16 drv))
+         (c   (coerce-information-certificate cert))
+         (aq  (cert-moe-corouting-alpha-q16 c))
+         (fl  (cert-residency-mass-floor-q16 c)))
     (set! (pre-wired-expert-slab-driver-cert-kind drv) (.@ c kind))
     (set! (pre-wired-expert-slab-driver-cert-alpha-q16 drv) aq)
     (set! (pre-wired-expert-slab-driver-res-mass-floor-q16 drv) fl)
+    (%reset-ind-cooldown-on-relax! drv old fl)
     fl))
 
 (def (pre-wired-expert-slab-driver-set-mass-floor-q16! (drv : pre-wired-expert-slab-driver) (floor-q16 : :fixnum)) => :fixnum
-  (let ((cl (hr-clamp-floor-q16 floor-q16)))
+  (let ((old (pre-wired-expert-slab-driver-res-mass-floor-q16 drv))
+        (cl  (hr-clamp-floor-q16 floor-q16)))
     (set! (pre-wired-expert-slab-driver-cert-kind drv) (if (fx>= cl +hr-q16-one+) 'zero-ulp-exact 'custom-q16))
     (set! (pre-wired-expert-slab-driver-cert-alpha-q16 drv) (if (fx>= cl +hr-q16-one+) 0 16076))
     (set! (pre-wired-expert-slab-driver-res-mass-floor-q16 drv) cl)
+    (%reset-ind-cooldown-on-relax! drv old cl)
     cl))
 
 (def (%hr-record-stats! (drv : pre-wired-expert-slab-driver)
@@ -209,7 +231,8 @@
 
 (def (%materialize-tier1-binds!
        (drv : pre-wired-expert-slab-driver) (lay : pre-wired-slab-layer)
-       (bind-plans : :list) (unbind-slots : :list)) => :void
+       (bind-plans : :list) (unbind-slots : :list)
+       (is-prefill? : :boolean := #f)) => :void
   (let* ((prog (pre-wired-expert-slab-driver-prog drv))
          (stg  (:- (pre-wired-expert-slab-driver-staging drv) pre-wired-transient-staging))
          (li   (pre-wired-slab-layer-layer-idx lay))
@@ -219,21 +242,70 @@
          (gwv  (pre-wired-slab-layer-slot-gu-wids lay)) (uwv (pre-wired-slab-layer-slot-up-wids lay)) (dwv (pre-wired-slab-layer-slot-dn-wids lay))
          (lslab (pre-wired-transient-staging-lumi-slab stg)))
     (if (lumi-nocache-slab? lslab)
-      ;; ESPA/LUMI zero-mmap F_NOCACHE fixed GPU Tier-1 materialization (`LBR-2`):
+      ;; ESPA/LUMI zero-mmap F_NOCACHE fixed GPU Tier-1 materialization (`LBR-2` + `AQS-2`):
       ;; 0 mmap binds, 0 MADV_WILLNEED, 0 OS page-cache bloat, constant physical footprint!
-      (let ((ls (:- lslab lumi-nocache-slab)))
+      (let* ((ls    (:- lslab lumi-nocache-slab))
+             (sup-s (pre-wired-expert-slab-driver-split-up drv))
+             (q2cap (lumi-nocache-slab-q2-surge-cap ls))
+             (q2ok? (and (not is-prefill?) (lumi-nocache-slab-q2-supported? ls) (fx> q2cap 0)))
+             (ck-rk (case (pre-wired-expert-slab-driver-cert-kind drv)
+                      ((zero-ulp-exact) 2) ((argmax-invariant) 1) (else 0)))
+             (ev-old (if (and q2ok? (fx< ck-rk 2) (pair? unbind-slots))
+                       (map (lambda (slot) (cons slot (lumi-nocache-slab-t1-slot-eid ls li slot))) unbind-slots)
+                       '())))
         (for-each
           (lambda (slot)
             (if sp?
-              (pre-wired-split-sync-ind-unbind! (pre-wired-expert-slab-driver-split-up drv) prog li slot)
+              (pre-wired-split-sync-ind-unbind! sup-s prog li slot)
               (pre-wired-transient-sync-ind-unbind! stg prog li slot))
             (set! (pre-wired-expert-slab-driver-slice-unbinds drv)
               (fx+ (pre-wired-expert-slab-driver-slice-unbinds drv) (if sp? 3 2))))
           unbind-slots)
+        ;; `AQS-2a`: Zero-NVMe Tier-1 Eviction-to-`Q2` Spillover BEFORE Tier-1 GPU overwrite!
+        ;; Rescues warm Tier-1 `Q4` weights already in GPU VRAM into open `Q2` slots (~80 us, 0 B NVMe),
+        ;; strictly forbidden on `ZeroUlpExact` (`ck-rk >= 2`), prefill, or host UMA pressure!
+        (when (pair? ev-old)
+          (let* ((tel (host-os-detailed-memory-telemetry))
+                 (prs (host-memory-telemetry-kernel-pressure-level tel))
+                 (swp (host-memory-telemetry-swapout-pages-per-s tel))
+                 (seid2 (:- (vector-ref (:- (lumi-nocache-slab-q2-surge-slot-eids ls) :vector) li) :s32vector))
+                 (spills 0)
+                 (max-sp 6)
+                 (bfn (lambda (l0 e0 ga ua da)
+                        (if sp?
+                          (pre-wired-split-sync-ind-bind-surge-u64! sup-s prog l0 e0 ga ua da)
+                          (pre-wired-transient-sync-ind-bind-surge-u64! stg prog l0 e0 ga da))))
+                 (ufn (lambda (l0 e0)
+                        (when (fx< (pre-wired-pool-lookup-slot (:- (pre-wired-expert-slab-driver-pool drv) pre-wired-pool-state) l0 e0) 0)
+                          (if sp?
+                            (pre-wired-split-sync-ind-unbind-eid! sup-s prog l0 e0)
+                            (pre-wired-transient-sync-ind-unbind-eid! stg prog l0 e0))))))
+            (for-each
+              (lambda (pr)
+                (let* ((slot    (:- (car pr) :fixnum))
+                       (old-eid (:- (cdr pr) :fixnum))
+                       (q2-liv  (lumi-nocache-slab-q2-surge-live-at ls li))
+                       (in-q4?  (and (fx>= old-eid 0) (fx>= (lumi-nocache-slab-lookup-surge-slot ls li old-eid) 0)))
+                       (in-q2?  (and (fx>= old-eid 0) (fx>= (lumi-nocache-slab-lookup-q2-surge-slot ls li old-eid) 0)))
+                       (act     (ewm.aqs-t1-evict-q2-spill-action
+                                  (lumi-nocache-slab-closed? ls) is-prefill? q2ok?
+                                  ck-rk prs swp (fx>= old-eid 0) in-q4? in-q2?
+                                  q2cap q2-liv spills max-sp 1 0 25)))
+                  (when (fx= act 1)
+                    (let ((fs (let flp ((s 0))
+                                (cond ((fx>= s q2cap) -1)
+                                      ((fx< (s32vector-ref seid2 s) 0) s)
+                                      (else (flp (fx+ s 1)))))))
+                      (when (and (fx>= fs 0)
+                                 (lumi-nocache-slab-demote-t1-slot-to-q2!
+                                   ls li slot old-eid fs "t1-spill" ufn bfn))
+                        (set! spills (fx+ spills 1)))))))
+              ev-old)))
         (when (pair? unbind-slots)
           (lumi-nocache-slab-record-evicts! ls (length unbind-slots)))
         (when (pair? bind-plans)
-          ;; `OEH-3`: Split bind-plans into `0-NVMe` Tier-2 GPU blits (`~5 us`) vs parallel `F_NOCACHE` NVMe loads!
+          ;; `OEH-3` + `AQS-2b`: Split bind-plans into `0-NVMe` GPU blits (`Q4-Surge -> T1` or `T2 -> T1`)
+          ;; vs parallel `F_NOCACHE` NVMe loads!
           (let* ((rlayer  (pre-wired-transient-staging-ring-slot-layer stg))
                  (reid    (pre-wired-transient-staging-ring-slot-eid stg))
                  (rinf    (pre-wired-transient-staging-ring-slot-inflight stg))
@@ -242,7 +314,6 @@
                                (:- (vector-ref rle2s li) :s32vector)))
                  (sc      (pre-wired-transient-staging-stage-cap stg))
                  (sgu     (pre-wired-transient-staging-stage-gu-buf stg))
-                 (sup-s   (pre-wired-expert-slab-driver-split-up drv))
                  (sup-b   (if (and sp? (pre-wired-split-up-staging? sup-s))
                             (pre-wired-split-up-staging-stage-up-buf (:- sup-s pre-wired-split-up-staging)) -1))
                  (sdn     (pre-wired-transient-staging-stage-dn-buf stg))
@@ -255,14 +326,21 @@
               (lambda (mp)
                 (let* ((eid  (:- (car mp) :fixnum))
                        (slot (:- (cdr mp) :fixnum))
+                       (q4s  (lumi-nocache-slab-lookup-surge-slot ls li eid))
                        (t2s  (if (and rle2-li (fx>= eid 0) (fx< eid (s32vector-length rle2-li)))
-                               (s32vector-ref rle2-li eid) -1)))
-                  (if (and (fx>= t2s 0) (fx< t2s sc)
-                           (fx= (u8vector-ref rinf t2s) 0)
-                           (fx= (s32vector-ref rlayer t2s) li)
-                           (fx= (s32vector-ref reid t2s) eid))
-                    (lumi-nocache-slab-blit-t2-to-t1! ls li slot sgu sup-b sdn t2s t2-gs t2-us t2-ds)
-                    (set! nvme-plans (cons mp nvme-plans)))))
+                               (s32vector-ref rle2-li eid) -1))
+                       (t2ok? (and (fx>= t2s 0) (fx< t2s sc)
+                                   (fx= (u8vector-ref rinf t2s) 0)
+                                   (fx= (s32vector-ref rlayer t2s) li)
+                                   (fx= (s32vector-ref reid t2s) eid)))
+                       (src  (ewm.aqs-t1-promote-source t2ok? (fx>= q4s 0))))
+                  (cond
+                    ((fx= src 2)
+                     (lumi-nocache-slab-blit-q4-surge-to-t1! ls li slot q4s eid))
+                    ((fx= src 1)
+                     (lumi-nocache-slab-blit-t2-to-t1! ls li slot sgu sup-b sdn t2s t2-gs t2-us t2-ds eid))
+                    (else
+                     (set! nvme-plans (cons mp nvme-plans))))))
               bind-plans)
             (when (pair? nvme-plans)
               (lumi-nocache-slab-load-plans! ls li gb ub db (reverse nvme-plans)))
@@ -272,7 +350,7 @@
                   (lumi-nocache-slab-evict-q2-eid! ls li eid #f)
                   (let-values (((ga ua da) (lumi-nocache-slab-slot-gpu-addrs ls li slot)))
                     (if sp?
-                      (pre-wired-split-sync-ind-bind-u64! (pre-wired-expert-slab-driver-split-up drv) prog li slot eid ga ua da)
+                      (pre-wired-split-sync-ind-bind-u64! sup-s prog li slot eid ga ua da)
                       (pre-wired-transient-sync-ind-bind-u64! stg prog li slot eid ga da)))
                   (set! (pre-wired-expert-slab-driver-slice-binds drv)
                     (fx+ (pre-wired-expert-slab-driver-slice-binds drv) (if sp? 3 2)))))
@@ -540,7 +618,7 @@
                                                    (lumi-nocache-slab? (pre-wired-transient-staging-lumi-slab stg))
                                                    (pre-wired-split-t2-direct-ready? (pre-wired-expert-slab-driver-split-up drv))
                                                    pf?))))
-        (%materialize-tier1-binds! drv lay bind-plans unbind-sl)
+        (%materialize-tier1-binds! drv lay bind-plans unbind-sl pf?)
         (let* ((tchunks (if (null? trans-e) (list '()) (pre-wired-transient-chunk-by-n trans-e sc)))
                (nw      (length tchunks))
                (gmap    (make-s32vector E +slot-absent-u32+)))

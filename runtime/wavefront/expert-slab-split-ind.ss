@@ -67,6 +67,7 @@
   expert-slab-split-ind-sync-bind-surge-u64!
   expert-slab-split-ind-sync-unbind-eid!
   expert-slab-split-ind-set-surge-cap-extra!
+  expert-slab-split-ind-set-q2-surge-cap-extra!
   expert-slab-split-ind-try-submit!
   expert-slab-split-ind-try-submit-b1!
   expert-slab-split-ind-batch-ready?
@@ -445,8 +446,9 @@
     #f
     (let* ((t     (:- tbl expert-slab-split-ind-table))
            (E     (expert-slab-split-ind-table-n-experts t))
-           (cap   (fxmin E (fx+ (expert-slab-split-ind-table-cap-per-layer t)
-                                (expert-slab-split-ind-table-surge-cap-extra t))))
+           (q2ex  (if (fx>= res-floor-q16 65536) 0 (expert-slab-split-ind-table-q2-surge-cap-extra t)))
+           (sg-ex (fx+ (expert-slab-split-ind-table-surge-cap-extra t) q2ex))
+           (cap   (fxmin E (fx+ (expert-slab-split-ind-table-cap-per-layer t) sg-ex)))
            (K     (expert-slab-split-ind-table-top-k t))
            (cd    (expert-slab-split-ind-table-cooldown-left t))
            (max-b (expert-slab-split-ind-table-max-ind-b t))
@@ -507,7 +509,7 @@
                     (expert-slab-split-ind-table-gated-rec-ready? t)
                     brec?
                     B max-b gdn-ro eff-cd
-                    (fxmin (expert-slab-split-ind-table-surge-cap-extra t) (fxmax 0 live-hot))
+                    (fxmin sg-ex (fxmax 0 live-hot))
                     (fxmax 0 live-hot) E K))))
       (cond
         ((and (fx> cd 0) (not sl-gg?))

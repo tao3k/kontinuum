@@ -15,12 +15,20 @@
         :tao3k/kontinuum/runtime/wavefront/device-wave-actuator
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver? pre-wired-expert-slab-driver-for-prog pre-wired-expert-slab-driver-cert-kind
-                 pre-wired-expert-slab-driver-inram-strided? pre-wired-expert-slab-driver-split-ind-batch-ready?
+                 pre-wired-expert-slab-driver-inram-strided? pre-wired-expert-slab-driver-surge-dflash-fastpath?
+                 pre-wired-expert-slab-driver-ind-sbm-count pre-wired-expert-slab-driver-surge-healed-count
+                 pre-wired-expert-slab-driver-split-ind-batch-ready?
                  pre-wired-expert-slab-driver-split-ind-batch-1cb-hits pre-wired-expert-slab-driver-split-ind-batch-sb-compiles
                  pre-wired-expert-slab-driver-split-ind-sb-misses pre-wired-expert-slab-driver-handoff-ops
                  pre-wired-expert-slab-driver-maybe-midturn-promote!
                  pre-wired-expert-slab-driver-pool pre-wired-expert-slab-driver-staging
                  pre-wired-expert-slab-driver-live-entropy-mbits pre-wired-expert-slab-driver-res-mass-floor-q16)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/adaptive-waterfill-q2-policy
+                 aqs-surge-dflash-transient-miss-burst?)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
+                 host-os-detailed-memory-telemetry
+                 host-memory-telemetry-kernel-pressure-level
+                 host-memory-telemetry-swapout-pages-per-s)
         (only-in :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool pre-wired-pool-state pre-wired-pool-state? pre-wired-pool-state-cap-per-layer pre-wired-pool-state-n-experts pre-wired-pool-state-top-k)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/coexistent-spacetime-policy sc3-speculative-union-cap)
         (only-in :tao3k/kontinuum/runtime/wavefront/expert-slab-split-ind-assemble current-split-ind-sc3-ucap)
@@ -463,6 +471,12 @@
                             (sbm0-sp (if (pre-wired-expert-slab-driver? pdrv-r)
                                        (pre-wired-expert-slab-driver-split-ind-sb-misses pdrv-r)
                                        0))
+                            (sbm0-in (if (pre-wired-expert-slab-driver? pdrv-r)
+                                       (pre-wired-expert-slab-driver-ind-sbm-count pdrv-r)
+                                       0))
+                            (hld0-in (if (pre-wired-expert-slab-driver? pdrv-r)
+                                       (pre-wired-expert-slab-driver-surge-healed-count pdrv-r)
+                                       0))
                             (crk     (if (pre-wired-expert-slab-driver? pdrv-r)
                                        (case (pre-wired-expert-slab-driver-cert-kind pdrv-r)
                                          ((bounded-kl) 0) ((argmax-invariant) 1) (else 2))
@@ -574,16 +588,29 @@
                               ;; Strictly enforce `roi-observe < dflash-commit < host-record-emitted`!
                               ;; Launches the GPU fused ground+prefetch CB BEFORE CPU `%pb-record-emitted!`
                               ;; so Metal GPU executes concurrently with host corpus updates, `stab`, `emit`, and `poll`.
-                              (let ((obs-gpu-b (fx+ eff-vn jn)))
+                              (let* ((obs-gpu-b (fx+ eff-vn jn))
+                                     (df-tmb?
+                                       (and s.dflash-opt (pre-wired-expert-slab-driver? pdrv-r)
+                                            (let ((dsbm (fx- (pre-wired-expert-slab-driver-ind-sbm-count pdrv-r) sbm0-in))
+                                                  (dhld (fx- (pre-wired-expert-slab-driver-surge-healed-count pdrv-r) hld0-in)))
+                                              (and (fx> dsbm 0) (fx> dhld 0)
+                                                   (let ((tel (host-os-detailed-memory-telemetry)))
+                                                     (aqs-surge-dflash-transient-miss-burst?
+                                                       (and (pre-wired-expert-slab-driver-inram-strided? pdrv-r) #t)
+                                                       (and (pre-wired-expert-slab-driver-surge-dflash-fastpath? pdrv-r) #t)
+                                                       (host-memory-telemetry-kernel-pressure-level tel)
+                                                       (host-memory-telemetry-swapout-pages-per-s tel)
+                                                       dsbm dhld)))))))
                                 (when s.dflash-opt
                                   (dflash-engine-observe-cert-tau!
                                     s.dflash-opt obs-gpu-b w-ms
                                     (entropy-tree-governor-t1-ms-ewma s.entropy-gov)
                                     cold-tape?
-                                    (if (pre-wired-expert-slab-driver? pdrv-r) crk -1))
+                                    (if (pre-wired-expert-slab-driver? pdrv-r) crk -1)
+                                    df-tmb?)
                                   (when (eq? draft-src 'dflash)
                                     (dflash-engine-roi-observe!
-                                      s.dflash-opt #t n-acc s.last-eagle-obs w-ms flush-ms cold-tape? eff-vn)))
+                                      s.dflash-opt #t n-acc s.last-eagle-obs w-ms flush-ms cold-tape? eff-vn df-tmb?)))
                                 (let ((t-gr0 (%now-us)))
                                   (when s.dflash-opt
                                     (let* ((acc (emmu-kv-tree-state-acc-nodes (jacobi-device-driver-kv-tree d)))

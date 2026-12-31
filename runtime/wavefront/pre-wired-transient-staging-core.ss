@@ -595,11 +595,13 @@
            (K      (expert-slab-ind-table-top-k itbl))
            (eff-c  (fxmin E (fx+ (pre-wired-pool-state-cap-per-layer pool) sg-cap)))
            (eff-l  (fxmin eff-c (fx+ (pre-wired-transient-layer-live-hot stg 0) sg-liv)))
+           ;; Pass `0` cooldown to outer admission pre-check so `expert-slab-ind-try-submit!`
+           ;; always executes its `((fx> cd 0) ...)` decrement instead of deadlocking `cd` on `B=1`!
            (sg-ok? (esd-fused-surge-single-cb-admissible?
                      (expert-slab-ind-table-closed? itbl)
                      (and (gpu-prog-has-recurrent? prog) #t)
                      (expert-slab-ind-table-t2-ready? itbl)
-                     B 16 (expert-slab-ind-table-cooldown-left itbl)
+                     B 16 0
                      sg-liv eff-l E K)))
       (and (or sg-ok?
                (ect-moe-b1-single-cb-live-hot-ok? B eff-l eff-c E rfq))

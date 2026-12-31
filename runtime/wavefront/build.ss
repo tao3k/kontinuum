@@ -48,6 +48,7 @@
         "features/elastic-wavefront-moe/elastic-surge-dflash-policy"
         "features/elastic-wavefront-moe/surge-wave-union-dag-policy"
         "features/elastic-wavefront-moe/elastic-q2-dual-tier-policy"
+        "features/elastic-wavefront-moe/adaptive-waterfill-q2-policy"
         "features/epistemic-wave-governor/types"
         "features/expert-planner/types"
         "features/expert-planner/planner"

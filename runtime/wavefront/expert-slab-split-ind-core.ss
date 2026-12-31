@@ -101,6 +101,7 @@
    (compact-plan-waves : :fixnum) (conc-dag-tapes : :fixnum) (conc-dag-bars-saved : :fixnum)
    (in-place-plan-resumes : :fixnum)
    (surge-cap-extra : :fixnum)
+   (q2-surge-cap-extra : :fixnum)
    (closed? : :boolean))
   transparent: #t final: #t id: tao3k/kontinuum#expert-slab-split-ind-table)
 
@@ -398,7 +399,7 @@
                   0 0 0
                   ig-ok? p-ai p-ag asrc alive 0
                   cmp-ok? p-plan p-guc-v p-dnc-v (and cmp-ok? mrow-pso-ok?) p-gum-v p-dnm-v kbk rkr 0 0 0 0
-                  0 #f)))))))))
+                  0 0 #f)))))))))
 
 (def (%read-dev-buf-gpu-addr64 prog (scratch-e2 : :fixnum) (dev-bid : :fixnum) (tmp2 : :u32vector)) => :integer
   (if (or (fx< scratch-e2 0) (fx< dev-bid 0))
@@ -454,10 +455,18 @@
       (fxmax 0 extra)))
   (void))
 
-;; Strict unbind-before-overwrite + Tier-1 & Elastic Surge dominance!
-;; Clears `e2addr_{g,u,d}[old-li][old-eid]` to 0 BEFORE overwriting Tier-2 ring slot `s`,
-;; strictly preserving Tier-1 and Surge pointers whenever `(old-li, old-eid)` is resident.
-(def (expert-slab-split-ind-t2-unbind-slot! tbl prog pool (s : :fixnum) (surge-lookup-fn #f)) => :void
+(def (expert-slab-split-ind-set-q2-surge-cap-extra! tbl (extra : :fixnum)) => :void
+  (when (and (expert-slab-split-ind-table? tbl) (not (expert-slab-split-ind-table-closed? tbl)))
+    (set! (expert-slab-split-ind-table-q2-surge-cap-extra (:- tbl expert-slab-split-ind-table))
+      (fxmax 0 extra)))
+  (void))
+
+;; Strict unbind-before-overwrite + Tier-1 & Q4 Surge dominance + Q2 Surge Bit-63 restore!
+;; Restores Bit-63 `Q2` Surge pointers (when `q2-restore-fn` reports residency) or clears
+;; `e2addr_{g,u,d}[old-li][old-eid]` to 0 BEFORE overwriting Tier-2 ring slot `s`,
+;; strictly preserving Tier-1 and Q4 Surge pointers whenever `(old-li, old-eid)` is resident.
+(def (expert-slab-split-ind-t2-unbind-slot!
+       tbl prog pool (s : :fixnum) (surge-lookup-fn #f) (q2-restore-fn #f)) => :void
   (when (and (expert-slab-split-ind-table? tbl)
              (pre-wired-pool-state? pool))
     (let ((t (:- tbl expert-slab-split-ind-table)))
@@ -474,16 +483,19 @@
             (when (and (fx< (pre-wired-pool-lookup-slot pool oli oe) 0)
                        (or (not (procedure? surge-lookup-fn))
                            (fx< (:- (surge-lookup-fn oli oe) :fixnum) 0)))
-              (gpu-prog-write-handle-gpu-addr! prog (s32vector-ref (expert-slab-split-ind-table-e2addr-g-bufs t) oli) oe +dev-buf-dummy+)
-              (gpu-prog-write-handle-gpu-addr! prog (s32vector-ref (expert-slab-split-ind-table-e2addr-u-bufs t) oli) oe +dev-buf-dummy+)
-              (gpu-prog-write-handle-gpu-addr! prog (s32vector-ref (expert-slab-split-ind-table-e2addr-d-bufs t) oli) oe +dev-buf-dummy+)
+              (unless (and (procedure? q2-restore-fn) (q2-restore-fn oli oe))
+                (gpu-prog-write-handle-gpu-addr! prog (s32vector-ref (expert-slab-split-ind-table-e2addr-g-bufs t) oli) oe +dev-buf-dummy+)
+                (gpu-prog-write-handle-gpu-addr! prog (s32vector-ref (expert-slab-split-ind-table-e2addr-u-bufs t) oli) oe +dev-buf-dummy+)
+                (gpu-prog-write-handle-gpu-addr! prog (s32vector-ref (expert-slab-split-ind-table-e2addr-d-bufs t) oli) oe +dev-buf-dummy+))
               (set! (expert-slab-split-ind-table-t2-evicts t)
                 (fx+ (expert-slab-split-ind-table-t2-evicts t) 1))))))))
   (void))
 
 ;; Publish newly staged Tier-2 ring slot `s` into `e2addr_{g,u,d}[li][eid]`
-;; strictly when `(li, eid)` is NOT already resident in Tier-1 or Elastic Surge.
-(def (expert-slab-split-ind-t2-bind-slot! tbl prog pool (s : :fixnum) (li : :fixnum) (eid : :fixnum) (surge-lookup-fn #f)) => :void
+;; strictly when `(li, eid)` is NOT already resident in Tier-1 or Q4 Elastic Surge.
+(def (expert-slab-split-ind-t2-bind-slot!
+       tbl prog pool (s : :fixnum) (li : :fixnum) (eid : :fixnum)
+       (surge-lookup-fn #f) (q2-restore-fn #f)) => :void
   (when (and (expert-slab-split-ind-table? tbl)
              (pre-wired-pool-state? pool))
     (let ((t (:- tbl expert-slab-split-ind-table)))
@@ -498,7 +510,7 @@
         (let ((oli (s32vector-ref (expert-slab-split-ind-table-t2-slot-layer t) s))
               (oe  (s32vector-ref (expert-slab-split-ind-table-t2-slot-eid t) s)))
           (when (and (fx>= oli 0) (fx>= oe 0) (not (and (fx= oli li) (fx= oe eid))))
-            (expert-slab-split-ind-t2-unbind-slot! tbl prog pool s surge-lookup-fn)))
+            (expert-slab-split-ind-t2-unbind-slot! tbl prog pool s surge-lookup-fn q2-restore-fn)))
         (let ((tmp2 (expert-slab-split-ind-table-t2-tmp2 t)))
           (%write-u64-e2addr! prog (s32vector-ref (expert-slab-split-ind-table-e2addr-g-bufs t) li) eid
             (+ (expert-slab-split-ind-table-t2-base-g t) (* s (expert-slab-split-ind-table-t2-gs t))) tmp2)

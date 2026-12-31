@@ -373,9 +373,10 @@
 (def (dflash-engine-observe-cert-tau! (eng : dflash-block-engine) (B : :fixnum)
                                       (wave-ms : :flonum) (t1-ms : :flonum)
                                       (cold-tape? : :boolean)
-                                      (exec-cert-rank-opt : :fixnum := -1)) => :void
+                                      (exec-cert-rank-opt : :fixnum := -1)
+                                      (transient-miss-burst? : :boolean := #f)) => :void
   (using (e eng :- dflash-block-engine)
-    (when (and (not cold-tape?) (fx>= B 2) (fl> wave-ms 0.0) (fl> t1-ms 0.5))
+    (when (and (not cold-tape?) (not transient-miss-burst?) (fx>= B 2) (fl> wave-ms 0.0) (fl> t1-ms 0.5))
       (let ((rk (resolve-tau-observation-cert-rank
                   exec-cert-rank-opt
                   (%dflash-active-cert-rank e.prog))))
@@ -458,7 +459,8 @@
        (verify-ms : :flonum)
        (extra-ms : :flonum)
        (cold-tape? : :boolean := #f)
-       (proposed-width : :fixnum := 4)) => :void
+       (proposed-width : :fixnum := 4)
+       (transient-miss-burst? : :boolean := #f)) => :void
   (using (e eng :- dflash-block-engine)
     (let ((t1-ms (entropy-tree-governor-t1-ms-ewma e.governor)))
       (when (fl> t1-ms 1.0)
@@ -466,7 +468,8 @@
                (eff-b1  (dflash-symmetric-roi-base-b1-ms
                           (%dflash-inram-strided? e.prog) t1-ms e.clean-ground-ms-ewma)))
           (speculative-roi-gate-observe!
-            e.roi-gate admitted? n-acc draft-ms verify-ms extra-ms eff-b1 cold-tape? #t proposed-width)
+            e.roi-gate admitted? n-acc draft-ms verify-ms extra-ms eff-b1
+            (or cold-tape? transient-miss-burst?) #t proposed-width transient-miss-burst?)
           (when (and (not was-cd?) (speculative-roi-gate-in-cooldown? e.roi-gate))
             (set! e.roi-backoff-h-mbits
               (if (entropy-tree-governor-live-h-valid? e.governor)

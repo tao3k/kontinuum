@@ -103,7 +103,15 @@
         %lean-eqd-retained-resize
         %lean-eqd-span-cert
         %lean-eqd-spec-ucap
-        %lean-eqd-root-fl)
+        %lean-eqd-root-fl
+        %lean-aqs-waterfill-part
+        %lean-aqs-t1-spill
+        %lean-aqs-t1-promote-src
+        %lean-aqs-pruner-feed
+        %lean-aqs-dflash-miss
+        %lean-aqs-half2-off
+        %lean-aqs-split-q2-kib
+        %lean-aqs-split-bit63)
 
 (begin-foreign
   (namespace ("tao3k/kontinuum/dev/verify-lean-scheme-equivalence#"
@@ -180,7 +188,15 @@
               %lean-eqd-retained-resize
               %lean-eqd-span-cert
               %lean-eqd-spec-ucap
-              %lean-eqd-root-fl))
+              %lean-eqd-root-fl
+              %lean-aqs-waterfill-part
+              %lean-aqs-t1-spill
+              %lean-aqs-t1-promote-src
+              %lean-aqs-pruner-feed
+              %lean-aqs-dflash-miss
+              %lean-aqs-half2-off
+              %lean-aqs-split-q2-kib
+              %lean-aqs-split-bit63))
   (c-declare #<<END-C
 #include <dlfcn.h>
 #include <stdint.h>
@@ -262,6 +278,14 @@ static uint64_t (*g_fn_eqd_resize)(uint8_t, uint8_t, uint64_t, uint64_t, uint64_
 static uint64_t (*g_fn_eqd_cert)(uint8_t, uint8_t, uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
 static uint64_t (*g_fn_eqd_ucap)(uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
 static uint64_t (*g_fn_eqd_root_fl)(uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_aqs_wf_part)(uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_aqs_t1_spill)(uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_aqs_t1_prom)(uint8_t, uint8_t) = NULL;
+static uint64_t (*g_fn_aqs_prn_feed)(uint8_t, uint8_t) = NULL;
+static uint64_t (*g_fn_aqs_df_miss)(uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_aqs_h2_off)(uint64_t) = NULL;
+static uint64_t (*g_fn_aqs_sg_kib)(uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_aqs_sg_b63)(uint8_t, uint8_t, uint8_t, uint8_t, uint64_t) = NULL;
 
 static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     if (g_fn_resync != NULL) return 1;
@@ -362,6 +386,14 @@ static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     g_fn_eqd_cert     = dlsym(h, "kont_eq_eqd_protected_span_cert_next");
     g_fn_eqd_ucap     = dlsym(h, "kont_eq_eqd_dual_tier_spec_union_cap");
     g_fn_eqd_root_fl  = dlsym(h, "kont_eq_eqd_surge_root_floor_q16");
+    g_fn_aqs_wf_part  = dlsym(h, "kont_eq_aqs_waterfill_partition_packed");
+    g_fn_aqs_t1_spill = dlsym(h, "kont_eq_aqs_t1_evict_q2_spill");
+    g_fn_aqs_t1_prom  = dlsym(h, "kont_eq_aqs_t1_promote_source");
+    g_fn_aqs_prn_feed = dlsym(h, "kont_eq_aqs_pruner_entropy_feed");
+    g_fn_aqs_df_miss  = dlsym(h, "kont_eq_aqs_surge_dflash_transient_miss");
+    g_fn_aqs_h2_off   = dlsym(h, "kont_eq_aqs_q2_half2_magic_signed_off");
+    g_fn_aqs_sg_kib   = dlsym(h, "kont_eq_aqs_split_gu_q2_slice_kib");
+    g_fn_aqs_sg_b63   = dlsym(h, "kont_eq_aqs_split_ind_bit63_admissible");
     return (g_fn_resync && g_fn_root_w && g_fn_horizon &&
             g_fn_scratch && g_fn_ewma && g_fn_regime &&
             g_fn_sc3_ucap && g_fn_quot_acc && g_fn_coexist && g_fn_latent &&
@@ -381,7 +413,10 @@ static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
             g_fn_swu_spec_fl && g_fn_swu_ucap && g_fn_swu_lm_fuse && g_fn_swu_dag &&
             g_fn_swu_blit && g_fn_swu_ws_tgt && g_fn_swu_cert &&
             g_fn_eqd_part && g_fn_eqd_addr && g_fn_eqd_blit &&
-            g_fn_eqd_resize && g_fn_eqd_cert && g_fn_eqd_ucap && g_fn_eqd_root_fl) ? 1 : 0;
+            g_fn_eqd_resize && g_fn_eqd_cert && g_fn_eqd_ucap && g_fn_eqd_root_fl &&
+            g_fn_aqs_wf_part && g_fn_aqs_t1_spill && g_fn_aqs_t1_prom &&
+            g_fn_aqs_prn_feed && g_fn_aqs_df_miss && g_fn_aqs_h2_off &&
+            g_fn_aqs_sg_kib && g_fn_aqs_sg_b63) ? 1 : 0;
 }
 
 static int64_t kont_call_resync(int so, int es, int cg, int64_t db, int64_t da, int64_t tp) {
@@ -668,6 +703,38 @@ static int64_t kont_call_eqd_ucap(int sg, int64_t fl, int64_t b, int64_t tk,
 static int64_t kont_call_eqd_root_fl(int sg, int64_t rk, int64_t fl, int64_t b, int64_t ec, int64_t ne) {
     return (int64_t)g_fn_eqd_root_fl((uint8_t)sg, (uint64_t)rk, (uint64_t)fl, (uint64_t)b, (uint64_t)ec, (uint64_t)ne);
 }
+static int64_t kont_call_aqs_wf_part(int q2s, int64_t sm, int64_t bc, int64_t nl, int64_t ne,
+                                     int64_t tk, int64_t q4k, int64_t q2k, int64_t ws) {
+    return (int64_t)g_fn_aqs_wf_part((uint8_t)q2s, (uint64_t)sm, (uint64_t)bc, (uint64_t)nl,
+                                     (uint64_t)ne, (uint64_t)tk, (uint64_t)q4k, (uint64_t)q2k, (uint64_t)ws);
+}
+static int64_t kont_call_aqs_t1_spill(int cl, int pf, int q2s, int ov, int iq4, int iq2,
+                                      int64_t rk, int64_t pr, int64_t sw,
+                                      int64_t q2c, int64_t q2l, int64_t ws, int64_t ms,
+                                      int64_t oa, int64_t va, int64_t hy) {
+    return (int64_t)g_fn_aqs_t1_spill((uint8_t)cl, (uint8_t)pf, (uint8_t)q2s, (uint8_t)ov, (uint8_t)iq4, (uint8_t)iq2,
+                                      (uint64_t)rk, (uint64_t)pr, (uint64_t)sw,
+                                      (uint64_t)q2c, (uint64_t)q2l, (uint64_t)ws, (uint64_t)ms,
+                                      (uint64_t)oa, (uint64_t)va, (uint64_t)hy);
+}
+static int64_t kont_call_aqs_t1_prom(int t2, int q4s) {
+    return (int64_t)g_fn_aqs_t1_prom((uint8_t)t2, (uint8_t)q4s);
+}
+static int64_t kont_call_aqs_prn_feed(int sens, int fr) {
+    return (int64_t)g_fn_aqs_prn_feed((uint8_t)sens, (uint8_t)fr);
+}
+static int64_t kont_call_aqs_df_miss(int ir, int sf, int64_t pr, int64_t sw, int64_t sd, int64_t hd) {
+    return (int64_t)g_fn_aqs_df_miss((uint8_t)ir, (uint8_t)sf, (uint64_t)pr, (uint64_t)sw, (uint64_t)sd, (uint64_t)hd);
+}
+static int64_t kont_call_aqs_h2_off(int64_t c) {
+    return (int64_t)g_fn_aqs_h2_off((uint64_t)c);
+}
+static int64_t kont_call_aqs_sg_kib(int64_t H, int64_t ff) {
+    return (int64_t)g_fn_aqs_sg_kib((uint64_t)H, (uint64_t)ff);
+}
+static int64_t kont_call_aqs_sg_b63(int agn, int aun, int agq, int auq, int64_t fl) {
+    return (int64_t)g_fn_aqs_sg_b63((uint8_t)agn, (uint8_t)aun, (uint8_t)agq, (uint8_t)auq, (uint64_t)fl);
+}
 END-C
 )
   (define %oracle-load! (c-lambda (UTF-8-string UTF-8-string) int "kont_oracle_load"))
@@ -743,7 +810,15 @@ END-C
   (define %lean-eqd-retained-resize (c-lambda (int int int64 int64 int64 int64) int64 "kont_call_eqd_resize"))
   (define %lean-eqd-span-cert (c-lambda (int int int int int64 int64 int64 int64 int64) int64 "kont_call_eqd_cert"))
   (define %lean-eqd-spec-ucap (c-lambda (int int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_eqd_ucap"))
-  (define %lean-eqd-root-fl (c-lambda (int int64 int64 int64 int64 int64) int64 "kont_call_eqd_root_fl")))
+  (define %lean-eqd-root-fl (c-lambda (int int64 int64 int64 int64 int64) int64 "kont_call_eqd_root_fl"))
+  (define %lean-aqs-waterfill-part (c-lambda (int int64 int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_aqs_wf_part"))
+  (define %lean-aqs-t1-spill (c-lambda (int int int int int int int64 int64 int64 int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_aqs_t1_spill"))
+  (define %lean-aqs-t1-promote-src (c-lambda (int int) int64 "kont_call_aqs_t1_prom"))
+  (define %lean-aqs-pruner-feed (c-lambda (int int) int64 "kont_call_aqs_prn_feed"))
+  (define %lean-aqs-dflash-miss (c-lambda (int int int64 int64 int64 int64) int64 "kont_call_aqs_df_miss"))
+  (define %lean-aqs-half2-off (c-lambda (int64) int64 "kont_call_aqs_h2_off"))
+  (define %lean-aqs-split-q2-kib (c-lambda (int64 int64) int64 "kont_call_aqs_sg_kib"))
+  (define %lean-aqs-split-bit63 (c-lambda (int int int int int64) int64 "kont_call_aqs_sg_b63")))
 
 (def (%lcg-next (s : :fixnum)) => :fixnum
   (fxand (fx+ (fx* (fxand s #x7fffff) 1103515245) 12345) #x3fffffff))
@@ -1635,8 +1710,93 @@ END-C
                   (ewm.eqd-surge-coalesced-root-floor-q16 sg? rk fl b ec ne)
                   (%lean-eqd-root-fl (if sg? 1 0) rk fl b ec ne)
                   (list sg? rk fl b ec ne)))
+          ;; 74. `aqsWaterfillDualTierPartitionPacked` (`AQS-1`)
+          (let* ((q2s? (fx> (next-r! 5) 0))
+                 (sm   (if (fx= (next-r! 10) 0) 0 (next-r! 16000)))
+                 (ne   (if (fx= (next-r! 12) 0) 0 (fx+ 1 (next-r! 256))))
+                 (bc   (next-r! (fx+ ne 16)))
+                 (nl   (if (fx= (next-r! 12) 0) 0 (fx+ 1 (next-r! 48))))
+                 (tk   (next-r! 16))
+                 (q4k  (if (fx= (next-r! 12) 0) 0 (fx+ 256 (next-r! 4096))))
+                 (q2k  (if (fx= (next-r! 12) 0) 0 (fx+ 128 (next-r! 4096))))
+                 (ws   (if (fx= (next-r! 10) 0) 0 (next-r! (fx+ ne 32)))))
+            (chk! "aqs-waterfill-dual-tier-partition"
+                  (ewm.aqs-waterfill-dual-tier-partition-packed q2s? sm bc nl ne tk q4k q2k ws)
+                  (%lean-aqs-waterfill-part (if q2s? 1 0) sm bc nl ne tk q4k q2k ws)
+                  (list q2s? sm bc nl ne tk q4k q2k ws)))
+          ;; 75. `aqsT1EvictQ2SpillAction` (`AQS-2a`)
+          (let* ((cl?  (fx= (next-r! 8) 0))
+                 (pf?  (fx= (next-r! 8) 0))
+                 (q2s? (fx> (next-r! 6) 0))
+                 (ov?  (fx> (next-r! 6) 0))
+                 (iq4? (fx= (next-r! 6) 0))
+                 (iq2? (fx= (next-r! 6) 0))
+                 (rk   (next-r! 3))
+                 (pr   (if (fx= (next-r! 8) 0) 1 0))
+                 (sw   (if (fx= (next-r! 8) 0) 1 0))
+                 (q2c  (if (fx= (next-r! 8) 0) 0 (fx+ 1 (next-r! 96))))
+                 (q2l  (next-r! 100))
+                 (ws   (next-r! 8))
+                 (ms   (next-r! 8))
+                 (oa   (next-r! 20000))
+                 (va   (next-r! 20000))
+                 (hy   (next-r! 60)))
+            (chk! "aqs-t1-evict-q2-spill"
+                  (ewm.aqs-t1-evict-q2-spill-action cl? pf? q2s? rk pr sw ov? iq4? iq2? q2c q2l ws ms oa va hy)
+                  (%lean-aqs-t1-spill
+                    (if cl? 1 0) (if pf? 1 0) (if q2s? 1 0) (if ov? 1 0) (if iq4? 1 0) (if iq2? 1 0)
+                    rk pr sw q2c q2l ws ms oa va hy)
+                  (list cl? pf? q2s? rk pr sw ov? iq4? iq2? q2c q2l ws ms oa va hy)))
+          ;; 76. `aqsT1PromoteSource` (`AQS-2b`)
+          (let* ((t2?  (fx= (next-r! 2) 1))
+                 (q4s? (fx= (next-r! 2) 1)))
+            (chk! "aqs-t1-promote-source"
+                  (ewm.aqs-t1-promote-source t2? q4s?)
+                  (%lean-aqs-t1-promote-src (if t2? 1 0) (if q4s? 1 0))
+                  (list t2? q4s?)))
+          ;; 77. `aqsPrunerEntropyFeedAdmissible` (`AQS-3a`)
+          (let* ((sens? (fx= (next-r! 2) 1))
+                 (fr?   (fx= (next-r! 2) 1)))
+            (chk! "aqs-pruner-entropy-feed"
+                  (if (ewm.aqs-pruner-entropy-feed-admissible? sens? fr?) 1 0)
+                  (%lean-aqs-pruner-feed (if sens? 1 0) (if fr? 1 0))
+                  (list sens? fr?)))
+          ;; 78. `aqsSurgeDflashTransientMissBurst` (`AQS-3b`)
+          (let* ((ir? (fx= (next-r! 4) 0))
+                 (sf? (fx> (next-r! 4) 0))
+                 (pr  (if (fx= (next-r! 6) 0) 1 0))
+                 (sw  (if (fx= (next-r! 6) 0) 1 0))
+                 (sd  (next-r! 16))
+                 (hd  (next-r! 16)))
+            (chk! "aqs-surge-dflash-transient-miss"
+                  (if (ewm.aqs-surge-dflash-transient-miss-burst? ir? sf? pr sw sd hd) 1 0)
+                  (%lean-aqs-dflash-miss (if ir? 1 0) (if sf? 1 0) pr sw sd hd)
+                  (list ir? sf? pr sw sd hd)))
+          ;; 79. `aqsQ2Half2MagicDecodeSigned` (`AQS-4`)
+          (let ((c (next-r! 64)))
+            (chk! "aqs-q2-half2-magic-decode"
+                  (fx+ (ewm.aqs-q2-half2-magic-decode-signed c) 3)
+                  (%lean-aqs-half2-off c)
+                  (list c)))
+          ;; 80. `aqsSplitGuQ2SliceKib` (`AQS-5a`)
+          (let* ((H  (if (fx= (next-r! 4) 0) (next-r! 4096) (fx* 32 (next-r! 160))))
+                 (ff (if (fx= (next-r! 4) 0) (next-r! 2048) (fx* 32 (next-r! 96)))))
+            (chk! "aqs-split-gu-q2-slice-kib"
+                  (ewm.aqs-split-gu-q2-slice-kib H ff)
+                  (%lean-aqs-split-q2-kib H ff)
+                  (list H ff)))
+          ;; 81. `aqsSplitIndBit63Admissible` (`AQS-5b`)
+          (let* ((agn? (fx> (next-r! 6) 0))
+                 (aun? (fx> (next-r! 6) 0))
+                 (agq? (fx= (next-r! 2) 1))
+                 (auq? (fx= (next-r! 2) 1))
+                 (fl   (if (fx= (next-r! 3) 0) 65536 (next-r! 80000))))
+            (chk! "aqs-split-ind-bit63-admissible"
+                  (if (ewm.aqs-split-ind-bit63-admissible? agn? aun? agq? auq? fl) 1 0)
+                  (%lean-aqs-split-bit63 (if agn? 1 0) (if aun? 1 0) (if agq? 1 0) (if auq? 1 0) fl)
+                  (list agn? aun? agq? auq? fl)))
           (lp (fx+ i 1))))
-      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=73 samples_per_law=" samples
+      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=81 samples_per_law=" samples
                  " total_checks=" total " mismatches=" mismatches)
       total)))
 

@@ -44,6 +44,7 @@
                  expert-slab-ind-table expert-slab-ind-table?
                  expert-slab-ind-table-coal-st expert-slab-ind-table-t2-ready?
                  expert-slab-ind-table-top-k
+                 expert-slab-ind-table-superblock-misses
                  current-fused-ind-live-h-mbits
                  current-fused-ind-miss-promote-hook)
         (only-in "expert-slab-split-ind.ss"
@@ -63,7 +64,7 @@
   pre-wired-expert-slab-driver-mass-floor-q16 pre-wired-expert-slab-driver-materialize-tier1-binds!
   pre-wired-expert-slab-driver-set-observe-hook! pre-wired-expert-slab-driver-set-stats-hook!
   pre-wired-expert-slab-driver-set-handoff-hook! pre-wired-expert-slab-driver-set-quiescent-promote-hook! pre-wired-expert-slab-driver-set-midturn-promote-hook! pre-wired-expert-slab-driver-set-midturn-blit-hook!
-  pre-wired-expert-slab-driver-quiescent-promote! pre-wired-expert-slab-driver-maybe-midturn-promote! pre-wired-expert-slab-driver-inram-strided? pre-wired-expert-slab-driver-coal-ready? pre-wired-expert-slab-driver-surge-coal-ready? pre-wired-expert-slab-driver-surge-dflash-fastpath? pre-wired-expert-slab-driver-split-ind-batch-ready? pre-wired-expert-slab-driver-split-ind-batch-1cb-hits pre-wired-expert-slab-driver-split-ind-batch-sb-compiles pre-wired-expert-slab-driver-split-ind-sb-misses pre-wired-expert-slab-driver-handoff-ops pre-wired-expert-slab-driver-gg-batch-cap pre-wired-expert-slab-driver-prewarm-inram-ind-cache! pre-wired-expert-slab-driver-close! pre-wired-expert-slab-driver-stats)
+  pre-wired-expert-slab-driver-quiescent-promote! pre-wired-expert-slab-driver-maybe-midturn-promote! pre-wired-expert-slab-driver-inram-strided? pre-wired-expert-slab-driver-coal-ready? pre-wired-expert-slab-driver-surge-coal-ready? pre-wired-expert-slab-driver-surge-dflash-fastpath? pre-wired-expert-slab-driver-ind-sbm-count pre-wired-expert-slab-driver-surge-healed-count pre-wired-expert-slab-driver-split-ind-batch-ready? pre-wired-expert-slab-driver-split-ind-batch-1cb-hits pre-wired-expert-slab-driver-split-ind-batch-sb-compiles pre-wired-expert-slab-driver-split-ind-sb-misses pre-wired-expert-slab-driver-handoff-ops pre-wired-expert-slab-driver-gg-batch-cap pre-wired-expert-slab-driver-prewarm-inram-ind-cache! pre-wired-expert-slab-driver-close! pre-wired-expert-slab-driver-stats)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -105,7 +106,9 @@
         (let* ((e2s (:- (vector-ref (pre-wired-pool-state-e2s-vec pool) li) :s32vector))
                (lslab (pre-wired-transient-staging-lumi-slab stg))
                (sg-fn (and (lumi-nocache-slab? lslab)
-                           (lambda (l e) (lumi-nocache-slab-lookup-surge-slot lslab l e))))
+                           (if (fx< fl-root 65536)
+                             (lambda (l e) (lumi-nocache-slab-lookup-any-surge-slot lslab l e))
+                             (lambda (l e) (lumi-nocache-slab-lookup-surge-slot lslab l e)))))
                (ind-s (pre-wired-split-up-staging-ind-table (:- sup pre-wired-split-up-staging)))
                (t2-rl (if (expert-slab-split-ind-table? ind-s)
                         (expert-slab-split-ind-table-t2-slot-layer (:- ind-s expert-slab-split-ind-table))
@@ -448,8 +451,15 @@
                                   (if sp-nxt? (pre-wired-slab-layer-up-stride next-lay) 0)
                                   2
                                   (and (pre-wired-split-up-staging? sup)
-                                       (let ((sg-fn (lambda (l e) (lumi-nocache-slab-lookup-any-surge-slot lslab l e))))
-                                         (lambda (s) (pre-wired-split-sync-ind-t2-unbind-slot! sup prog pool s sg-fn))))))))
+                                       (let ((sg-fn (lambda (l e) (lumi-nocache-slab-lookup-surge-slot lslab l e)))
+                                             (q2-rf (lambda (l e)
+                                                      (let ((q2s (lumi-nocache-slab-lookup-q2-surge-slot lslab l e)))
+                                                        (if (fx>= q2s 0)
+                                                          (let-values (((ga ua da) (lumi-nocache-slab-q2-surge-slot-gpu-addrs lslab l q2s)))
+                                                            (pre-wired-split-sync-ind-bind-surge-u64! sup prog l e ga ua da)
+                                                            #t)
+                                                          #f)))))
+                                         (lambda (s) (pre-wired-split-sync-ind-t2-unbind-slot! sup prog pool s sg-fn q2-rf))))))))
                           (let ((advise?
                                   (if (wave-layer-residency-cache? lcache)
                                     (let ((nproto
@@ -838,6 +848,29 @@
           (pre-wired-expert-slab-driver-inram-strided? drv)
           ram-mib
           row)))))
+(def (pre-wired-expert-slab-driver-ind-sbm-count drv) => :fixnum
+  (if (and (pre-wired-expert-slab-driver? drv) (not (pre-wired-expert-slab-driver-closed? drv)))
+    (let* ((stg (pre-wired-expert-slab-driver-staging drv))
+           (ind (and (pre-wired-transient-staging? stg)
+                     (pre-wired-transient-staging-ind-table (:- stg pre-wired-transient-staging)))))
+      (if (expert-slab-ind-table? ind)
+        (:- (expert-slab-ind-table-superblock-misses (:- ind expert-slab-ind-table)) :fixnum)
+        0))
+    0))
+(def (pre-wired-expert-slab-driver-surge-healed-count drv) => :fixnum
+  (if (and (pre-wired-expert-slab-driver? drv) (not (pre-wired-expert-slab-driver-closed? drv)))
+    (let* ((stg (pre-wired-expert-slab-driver-staging drv))
+           (ls  (and (pre-wired-transient-staging? stg)
+                     (pre-wired-transient-staging-lumi-slab (:- stg pre-wired-transient-staging)))))
+      (if (lumi-nocache-slab? ls)
+        (let ((s (:- ls lumi-nocache-slab)))
+          (fx+ (lumi-nocache-slab-t2-to-surge-blits s)
+               (fx+ (lumi-nocache-slab-q2-requants s)
+                    (fx+ (lumi-nocache-slab-t2-to-t1-blits s)
+                         (fx+ (lumi-nocache-slab-q2-t1-spills s)
+                              (lumi-nocache-slab-q4-to-t1-blits s))))))
+        0))
+    0))
 (def (pre-wired-expert-slab-driver-split-ind-batch-ready? drv) => :boolean
   (and (pre-wired-expert-slab-driver? drv)
        (not (pre-wired-expert-slab-driver-closed? drv))

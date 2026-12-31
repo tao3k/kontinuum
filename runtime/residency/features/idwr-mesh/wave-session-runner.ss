@@ -76,6 +76,8 @@
                  BoundedKlCert. ZeroUlpExactCert.)
         (only-in :tao3k/kontinuum/std/algorithms/entropy-tree-governor
                  entropy-governor-observe-silicon-entropy!)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/adaptive-waterfill-q2-policy
+                 aqs-pruner-entropy-feed-admissible?)
         (only-in :tao3k/kontinuum/std/algorithms/entropy-feedback-telemetry-policy
                  silicon-entropy-sanitize-mbits)
         (only-in :tao3k/kontinuum/runtime/config/active-snapshot
@@ -296,15 +298,17 @@
                        (when egov (entropy-governor-observe-silicon-entropy! egov sh))
                        (when cb (entropy-certificate-bridge-observe-wave! cb #t hm mg)))
                      (let-values (((pf? ph pm pnonce) (pb-poll-prn! ws last-prn-nonce)))
-                       (if pf?
+                       (if (aqs-pruner-entropy-feed-admissible? (logit-entropy-sensor? sens) pf?)
                          (begin
                            (set! last-prn-nonce pnonce)
                            (let ((hm (silicon-entropy-sanitize-mbits (flfinite? ph) (inexact->exact (round (fl* ph 1000.0)))))
                                  (mg (if (and (flfinite? pm) (fl>= pm 0.0)) (inexact->exact (round (fl* pm 1000.0))) 0)))
                              (when egov (entropy-governor-observe-silicon-entropy! egov ph))
                              (when cb (entropy-certificate-bridge-observe-wave! cb #t hm mg))))
-                         (when (and (logit-entropy-sensor? sens) cb)
-                           (entropy-certificate-bridge-observe-wave! cb #f 0 0)))))))
+                         (begin
+                           (when pf? (set! last-prn-nonce pnonce))
+                           (when (and (logit-entropy-sensor? sens) cb)
+                             (entropy-certificate-bridge-observe-wave! cb #f 0 0))))))))
                (set-box! poll-ms-box (fl+ (:- (unbox poll-ms-box) :flonum) (flmax 0.0 (fl- (%now-ms) tp0)))))))
          (log-decode-timing!
            (lambda (em wv)

@@ -18,6 +18,7 @@ import BeyondTransformerEdvm.SurgeRefreshAndMtpWaveLaw
 import BeyondTransformerEdvm.ElasticSurgeDflashAndMtpWidthLaw
 import BeyondTransformerEdvm.SurgeWaveUnionDagAndMidturnBlitLaw
 import BeyondTransformerEdvm.ElasticQ2DualTierSurgeLaw
+import BeyondTransformerEdvm.AdaptiveWaterfillQ2SpilloverLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -55,6 +56,7 @@ open BeyondTransformerEdvm.SurgeRefreshAndMtpWaveLaw
 open BeyondTransformerEdvm.ElasticSurgeDflashAndMtpWidthLaw
 open BeyondTransformerEdvm.SurgeWaveUnionDagAndMidturnBlitLaw
 open BeyondTransformerEdvm.ElasticQ2DualTierSurgeLaw
+open BeyondTransformerEdvm.AdaptiveWaterfillQ2SpilloverLaw
 
 /-- Canonical 2-bit C-ABI encoding of `ResyncAction`:
     `0 = noop`, `1 = syncPrefill`, `2 = rollbackPrefix`, `3 = purgeReset`. -/
@@ -700,6 +702,60 @@ def kontEqEqdSurgeRootFloorQ16
     (eqdSurgeCoalescedRootFloorQ16
       (surge1cb != 0)
       certRank.toNat resFloorQ16.toNat batch.toNat effCap.toNat nExperts.toNat)
+
+@[export kont_eq_aqs_waterfill_partition_packed]
+def kontEqAqsWaterfillPartitionPacked
+    (q2Supported : UInt8)
+    (surgeExtraMib baseCap nLayers nExperts topK q4SliceKib q2SliceKib wsNeed : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (aqsWaterfillDualTierPartitionPacked
+      (q2Supported != 0)
+      surgeExtraMib.toNat baseCap.toNat nLayers.toNat nExperts.toNat
+      topK.toNat q4SliceKib.toNat q2SliceKib.toNat wsNeed.toNat)
+
+@[export kont_eq_aqs_t1_evict_q2_spill]
+def kontEqAqsT1EvictQ2Spill
+    (slabClosed isPrefill q2Supported oldValid inQ4Surge inQ2Surge : UInt8)
+    (certRank pressureLevel swapoutPps q2Cap q2Live waveSpills maxWaveSpills oldAff q2VicAff hystPct : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (aqsT1EvictQ2SpillAction
+      (slabClosed != 0) (isPrefill != 0) (q2Supported != 0)
+      certRank.toNat pressureLevel.toNat swapoutPps.toNat
+      (oldValid != 0) (inQ4Surge != 0) (inQ2Surge != 0)
+      q2Cap.toNat q2Live.toNat waveSpills.toNat maxWaveSpills.toNat
+      oldAff.toNat q2VicAff.toNat hystPct.toNat)
+
+@[export kont_eq_aqs_t1_promote_source]
+def kontEqAqsT1PromoteSource (inT2 inQ4Surge : UInt8) : UInt64 :=
+  UInt64.ofNat (aqsT1PromoteSource (inT2 != 0) (inQ4Surge != 0))
+
+@[export kont_eq_aqs_pruner_entropy_feed]
+def kontEqAqsPrunerEntropyFeed (hasLogitSensor prunerFresh : UInt8) : UInt64 :=
+  if aqsPrunerEntropyFeedAdmissible (hasLogitSensor != 0) (prunerFresh != 0) then 1 else 0
+
+@[export kont_eq_aqs_surge_dflash_transient_miss]
+def kontEqAqsSurgeDflashTransientMiss
+    (inramStrided surgeFastpath : UInt8)
+    (pressureLevel swapoutPps sbmDelta healedDelta : UInt64) : UInt64 :=
+  if aqsSurgeDflashTransientMissBurst
+      (inramStrided != 0) (surgeFastpath != 0)
+      pressureLevel.toNat swapoutPps.toNat sbmDelta.toNat healedDelta.toNat
+  then 1 else 0
+
+@[export kont_eq_aqs_q2_half2_magic_signed_off]
+def kontEqAqsQ2Half2MagicSignedOff (c : UInt64) : UInt64 :=
+  UInt64.ofNat ((aqsQ2Half2MagicDecodeSigned c.toNat + 3).toNat)
+
+@[export kont_eq_aqs_split_gu_q2_slice_kib]
+def kontEqAqsSplitGuQ2SliceKib (H ffE : UInt64) : UInt64 :=
+  UInt64.ofNat (aqsSplitGuQ2SliceKib H.toNat ffE.toNat)
+
+@[export kont_eq_aqs_split_ind_bit63_admissible]
+def kontEqAqsSplitIndBit63Admissible
+    (agNz auNz agQ2 auQ2 : UInt8) (floorQ16 : UInt64) : UInt64 :=
+  if aqsSplitIndBit63Admissible
+      (agNz != 0) (auNz != 0) (agQ2 != 0) (auQ2 != 0) floorQ16.toNat
+  then 1 else 0
 
 /-- `encodeResyncAction` is injective across all 4 `ResyncAction` constructors. -/
 theorem encode_resync_action_injective (a b : ResyncAction)
