@@ -286,14 +286,16 @@
                                  (temperature 0.0) (seed 42)
                                  (decode-strategy "tree-spec")
                                  (enable-thinking? 'inherit)
-                                 (reasoning-effort 0))
+                                 (reasoning-effort 0)
+                                 (exact-lossless? #f))
   ;; Real coherent Metal 3 full-model streaming (Gemma-4-26B-A4B / Qwen4-35B-A3B):
   ;; Uses Opcode 27 (`+op-idwr-full-stream+`) barrier-free persistent single-TCP
   ;; cursor (`rpcReconnects == 0`, 0 MB GPU in Coordinator, `active_big <= 1`)!
   (let* ((sess   (.@ plane session))
          (client (atomic-box-ref (.@ sess client-box)))
          (h      (open-remote-moe-full-stream!
-                   client slot turns-wire max-tokens temperature seed decode-strategy enable-thinking? reasoning-effort))
+                   client slot turns-wire max-tokens temperature seed decode-strategy
+                   enable-thinking? reasoning-effort (and exact-lossless? #t)))
          (rh     (current-reasoning-piece-handler)))
     (atomic-box-update! (.@ plane max-active-big-box) (lambda (cur) (max cur 1)))
     (try

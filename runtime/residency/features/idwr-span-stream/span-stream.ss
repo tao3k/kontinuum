@@ -76,6 +76,7 @@
   full-rt-worker-spawn-weight-wiring-locked! full-rt-worker-resume-weight-wiring-locked!
   full-rt-worker-wiring-stats full-rt-worker-upgrade-arena-locked! full-rt-worker-run-span-first-stream!
   current-preencoded-prompt-cache
+  full-rt-prog-swa-ring-slack
   full-rt-span-cleanup-fault-count reset-full-rt-span-cleanup-fault-count!)
 
 
@@ -123,7 +124,7 @@
 
 ;; Zero-reset LCP KV+GDN multi-turn chat prefill inside `ResidencyWaveGuard`.
 ;; Returns `(values total-prompt-toks saved-toks)` or `(values -99 0)` on breaker denial.
-(def (%frt-prog-swa-ring-slack prog) => :fixnum
+(def (full-rt-prog-swa-ring-slack prog) => :fixnum
   (if (not prog)
     0
     (let ((nops (gpu-prog-op-count prog))
@@ -219,7 +220,7 @@
                       (full-rt-select-prefix-reuse-strategy
                         n-pids clen (and pf-ok? (fx= clen (fx- n-pids 1))) pf-ok?
                         mt-len mt-ok? live-ok? (full-rt-worker-ctx-live-kv-len w) live-lcp has-rec?
-                        swa-slack: (%frt-prog-swa-ring-slack prog))))
+                        swa-slack: (full-rt-prog-swa-ring-slack prog))))
           (let* ((kv-reuse-ok? (chat-context-multiturn-kv-reuse-admissible? (and (gpu-prog-oopp-compacted? prog) #t) n-pids (:- (gpu-prog-max-seq prog) :fixnum)))
                  (exact-sl? (and kv-reuse-ok? (eq? reuse-strat 'exact-slot))) (mt-sl? (and kv-reuse-ok? (eq? reuse-strat 'mt-slot)))
                  (live-ex?  (and kv-reuse-ok? (eq? reuse-strat 'live-exact))) (gqa-rw? (and kv-reuse-ok? (eq? reuse-strat 'gqa-rewind)))

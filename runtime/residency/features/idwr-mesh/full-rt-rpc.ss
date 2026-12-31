@@ -375,6 +375,8 @@
              (slen      (%get-u32 req 9))
              (th-wire   (%get-u32 req 10))
              (effort-w  (%get-u32 req 11))
+             (sflags    (%get-u32 req 12))
+             (exact-l?  (full-rt-stream-flags-exact-lossless? sflags))
              (think-val (cond ((= th-wire 1) #t) ((= th-wire 2) #f) (else (current-enable-thinking?))))
              (tbuf      (if (> tlen 0) (%read-exact-bytes conn tlen) (make-u8vector 0)))
              (sbuf      (if (> slen 0) (%read-exact-bytes conn slen) (make-u8vector 0)))
@@ -729,7 +731,8 @@
                                                        emitted-rev tg-box
                                                        (full-rt-wave-session-make-open-span-runner
                                                          rt prog temp (full-rt-worker-ctx-c4-stack st))
-                                                       (lambda () (turn-cert-observer-on-think-close! cert-obs)))
+                                                       (lambda () (turn-cert-observer-on-think-close! cert-obs))
+                                                       exact-lossless?: exact-l?)
                                                      (begin
                                                        ;; `SG-1`: Synchronize `pdrv` decode certificate (`BoundedKl` wave-union
                                                        ;; on in-RAM coalesced DFlash non-recurrent turns) instead of staying
@@ -771,7 +774,8 @@
                                                    gov-cfg span-pt?
                                                    emit-text-str! emit-token! flush-wave! (lambda () (atomic-box-ref broken?))
                                                    emitted-rev nf-box tb-box cb-box tg-box ans-cert-box
-                                                   (lambda () (turn-cert-observer-on-think-close! cert-obs))))))
+                                                   (lambda () (turn-cert-observer-on-think-close! cert-obs))
+                                                   exact-lossless?: exact-l?))))
                                              (_kv-sync (cond
                                                          (use-ecc?
                                                           (%full-rt-sync-ecc-live-kv-locked! st prog pos-before))

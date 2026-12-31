@@ -249,6 +249,7 @@
              (ctk      (and (hash-table? req) (hash-get req "chat_template_kwargs")))
              (effort-r (chat-session-parse-reasoning-effort req ctk))
              (effort-w (chat-session-resolve-effort-wire req ctk effort-r))
+             (exact-l? (chat-session-resolve-exact-lossless? req ctk))
              (think?   (chat-session-resolve-thinking-flag gw req ctk effort-r))
              (prompt-v (rc-opt-string req "prompt" "")))
         (cond
@@ -282,7 +283,8 @@
                     (if (not stream?)
                       (http-send-json! conn "200 OK"
                         (chat-session-execute-nonstream!
-                          gw req plan max-toks temp think? effort-w %http-sse-record-fault!))
+                          gw req plan max-toks temp think? effort-w %http-sse-record-fault!
+                          exact-lossless?: exact-l?))
                       (let* ((disconn?      (make-atomic-box #f))
                              (headers-sent? (make-atomic-box #f))
                              (send-headers!
@@ -323,7 +325,8 @@
                                                           (hash ("error" (hash ("message" emsg) ("type" "server_error"))))))
                                                       (http-send-sse-done! conn))))
                                                 (atomic-box-try-set-once! disconn? #t))))
-                                          %http-sse-record-fault!)))
+                                          %http-sse-record-fault!
+                                          exact-lossless?: exact-l?)))
                             (unless (atomic-box-ref disconn?)
                               (when (eq? (sse-stream-header-action (atomic-box-ref headers-sent?) 'done) 'send-200-empty-done)
                                 (send-headers!))

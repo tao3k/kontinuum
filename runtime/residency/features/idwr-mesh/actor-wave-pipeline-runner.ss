@@ -170,7 +170,8 @@
    publish-causal-stats! publish-bpat-stats!
    poll-ms-box
    on-think-close!
-   bt-policy)
+   bt-policy
+   exact-lossless?)
   transparent: #t
   final: #t
   id: tao3k/kontinuum/runtime/residency#actor-wave-pipeline-env)
@@ -429,6 +430,7 @@
                                               pre-kv-pos: kvp
                                               pre-has-recur?: hrec?
                                               bt-sess: bt-sess
+                                              exact-lossless?: (and e.exact-lossless? #t)
                                               allow-retroactive-truncate?: #f
                                               on-prog-rollback!:
                                               (lambda (_drop _exc-p df-v?)

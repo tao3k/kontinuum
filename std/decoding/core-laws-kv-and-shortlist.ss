@@ -139,13 +139,18 @@
       (if (not has-rec?) pa 0))))
 
 ;; Preemptible quiescent post-turn thought-KV excision admission law.
+;; Enforces circular SWA ring anti-aliasing (`rollback-len < swa-slack` when `swa-slack > 0`)
+;; so background excision never rewinds past future-overwritten SWA KV slots.
 (def (quiescent-think-excision-admissible?
        (has-rec? : :boolean) (think-toks : :fixnum) (ans-toks : :fixnum)
        (active-turns : :fixnum) (pos-before : :fixnum) (max-seq : :fixnum)
-       (slot-matched? : :boolean) (kv-gen-matched? : :boolean)) => :boolean
+       (slot-matched? : :boolean) (kv-gen-matched? : :boolean)
+       swa-slack: (swa-slack : :fixnum := 0)
+       rollback-len: (rollback-len : :fixnum := 0)) => :boolean
   (and (not has-rec?) (fx> think-toks 0) (fx>= ans-toks 8)
        (fx= active-turns 0) (fx>= pos-before 0) (fx>= max-seq 64)
        (fx<= (fx+ pos-before ans-toks) (fx- max-seq 64))
+       (or (fx<= swa-slack 0) (fx< rollback-len swa-slack))
        slot-matched? kv-gen-matched?))
 
 (def (quiescent-excision-next-done

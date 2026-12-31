@@ -45,6 +45,7 @@
   (struct-out turn-stability-dispatch)
   build-turn-stability-dispatch
   stability-triggers-hard-veto?
+  stability-think-force-close-admissible?
   full-rt-step-decode-wave-stability!)
 
 ;; Per-turn hoisted POO feature method table (`0` dynamic `.@` lookups per decode wave!).
@@ -137,6 +138,29 @@
        (consec-stalls : :fixnum)) => :boolean
   (or per? skel? stop? reg-esc? (fx>= consec-stalls 2)))
 
+;; Pure exact-lossless think force-close firewall:
+;; Under `exact-lossless? = #t`, neither `BeyondTransformer` (`bt-fold?`) nor
+;; structural-skeleton similarity heuristics (`c-close?`, any `c-stalls`) may
+;; prematurely inject `close-think-tok` during enumerated lists or Org tables;
+;; only genuine catastrophic unrecoverable collapse (`c-hstop?`) may force-close,
+;; while bounded thinking budgets remain governed solely by `ect-stream-guard`.
+(def (stability-think-force-close-admissible?
+       (in-think? : :boolean)
+       (exact-lossless? : :boolean)
+       (bt-fold? : :boolean)
+       (bt-bnd-ok? : :boolean)
+       (c-close? : :boolean)
+       (c-hstop? : :boolean)
+       (c-stalls : :fixnum)
+       (has-close-tok? : :boolean)) => :boolean
+  (and in-think?
+       has-close-tok?
+       (if exact-lossless?
+         c-hstop?
+         (or bt-fold?
+             (and bt-bnd-ok? (or c-close? (fx>= c-stalls 3)))
+             (fx>= c-stalls 5)))))
+
 (def (%filter-non-eos-bans (sub : :list) (base : :list) (eos-ids : :list) (close-think-tok : :fixnum)) => :list
   (if (not (pair? sub))
     base
@@ -167,6 +191,7 @@
        pre-kv-pos:       (pre-kv-pos -1)
        pre-has-recur?:   (pre-has-recur? #f)
        bt-sess:          (bt-sess-opt #f)
+       exact-lossless?:  (exact-lossless? : :boolean := #f)
        on-prog-rollback!: (on-prog-rollback! #f)
        allow-retroactive-truncate?: (allow-retroactive-truncate? : :boolean := #t))
   (if (not stab)
@@ -300,11 +325,12 @@
                (eff-d    (if (fl> c-delta 0.0) c-delta 14.0))
                (bt-bnd-ok? (or (not (beyond-transformer-session? bt-sess-opt))
                                (beyond-transformer-session-boundary-safe? bt-sess-opt)))
-               (c-close-ok? (or (and bt-bnd-ok? (or c-close? (fx>= c-stalls 3)))
-                                (fx>= c-stalls 5)))
-               (ftok     (if (and in-think?
-                                  (or bt-fold? c-close-ok?)
-                                  (fx>= close-think-tok 0)
+               (can-close? (stability-think-force-close-admissible?
+                             in-think? exact-lossless?
+                             (and bt-fold? #t) (and bt-bnd-ok? #t)
+                             (and c-close? #t) (and c-hstop? #t)
+                             c-stalls (fx>= close-think-tok 0)))
+               (ftok     (if (and can-close?
                                   (not (memv close-think-tok ban-l)))
                            close-think-tok
                            -1)))

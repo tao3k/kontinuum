@@ -56,7 +56,8 @@
                  full-rt-worker-ctx-mu
                  full-rt-worker-ctx-c4-stack
                  full-rt-worker-ctx-live-kv-rev full-rt-worker-ctx-live-kv-rev-set!
-                 full-rt-worker-ctx-live-kv-len full-rt-worker-ctx-live-kv-len-set!)
+                 full-rt-worker-ctx-live-kv-len full-rt-worker-ctx-live-kv-len-set!
+                 full-rt-prog-swa-ring-slack)
         "full-rt-feature-assembly.ss"
         "runtime-module-graph.ss"
         "wave-session-runner.ss"
@@ -159,7 +160,9 @@
                                                        '()))
                                           (base      (%list-lcp-len live-toks clean))
                                           (d-toks    (%drop-first-n clean base))
-                                          (d-len     (length d-toks)))
+                                          (d-len     (length d-toks))
+                                          (swa-sl    (full-rt-prog-swa-ring-slack prog))
+                                          (rb-len    (fxmax 0 (fx- live-len base))))
                                      (if (and (fx> base 0)
                                               (fx<= base live-len)
                                               (quiescent-think-excision-admissible?
@@ -168,7 +171,9 @@
                                                 (atomic-fxbox-ref active-turns-box (memory-order acquire))
                                                 base mseq
                                                 (fx= (full-rt-worker-ctx-active-slot st) slot)
-                                                (fx= (atomic-fxbox-ref kv-gen-box (memory-order acquire)) target-gen)))
+                                                (fx= (atomic-fxbox-ref kv-gen-box (memory-order acquire)) target-gen)
+                                                swa-slack: swa-sl
+                                                rollback-len: rb-len))
                                        (begin
                                          (set! excise-base base)
                                          (set! delta-toks d-toks)
@@ -206,9 +211,10 @@
                                                    (set! (full-rt-worker-ctx-live-kv-len st) (fx+ excise-base nxt)))
                                                  (cp (fx+ i 1) (cons (s32vector-ref s32 i) rev))))
                                              (set! done nxt)
-                                             (when (fx>= done ans-toks)
-                                               (full-rt-wave-session-sync-dflash-prefill! prog excise-base))
-                                             (fx< done ans-toks))))))))))))
+                                             (let ((more? (and (idle?) (fx< done ans-toks))))
+                                               (when (not more?)
+                                                 (full-rt-wave-session-sync-dflash-prefill! prog excise-base))
+                                               more?))))))))))))
                       (when cont? (lp)))))
                 (when (and (fx>= excise-base 0) (fx> done 0))
                   (let ((ms (quotient (max 0 (- (full-rt-slot-now-us) t0)) 1000))

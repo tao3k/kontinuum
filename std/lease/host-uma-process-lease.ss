@@ -55,6 +55,9 @@
   host-uma-estimate-session-profile
   host-uma-estimate-session-mib
   host-uma-lease-dir
+  host-uma-pid-stat-zombie?
+  host-uma-procfs-stat-zombie?
+  host-uma-pid-alive?
   host-uma-acquire-model-lease!
   host-uma-release-model-lease!
   with-acquired-model-uma-lease
@@ -448,18 +451,53 @@
           (string-append (:- hm :string) "/" (host-cache-subpath "kontinuum-uma-leases"))
           (host-cache-subpath "kontinuum-uma-leases"))))))
 
+;; Pure zombie/dead state classifiers for BSD/macOS `ps -o stat=` and Linux `/proc/<pid>/stat`.
+(def (%first-nonws-char (s : :string) (start : :fixnum := 0))
+  (let lp ((i start :- :fixnum) (n (string-length s) :- :fixnum))
+    (and (fx< i n)
+         (let ((c (string-ref s i)))
+           (if (or (char=? c #\space) (char=? c #\tab) (char=? c #\newline) (char=? c #\return))
+             (lp (fx+ i 1) n) c)))))
+
+(def (host-uma-pid-stat-zombie? (stat-str : :string)) => :boolean
+  (let ((c (%first-nonws-char stat-str 0)))
+    (and (char? c) (or (char=? c #\Z) (char=? c #\z) (char=? c #\X) (char=? c #\x)))))
+
+(def (host-uma-procfs-stat-zombie? (proc-stat : :string)) => :boolean
+  (let lp ((i (fx- (string-length proc-stat) 1) :- :fixnum))
+    (and (fx>= i 0)
+         (if (char=? (string-ref proc-stat i) #\))
+           (let ((c (%first-nonws-char proc-stat (fx+ i 1))))
+             (and (char? c) (or (char=? c #\Z) (char=? c #\z) (char=? c #\X) (char=? c #\x))))
+           (lp (fx- i 1))))))
+
+(def (host-uma-pid-alive? (pid : :fixnum)) => :boolean
+  (cond
+    ((fx<= pid 1) #f)
+    ((not (host-process-signal-pid! pid 0)) #f)
+    ((eq? (host-os-port-system-os-tag) 'hermetic) #t)
+    ((eq? (host-os-port-kind) 'linux)
+     (let ((p (string-append (host-os-port-procfs-root) "/" (number->string pid) "/stat")))
+       (if (host-storage-file-exists? p)
+         (with-catch (lambda (_e) #t) (lambda () (not (host-uma-procfs-stat-zombie? (host-storage-read-file-string p)))))
+         #t)))
+    ((eq? (host-os-port-kind) 'macos)
+     (let ((ps-exe (host-process-resolve-executable "ps"))
+           (rss-ok? (lambda () (let ((r (host-os-process-rss-bytes pid))) (and (integer? r) (> r 0))))))
+       (if (not (string? ps-exe)) (rss-ok?)
+         (with-catch (lambda (_e) (rss-ok?))
+           (lambda ()
+             (let-values (((rc out to?) (host-process-run-capture ps-exe (list "-o" "stat=" "-p" (number->string pid)) stderr-to-stdout?: #f timeout-ms: 500)))
+               (cond (to? #t) ((not (fx= rc 0)) #f)
+                     (else (and (char? (%first-nonws-char out 0)) (not (host-uma-pid-stat-zombie? out)))))))))))
+    (else #t)))
+
 (def (%pid-alive? (pid : :fixnum) (self-pid : :fixnum) (probe-fn : :t)) => :boolean
   (cond
     ((fx<= pid 1) #f)
     ((fx= pid self-pid) #t)
     ((procedure? probe-fn) (and (probe-fn pid) #t))
-    ;; POSIX `kill(pid, 0)` returns alive for `<defunct>` zombie (`STAT=Z`, `RSS=0`)
-    ;; processes; cross-check `host-os-process-rss-bytes > 0` so dead zombie holders
-    ;; are reaped instead of permanently wedging the cross-process UMA guard!
-    (else
-     (and (host-process-signal-pid! pid 0)
-          (let ((rss (host-os-process-rss-bytes pid)))
-            (and (integer? rss) (> rss 0)))))))
+    (else (host-uma-pid-alive? pid))))
 
 (def (%reap-dead-entries (acts : :list) (waits : :list) (self-pid : :fixnum) (probe-fn : :t))
   (let ((la (let lp ((r acts) (acc '()))
@@ -696,12 +734,11 @@
             (else
              (let ((v (:- (cdr outcome) host-uma-admission-verdict)))
                (error "host-uma-acquire-model-lease!: fail-closed WindowServer UMA guard rejected admission"
-                      (host-uma-admission-verdict-reason v)
-                      role total-mib
+                      (host-uma-admission-verdict-reason v) role total-mib
                       'active-ws-mib: (host-uma-weight-profile-active-working-set-mib wprof)
-                      'sparse-moe?:   (host-uma-weight-profile-verified-sparse-moe? wprof)
+                      'sparse-moe?: (host-uma-weight-profile-verified-sparse-moe? wprof)
                       'projected-mib: (host-uma-admission-verdict-projected-used-mib v)
-                      'cap-mib:       (host-uma-admission-verdict-effective-cap-mib v)
+                      'cap-mib: (host-uma-admission-verdict-effective-cap-mib v)
                       'os-reserve-mib: (host-uma-admission-verdict-os-reserve-mib v)
                       'active-reserved-mib: (host-uma-admission-verdict-active-reserved-mib v)
                       'active-primaries: (host-uma-admission-verdict-active-primaries v))))))))))
@@ -736,41 +773,24 @@
                     #t))))))))))
 
 ;; Unwind-safe RAII helper for `open-model-session` (acquires BEFORE mmap/Metal!).
-(def (with-acquired-model-uma-lease
-       (gguf-path : :string)
-       (max-seq-len : :fixnum)
-       body-fn
-       per-expert-sliced-gpu?: (sliced? : :boolean := #f)
-       pre-wired-elastic?:     (elastic? : :boolean := #f))
-  (let ((hdl (host-uma-acquire-model-lease! gguf-path max-seq-len
-               per-expert-sliced-gpu?: sliced?
-               pre-wired-elastic?: elastic?)))
-    (with-catch
-      (lambda (e) (host-uma-release-model-lease! hdl) (raise e))
-      (lambda () (body-fn hdl)))))
+(def (with-acquired-model-uma-lease (gguf-path : :string) (max-seq-len : :fixnum) body-fn
+       per-expert-sliced-gpu?: (sliced? : :boolean := #f) pre-wired-elastic?: (elastic? : :boolean := #f))
+  (let ((hdl (host-uma-acquire-model-lease! gguf-path max-seq-len per-expert-sliced-gpu?: sliced? pre-wired-elastic?: elastic?)))
+    (with-catch (lambda (e) (host-uma-release-model-lease! hdl) (raise e)) (lambda () (body-fn hdl)))))
 
-(def (host-uma-inspect-live-ledger
-       lease-dir:    (dir-opt : :t := #f)
-       pid-alive-fn: (alive-fn : :t := #f))
-  (let* ((dir   (if (string? dir-opt) (:- dir-opt :string) (host-uma-lease-dir)))
-         (lpath (string-append dir "/uma-ledger.dat"))
-         (pid   (host-process-current-pid)))
+(def (host-uma-inspect-live-ledger lease-dir: (dir-opt : :t := #f) pid-alive-fn: (alive-fn : :t := #f))
+  (let* ((dir (if (string? dir-opt) (:- dir-opt :string) (host-uma-lease-dir)))
+         (lpath (string-append dir "/uma-ledger.dat")) (pid (host-process-current-pid)))
     (%with-uma-flock dir
       (lambda ()
         (let-values (((raw-a raw-w) (%read-ledger-locked lpath)))
           (%reap-dead-entries raw-a raw-w pid alive-fn))))))
 
-(def (host-uma-cross-process-slot-dependencies
-       (policy : :t := HostUmaCrossProcessGuard.)) => :list
+(def (host-uma-cross-process-slot-dependencies (policy : :t := HostUmaCrossProcessGuard.)) => :list
   (let-values (((_res deps)
                 (trace-slot-dependencies
                   (lambda ()
-                    (list (.@ policy policy-id)
-                          (.@ policy min-os-reserve-pct)
-                          (.@ policy min-os-reserve-floor-mib)
-                          (.@ policy primary-threshold-mib)
-                          (.@ policy max-active-primaries)
-                          (.@ policy default-wait-timeout-s)
-                          (.@ policy forbid-admit-on-swapout?)
-                          (.@ policy forbid-bg-reload-on-warn?))))))
+                    (list (.@ policy policy-id) (.@ policy min-os-reserve-pct) (.@ policy min-os-reserve-floor-mib)
+                          (.@ policy primary-threshold-mib) (.@ policy max-active-primaries) (.@ policy default-wait-timeout-s)
+                          (.@ policy forbid-admit-on-swapout?) (.@ policy forbid-bg-reload-on-warn?))))))
     deps))

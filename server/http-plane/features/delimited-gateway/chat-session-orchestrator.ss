@@ -42,6 +42,7 @@
   chat-session-valid-messages?
   chat-session-parse-reasoning-effort
   chat-session-resolve-effort-wire
+  chat-session-resolve-exact-lossless?
   chat-session-resolve-thinking-flag
   chat-session-prepare-chat-request!
   chat-session-waterfill-request?
@@ -132,6 +133,18 @@
                   0)))
       (ect-encode-effort-wire effort-r eb))))
 
+;; Resolve OpenAI / Kontinuum `thinking_mode` (`"exact-lossless"` / `"exact_lossless"` -> `#t`).
+(def (chat-session-resolve-exact-lossless? req ctk) => :boolean
+  (let* ((raw (or (and (hash-table? req) (hash-get req "thinking_mode"))
+                  (and (hash-table? req) (hash-get req "thinking-mode"))
+                  (and (hash-table? ctk) (hash-get ctk "thinking_mode"))
+                  (and (hash-table? ctk) (hash-get ctk "thinking-mode"))))
+         (s   (cond ((string? raw) (string-downcase raw))
+                    ((symbol? raw) (string-downcase (symbol->string raw)))
+                    (else ""))))
+    (or (string=? s "exact-lossless")
+        (string=? s "exact_lossless"))))
+
 (def (chat-session-resolve-thinking-flag gw req ctk (effort-r : :fixnum))
   (let ((def-th (delimited-gateway-enable-thinking-default gw)))
     (cond
@@ -210,7 +223,8 @@
 
 ;; Execute a non-streaming chat completion and return the OpenAI response payload hash.
 (def (chat-session-execute-nonstream! gw req (plan : chat-session-plan)
-                                      max-toks temp think? effort-w on-fault!)
+                                      max-toks temp think? effort-w on-fault!
+                                      exact-lossless?: (exact-lossless? : :boolean := #f))
   (l0gw.delimited-gateway-l0-record-gpu-dispatch!)
   (chat-session-ensure-worker-alive! gw on-fault!)
   (let* ((plane     (.@ gw plane))
@@ -222,6 +236,9 @@
          (ecc-tier  (chat-session-plan-ecc-tier plan))
          (ecc-mode  (chat-session-plan-ecc-mode plan))
          (ecc-meta  (chat-session-plan-ecc-meta plan))
+         (eff-el?   (or exact-lossless?
+                        (chat-session-resolve-exact-lossless?
+                          req (and (hash-table? req) (hash-get req "chat_template_kwargs")))))
          (pieces    (make-atomic-box '()))
          (r-pcs     (make-atomic-box '()))
          (_res
@@ -235,7 +252,7 @@
                  (atomic-box-update! pieces (lambda (cur) (cons piece cur))))
                (lambda (_step _tid _piece) #f)
                (lambda ()
-                 (idwr-eff-full-chat-stream! plane strm slot turns-w max-toks temp 42 strategy think? effort-w)))))
+                 (idwr-eff-full-chat-stream! plane strm slot turns-w max-toks temp 42 strategy think? effort-w eff-el?)))))
          (text   (apply string-append (reverse (atomic-box-ref pieces))))
          (r-txt  (apply string-append (reverse (atomic-box-ref r-pcs))))
          (ntoks  (+ (length (atomic-box-ref pieces)) (length (atomic-box-ref r-pcs))))
@@ -305,7 +322,8 @@
 ;; or delegates runtime errors to `on-error!`.
 (def (chat-session-execute-stream! gw req (plan : chat-session-plan)
                                    max-toks temp think? effort-w
-                                   on-reasoning! on-content! is-disconnected? on-error! on-fault!)
+                                   on-reasoning! on-content! is-disconnected? on-error! on-fault!
+                                   exact-lossless?: (exact-lossless? : :boolean := #f))
   (l0gw.delimited-gateway-l0-record-gpu-dispatch!)
   (chat-session-ensure-worker-alive! gw on-fault!)
   (let* ((plane      (.@ gw plane))
@@ -316,6 +334,9 @@
          (ecc-tier   (chat-session-plan-ecc-tier plan))
          (ecc-mode   (chat-session-plan-ecc-mode plan))
          (ecc-meta   (chat-session-plan-ecc-meta plan))
+         (eff-el?    (or exact-lossless?
+                         (chat-session-resolve-exact-lossless?
+                           req (and (hash-table? req) (hash-get req "chat_template_kwargs")))))
          (sent-cnt   (make-atomic-box 0))
          (prompt-cnt (make-atomic-box 0))
          (cached-cnt (make-atomic-box 0))
@@ -358,7 +379,7 @@
                       (lambda (step) (record-disconn! step))
                       (lambda ()
                         (idwr-eff-full-chat-stream!
-                          plane strm slot turns-w max-toks temp 42 strategy think? effort-w)))))))))
+                          plane strm slot turns-w max-toks temp 42 strategy think? effort-w eff-el?)))))))))
       (let* ((val (and (list? sres) (let ((p (assq 'value sres))) (and p (cdr p)))))
              (acc (and (list? val) (let ((p (assq 'acceleration val))) (and p (cdr p)))))
              (ptk (and (list? val) (let ((p (assq 'prompt-tokens-encoded val))) (and p (cdr p)))))

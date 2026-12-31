@@ -25,6 +25,7 @@
         (only-in :tao3k/kontinuum/runtime/continuation/features/think-trap/types
                  think-convergence-decision-force-close-think?)
         (only-in :tao3k/kontinuum/runtime/continuation/features/think-trap/governor
+                 make-exact-lossless-think-policy
                  make-certified-shortcircuit-think-policy
                  make-initial-think-trap-session
                  think-trap-session-record-step!
@@ -68,6 +69,18 @@
             (sc (fx+ i 1) n)
             #f))))))
 
+(def (%piece-ends-paragraph? (s : :string)) => :boolean
+  (let ((n (string-length s)))
+    (let lp ((i (fx- n 1)) (nls 0))
+      (if (fx< i 0)
+        #f
+        (let ((c (string-ref s i)))
+          (cond
+            ((or (char=? c #\space) (char=? c #\tab) (char=? c #\return)) (lp (fx- i 1) nls))
+            ((char=? c #\newline)
+             (if (fx>= nls 1) #t (lp (fx- i 1) (fx+ nls 1))))
+            (else #f)))))))
+
 (def (%piece-ends-newline? (s : :string)) => :boolean
   (let ((n (string-length s)))
     (let lp ((i (fx- n 1)))
@@ -85,7 +98,9 @@
         (let ((c (string-ref s i)))
           (cond
             ((or (char=? c #\space) (char=? c #\tab) (char=? c #\return)) (lp (fx- i 1)))
-            ((or (char=? c #\.) (char=? c #\newline) (char=? c #\;)
+            ((char=? c #\.)
+             (not (and (fx> i 0) (char=? (string-ref s (fx- i 1)) #\.))))
+            ((or (char=? c #\newline) (char=? c #\;)
                  (char=? c #\!) (char=? c #\?)
                  (char=? c #\u3002) (char=? c #\uFF01) (char=? c #\uFF1F) (char=? c #\uFF1B))
              #t)
@@ -199,7 +214,9 @@
                        (values 32 0 0 4))
                       ((and (fixnum? eff-max-opt) (fx> (:- eff-max-opt :fixnum) 0))
                        (let* ((b     (:- eff-max-opt :fixnum))
-                              (grace (if (fx>= b 96) (fxmin 64 (fxquotient b 8)) 0))
+                              (grace (cond ((fx>= b 768) (fxmin 128 (fxquotient b 6)))
+                                           ((fx>= b 96)  (fxmin 64 (fxquotient b 8)))
+                                           (else 0)))
                               (sbud  (fxmax (fxmin 32 b) (fx- b grace))))
                          (values (fxmin 32 sbud) sbud b 3)))
                       ((fx= sym-effort 1) (values 32 192  320  3))
@@ -250,7 +267,8 @@
        decode-fn
        max-think-budget-opt: (max-budget-opt #f)
        reasoning-effort:     (effort : :fixnum := 0)
-       max-tokens-opt:       (max-tokens-opt #f)) => ect-stream-guard
+       max-tokens-opt:       (max-tokens-opt #f)
+       exact-lossless?:      (exact-lossless? : :boolean := #f)) => ect-stream-guard
   (let* ((spec   (current-epistemic-collapse-think-oopp-spec))
          (abkl?  (and (.@ spec allow-think-bkl) #t))
          (delims (if think-enabled? (%resolve-think-delims prog probe-chat-ids-fn decode-fn) (vector -1 '() #t)))
@@ -261,7 +279,9 @@
          (smax   (fxmax 0 (:- (.@ spec think-max-budget-tokens) :fixnum))))
     (let-values (((mflr sbud hbud mk) (%resolve-effort-budgets effort max-budget-opt smax max-tokens-opt (length ctoks))))
       (let ((tsess (make-initial-think-trap-session
-                     (make-certified-shortcircuit-think-policy (fxmax 32 (fxmin 4096 mflr)) (fxmax 3 mk)))))
+                     (if exact-lossless?
+                       (make-exact-lossless-think-policy (fxmax 32 (fxmin 4096 mflr)) (fxmax 3 mk))
+                       (make-certified-shortcircuit-think-policy (fxmax 32 (fxmin 4096 mflr)) (fxmax 3 mk))))))
         (make-ect-stream-guard
           prog think-enabled? abkl? caller-rank caller-rank
           otok ctoks cndl mflr sbud hbud 0 p-open? (not think-enabled?) #f #f -1 '() tsess #f 0)))))
@@ -341,12 +361,16 @@
              (set! s.backtick-run nbt)
              (let* ((grace    (if (and (fx> s.max-think-budget 0) (fx> s.soft-think-budget 0))
                                 (fx- s.max-think-budget s.soft-think-budget) 0))
-                    (pref-nl? (and (fx> grace 32) (fx< nt (fx- s.max-think-budget 32))))
+                    (par-cut  (fxmax 32 (fxquotient grace 2)))
+                    (nl-cut   (fxmax 16 (fxquotient grace 4)))
+                    (pref-par? (and (fx> grace 32) (fx< nt (fx- s.max-think-budget par-cut))))
+                    (pref-nl?  (and (fx> grace 16) (fx< nt (fx- s.max-think-budget nl-cut))))
                     (at-bnd?  (and (not nf?)
                                    (or (fx= (string-length piece) 0)
-                                       (if pref-nl?
-                                         (%piece-ends-newline? piece)
-                                         (%piece-ends-clause? piece)))))
+                                       (cond
+                                         (pref-par? (%piece-ends-paragraph? piece))
+                                         (pref-nl?  (%piece-ends-newline? piece))
+                                         (else      (%piece-ends-clause? piece))))))
                     (tdec    (and s.trap-session
                                   (think-trap-session-record-step!
                                     s.trap-session

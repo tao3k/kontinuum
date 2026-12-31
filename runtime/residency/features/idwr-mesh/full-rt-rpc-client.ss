@@ -34,6 +34,9 @@
   +stream-status-token+
   +stream-status-done+
   +stream-status-reasoning+
+  +stream-flag-exact-lossless+
+  full-rt-encode-stream-flags
+  full-rt-stream-flags-exact-lossless?
   full-rt-rpc-client-io-fault-count
   reset-full-rt-rpc-client-io-fault-count!
   remote-moe-full-prefill!
@@ -52,9 +55,16 @@
 (def +op-idwr-full-stream+      27)
 (def +op-idwr-full-warm+        28)
 (def +op-idwr-full-tier1-probe+ 29)
-(def +stream-status-token+     10)
-(def +stream-status-done+      11)
-(def +stream-status-reasoning+ 12)
+(def +stream-status-token+       10)
+(def +stream-status-done+        11)
+(def +stream-status-reasoning+   12)
+(def +stream-flag-exact-lossless+ 1)
+
+(def (full-rt-encode-stream-flags (exact-lossless? : :boolean)) => :fixnum
+  (if exact-lossless? +stream-flag-exact-lossless+ 0))
+
+(def (full-rt-stream-flags-exact-lossless? (flags : :fixnum)) => :boolean
+  (not (fx= (fxand flags +stream-flag-exact-lossless+) 0)))
 
 (def %full-rt-rpc-client-faults (make-atomic-fxbox 0))
 (def %client-telem-read-opts
@@ -184,7 +194,8 @@
                                    (temperature 0.0) (seed 42)
                                    (strategy-name "tree-spec")
                                    (enable-thinking? 'inherit)
-                                   (reasoning-effort 0))
+                                   (reasoning-effort 0)
+                                   (exact-lossless? #f))
   (let* ((seq (%client-next-seq! client))
          (tbytes (string->utf8 turns-str))
          (tlen   (u8vector-length tbytes))
@@ -194,8 +205,9 @@
          (th-w   (cond ((eq? enable-thinking? #t) 1) ((eq? enable-thinking? #f) 2) (else 0)))
          ;; Preserve TG-4 disjoint effort wire (`0..3` symbolic, `16..16384` explicit `thinking_budget`).
          (ef-w   (if (fixnum? reasoning-effort) (fxmax 0 (fxmin 16384 reasoning-effort)) 0))
+         (sflags (full-rt-encode-stream-flags (and exact-lossless? #t)))
          (hdr    (%enc-frame +op-idwr-full-stream+ seq 0
-                   (list slot tlen (max 1 max-tokens) tm (max 1 seed) slen th-w ef-w)))
+                   (list slot tlen (max 1 max-tokens) tm (max 1 seed) slen th-w ef-w sflags)))
          (conn   (host-transport-open-tcp-client (list server-address: (.@ client host-addr)
                                                        port-number: (.@ client tcp-port)
                                                        coalesce: #f))))

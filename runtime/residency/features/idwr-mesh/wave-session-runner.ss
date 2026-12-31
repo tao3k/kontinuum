@@ -164,7 +164,8 @@
        (stab-br-opt #f)
        (profile-id-opt #f)
        (cb-opt #f)
-       (on-think-close!-opt #f))
+       (on-think-close!-opt #f)
+       (exact-lossless? #f))
   (let* ((jl    (.@ FullRtWorkerFeatures. jacobi-lookahead))
          (ws    (full-rt-wave-session-ensure! prog tenc tjb-opt eos-ids rt-opt))
          (df    (full-rt-wave-session-ensure-dflash! prog tenc dflash-path-opt rt-opt profile-id-opt ws c4-opt: c4-opt))
@@ -230,11 +231,10 @@
                   -1))
          (in-think? (and (fx>= close-think-tok 0)
                          (if tg-opt ((.@ (.@ FullRtWorkerFeatures. think-oopp) in-think-phase?) tg-opt) #t)))
-         ;; Single-authority thinking-budget governance: when `tg-opt` (`ect-stream-guard`)
-         ;; owns bounded thinking closure with 0-wave lag (`ect-stream-force-close!`), bypass
-         ;; `BeyondTransformer`'s async-lagged 512/256 heuristic fold via `'exact-lossless` so
-         ;; Stage 2 never injects a 2-wave-stale mid-word close-think delimiter into Stage 1.
-         (bt-pol  (if (and tg-opt in-think?)
+         ;; Single-authority thinking-budget governance: when caller requests `'exact-lossless`
+         ;; or `tg-opt` (`ect-stream-guard`) owns bounded thinking closure with 0-wave lag,
+         ;; bypass `BeyondTransformer`'s async-lagged heuristic fold via `'exact-lossless`.
+         (bt-pol  (if (or exact-lossless? (and tg-opt in-think?))
                     (create-beyond-transformer-policy mode: 'exact-lossless)
                     default-beyond-transformer-policy))
          (bt-sess (create-beyond-transformer-session in-think? (not in-think?) policy: bt-pol))
@@ -411,7 +411,8 @@
               worker-set-live-causal-stats! worker-set-live-bpat-stats!
               poll-ms-box
               on-think-close!-opt
-              bt-pol))
+              bt-pol
+              (and exact-lossless? #t)))
     (let lp ((cur first-in-tok :- :fixnum)
              (emitted 0 :- :fixnum)
              (waves 0 :- :fixnum)
@@ -481,7 +482,8 @@
                                   in-think? close-think-tok eos-ids
                                   esc-used forced-closed?
                                   (lambda () (%full-rt-sensor-info-exhausted? c4-opt))
-                                  bt-sess: bt-sess)
+                                  bt-sess: bt-sess
+                                  exact-lossless?: (and exact-lossless? #t))
                                 (values n-acc #f esc-used forced-closed?))))
                   (set! esc-used next-esc)
                   (set! forced-closed? next-fc)

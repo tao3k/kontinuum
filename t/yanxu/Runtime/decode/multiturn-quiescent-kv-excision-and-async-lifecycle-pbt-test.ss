@@ -59,7 +59,13 @@
       (check (dec.quiescent-think-excision-admissible? #f 64 128 0 256 8192 #t #f) => #f)
       ;; Exceeding max_seq - 64 rejected
       (check (dec.quiescent-think-excision-admissible? #f 64 200 0 8000 8192 #t #t) => #f)
-      (check (dec.quiescent-think-excision-admissible? #f 64 128 0 8000 8192 #t #t) => #t))
+      (check (dec.quiescent-think-excision-admissible? #f 64 128 0 8000 8192 #t #t) => #t)
+      ;; Circular SWA ring anti-aliasing guard: rollback >= swa-slack rejected, < swa-slack admitted
+      (check (dec.quiescent-think-excision-admissible? #f 1200 128 0 4428 16384 #t #t swa-slack: 1408 rollback-len: 1407) => #t)
+      (check (dec.quiescent-think-excision-admissible? #f 1200 208 0 4428 16384 #t #t swa-slack: 1408 rollback-len: 1408) => #f)
+      (check (dec.quiescent-think-excision-admissible? #f 1383 1303 0 4428 16384 #t #t swa-slack: 1408 rollback-len: 2686) => #f)
+      ;; Non-SWA models (swa-slack = 0) remain unrestricted
+      (check (dec.quiescent-think-excision-admissible? #f 1383 1303 0 4428 16384 #t #t swa-slack: 0 rollback-len: 2686) => #t))
 
     (test-case "quiescent-excision-next-done makes bounded monotone progress and freezes on preemption"
       (let lp ((done 0) (ans 150) (steps 0))
