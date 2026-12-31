@@ -221,24 +221,21 @@
                     (list (mg-bind-w! g (t "ffn_gate_inp.weight")) +mg-none-w+ +mg-none-w+
                           (mg-bind-w! g (t "ffn_gate_inp_shexp.weight")))
                     (list H n-experts top-k 4) (list eps))
-          ;; When pre-wired hook is active, emit read-only `b-x -> b-sh-act` shared-expert
-          ;; gate+up BEFORE `moe-gu` to activate `d-lo .. d-hi` GPU overlap on every layer (0-ULP exact).
-          (let ((pw-ovl? (and (current-gpu-prog-bind-weight-hook) #t)))
-            (when pw-ovl?
-              (mg-emit! g +mg-op-glu-linear+ (list b-x b-sh-act)
-                        (list (mg-bind-w! g (t "ffn_gate_shexp.weight")) (mg-bind-w! g (t "ffn_up_shexp.weight")))
-                        (list sh-ffn H 1)))
-            (mg-emit! g +mg-op-moe-gu+ (list b-x b-top-ids b-moe-act)
-                      (list (mg-bind-w! g (t "ffn_gate_exps.weight")) (mg-bind-w! g (t "ffn_up_exps.weight")))
-                      (list H moe-ffn top-k 1))
-            (mg-emit! g +mg-op-moe-down-acc+ (list b-moe-act b-top-ids b-top-w b-y)
-                      (list (mg-bind-w! g (t "ffn_down_exps.weight"))) (list H moe-ffn top-k))
-            (unless pw-ovl?
-              (mg-emit! g +mg-op-glu-linear+ (list b-x b-sh-act)
-                        (list (mg-bind-w! g (t "ffn_gate_shexp.weight")) (mg-bind-w! g (t "ffn_up_shexp.weight")))
-                        (list sh-ffn H 1)))
-            (mg-emit! g +mg-op-shexp-down-add+ (list b-sh-act b-sh-gate b-y)
-                      (list (mg-bind-w! g (t "ffn_down_shexp.weight"))) (list H sh-ffn)))
+          ;; Unified Canonical HC-4stream FFN Order (both In-RAM and Over-RAM, 0-ULP invariant):
+          ;; `b-x` is strictly read-only across `ROUTER_TOPK`, `GLU_LINEAR(shexp)`, `MOE_GU`,
+          ;; and `MOE_DOWN_ACC`, so emitting `GLU_LINEAR(b-x -> b-sh-act)` BEFORE `MOE_GU`
+          ;; unlocks BOTH `shexp GLU_LINEAR ∥ Router+MoE` Concurrent-DAG parallelism on In-RAM
+          ;; AND `d-lo .. d-hi` host-GPU overlap on Over-RAM across every layer!
+          (mg-emit! g +mg-op-glu-linear+ (list b-x b-sh-act)
+                    (list (mg-bind-w! g (t "ffn_gate_shexp.weight")) (mg-bind-w! g (t "ffn_up_shexp.weight")))
+                    (list sh-ffn H 1))
+          (mg-emit! g +mg-op-moe-gu+ (list b-x b-top-ids b-moe-act)
+                    (list (mg-bind-w! g (t "ffn_gate_exps.weight")) (mg-bind-w! g (t "ffn_up_exps.weight")))
+                    (list H moe-ffn top-k 1))
+          (mg-emit! g +mg-op-moe-down-acc+ (list b-moe-act b-top-ids b-top-w b-y)
+                    (list (mg-bind-w! g (t "ffn_down_exps.weight"))) (list H moe-ffn top-k))
+          (mg-emit! g +mg-op-shexp-down-add+ (list b-sh-act b-sh-gate b-y)
+                    (list (mg-bind-w! g (t "ffn_down_shexp.weight"))) (list H sh-ffn))
           (mg-emit! g +mg-op-hc-post-inject+ (list b-h4 b-y b-hc-alpha) '() (list H ns))
           (lp (+ l 1)))))
 

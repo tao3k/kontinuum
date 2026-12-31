@@ -118,6 +118,7 @@
         "epistemic-context-wave-coupling"
         "features/jacobi-lookahead/draft-federation-arbiter"
         "features/jacobi-lookahead/collapse-frontier-cache"
+        "features/jacobi-lookahead/tree-grammar-session-core"
         "features/jacobi-lookahead/tree-grammar-session"
         "features/jacobi-lookahead/tree-grammar-step-helpers"
         "features/jacobi-lookahead/tree-grammar-driver"

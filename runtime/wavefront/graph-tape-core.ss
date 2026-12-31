@@ -31,6 +31,7 @@
   graph-tape-set-shortlist! graph-tape-clear-shortlist!
   graph-tape-shortlist-q4gpu-buf-id graph-tape-shortlist-q4gpu-len
   graph-tape-set-op-rewriter! graph-tape-clear-op-rewriter!
+  current-graph-tape-pos0
   graph-tape-set-rewriter-subtag! graph-tape-clear-rewriter-subtag! graph-tape-rewriter-subtags
   graph-tape-set-post-op-hook! graph-tape-clear-post-op-hook!
   graph-tape-set-pre-submit-hook! graph-tape-clear-pre-submit-hook! graph-tape-run-pre-submit!
@@ -214,6 +215,8 @@
   (set! (graph-tape-encoder-shortlist-buf-id enc) -1)
   (set! (graph-tape-encoder-shortlist-len enc) 0)
   (concurrent-table-delete! +graph-tape-shortlist-q4gpu+ enc))
+(def current-graph-tape-pos0 (make-parameter 0))
+
 (def (graph-tape-set-op-rewriter! (enc : graph-tape-encoder) tag fn)
   (set! (graph-tape-encoder-op-rewriter enc) (cons tag fn)))
 (def (graph-tape-clear-op-rewriter! (enc : graph-tape-encoder))

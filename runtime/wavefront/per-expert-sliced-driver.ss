@@ -300,8 +300,8 @@
          (h-ym  (%h-dev (per-expert-sliced-layer-b-ym lay)))
          (gx-gu (%ceil-div ff-e 4))
          (gx-dn (%ceil-div H 4)))
-    (let-values (((tail-u8 tail-nd _sr)
-                  (graph-tape-compile-or-patch-range!
+    (let-values (((tail-u8 tail-nd _sr _tail-c?)
+                  (graph-tape-compile-or-patch-concurrent-range!
                     enc (per-expert-sliced-layer-merge-lo lay) tail-end 1 pos0 lm? akb)))
       (let* ((moe-nd (if use8? 2 (fx* 2 K)))
              (tot-nd (fx+ moe-nd tail-nd))
@@ -429,11 +429,11 @@
                    (n-runs   (length runs-ord))
                    (z-nd     (if (fx= wi 0) 1 0))
                    (moe-nd   (fx+ z-nd (fx* 2 n-runs))))
-              (let-values (((tail-u8 tail-nd _sr)
+              (let-values (((tail-u8 tail-nd _sr _tail-c?)
                             (if last?
-                              (graph-tape-compile-or-patch-range!
+                              (graph-tape-compile-or-patch-concurrent-range!
                                 enc (per-expert-sliced-layer-merge-lo lay) tail-end B pos0 lm? akb)
-                              (values #f 0 0))))
+                              (values #f 0 0 #f))))
                 (let* ((tot-nd (fx+ moe-nd tail-nd))
                        (tape   (%ensure-work-tape! drv tot-nd))
                        (ri     0))

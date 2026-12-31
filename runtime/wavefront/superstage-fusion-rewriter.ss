@@ -146,7 +146,7 @@
           (list 'superstage-fusion
                 b.plan-gdn-conv-l2 b.plan-gdn-cat-conv-l2
                 b.plan-rmsnorm-merge b.plan-rmsnorm-merge-rms
-                b.plan-router-dual b.plan-router-tri b.plan-hc-post-norm
+                b.plan-router-dual b.plan-router-tri b.plan-hc-post-norm b.plan-ple-hc-norm
                 b.plan-residual-add-rms b.plan-rmsnorm-add-rms b.plan-rmsnorm-add-rtri b.plan-linear-pair-cat
                 rev (and prev (car prev)))
           (lambda (i op B emit-tg! rem)
@@ -322,6 +322,34 @@
                                          `((5 ,H0) (6 ,ns0) (7 ,eps-n)))))
                    (when col (tape-patch-record-batch-mul! col (fx+ b0 12) 1))
                    (set! b.hc-post-norm-hits (fx+ b.hc-post-norm-hits 1))
+                   (set! b.dispatches-saved (fx+ b.dispatches-saved 1))
+                   2))
+                ;; Pattern 4b: Fused `PLE_GATE_CONV + HC_GROUP_RMSNORM` (`B < 32`, `0-ULP` exact).
+                ;; At `B >= 32`, standalone `mg_ple_conv_fir_b` keeps 0 B TG SRAM & 0 barriers for
+                ;; peak GPU occupancy while `Concurrent-DAG` overlaps `hist_commit ∥ HC_GROUP_RMSNORM`!
+                ((and fp (eq? (vector-ref fp 0) 'ple-conv-hc-norm)
+                      (fx< B 32) (fx>= b.p-ple-gc-hc-norm 0))
+                 (let* ((h4-b  (vector-ref fp 1))  (k-b   (vector-ref fp 2))
+                        (v-b   (vector-ref fp 3))  (hst-b (vector-ref fp 4))
+                        (w-nq  (vector-ref fp 5))  (w-nk  (vector-ref fp 6))
+                        (w-nc  (vector-ref fp 7))  (w-cv  (vector-ref fp 8))
+                        (wct   (vector-ref fp 9))  (w-hc  (vector-ref fp 10))
+                        (hh-b  (vector-ref fp 11)) (H0    (vector-ref fp 12))
+                        (ns0   (vector-ref fp 13)) (dil0  (vector-ref fp 14))
+                        (eps0  (vector-ref fp 15))
+                        (pos0  (current-graph-tape-pos0))
+                        (col   (graph-tape-encoder-patch-col tenc))
+                        (b0    (emit-tg! b.p-ple-gc-hc-norm ns0 1 1 256 1 1
+                                         `((0 ,(%sf-h-scratch h4-b)) (1 ,(%sf-h-scratch k-b))
+                                           (2 ,(%sf-h-scratch v-b)) (3 ,(%sf-h-weight w-nq))
+                                           (4 ,(%sf-h-weight w-nk)) (5 ,(%sf-h-weight w-nc))
+                                           (6 ,(%sf-h-weight w-cv)) (7 ,(%sf-h-scratch hst-b))
+                                           (8 ,(%sf-h-weight w-hc)) (9 ,(%sf-h-scratch hh-b)))
+                                         `((10 ,H0) (11 ,pos0) (12 ,ns0) (13 ,dil0) (14 ,B) (15 ,eps0) (16 ,wct)))))
+                   (when col
+                     (tape-patch-record-batch-mul! col (fx+ b0 192) 1)
+                     (tape-patch-record-pos! col (fx+ b0 180)))
+                   (set! b.ple-hc-norm-hits (fx+ b.ple-hc-norm-hits 1))
                    (set! b.dispatches-saved (fx+ b.dispatches-saved 1))
                    2))
                 ;; Pattern 5: Fused `RESIDUAL_ADD + RMSNORM` (`2` ops -> `1`, ALL `B >= 1`)

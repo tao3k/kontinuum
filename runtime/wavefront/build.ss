@@ -150,6 +150,7 @@
         "pre-wired-inram-strided"
         "residency-stratum-governor"
         "layer-residency-pipeline"
+        "pre-wired-expert-slab-types"
         "pre-wired-expert-slab-driver-core"
         "features/elastic-wavefront-moe/coexistent-wavefront-governor"
         "pre-wired-expert-slab-driver"

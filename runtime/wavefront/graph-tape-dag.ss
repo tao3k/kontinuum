@@ -241,10 +241,22 @@
     ;; `14 (HC_UP_MIX)` — `b0` (`act`), `b1` (`hh`) const, `b2` (`x`) written
     ((and (fx= k0 14) (fx= cnt 1))
      (%set-node! enc r0 (list b0 b1) (list b2)))
-    ;; `15 (HC_POST_INJECT)` — layer residual join (single or fused `hc-post-norm`) -> fence
+    ;; `15 (HC_POST_INJECT)` — mid-layer fused `hc-post-norm` (`rw-n == 2`) stays a clean
+    ;; per-layer hard-fence boundary (`0` lost parallelism, O(1) block size); end-of-layer
+    ;; single-op `HC_POST_INJECT` (`rw-n == 0`) uses exact non-fence Coffman-Bernstein R/W
+    ;; sets so next-layer `ple_key ∥ ple_value` execute concurrently with `HC_POST_INJECT`!
+    ((and (fx= k0 15) (fx= rw-n 0) (fx= cnt 1))
+     (%set-node! enc r0 (list b0 b1 b2) (list b0)))
     ((fx= k0 15)
      (do ((r r0 (fx+ r 1))) ((fx>= r r1)) (%set-node! enc r '() '() #t)))
-    ;; `16 (PLE_GATE_CONV)` — 1-rec fused OR 3-rec prefill (`prep`, `fir`, `commit`)
+    ;; `16 (PLE_GATE_CONV)` — 1-rec fused (`B < 32`, including Pattern 4b `ple-conv-hc-norm`
+    ;; `rw-n == 2` writing `hh`) OR 3-rec prefill (`B >= 32`: `prep`, `fir`, `commit`), where
+    ;; `hist_commit` writes `conv_hist` disjoint from `HC_GROUP_RMSNORM(h4 -> hh)` so both
+    ;; execute concurrently in `Concurrent-DAG` with zero occupancy regression!
+    ((and (fx= k0 16) (fx= rw-n 2) (fx= cnt 1))
+     (let* ((h0 (%rec-buf-handles u r0))
+            (hh (if (fx>= (length h0) 10) (list-ref h0 9) +gpu-buf-none+)))
+       (%set-node! enc r0 (list b0 b1 b2 b3) (list b0 b3 hh))))
     ((and (fx= k0 16) (fx= cnt 1))
      (%set-node! enc r0 (list b0 b1 b2 b3) (list b0 b3)))
     ((and (fx= k0 16) (fx= cnt 3))

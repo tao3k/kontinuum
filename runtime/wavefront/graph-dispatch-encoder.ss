@@ -20,7 +20,7 @@
 (export +gpu-disp-bytes+ +gpu-disp-tg+ +gpu-disp-threads+ +gpu-disp-indirect+ +gpu-disp-blit-copy+ +gpu-disp-blit-zero+
         +gpu-buf-scratch+ +gpu-buf-weight+ +gpu-buf-none+ +gpu-op-meta-u32s+ DispatchPolicy. (struct-out graph-tape-encoder)
         new-graph-tape-encoder graph-tape-set-policy! graph-tape-adapt-residency! graph-tape-invalidate-library! graph-tape-invalidate-tapes! graph-tape-invalidate-b1-tapes! graph-tape-cache-stats
-        graph-tape-set-shortlist! graph-tape-clear-shortlist! graph-tape-shortlist-q4gpu-buf-id graph-tape-shortlist-q4gpu-len graph-tape-set-op-rewriter! graph-tape-clear-op-rewriter! graph-tape-set-rewriter-subtag! graph-tape-clear-rewriter-subtag! graph-tape-rewriter-subtags
+        graph-tape-set-shortlist! graph-tape-clear-shortlist! graph-tape-shortlist-q4gpu-buf-id graph-tape-shortlist-q4gpu-len graph-tape-set-op-rewriter! graph-tape-clear-op-rewriter! current-graph-tape-pos0 graph-tape-set-rewriter-subtag! graph-tape-clear-rewriter-subtag! graph-tape-rewriter-subtags
         graph-tape-set-post-op-hook! graph-tape-clear-post-op-hook! graph-tape-set-pre-submit-hook! graph-tape-clear-pre-submit-hook! graph-tape-run-pre-submit!
         graph-tape-set-range-submit-hook! graph-tape-clear-range-submit-hook! graph-tape-has-range-submit-hook?
         graph-tape-set-oopp-moe-hook! graph-tape-clear-oopp-moe-hook! graph-tape-oopp-moe-hook graph-tape-append-raw-tape!
@@ -142,6 +142,7 @@
           (post-fn (let ((ph (graph-tape-encoder-post-op-hook enc))) (and ph (cdr ph))))
           (emit-t  (lambda (pso gx gy gz bx by bz bufs imms . bp) (let ((base (%emit-tg! enc pso gx gy gz bx by bz bufs imms))) (when (pair? bp) (tape-patch-record-batch-ceil-div! col (fx+ base 8) (car bp) (cadr bp)) (tape-patch-record-batch-mul! col (fx+ base (caddr bp)) 1)) base)))
           (ndy!    (lambda () (tape-patch-collector-mark-non-dyadic! col))))
+      (parameterize ((current-graph-tape-pos0 pos0))
       (let lp ((i op-start))
         (when (fx< i op-end)
           (let* ((op   (%get-op enc i))
@@ -191,7 +192,7 @@
                   (let ((rec1 (graph-tape-encoder-tape-len enc)))
                     (when post-fn (post-fn i op B emit-t ndy!))
                     (%record-op-dag-nodes! enc op rec0 rec1 (graph-tape-encoder-tape-len enc) 0))
-                  (lp (fx+ i 1)))))))))
+                  (lp (fx+ i 1))))))))))
     (graph-tape-encoder-tape-len enc)))
 
 (def (%compile-or-patch-range-with-tpl! (enc : graph-tape-encoder) (op-start : :fixnum) (op-end : :fixnum)

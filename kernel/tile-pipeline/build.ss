@@ -156,6 +156,7 @@
         "features/graph-ast/amx-verify-gqa-tiles"
         "features/graph-ast/paired-k-verify-tiles"
         "features/graph-ast/per-expert-sliced-moe-tiles"
+        "features/graph-ast/per-expert-sliced-moe-multiquant-down-tiles"
         "features/graph-ast/per-expert-sliced-moe-multiquant-tiles"
         "features/graph-ast/moe-coalesced-ind-cold-kernels"
         "features/graph-ast/moe-coalesced-ind-cold-tiles"
