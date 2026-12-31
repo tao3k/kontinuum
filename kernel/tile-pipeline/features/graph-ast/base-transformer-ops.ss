@@ -4,7 +4,9 @@
 ;;; Pure c-ast S-exprs: Metal 3 B=1 transformer/MoE/LM-head ops .
 
 (import (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/split-ind-gu-nr2-dot
-                 emit-b1-glu-fused2-body))
+                 emit-b1-glu-fused2-body)
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/batch-gqa-attn-vec
+                 emit-mg-gqa-attn-b1-body))
 
 (export
   emit-base-transformer-ops-ast
@@ -312,96 +314,7 @@
   (uint hq threadgroup_position_in_grid)
   (uint sg simdgroup_index_in_threadgroup)
   (uint lane thread_index_in_simdgroup))
-      (if (>= hq (field p n_q)) ((return)))
-      (decl uint D (field p head_dim))
-      (decl uint n_reg (shr D (int 5)))
-      (decl uint hkv (/ hq (/ (field p n_q) (field p n_kv))))
-      (decl (device const float *) qh (+ Q (* (?: (field p gated_q) (* (u 2) hq) hq) D)))
-      (decl (device const float *) gh (?: (field p gated_q) (+ qh D) qh))
-      (array-decl float q_reg 16)
-      (array-decl float acc 16)
-      (for (decl uint k (int 0)) (< k n_reg) (++ k)
-        (set! (ref q_reg k) (ref qh (+ (* k (u 32)) lane)))
-        (set! (ref acc k) (f 0.0)))
-      (decl float m_sg (neg (f 1e+30)))
-      (decl float l_sg (f 0.0))
-      (for (decl uint t (+ (field p t_start) sg)) (< t (field p t_end)) (+= t (u 4))
-        (decl uint slot (?: (> (field p kv_cap) (u 0)) (% t (field p kv_cap)) t))
-        (decl
-          ulong
-          base
-          (* (+ (* (call ulong slot) (call ulong (field p n_kv))) (call ulong hkv)) (call ulong D)))
-        (decl float dot (f 0.0))
-        (for (decl uint k (int 0)) (< k n_reg) (++ k)
-          (+= dot (* (ref q_reg k) (call float (ref kv_k (+ (+ base (* k (u 32))) lane))))))
-        (decl float score (* (call simd_sum dot) (field p scale)))
-        (decl float m_new (call max m_sg score))
-        (decl float alpha (call exp (- m_sg m_new)))
-        (decl float beta (call exp (- score m_new)))
-        (for (decl uint k (int 0)) (< k n_reg) (++ k)
-          (set!
-            (ref acc k)
-            (+ (* (ref acc k) alpha) (* beta (call float (ref kv_v (+ (+ base (* k (u 32))) lane)))))))
-        (set! l_sg (+ (* l_sg alpha) beta))
-        (set! m_sg m_new))
-      (tg-array float sh_m 4)
-      (tg-array float sh_l 4)
-      (tg-array float sh_o 2048)
-      (if (== lane (u 0)) ((set! (ref sh_m sg) m_sg) (set! (ref sh_l sg) l_sg)))
-      (for (decl uint k (int 0)) (< k n_reg) (++ k)
-        (set! (ref sh_o (+ (+ (* sg (u 512)) (* k (u 32))) lane)) (ref acc k)))
-      (tg-barrier)
-      (if (== sg (u 0))
-        ((decl
-  float
-  m_tot
-  (call
-    max
-    (call max (ref sh_m (int 0)) (ref sh_m (int 1)))
-    (call max (ref sh_m (int 2)) (ref sh_m (int 3)))))
-          (decl
-            float
-            w0
-            (?: (> (ref sh_l (int 0)) (f 0.0)) (call exp (- (ref sh_m (int 0)) m_tot)) (f 0.0)))
-          (decl
-            float
-            w1
-            (?: (> (ref sh_l (int 1)) (f 0.0)) (call exp (- (ref sh_m (int 1)) m_tot)) (f 0.0)))
-          (decl
-            float
-            w2
-            (?: (> (ref sh_l (int 2)) (f 0.0)) (call exp (- (ref sh_m (int 2)) m_tot)) (f 0.0)))
-          (decl
-            float
-            w3
-            (?: (> (ref sh_l (int 3)) (f 0.0)) (call exp (- (ref sh_m (int 3)) m_tot)) (f 0.0)))
-          (decl
-            float
-            inv_l
-            (/
-              (f 1.0)
-              (call
-                max
-                (+
-                  (+ (+ (* w0 (ref sh_l (int 0))) (* w1 (ref sh_l (int 1)))) (* w2 (ref sh_l (int 2))))
-                  (* w3 (ref sh_l (int 3))))
-                (f 1e-30))))
-          (decl (device float *) oh (+ out (* hq D)))
-          (for (decl uint k (int 0)) (< k n_reg) (++ k)
-            (decl uint d (+ (* k (u 32)) lane))
-            (decl
-              float
-              v
-              (*
-                (+
-                  (+
-                    (+
-                      (* w0 (ref sh_o (+ (* (int 0) (u 512)) d)))
-                      (* w1 (ref sh_o (+ (* (int 1) (u 512)) d))))
-                    (* w2 (ref sh_o (+ (* (int 2) (u 512)) d))))
-                  (* w3 (ref sh_o (+ (* (int 3) (u 512)) d))))
-                inv_l))
-            (set! (ref oh d) (?: (field p gated_q) (* v (call mg_sig (ref gh d))) v))))))
+      ,@(emit-mg-gqa-attn-b1-body))
     (kernel mg_router_topk (((device const float *) x (buffer 0))
   ((device const float *) W_r (buffer 1))
   ((device const float *) r_scale (buffer 2))

@@ -43,6 +43,7 @@
         "speculative-roi-gate"
         "dflash-governance-policy"
         "dflash-engine-state"
+        "dflash-ground-tapes"
         "dflash-diffusion-tapes"
         "dflash-ckpt-binding"
         "dflash-block-drafter"

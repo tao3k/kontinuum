@@ -59,11 +59,17 @@
          (const uint H 3) (const uint Bd 4) (const uint mask_stride 5))
         (decl uint r (gid-x))
         (if (>= r Bd) ((return)))
-        (decl ulong dst_off (* (call ulong r) (call ulong H)))
-        (decl ulong m_off (?: (== r (u 0)) (ul 0) (* (call ulong (- r (u 1))) (call ulong mask_stride))))
-        (for (decl uint i tid) (< i H) (+= i (u 256))
-          (decl float v (?: (== r (u 0)) (ref anchor_emb i) (ref mask_emb (+ m_off (call ulong i)))))
-          (set! (ref blk_out (+ dst_off (call ulong i))) v)))))
+        (decl (gptr-ro float) src
+          (?: (== r (u 0)) anchor_emb (+ mask_emb (* (call ulong (- r (u 1))) (call ulong mask_stride)))))
+        (decl (gptr-rw float) dst (+ blk_out (* (call ulong r) (call ulong H))))
+        (if (and (== (bit-and H (u 3)) (u 0)) (== (bit-and mask_stride (u 3)) (u 0)))
+          ((decl uint H4 (shr H (u 2)))
+           (decl (gptr-ro float4) s4 (cast-ro float4 src))
+           (decl (gptr-rw float4) d4 (cast (gptr-rw float4) dst))
+           (for (decl uint i tid) (< i H4) (+= i (u 256))
+             (set! (ref d4 i) (ref s4 i))))
+          ((for (decl uint i tid) (< i H) (+= i (u 256))
+             (set! (ref dst i) (ref src i))))))))
 
 ;; 2. Parallel Per-Row Residual-Add + Weighted RMSNorm (`mg_dflash_rmsnorm_b`):
 ;;    `gx = B_d`, `bx = 256`: when `has_res != 0`, updates `res_io[r] += x_in[r]`
