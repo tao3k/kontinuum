@@ -37,7 +37,7 @@
         graph-tape-set-range-submit-hook! graph-tape-clear-range-submit-hook! graph-tape-has-range-submit-hook?
         graph-tape-set-oopp-moe-hook! graph-tape-clear-oopp-moe-hook! graph-tape-oopp-moe-hook graph-tape-append-raw-tape!
         graph-tape-set-moe-rho-buf! graph-tape-clear-moe-rho-buf! graph-tape-set-moe-verify-count! graph-tape-clear-moe-verify-count! graph-tape-reset-wave-cursor!
-        graph-tape-set-oopp-kv-hooks! graph-tape-oopp-compacted? graph-tape-patch-oopp-kv-pos! graph-tape-begin-oopp-wave! graph-tape-emit-oopp-tg! graph-tape-encode-oopp-op! graph-tape-encode-oopp-rmsnorm-override! graph-tape-submit-oopp-wave!
+        graph-tape-set-oopp-kv-hooks! graph-tape-oopp-compacted? graph-tape-patch-oopp-kv-pos! graph-tape-begin-oopp-wave! graph-tape-emit-oopp-tg! graph-tape-encode-oopp-op! graph-tape-encode-oopp-range! graph-tape-encode-oopp-rmsnorm-override! graph-tape-oopp-record-conservative-range! graph-tape-submit-oopp-wave!
         graph-tape-encode-range! graph-tape-compile-or-patch-range! graph-tape-submit-range-raw! graph-tape-submit-range!
         save-recur-compute-copy-admissible?
         graph-tape-dag-lookup
@@ -551,9 +551,13 @@
       (else (void)))))
 
 ;; Direct single-CB OOPP wave emission primitives for `oopp-wave-planner.ss`.
+;; Unified with both `SuperstageFusionRewriter` (`graph-tape-encode-oopp-range!`)
+;; and exact Coffman-Bernstein `Concurrent-DAG` compilation (`graph-tape-submit-oopp-wave!`).
 (def (graph-tape-begin-oopp-wave! (enc : graph-tape-encoder))
   (%sync-poo-caches! enc) (set! (graph-tape-encoder-tape-len enc) 0)
-  (tape-patch-collector-reset! (graph-tape-encoder-patch-col enc)) (graph-tape-reset-wave-cursor! enc))
+  (tape-patch-collector-reset! (graph-tape-encoder-patch-col enc))
+  (graph-tape-dag-reset! enc)
+  (graph-tape-reset-wave-cursor! enc))
 (def (graph-tape-emit-oopp-tg! (enc : graph-tape-encoder) fn-name gx gy bx bufs-spec imms)
   (let ((pid (%pso enc 1 fn-name))
         (bufs (map (lambda (s)
@@ -561,24 +565,77 @@
                        (list slot (case kind ((scratch) (%h-scratch id)) ((weight) (%h-weight id))
                                         ((rt) (%rt-slot enc id)) (else +gpu-buf-none+)) off)))
                    bufs-spec)))
-    (when pid (%emit-tg! enc pid gx gy 1 bx 1 1 bufs imms))))
+    (when pid
+      (let ((r0 (graph-tape-encoder-tape-len enc)))
+        (%emit-tg! enc pid gx gy 1 bx 1 1 bufs imms)
+        (%record-oopp-tg-dag-node! enc r0 fn-name bufs)))))
 (def (graph-tape-encode-oopp-op! (enc : graph-tape-encoder) (op-i : :fixnum)
                                  (B : :fixnum) (pos0 : :fixnum) (oopp-rope? #f) (router-imms #f))
-  (let* ((op (%get-op enc op-i))
-         (ph (graph-tape-encoder-post-op-hook enc)))
+  (let* ((op   (%get-op enc op-i))
+         (rec0 (graph-tape-encoder-tape-len enc))
+         (ph   (graph-tape-encoder-post-op-hook enc)))
     (%encode-one-op! enc (graph-tape-encoder-policy-snap enc) (graph-tape-encoder-patch-col enc)
                      op B pos0 #f 0 0 0 oopp-rope? router-imms)
-    (when ph
-      ((cdr ph) op-i op B
-                (lambda (pso gx gy gz bx by bz bufs imms . _extra) (%emit-tg! enc pso gx gy gz bx by bz bufs imms))
-                (lambda () (void))))))
+    (let ((rec1 (graph-tape-encoder-tape-len enc)))
+      (when ph
+        ((cdr ph) op-i op B
+                  (lambda (pso gx gy gz bx by bz bufs imms . _extra) (%emit-tg! enc pso gx gy gz bx by bz bufs imms))
+                  (lambda () (void))))
+      (%record-op-dag-nodes! enc op rec0 rec1 (graph-tape-encoder-tape-len enc) 0))))
+(def (graph-tape-encode-oopp-range! (enc : graph-tape-encoder) (op-start : :fixnum) (op-end : :fixnum)
+                                    (B : :fixnum) (pos0 : :fixnum) (oopp-rope? #f)
+                                    (omh-fn #f) (layer-idx : :fixnum := 0))
+  (let* ((ps      (graph-tape-encoder-policy-snap enc))
+         (col     (graph-tape-encoder-patch-col enc))
+         (rw-fn   (let ((rw (graph-tape-encoder-op-rewriter enc))) (and rw (cdr rw))))
+         (post-fn (let ((ph (graph-tape-encoder-post-op-hook enc))) (and ph (cdr ph))))
+         (emit-t  (lambda (pso gx gy gz bx by bz bufs imms . _bp)
+                    (%emit-tg! enc pso gx gy gz bx by bz bufs imms)))
+         (ndy!    (lambda () (void))))
+    (let lp ((i op-start))
+      (when (fx< i op-end)
+        (let ((rec0 (graph-tape-encoder-tape-len enc)))
+          (if (and omh-fn (omh-fn enc layer-idx i B))
+            (begin
+              (%record-oopp-conservative-range-dag-nodes! enc rec0 (graph-tape-encoder-tape-len enc))
+              (lp (fx+ i 1)))
+            (let* ((op  (%get-op enc i))
+                   ;; Bound multi-op rewriter window strictly before any MoE op (`9`/`10`) when `omh-fn` is active.
+                   (rem (if (not omh-fn)
+                          (fx- op-end i)
+                          (let rlp ((k 1) (lim (fxmin 4 (fx- op-end i))))
+                            (if (fx>= k lim)
+                              (fx- op-end i)
+                              (let ((kk (u32vector-ref (%get-op enc (fx+ i k)) 0)))
+                                (if (or (fx= kk 9) (fx= kk 10)) k (rlp (fx+ k 1) lim)))))))
+                   (rw-n (if rw-fn (rw-fn i op B emit-t rem) 0)))
+              (if (fx> rw-n 0)
+                (let ((rec1 (graph-tape-encoder-tape-len enc)))
+                  (when post-fn
+                    (do ((j i (fx+ j 1))) ((fx>= j (fx+ i rw-n)))
+                      (post-fn j (%get-op enc j) B emit-t ndy!)))
+                  (%record-op-dag-nodes! enc op rec0 rec1 (graph-tape-encoder-tape-len enc) rw-n)
+                  (lp (fx+ i rw-n)))
+                (begin
+                  (%encode-one-op! enc ps col op B pos0 #f 0 0 0 oopp-rope? #f)
+                  (let ((rec1 (graph-tape-encoder-tape-len enc)))
+                    (when post-fn (post-fn i op B emit-t ndy!))
+                    (%record-op-dag-nodes! enc op rec0 rec1 (graph-tape-encoder-tape-len enc) 0))
+                  (lp (fx+ i 1)))))))))))
 (def (graph-tape-encode-oopp-rmsnorm-override! (enc : graph-tape-encoder) (op-i : :fixnum) (src-buf : :fixnum) (B : :fixnum))
-  (let ((op (%get-op enc op-i)))
+  (let* ((op    (%get-op enc op-i))
+         (r0    (graph-tape-encoder-tape-len enc))
+         (src-h (%h-scratch src-buf))
+         (dst-h (%h-scratch (u32vector-ref op 2))))
     (%emit-tg! enc (%pso enc 1 "mg_rmsnorm_b") B 1 1 256 1 1
-               `((0 ,(%h-scratch src-buf)) (1 ,(%h-weight (u32vector-ref op 9))) (2 ,(%h-scratch (u32vector-ref op 2))))
-               `((3 ,(u32vector-ref op 25)) (4 ,(u32vector-ref op 33)) (5 ,(if (%has-w? (u32vector-ref op 9)) 1 0))))))
+               `((0 ,src-h) (1 ,(%h-weight (u32vector-ref op 9))) (2 ,dst-h))
+               `((3 ,(u32vector-ref op 25)) (4 ,(u32vector-ref op 33)) (5 ,(if (%has-w? (u32vector-ref op 9)) 1 0))))
+    (%record-oopp-rmsnorm-override-dag-node! enc r0 src-h dst-h)))
+(def (graph-tape-oopp-record-conservative-range! (enc : graph-tape-encoder) (r0 : :fixnum) (r1 : :fixnum))
+  (%record-oopp-conservative-range-dag-nodes! enc r0 r1))
 (def (graph-tape-submit-oopp-wave! (enc : graph-tape-encoder))
-  ((graph-tape-encoder-submit-tape-fn enc) (graph-tape-encoder-tape-u8 enc) (graph-tape-encoder-tape-len enc) 0))
+  (let-values (((sub-tape sub-nd) (graph-tape-compile-oopp-concurrent-tape! enc)))
+    ((graph-tape-encoder-submit-tape-fn enc) sub-tape sub-nd 0)))
 
 ;; Encode ops `[op-start, op-end)` into `enc`'s reusable 256B-aligned POD tape.
 (def (graph-tape-encode-range! (enc : graph-tape-encoder) (op-start : :fixnum) (op-end : :fixnum)

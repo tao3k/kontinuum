@@ -83,6 +83,7 @@
         "features/structural-grammar/types"
         "features/structural-grammar/engine-verify"
         "features/structural-grammar/engine"
+        "features/jacobi-lookahead/multi-branch-draft-pool"
         "features/jacobi-lookahead/suffix-tree-drafter"
         "features/structural-grammar/grammar-compiler-frontend"
         "features/structural-grammar/streaming-ast-drafter"

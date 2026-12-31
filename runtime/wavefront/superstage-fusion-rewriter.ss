@@ -144,13 +144,44 @@
         (graph-tape-set-op-rewriter!
           tenc
           (list 'superstage-fusion
-                b.plan-gdn-conv-l2 b.plan-rmsnorm-merge b.plan-rmsnorm-merge-rms
+                b.plan-gdn-conv-l2 b.plan-gdn-cat-conv-l2
+                b.plan-rmsnorm-merge b.plan-rmsnorm-merge-rms
                 b.plan-router-dual b.plan-router-tri b.plan-hc-post-norm
                 b.plan-residual-add-rms b.plan-rmsnorm-add-rms b.plan-linear-pair-cat
                 rev (and prev (car prev)))
           (lambda (i op B emit-tg! rem)
             (let ((fp (and (fx>= i 0) (fx< i flen) (fx>= rem 2) (vector-ref fplan i))))
               (cond
+                ;; Pattern 1b: Fused 3-op `BROADCAST_CONCAT(ord=2) + GDN_CONV_SILU + GDN_L2NORM_QK`
+                ;; (`3` ops -> `1` dispatch, ALL `B >= 1`, gated `save-r == 0` so snapshot waves still
+                ;; emit GDN state blits at `k0 == 17` and fall back cleanly to Pattern 1!).
+                ((and fp (eq? (vector-ref fp 0) 'gdn-concat-conv-l2)
+                      (fx>= rem 3) (fx>= b.p-gdn-cat-conv-l2 0)
+                      (fx= (u32vector-ref (graph-tape-encoder-ws4 tenc) 0) 0))
+                 (let* ((ws      (graph-tape-encoder-ws4 tenc))
+                        (gdn-ro  (u32vector-ref ws 1))
+                        (ro-flag (cond ((fx= gdn-ro 2) 3) ((fx= gdn-ro 1) 1) (else 0)))
+                        (q-in    (vector-ref fp 1)) (g-in   (vector-ref fp 2))
+                        (dst     (vector-ref fp 3)) (st     (vector-ref fp 4))
+                        (w-conv  (vector-ref fp 5)) (n-ch   (vector-ref fp 6))
+                        (n-gate  (vector-ref fp 7)) (stride (vector-ref fp 8))
+                        (nk      (vector-ref fp 9)) (dk     (vector-ref fp 10))
+                        (eps     (vector-ref fp 11))
+                        (gx      (fxquotient stride dk))
+                        (col     (graph-tape-encoder-patch-col tenc))
+                        (b0      (emit-tg! b.p-gdn-cat-conv-l2 gx 1 1 dk 1 1
+                                           `((0 ,(%sf-h-scratch q-in))
+                                             (1 ,(%sf-h-scratch g-in))
+                                             (2 ,(%sf-h-scratch dst))
+                                             (3 ,(%sf-h-scratch st))
+                                             (4 ,(%sf-h-weight w-conv))
+                                             (5 ,(%sf-rt-slot tenc 1)))
+                                           `((6 ,n-ch) (7 ,n-gate) (8 ,stride) (9 ,B)
+                                             (10 ,ro-flag) (11 ,nk) (12 ,dk) (13 ,eps)))))
+                   (when col (tape-patch-record-batch-mul! col (fx+ b0 188) 1))
+                   (set! b.gdn-cat-conv-l2-hits (fx+ b.gdn-cat-conv-l2-hits 1))
+                   (set! b.dispatches-saved (fx+ b.dispatches-saved 2))
+                   3))
                 ;; Pattern 1: Fused `GDN_CONV_SILU + GDN_L2NORM_QK` (`2` ops -> `1` dispatch)
                 ((and fp (eq? (vector-ref fp 0) 'gdn-conv-l2) (fx>= b.p-gdn-conv-l2 0))
                  (let* ((ws      (graph-tape-encoder-ws4 tenc))

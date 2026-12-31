@@ -56,8 +56,27 @@
   oopp-run-prefill-chunks-async!)
 
 ;; ---------------------------------------------------------------------------
-;; 1. Single-CB OOPP Wave Encoder & Submitter
+;; 1. Single-CB OOPP Wave Encoder & Submitter (Superstage + Concurrent-DAG)
 ;; ---------------------------------------------------------------------------
+
+;; Encode a contiguous OOPP layer range `[lo, hi)` through `graph-tape-encode-oopp-range!`
+;; (activating SuperstageFusionRewriter + exact DAG node recording), stopping cleanly at
+;; `ares` (to inject `mg_conv_novelty_eval_b` immediately before `ares`) and at any op
+;; intercepted by an optional `oopp-moe-hook` (`omh`).
+(def (%oopp-encode-layer-span! enc (l : :fixnum) (lo : :fixnum) (hi : :fixnum)
+                               (ares : :fixnum) (nov-x : :fixnum) (b-o : :fixnum) (H : :fixnum)
+                               (cur-B : :fixnum) (kv-p0 : :fixnum) omh)
+  (def (emit-novelty!)
+    (graph-tape-emit-oopp-tg! enc "mg_conv_novelty_eval_b" cur-B 1 256
+                              `((0 scratch ,nov-x) (1 scratch ,b-o) (2 rt 8)) `((3 ,H))))
+  (cond
+    ((and (fx>= ares lo) (fx< ares hi))
+     (graph-tape-encode-oopp-range! enc lo ares cur-B kv-p0 #t omh l)
+     (emit-novelty!)
+     (graph-tape-encode-oopp-range! enc ares hi cur-B kv-p0 #t omh l))
+    (else
+     (graph-tape-encode-oopp-range! enc lo hi cur-B kv-p0 #t omh l))))
+
 (def (oopp-submit-prefill-wave! prog enc (meta : oopp-graph-meta) (plan : oopp-wave-plan)
                                 (cb : :fixnum) (c0 : :fixnum))
   (let* ((mode     (oopp-wave-plan-mode plan))
@@ -72,8 +91,7 @@
          (zero-f   (f32->u32-bits 0.0)))
     (graph-tape-begin-oopp-wave! enc)
     (let ((l0-start (if (fx> nl 0) (oopp-layer-desc-start-op (vector-ref layers 0)) 1)))
-      (do ((op-i 0 (fx+ op-i 1))) ((fx>= op-i l0-start))
-        (graph-tape-encode-oopp-op! enc op-i cb c0 #f #f)))
+      (graph-tape-encode-oopp-range! enc 0 l0-start cb c0 #f))
     (cond
       ((and (memq mode '(pyramid-moe pyramid-gdn-attn pyramid-hc-gdn-moe))
             (graph-tape-has-range-submit-hook? enc)
@@ -105,12 +123,8 @@
                  (graph-tape-emit-oopp-tg! enc "mg_oopp_copy_rows_b" tgt-B 1 256
                                            `((0 scratch ,c-tmp) (1 scratch ,b-x)) `((2 ,c-dim)))
                  (set! cur-B tgt-B))
-               (do ((op-i (oopp-layer-desc-start-op ld) (+ op-i 1)))
-                   ((= op-i pre-end))
-                 (when (= op-i ares)
-                   (graph-tape-emit-oopp-tg! enc "mg_conv_novelty_eval_b" cur-B 1 256
-                                             `((0 scratch ,nov-x) (1 scratch ,b-o) (2 rt 8)) `((3 ,H))))
-                 (graph-tape-encode-oopp-op! enc op-i cur-B kv-p0 #t #f))
+               (%oopp-encode-layer-span! enc l (oopp-layer-desc-start-op ld) pre-end
+                                         ares nov-x b-o H cur-B kv-p0 #f)
                (let ((tk-pre (graph-tape-submit-oopp-wave! enc)))
                  (if (< tk-pre 0)
                    (begin (when (>= prev-tk 0) (gpu-prog-wait-ticket! prog prev-tk)) tk-pre)
@@ -138,13 +152,8 @@
                (graph-tape-emit-oopp-tg! enc "mg_oopp_copy_rows_b" tgt-B 1 256
                                          `((0 scratch ,b-o) (1 scratch ,b-x)) `((2 ,H)))
                (set! cur-B tgt-B))
-             (do ((op-i (oopp-layer-desc-start-op ld) (+ op-i 1)))
-                 ((= op-i (oopp-layer-desc-end-op ld)))
-               (when (= op-i ares)
-                 (graph-tape-emit-oopp-tg! enc "mg_conv_novelty_eval_b" cur-B 1 256
-                                           `((0 scratch ,b-x) (1 scratch ,b-o) (2 rt 8)) `((3 ,H))))
-               (unless (and omh (omh enc l op-i cur-B))
-                 (graph-tape-encode-oopp-op! enc op-i cur-B kv-p0 #t #f)))))
+             (%oopp-encode-layer-span! enc l (oopp-layer-desc-start-op ld) (oopp-layer-desc-end-op ld)
+                                       ares b-x b-o H cur-B kv-p0 omh)))
          (graph-tape-submit-oopp-wave! enc)))
       ((eq? mode 'pyramid-hc-gdn-moe)
        (let* ((cur-B    cb)
@@ -166,13 +175,8 @@
                (graph-tape-emit-oopp-tg! enc "mg_oopp_copy_rows_b" tgt-B 1 256
                                          `((0 scratch ,b-tmp) (1 scratch ,b-x)) `((2 ,h-stream)))
                (set! cur-B tgt-B))
-             (do ((op-i (oopp-layer-desc-start-op ld) (+ op-i 1)))
-                 ((= op-i (oopp-layer-desc-end-op ld)))
-               (when (= op-i ares)
-                 (graph-tape-emit-oopp-tg! enc "mg_conv_novelty_eval_b" cur-B 1 256
-                                           `((0 scratch ,b-h) (1 scratch ,b-o) (2 rt 8)) `((3 ,H))))
-               (unless (and omh (omh enc l op-i cur-B))
-                 (graph-tape-encode-oopp-op! enc op-i cur-B kv-p0 #t #f)))))
+             (%oopp-encode-layer-span! enc l (oopp-layer-desc-start-op ld) (oopp-layer-desc-end-op ld)
+                                       ares b-h b-o H cur-B kv-p0 omh)))
          (graph-tape-submit-oopp-wave! enc)))
       ((eq? mode 'pyramid-gdn-attn)
        (let ((cur-B cb)
@@ -197,14 +201,10 @@
                (graph-tape-emit-oopp-tg! enc "mg_oopp_copy_rows_b" tgt-B 1 256
                                          `((0 scratch ,b-o) (1 scratch ,b-x)) `((2 ,H)))
                (set! cur-B tgt-B))
-             (do ((op-i (oopp-layer-desc-start-op ld) (+ op-i 1)))
-                 ((> op-i ares))
-               (when (= op-i ares)
-                 (graph-tape-emit-oopp-tg! enc "mg_conv_novelty_eval_b" cur-B 1 256
-                                           `((0 scratch ,b-x) (1 scratch ,b-o) (2 rt 8)) `((3 ,H))))
-               (graph-tape-encode-oopp-op! enc op-i cur-B kv-p0 #t #f))
              (if warm-c?
                (begin
+                 (%oopp-encode-layer-span! enc l (oopp-layer-desc-start-op ld) (fx+ ares 1)
+                                           ares b-x b-o H cur-B kv-p0 #f)
                  (graph-tape-emit-oopp-tg! enc "mg_oopp_pyramid_rank_b" 1 1 256
                                            '((0 rt 8)) `((1 ,cur-B) (2 ,warm-ffn-B) (3 1) (4 ,max-stk)))
                  (graph-tape-emit-oopp-tg! enc "mg_oopp_compact_rows_b" warm-ffn-B 1 256
@@ -215,9 +215,8 @@
                  (graph-tape-emit-oopp-tg! enc "mg_oopp_scatter_add_rows_b" warm-ffn-B 1 256
                                            `((0 scratch ,b-x) (1 scratch ,b-o) (2 rt 8) (3 scratch ,b-o))
                                            `((4 ,H) (5 ,zero-f) (6 0))))
-               (do ((op-i (+ ares 1) (+ op-i 1)))
-                   ((= op-i (oopp-layer-desc-end-op ld)))
-                 (graph-tape-encode-oopp-op! enc op-i cur-B kv-p0 #t #f)))))
+               (%oopp-encode-layer-span! enc l (oopp-layer-desc-start-op ld) (oopp-layer-desc-end-op ld)
+                                         ares b-x b-o H cur-B kv-p0 #f))))
          (graph-tape-submit-oopp-wave! enc)))
       (else (graph-tape-submit-oopp-wave! enc)))))
 

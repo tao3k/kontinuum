@@ -17,12 +17,18 @@
                  make-dag-access make-dag-node dag-mutable-device-handle?
                  dag-extract-conservative-node
                  dag-compile-segmented-concurrent-template!)
+        (only-in :tao3k/kontinuum/runtime/concurrency/ws-steal-pool
+                 default-ws-pool-for-each-range!)
         "unified-wave-compiler.ss"
         "graph-tape-core.ss")
 
 (export
   *graph-tape-enable-concurrent-dag*
   %record-op-dag-nodes!
+  %record-oopp-tg-dag-node!
+  %record-oopp-rmsnorm-override-dag-node!
+  %record-oopp-conservative-range-dag-nodes!
+  graph-tape-compile-oopp-concurrent-tape!
   graph-tape-resolve-concurrent-tape!
   graph-tape-dag-stats
   graph-tape-dag-reset-stats!)
@@ -254,7 +260,13 @@
      (%set-node! enc r0 '() '() #t))
     ((and (fx= k0 21) (fx= cnt 1))
      (%set-node! enc r0 (list b0 b1) (list b0)))
-    ;; `22 (BROADCAST_CONCAT)` — unlocks `concat(qkv,gate) ∥ concat(beta,alpha)` concurrently!
+    ;; `22 (BROADCAST_CONCAT)` — single op OR 3-op fused `gdn-concat-conv-l2` (`rw-n == 3`)
+    ;; Unlocks `concat(beta,alpha) ∥ gdn_concat_conv_l2` and `concat(qkv,gate) ∥ concat(beta,alpha)`!
+    ((and (fx= k0 22) (fx= rw-n 3) (fx= cnt 1))
+     (let* ((hs  (%rec-buf-handles u r0))
+            (st  (if (fx>= (length hs) 4) (list-ref hs 3) +gpu-buf-none+))
+            (tm  (if (fx>= (length hs) 6) (list-ref hs 5) +gpu-buf-none+)))
+       (%set-node! enc r0 (list b0 b1 st tm) (list b2 st))))
     ((and (fx= k0 22) (fx= cnt 1))
      (%set-node! enc r0 (list b0 b1) (list b2)))
     (else
@@ -263,6 +275,79 @@
   ;; Any extra records emitted by `post-op-hook` get conservative fail-closed R/W sets.
   (do ((r r1 (fx+ r 1))) ((fx>= r r1-post))
     (graph-tape-dag-set-node! enc r (dag-extract-conservative-node u r))))
+
+;; Exact Coffman-Bernstein DAG node recording for custom OOPP pyramidal prefill TGs.
+;; Unknown custom kernels fall back fail-closed to `dag-extract-conservative-node`.
+(def (%record-oopp-tg-dag-node! (enc : graph-tape-encoder) (rec-idx : :fixnum)
+                                (fn-name : :string) (bufs : :list)) => :void
+  (def (slot-h idx)
+    (let lp ((xs bufs))
+      (cond ((null? xs) +gpu-buf-none+)
+            ((fx= (caar xs) idx) (cadar xs))
+            (else (lp (cdr xs))))))
+  (cond
+    ((string=? fn-name "mg_oopp_pyramid_rank_b")
+     (let ((rt (slot-h 0))) (%set-node! enc rec-idx (list rt) (list rt))))
+    ((string=? fn-name "mg_oopp_compact_rows_b")
+     (%set-node! enc rec-idx (list (slot-h 0) (slot-h 2)) (list (slot-h 1))))
+    ((string=? fn-name "mg_oopp_copy_rows_b")
+     (%set-node! enc rec-idx (list (slot-h 0)) (list (slot-h 1))))
+    ((string=? fn-name "mg_conv_novelty_eval_b")
+     (%set-node! enc rec-idx (list (slot-h 0) (slot-h 1)) (list (slot-h 2))))
+    ((string=? fn-name "mg_oopp_scatter_add_rows_b")
+     (let ((bx (slot-h 0)))
+       (%set-node! enc rec-idx (list bx (slot-h 1) (slot-h 2)) (list bx))))
+    (else
+     (graph-tape-dag-set-node! enc rec-idx
+       (dag-extract-conservative-node (graph-tape-encoder-tape-u8 enc) rec-idx))))
+  (void))
+
+(def (%record-oopp-rmsnorm-override-dag-node! (enc : graph-tape-encoder) (rec-idx : :fixnum)
+                                              (src-h : :fixnum) (dst-h : :fixnum)) => :void
+  (%set-node! enc rec-idx (list src-h) (list dst-h)))
+
+(def (%record-oopp-conservative-range-dag-nodes! (enc : graph-tape-encoder)
+                                                 (r0 : :fixnum) (r1 : :fixnum)) => :void
+  (def u (graph-tape-encoder-tape-u8 enc))
+  (do ((r r0 (fx+ r 1))) ((fx>= r r1))
+    (graph-tape-dag-set-node! enc r (dag-extract-conservative-node u r)))
+  (void))
+
+(def +oopp-dag-empty-u32+ (make-u32vector 0))
+
+;; Profitability-gated Concurrent-DAG compiler for dynamic single-CB OOPP prefill waves.
+;; Uses `ws-steal-pool` parallel block compilation for multi-layer tapes (`nd >= 48`)
+;; and updates `graph-tape-dag-stats` identically to cached template compilation.
+(def (graph-tape-compile-oopp-concurrent-tape! (enc : graph-tape-encoder))
+  (def raw-tape (graph-tape-encoder-tape-u8 enc))
+  (def raw-nd   (graph-tape-encoder-tape-len enc))
+  (if (or (not (*graph-tape-enable-concurrent-dag*)) (fx<= raw-nd 3))
+    (values raw-tape raw-nd)
+    (let* ((nodes (graph-tape-dag-freeze! enc raw-tape raw-nd dag-extract-conservative-node))
+           (par   (and (fx>= raw-nd 48)
+                       (lambda (fn items)
+                         (let* ((v   (list->vector items))
+                                (m   (vector-length v))
+                                (out (make-vector m #f)))
+                           (default-ws-pool-for-each-range! 4 m
+                             (lambda (_wid _scratch lo hi)
+                               (do ((idx lo (fx+ idx 1))) ((fx>= idx hi))
+                                 (vector-set! out idx (fn (vector-ref v idx))))))
+                           (vector->list out)))))
+           (st    (%dag-stats-for enc)))
+      (let-values (((cu8 cnd _cp0 _cp1 _cbt nbars nsav conc?)
+                    (dag-compile-segmented-concurrent-template!
+                      raw-tape nodes +oopp-dag-empty-u32+ +oopp-dag-empty-u32+ +oopp-dag-empty-u32+
+                      10 par)))
+        (using (s st :- dag-conc-stats)
+          (set! s.conc-compiles (fx+ s.conc-compiles 1))
+          (if conc?
+            (begin
+              (set! s.conc-adopted (fx+ s.conc-adopted 1))
+              (set! s.barriers-emitted (fx+ s.barriers-emitted nbars))
+              (set! s.barriers-saved (fx+ s.barriers-saved nsav)))
+            (set! s.serial-fallbacks (fx+ s.serial-fallbacks 1))))
+        (if conc? (values cu8 cnd) (values raw-tape raw-nd))))))
 
 ;; Resolve profitability-gated Concurrent-DAG tape for direct `graph-tape-submit-range-raw!`.
 ;; Cached 1:1 against the raw `compiled-tape-template`'s immutable `tape-u8` key, so

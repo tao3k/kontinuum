@@ -8,7 +8,8 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      '("c-ast"
+      '("c-ast-core"
+        "c-ast"
         "c/npu-audit"
         "c/audit"
         "c/grammar"

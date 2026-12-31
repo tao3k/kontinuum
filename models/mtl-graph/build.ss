@@ -30,6 +30,7 @@
         "features/mcone/complete-exports"
         "features/mcone/interface"
         "dsl-primitives"
+        "dsl-session-core"
         "dsl"
         "chat-templates"
         "compiler-hc-mtp"

@@ -367,18 +367,18 @@
           (if is-rec?
             (let ((b-gdn-S    (mg-alloc-state! g (* gdn-nv gdn-dk gdn-dk 4)))
                   (b-gdn-conv (mg-alloc-state! g (* gdn-conv-ch 4 4))))
-              (if (mg-has-tensor? store (t "attn_qkv_gate.weight"))
-                (mg-emit! g +mg-op-linear+ (list b-h b-qkv-gate) (list (mg-bind-w! g (t "attn_qkv_gate.weight"))) (list gdn-qkv-dim H 0))
-                (begin
-                  (mg-emit! g +mg-op-linear+ (list b-h b-qkv)  (list (mg-bind-w! g (t "attn_qkv.weight")))  (list gdn-conv-ch H 0))
-                  (mg-emit! g +mg-op-linear+ (list b-h b-gate) (list (mg-bind-w! g (t "attn_gate.weight"))) (list gdn-v-dim H 0))
-                  (mg-emit! g +mg-op-broadcast-concat+ (list b-qkv b-gate b-qkv-gate) '() (list gdn-conv-ch gdn-v-dim 2))))
               (if (mg-has-tensor? store (t "ssm_beta_alpha.weight"))
                 (mg-emit! g +mg-op-linear+ (list b-h b-ba) (list (mg-bind-w! g (t "ssm_beta_alpha.weight"))) (list (* 2 gdn-nv) H 0))
                 (begin
                   (mg-emit! g +mg-op-linear+ (list b-h b-beta)  (list (mg-bind-w! g (t "ssm_beta.weight")))  (list gdn-nv H 0))
                   (mg-emit! g +mg-op-linear+ (list b-h b-alpha) (list (mg-bind-w! g (t "ssm_alpha.weight"))) (list gdn-nv H 0))
                   (mg-emit! g +mg-op-broadcast-concat+ (list b-beta b-alpha b-ba) '() (list gdn-nv gdn-nv 2))))
+              (if (mg-has-tensor? store (t "attn_qkv_gate.weight"))
+                (mg-emit! g +mg-op-linear+ (list b-h b-qkv-gate) (list (mg-bind-w! g (t "attn_qkv_gate.weight"))) (list gdn-qkv-dim H 0))
+                (begin
+                  (mg-emit! g +mg-op-linear+ (list b-h b-qkv)  (list (mg-bind-w! g (t "attn_qkv.weight")))  (list gdn-conv-ch H 0))
+                  (mg-emit! g +mg-op-linear+ (list b-h b-gate) (list (mg-bind-w! g (t "attn_gate.weight"))) (list gdn-v-dim H 0))
+                  (mg-emit! g +mg-op-broadcast-concat+ (list b-qkv b-gate b-qkv-gate) '() (list gdn-conv-ch gdn-v-dim 2))))
               (mg-emit! g +mg-op-gdn-conv-silu+ (list b-qkv-gate b-gdn-conv) (list (mg-bind-w! g (t "ssm_conv1d.weight"))) (list gdn-conv-ch))
               (mg-emit! g +mg-op-gdn-l2norm-qk+ (list b-qkv-gate) '() (list gdn-nk gdn-dk) (list eps))
               (mg-emit! g +mg-op-gdn-recurrence+ (list b-qkv-gate b-ba b-gdn-S b-gdn-y)

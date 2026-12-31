@@ -7,6 +7,7 @@
 ;;;
 ;;; Discovers verified barrier-free cross-op fusion opportunities across all
 ;;; supported transformer, hybrid-GDN, HC-4stream, and parallel-MoE graphs:
+;;;   - Pattern 1b (`gdn-concat-conv-l2`):   `BROADCAST_CONCAT(ord=2) + GDN_CONV_SILU + GDN_L2NORM_QK` (ALL `B >= 1`)
 ;;;   - Pattern 1  (`gdn-conv-l2`):          `GDN_CONV_SILU + GDN_L2NORM_QK`
 ;;;   - Pattern 2b (`rmsnorm-merge-rmsnorm`): `RMSNORM + MERGE_NORM_SCALE + RMSNORM` (ALL `B >= 1`)
 ;;;   - Pattern 2  (`rmsnorm-merge`):        `RMSNORM + MERGE_NORM_SCALE`
@@ -74,6 +75,7 @@
 
 (defstruct superstage-fusion-bank
   ((p-gdn-conv-l2          : :fixnum)
+   (p-gdn-cat-conv-l2      : :fixnum)
    (p-rmsnorm-merge        : :fixnum)
    (p-rmsnorm-merge-rms    : :fixnum)
    (p-router-dual-norm     : :fixnum)
@@ -88,6 +90,7 @@
    (p-router-sel-mass      : :fixnum)
    (fusion-plan            : :vector)
    (plan-gdn-conv-l2       : :fixnum)
+   (plan-gdn-cat-conv-l2   : :fixnum)
    (plan-rmsnorm-merge     : :fixnum)
    (plan-rmsnorm-merge-rms : :fixnum)
    (plan-router-dual       : :fixnum)
@@ -97,6 +100,7 @@
    (plan-rmsnorm-add-rms   : :fixnum)
    (plan-linear-pair-cat   : :fixnum)
    (gdn-conv-l2-hits       : :fixnum)
+   (gdn-cat-conv-l2-hits   : :fixnum)
    (rmsnorm-merge-hits     : :fixnum)
    (rmsnorm-merge-rms-hits : :fixnum)
    (router-dual-hits       : :fixnum)
@@ -121,6 +125,7 @@
   (def nops       (graph-tape-encoder-n-ops tenc))
   (def read-fn    (graph-tape-encoder-read-op-fn tenc))
   (def p-gdn      (%resolve-slot1 tenc "mg_gdn_conv1d_silu_l2norm_b"))
+  (def p-gdn-cat  (%resolve-slot1 tenc "mg_gdn_concat_conv1d_silu_l2norm_b"))
   (def p-mrg      (%resolve-slot1 tenc "mg_rmsnorm_merge_norm_scale_b"))
   (def p-mrg-rms  (%resolve-slot1 tenc "mg_rmsnorm_merge_norm_scale_rmsnorm_b"))
   (def p-rdual    (%resolve-slot1 tenc "mg_router_dual_norm_b"))
@@ -136,6 +141,7 @@
   (def ops        (make-vector nops #f))
   (def plan       (make-vector nops #f))
   (def n-gdn      0)
+  (def n-gdn-cat  0)
   (def n-mrg      0)
   (def n-mrg-rms  0)
   (def n-rd       0)
@@ -156,6 +162,40 @@
                (k0 (u32vector-ref o0 0))
                (k1 (u32vector-ref o1 0)))
           (cond
+            ;; Pattern 1b: 3-op `BROADCAST_CONCAT(ord=2) + GDN_CONV_SILU(17) + GDN_L2NORM_QK(18)` (ALL `B >= 1`)
+            ;; Advances by `1` so `i + 1` STILL receives Pattern 1 (`gdn-conv-l2`) as fallback
+            ;; when `Pattern 7` fires at `B = 1` or during recurrent snapshot-save waves (`save-r != 0`).
+            ((and (fx>= p-gdn-cat 0)
+                  (fx< (fx+ i 2) nops)
+                  (fx= k0 +sf-op-broadcast-concat+)
+                  (fx= k1 +sf-op-gdn-conv-silu+)
+                  (fx= (u32vector-ref (vector-ref ops (fx+ i 2)) 0) +sf-op-gdn-l2norm-qk+))
+             (let* ((o2   (vector-ref ops (fx+ i 2)))
+                    (q-in (u32vector-ref o0 1)) (g-in (u32vector-ref o0 2))
+                    (dst  (u32vector-ref o0 3)) (cn0  (u32vector-ref o0 25))
+                    (cn1  (u32vector-ref o0 26)) (ord (u32vector-ref o0 27))
+                    (qkv1 (u32vector-ref o1 1)) (st1  (u32vector-ref o1 2))
+                    (w1   (u32vector-ref o1 9)) (n-ch (u32vector-ref o1 25))
+                    (s1   (u32vector-ref o1 37))
+                    (qkv2 (u32vector-ref o2 1)) (nk   (u32vector-ref o2 25))
+                    (dk   (u32vector-ref o2 26)) (s2  (u32vector-ref o2 37))
+                    (eps2 (u32vector-ref o2 33))
+                    (tot  (fx+ cn0 cn1)))
+               (if (and (pvm-valid-buf? q-in) (pvm-valid-buf? g-in)
+                        (pvm-valid-buf? dst) (pvm-valid-buf? st1) (%sf-valid-w? w1)
+                        (fx= ord 2) (fx= cn0 n-ch) (fx> cn1 0)
+                        (fx= qkv1 dst) (fx= qkv2 dst)
+                        (fx= s1 s2) (fx= s1 (fx* tot 4))
+                        (fx= dk 128) (fx> n-ch 0) (fx= (fxmodulo n-ch 128) 0)
+                        (fx= (fxmodulo cn1 128) 0)
+                        (fx> nk 0) (fx<= (fx* 2 nk dk) n-ch)
+                        (not (fx= q-in dst)) (not (fx= g-in dst)) (not (fx= q-in g-in)))
+                 (begin
+                   (vector-set! plan i
+                     (vector 'gdn-concat-conv-l2 q-in g-in dst st1 w1 n-ch cn1 tot nk dk eps2))
+                   (set! n-gdn-cat (fx+ n-gdn-cat 1))
+                   (lp (fx+ i 1)))
+                 (lp (fx+ i 1)))))
             ;; Pattern 1: `GDN_CONV_SILU(17) + GDN_L2NORM_QK(18)`
             ((and (fx>= p-gdn 0)
                   (fx= k0 +sf-op-gdn-conv-silu+)
@@ -384,18 +424,21 @@
                    (vector-set! plan i
                      (vector 'linear-pair-concat-b1 src0 dst w0 t0 n0 w1 t1 n1 K0))
                    (set! n-lcat (fx+ n-lcat 1))
-                   (lp (fx+ i 3)))
+                   ;; Advance to `i + 2` (NOT `i + 3`) so `BROADCAST_CONCAT` at `i + 2` can
+                   ;; also register Pattern 1b (`gdn-concat-conv-l2`) for `B > 1` waves!
+                   (lp (fx+ i 2)))
                  (lp (fx+ i 1)))))
             (else (lp (fx+ i 1))))))))
   (make-superstage-fusion-bank
-    p-gdn p-mrg p-mrg-rms p-rdual p-rtri p-hcpn p-res-rms p-rn-rms
+    p-gdn p-gdn-cat p-mrg p-mrg-rms p-rdual p-rtri p-hcpn p-res-rms p-rn-rms
     p-rproj-b1 p-rproj-b p-rproj-ax p-rsel-b p-rsel-m
-    plan n-gdn n-mrg n-mrg-rms n-rd n-rt n-hcpn n-res-rms n-rn-rms n-lcat
-    0 0 0 0 0 0 0 0 0 0 0))
+    plan n-gdn n-gdn-cat n-mrg n-mrg-rms n-rd n-rt n-hcpn n-res-rms n-rn-rms n-lcat
+    0 0 0 0 0 0 0 0 0 0 0 0))
 
 (def (superstage-fusion-bank-any-plan? (bank : superstage-fusion-bank)) => :boolean
   (using (b bank :- superstage-fusion-bank)
     (or (fx> b.plan-gdn-conv-l2 0)
+        (fx> b.plan-gdn-cat-conv-l2 0)
         (fx> b.plan-rmsnorm-merge 0)
         (fx> b.plan-rmsnorm-merge-rms 0)
         (fx> b.plan-router-dual 0)
@@ -408,6 +451,7 @@
 (def (superstage-fusion-bank-reset-stats! (bank : superstage-fusion-bank)) => :void
   (using (b bank :- superstage-fusion-bank)
     (set! b.gdn-conv-l2-hits 0)
+    (set! b.gdn-cat-conv-l2-hits 0)
     (set! b.rmsnorm-merge-hits 0)
     (set! b.rmsnorm-merge-rms-hits 0)
     (set! b.router-dual-hits 0)
@@ -422,6 +466,7 @@
 (def (superstage-fusion-bank-stats (bank : superstage-fusion-bank)) => :list
   (using (b bank :- superstage-fusion-bank)
     `((plan-gdn-conv-l2       . ,b.plan-gdn-conv-l2)
+      (plan-gdn-cat-conv-l2   . ,b.plan-gdn-cat-conv-l2)
       (plan-rmsnorm-merge     . ,b.plan-rmsnorm-merge)
       (plan-rmsnorm-merge-rms . ,b.plan-rmsnorm-merge-rms)
       (plan-router-dual       . ,b.plan-router-dual)
@@ -431,6 +476,7 @@
       (plan-rmsnorm-add-rms   . ,b.plan-rmsnorm-add-rms)
       (plan-linear-pair-cat   . ,b.plan-linear-pair-cat)
       (gdn-conv-l2-hits       . ,b.gdn-conv-l2-hits)
+      (gdn-cat-conv-l2-hits   . ,b.gdn-cat-conv-l2-hits)
       (rmsnorm-merge-hits     . ,b.rmsnorm-merge-hits)
       (rmsnorm-merge-rms-hits . ,b.rmsnorm-merge-rms-hits)
       (router-dual-hits       . ,b.router-dual-hits)
