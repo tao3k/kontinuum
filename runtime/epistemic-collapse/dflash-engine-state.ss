@@ -33,6 +33,7 @@
   %frspec-pso-for-dtype
   %cbn-pso-for-dtype
   dflash-engine-create
+  dflash-engine-sync-regime!
   dflash-engine-rollback-ctx!
   dflash-engine-clear-telemetry!)
 
@@ -304,6 +305,30 @@
                 0 1.2 0 (make-hash-table-eqv) '() 8 (make-hash-table) kfr-draft 0
                 p-top2-m8 p-top2-m16 p-top2-mg wks8? wks16? p-aswa128))))))))
 
+
+;; Sync DFlash regime-dependent `tau` tables and ROI gate whenever residency
+;; transitions (e.g. Base Floor -> Tri-Tier Surge or Prefill ZeroUlp -> Decode BoundedKl).
+(def (dflash-engine-sync-regime! (eng : dflash-block-engine)
+                                 (rebuild-roi? : :boolean := #f)) => :void
+  (using (e eng :- dflash-block-engine)
+    (let ((ir? (%dflash-inram-strided? e.prog))
+          (cr? (%dflash-coal-ready? e.prog)))
+      (when (or (not (eq? ir? e.tau-inram-regime?))
+                (not (eq? cr? e.tau-coal-regime?)))
+        (set! e.tau-inram-regime? ir?)
+        (set! e.tau-coal-regime? cr?)
+        (set! e.tau16-obs-mask 0)
+        (set! e.lane2-obs 0)
+        (do ((k 0 (fx+ k 1))) ((fx>= k 3))
+          (f64vector-set! e.tau-b2-by-cert  k (dflash-init-tau-for-regime ir? cr? k 2 #f))
+          (f64vector-set! e.tau-b4-by-cert  k (dflash-init-tau-for-regime ir? cr? k 4 #f))
+          (f64vector-set! e.tau-b8-by-cert  k (dflash-init-tau-for-regime ir? cr? k 8 #f))
+          (f64vector-set! e.tau-b16-by-cert k (dflash-init-tau-for-regime ir? cr? k 16 #f))))
+      (when rebuild-roi?
+        (set! e.roi-gate
+          (make-speculative-roi-gate-from-policy
+            (if ir? InramDflashSpeculativeRoiPolicy. DflashSpeculativeRoiPolicy.))))))
+  (void))
 
 ;; Coordinate-aligned rollback (`ADS-DF-2` + `SB-20`) preserving `base-pos + ctx-len + pending-stash <= target-pos`.
 (def (dflash-engine-rollback-ctx! (eng : dflash-block-engine) (target-pos : :fixnum)) => :void

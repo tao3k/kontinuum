@@ -302,7 +302,7 @@
 ;; phase-transition wakeup + 1-wave probation fluke rejection.
 (def (dflash-engine-reset-roi-gate! (eng : dflash-block-engine)) => :void
   (using (e eng :- dflash-block-engine)
-    (speculative-roi-gate-reset! e.roi-gate)
+    (dflash-engine-sync-regime! e #t)
     (set! e.roi-backoff-h-mbits 0)
     (when (fx= e.veto-cooldown-rem 0)
       (set! e.cooldown-rem 0)
@@ -378,20 +378,10 @@
     (set! e.tap-valid? #f) (set! e.tap-ema-init? #f) (set! e.last-tap-rows 0) (set! e.tap-rows-min 0) (set! e.tap-rows-max 0)
     (set! e.pending-prefill-rows 0) (set! e.pending-prefill-end-pos -1) (set! e.tap-sampled-epoch e.tap-write-epoch)
     (set! e.cooldown-rem 0) (set! e.veto-cooldown-rem 0) (set! e.backoff-h-mbits 0) (set! e.consec-blocks 0) (set! e.eblk-backoff-cur 0) (set! e.pre-draft-skips 0) (set! e.last-prop-n 0) (set! e.last-prop-br 0) (set! e.emp-p-ewma 0.72) (set! e.diff-cal-q16 78643) (set! e.diff-cal-b2-q16 +dflash-cal-b2-q16-init+) (set! e.last-p1-prob 0.5)
-    ;; Preserve hardware-calibrated `tau-b{2,4,8}-by-cert` across turn resets whenever the
-    ;; residency regime (`inram-strided?`) is unchanged (`dflash_inram_cert_invariant_tau_and_reset_persistence_sound`).
-    (let ((ir? (%dflash-inram-strided? e.prog)))
-      (unless (eq? ir? e.tau-inram-regime?)
-        (set! e.tau-inram-regime? ir?)
-        (set! e.tau16-obs-mask 0)
-        (set! e.lane2-obs 0)
-        (do ((k 0 (fx+ k 1))) ((fx>= k 3))
-          (f64vector-set! e.tau-b2-by-cert k (dflash-init-tau-for-cert ir? k 2))
-          (f64vector-set! e.tau-b4-by-cert k (dflash-init-tau-for-cert ir? k 4))
-          (f64vector-set! e.tau-b8-by-cert k (dflash-init-tau-for-cert ir? k 8))
-          (f64vector-set! e.tau-b16-by-cert k (dflash-init-tau-for-cert ir? k 16)))))
+    ;; Preserve hardware-calibrated `tau-b{2,4,8,16}-by-cert` across turn resets whenever
+    ;; the residency regime (`inram-strided?`, `coal-ready?`) is unchanged.
+    (dflash-engine-sync-regime! e #t)
     (set! e.last-flush-ms 0.0) (set! e.last-obs-ms 0.0)
-    (speculative-roi-gate-reset! e.roi-gate)
     (set! e.roi-backoff-h-mbits 0)
     (set! e.last-wave-eblk? #f)
     (set! e.horizon-obs-waves 0)

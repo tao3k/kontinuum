@@ -64,6 +64,7 @@
   pre-wired-transient-set-scope-hooks!
   pre-wired-transient-set-ontology-preds!
   pre-wired-transient-layer-live-hot
+  pre-wired-transient-claim-free-base-slot!
   pre-wired-transient-begin-wave!
   pre-wired-transient-chunk-by-n
   pre-wired-transient-sort-freq-desc
@@ -81,6 +82,7 @@
   pre-wired-transient-sync-ind-unbind-eid!
   pre-wired-transient-set-surge-cap-extra!
   pre-wired-transient-set-q2-surge-cap-extra!
+  pre-wired-transient-set-min-live-per-layer!
   pre-wired-transient-try-ind!
   pre-wired-transient-try-ind-b1!
   pre-wired-transient-short-fpv-admissible?)
@@ -172,11 +174,6 @@
   (def dn-b (* sc dn-stride))
   (def sgu  (if (fx>= mi 0) (gpu-prog-alloc-raw-buf! prog gu-b 0) -1))
   (def sdn  (if (and (fx>= mi 0) (fx>= sgu 0)) (gpu-prog-alloc-raw-buf! prog dn-b 0) -1))
-  (when (or (fx< mi 0) (fx< sgu 0) (fx< sdn 0))
-    (when (fx>= sgu 0) (gpu-prog-free-buf! prog sgu))
-    (when (fx>= sdn 0) (gpu-prog-free-buf! prog sdn))
-    (error "pre-wired-transient-staging-create!: failed to allocate pre-wired shared staging ring"
-           mi sgu sdn gu-b dn-b))
   (def smib (:- (pre-wired-pool-ceil-mib (+ gu-b dn-b)) :fixnum))
   (def gfv  (make-vector n-layers #f))
   (def dtv  (make-vector n-layers #f))
@@ -184,6 +181,11 @@
   (def wte  (make-vector n-layers #f))
   (def phv  (make-vector n-layers #f))
   (def rl2s (make-vector n-layers #f))
+  (when (or (fx< mi 0) (fx< sgu 0) (fx< sdn 0))
+    (when (fx>= sgu 0) (gpu-prog-free-buf! prog sgu))
+    (when (fx>= sdn 0) (gpu-prog-free-buf! prog sdn))
+    (error "pre-wired-transient-staging-create!: failed to allocate pre-wired shared staging ring"
+           mi sgu sdn gu-b dn-b))
   (do ((l 0 (fx+ l 1))) ((fx>= l n-layers))
     (vector-set! gfv l (make-s32vector n-experts 0))
     (vector-set! dtv l (make-s32vector n-experts 0))
@@ -328,6 +330,38 @@
   (if (and (fx>= li 0) (fx< li (s32vector-length v)))
     (s32vector-ref v li)
     0))
+
+;; Claim an empty pre-allocated Base Tier-1 Q4 slot in layer `li` for `eid`,
+;; updating `pool`, `e2s`, `live-v`, and `hcnts` (`0 B` extra GPU RAM).
+(def (pre-wired-transient-claim-free-base-slot!
+       (stg : pre-wired-transient-staging) (pool : pre-wired-pool-state)
+       (li : :fixnum) (eid : :fixnum)) => :fixnum
+  (def slots (:- (vector-ref (pre-wired-pool-state-layers-vec pool) li) :vector))
+  (def e2s   (:- (vector-ref (pre-wired-pool-state-e2s-vec pool) li) :s32vector))
+  (def hcnts (pre-wired-pool-state-hot-counts pool))
+  (def cap   (vector-length slots))
+  (def livev (pre-wired-transient-staging-layer-live-hot stg))
+  (def fs    (let lp ((s 0))
+               (cond ((fx>= s cap) -1)
+                     ((fx< (pre-wired-pool-slot-expert-id (:- (vector-ref slots s) pre-wired-pool-slot)) 0) s)
+                     (else (lp (fx1+ s))))))
+  (if (or (fx< fs 0) (fx>= (s32vector-ref e2s eid) 0))
+    -1
+    (let ()
+      (def sl (:- (vector-ref slots fs) pre-wired-pool-slot))
+      (def tk (fx1+ (pre-wired-pool-state-tick-counter pool)))
+      (def ln (fx1+ (s32vector-ref livev li)))
+      (set! (pre-wired-pool-state-tick-counter pool) tk)
+      (set! (pre-wired-pool-slot-expert-id sl) eid)
+      (set! (pre-wired-pool-slot-freq sl) 4)
+      (set! (pre-wired-pool-slot-last-used-tick sl) tk)
+      (set! (pre-wired-pool-slot-hot? sl) #t)
+      (s32vector-set! e2s eid fs)
+      (s32vector-set! livev li ln)
+      (s32vector-set! hcnts li ln)
+      (set! (pre-wired-transient-staging-hot-core-fills stg)
+        (fx1+ (pre-wired-transient-staging-hot-core-fills stg)))
+      fs)))
 
 ;; Start a new wave epoch and refresh dynamic pressure-gated `cold-dontneed?` every 16 waves.
 (def (pre-wired-transient-begin-wave! (stg : pre-wired-transient-staging)) => :void
@@ -575,6 +609,12 @@
     (when ind (expert-slab-ind-set-q2-surge-cap-extra! ind extra)))
   (void))
 
+(def (pre-wired-transient-set-min-live-per-layer!
+       (stg : pre-wired-transient-staging) (min-live : :fixnum)) => :void
+  (let (ind (pre-wired-transient-staging-ind-table stg))
+    (when ind (expert-slab-ind-set-min-live-per-layer! ind min-live)))
+  (void))
+
 (def (pre-wired-transient-try-ind!
        (stg : pre-wired-transient-staging) prog enc pool all-lays lvec B os oe p0 lm? akb aq rfq sub! . fns)
   (def ind (pre-wired-transient-staging-ind-table stg))
@@ -595,6 +635,11 @@
            (K      (expert-slab-ind-table-top-k itbl))
            (eff-c  (fxmin E (fx+ (pre-wired-pool-state-cap-per-layer pool) sg-cap)))
            (eff-l  (fxmin eff-c (fx+ (pre-wired-transient-layer-live-hot stg 0) sg-liv)))
+           (min-lv (if (and (fx< rfq 65536) (lumi-nocache-slab? lslab))
+                     (lumi-nocache-slab-min-total-live
+                       lslab (lambda (l) (pre-wired-transient-layer-live-hot stg l)))
+                     eff-l))
+           (_mlv   (expert-slab-ind-set-min-live-per-layer! itbl min-lv))
            ;; Pass `0` cooldown to outer admission pre-check so `expert-slab-ind-try-submit!`
            ;; always executes its `((fx> cd 0) ...)` decrement instead of deadlocking `cd` on `B=1`!
            (sg-ok? (esd-fused-surge-single-cb-admissible?

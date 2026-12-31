@@ -10,6 +10,7 @@
 ;;; imports, ZERO hardcoded machine constants, ZERO C/FFI.
 
 (import :std/sync/atomic
+        :std/sync/concurrent
         (only-in :clan/poo/object .@ .call)
         "full-rt-feature-assembly.ss"
         "runtime-module-graph.ss"
@@ -96,6 +97,8 @@
   full-rt-slot-phase1-allow-sync-pack?
   full-rt-ensure-slot-session-locked!
   full-rt-resolve-and-publish-slot-module-plan!
+  full-rt-slot-resolved-dflash-path
+  full-rt-slot-maybe-attach-dflash-immediate!
   full-rt-ensure-slot-backend-locked!
   full-rt-sync-stream-live-kv-locked!
   full-rt-refresh-open-breaker-locked!
@@ -126,9 +129,45 @@
   (adaptive-arena-floor-mib))
 
 (def (full-rt-resolve-session-max-seq) => :fixnum
-  (:- (%feat idwr-context-folding resolve-max-seq (full-rt-live-avail-ram-mb)) :fixnum))
+  (let* ((av   (full-rt-live-avail-ram-mb))
+         (lbud (ewm.resolve-active-lumi-rss-budget-mib))
+         (eff  (if (fx> lbud 0) (fxmin av lbud) av)))
+    (:- (%feat idwr-context-folding resolve-max-seq eff) :fixnum)))
 
 (def %orch-last-swap-mib-box (make-atomic-fxbox -1))
+(def +full-rt-slot-dflash-meta+ (make-concurrent-table 8 eq? eq?-hash))
+
+(def (full-rt-slot-resolved-dflash-path prog)
+  (let (ent (and prog (concurrent-table-ref +full-rt-slot-dflash-meta+ prog #f)))
+    (and (vector? ent) (vector-ref ent 0))))
+
+;; Immediate `.kdfl` DFlash attach before Turn 1 prefill (`TTP-4a`):
+;; only fires when fast `.kdfl` cache exists, calm UMA, and plan selects DFlash.
+(def (full-rt-slot-maybe-attach-dflash-immediate!
+       (st : full-rt-worker-ctx) rt prog slot-pid step-fn) => :boolean
+  (let (ent (and prog (concurrent-table-ref +full-rt-slot-dflash-meta+ prog #f)))
+    (if (not (and rt prog (vector? ent)))
+      #f
+      (let ()
+        (def dfp        (vector-ref ent 0))
+        (def fast-kdfl? (vector-ref ent 1))
+        (def plan-df?   (vector-ref ent 2))
+        (def esd-ok?    (vector-ref ent 3))
+        (def act?       (and (full-rt-wave-session-dflash-stats prog) #t))
+        (def tel        (host-os-detailed-memory-telemetry))
+        (def prs        (host-memory-telemetry-kernel-pressure-level tel))
+        (def swp        (host-memory-telemetry-swapout-pages-per-s tel))
+        (if (and (string? dfp)
+                 (ewm.ttp-live-http-dflash-attach-admissible?
+                   act? plan-df? fast-kdfl? esd-ok? prs swp))
+          (begin
+            (step-fn "immediate-kdfl-dflash"
+              (lambda ()
+                (full-rt-wave-session-ensure-dflash!
+                  prog (make-metal-tape-encoder prog) dfp rt slot-pid #f
+                  c4-opt: (full-rt-worker-ctx-c4-stack st))))
+            (and (full-rt-wave-session-dflash-stats prog) #t))
+          #f)))))
 
 (def (%live-delta-swapouts (cur-swp : :fixnum)) => :fixnum
   (let ((prev (atomic-fxbox-swap! %orch-last-swap-mib-box cur-swp (memory-order acquire-release))))
@@ -148,7 +187,12 @@
 
 (def (full-rt-slot-skip-certified-super32? prog) => :boolean
   (let ((pdrv (and prog (pre-wired-expert-slab-driver-for-prog prog))))
-    (and pdrv (pre-wired-expert-slab-driver-inram-strided? pdrv) #t)))
+    (and pdrv
+         (or (pre-wired-expert-slab-driver-inram-strided? pdrv)
+             (let ((stg (pre-wired-expert-slab-driver-staging pdrv)))
+               (and (pre-wired-transient-staging? stg)
+                    (lumi-nocache-slab? (pre-wired-transient-staging-lumi-slab stg)))))
+         #t)))
 
 ;; Lean-bound Phase-1 synchronous `Q4GpuWeightArena` pack admission:
 ;; admits dense models (`has-pdrv? = #f`) and In-RAM Strided MoE (`inram-strided? = #t`)
@@ -205,6 +249,7 @@
       (when cur-rt
         (let ((obk (ontology-intent-loader-for-prog (model-session-graph cur-rt))))
           (when obk (ontology-session-surge-close! obk)))
+        (concurrent-table-delete! +full-rt-slot-dflash-meta+ (model-session-graph cur-rt))
         (full-rt-wave-session-release! (model-session-graph cur-rt))
         (step-fn "swap-session-close" (lambda () (model-session-close! cur-rt)))
         (set! (full-rt-worker-ctx-rt st) #f))
@@ -250,20 +295,21 @@
          (df-dir-abs (and dfdir mroot (host-storage-path-expand dfdir mroot)))
          (df-cand    (and df-dir-abs (host-storage-path-expand "model.safetensors" df-dir-abs)))
          (df-exists? (and (string? df-cand) (host-storage-file-exists? df-cand)))
+         (df-kdfl-p  (and df-exists? (host-storage-path-expand "dflash-q4_0.kdfl" df-dir-abs)))
+         (df-kdfl-sz (if (and df-kdfl-p (host-storage-file-exists? df-kdfl-p))
+                       (host-storage-file-size df-kdfl-p)
+                       0))
+         (df-fast-kdfl? (and (integer? df-kdfl-sz) (> df-kdfl-sz 0)))
          (df-est-mib (if (not df-exists?)
                        0
-                       (let* ((kdfl (host-storage-path-expand "dflash-q4_0.kdfl" df-dir-abs))
-                              (ksz  (if (host-storage-file-exists? kdfl)
-                                      (host-storage-file-size kdfl)
-                                      0)))
-                         (if (> ksz 0)
-                           (fxmin 512 (fxmax 128 (fx+ 144 (:- (quotient (+ ksz 1048575) 1048576) :fixnum))))
-                           384))))
-         (dfp    (and df-exists?
-                      (or (fx<= lbud0 0)
-                          (ewm.esd-dflash-load-admissible?
-                            #t tram0 av0 lbud0 df-est-mib prs-t0 swp-p0))
-                      df-cand))
+                       (if df-fast-kdfl?
+                         (fxmin 512 (fxmax 128 (fx+ 144 (:- (quotient (+ df-kdfl-sz 1048575) 1048576) :fixnum))))
+                         384)))
+         (esd-df-ok? (and df-exists?
+                          (or (fx<= lbud0 0)
+                              (ewm.esd-dflash-load-admissible?
+                                #t tram0 av0 lbud0 df-est-mib prs-t0 swp-p0))))
+         (dfp    (and esd-df-ok? df-cand))
          (plan   (let-values (((swp0 prs0) (full-rt-live-swap-pressure)))
                    (let* ((dswp0 (%live-delta-swapouts swp0))
                           (st0   (and pdrv (pre-wired-expert-slab-driver-stats pdrv)))
@@ -302,6 +348,10 @@
                                    slice-bytes: sb0)))
                      (publish-active-idwr-runtime-module-plan! p)
                      p))))
+    (let (prog0 (and rt (model-session-graph rt)))
+      (when prog0
+        (concurrent-table-set! +full-rt-slot-dflash-meta+ prog0
+          (vector dfp df-fast-kdfl? (eq? (idwr-plan-aux-drafter-kind plan) 'dflash-speculation) esd-df-ok?))))
     (values plan dfp)))
 
 (def (full-rt-ensure-slot-backend-locked!

@@ -35,5 +35,6 @@ roots = [
   "BeyondTransformerEdvm.ElasticQ2DualTierSurgeLaw",
   "BeyondTransformerEdvm.AdaptiveWaterfillQ2SpilloverLaw",
   "BeyondTransformerEdvm.RateDistortionQ3SurgeAndGdnPrefixLaw",
+  "BeyondTransformerEdvm.TriTierZeroMissPyramidAndMmaSurgeLaw",
   "BeyondTransformerEdvm.DomainEquivalenceOracle"
 ]

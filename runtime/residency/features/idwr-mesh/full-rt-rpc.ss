@@ -26,7 +26,8 @@
         "turn-cert-observer.ss"
         "wave-session-runner.ss"
         "full-rt-rpc-client.ss"
-        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le! u8-ref-u32-le str-find-sub)
+        "full-rt-rpc-wire.ss"
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-find-sub)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops utf8-decode-slice)
         (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy
                  wave-gov-prefill-cert-rank wave-gov-residency-invariant-collapse-cert-rank)
@@ -39,10 +40,9 @@
                  current-enable-thinking? model-session-encode-chat-tokens
                  model-session-graph model-session-vocab-size model-session-eos-ids
                  model-session-next-input-tok model-session-last-prompt-ids
-                 model-session-next-piece! model-session-decode-token->utf8!)
+                 model-session-decode-token->utf8!)
         (only-in :tao3k/kontinuum/runtime/wavefront/device-program
-                 gpu-prog-pos gpu-prog-set-pos! gpu-prog-max-seq gpu-prog-has-recurrent?
-                 gpu-prog-oopp-compacted? gpu-prog-op-count gpu-prog-read-op +mg-op-gqa-attn+)
+                 gpu-prog-pos gpu-prog-max-seq gpu-prog-has-recurrent? gpu-prog-oopp-compacted?)
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver-for-prog pre-wired-expert-slab-driver-set-certificate!
                  pre-wired-expert-slab-driver-inram-strided? pre-wired-expert-slab-driver-coal-ready?
@@ -103,14 +103,13 @@
         (only-in :tao3k/kontinuum/runtime/residency/features/frontier-governance/vsync-guard
                  default-vsync-pre-wave-guard vsync-pre-wave-guard-bank)
         (only-in :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/core
-                 residency-wave-guard-snapshot-budget residency-wave-budget-admit-gpu-wave?
-                 residency-wave-guard-execute!)
+                 residency-wave-guard-snapshot-budget residency-wave-budget-admit-gpu-wave?)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
                  host-clock-now-s host-storage-path-expand)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability
-                 host-console-displayln host-console-error-port)
+                 host-console-error-port)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability
-                 host-port-read-subu8vector! host-port-write-subu8vector!)
+                 host-port-write-subu8vector!)
         (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (export
@@ -126,229 +125,6 @@
 (defrules %feat ()
   ((_ feat-slot member-slot arg ...)
    ((.@ (.@ FullRtWorkerFeatures. feat-slot) member-slot) arg ...)))
-
-(def (%put-u32! buf idx val)
-  (u8-put-u32-le! buf (* idx 4) (inexact->exact (max 0 val))))
-
-(def (%get-u32 buf idx)
-  (u8-ref-u32-le buf (* idx 4)))
-
-;; Zero-allocation 64-byte frame header writer directly into `wave-buf[wo..wo+64)` (`0 B` heap alloc!).
-(def (%enc-frame-4words-into! buf (wo : :fixnum) (op : :fixnum) (seq : :fixnum) (status : :fixnum)
-                              (w0 : :fixnum) (w1 : :fixnum) (w2 : :fixnum) (w3 : :fixnum)) => :void
-  (u8-put-u32-le! buf wo +full-rpc-magic+)
-  (u8-put-u32-le! buf (fx+ wo 4) op)
-  (u8-put-u32-le! buf (fx+ wo 8) seq)
-  (u8-put-u32-le! buf (fx+ wo 12) status)
-  (u8-put-u32-le! buf (fx+ wo 16) (fxmax 0 w0))
-  (u8-put-u32-le! buf (fx+ wo 20) (fxmax 0 w1))
-  (u8-put-u32-le! buf (fx+ wo 24) (fxmax 0 w2))
-  (u8-put-u32-le! buf (fx+ wo 28) (fxmax 0 w3))
-  (do ((k 32 (fx+ k 4))) ((fx>= k 64))
-    (u8-put-u32-le! buf (fx+ wo k) 0))
-  (void))
-
-(def (%enc-frame op seq status words)
-  (let ((b (make-u8vector 64 0)))
-    (%put-u32! b 0 +full-rpc-magic+)
-    (%put-u32! b 1 op)
-    (%put-u32! b 2 seq)
-    (%put-u32! b 3 status)
-    (let lp ((ws words) (i 4))
-      (when (and (pair? ws) (< i 16))
-        (%put-u32! b i (car ws))
-        (lp (cdr ws) (+ i 1))))
-    b))
-
-(def (%write-frame+payload! conn hdr payload plen)
-  (if (<= plen 0)
-    (host-port-write-subu8vector! hdr 0 64 conn)
-    (let ((pkt (make-u8vector (+ 64 plen) 0)))
-      (subu8vector-move! hdr 0 64 pkt 0)
-      (subu8vector-move! payload 0 plen pkt 64)
-      (host-port-write-subu8vector! pkt 0 (+ 64 plen) conn))))
-
-(def (%read-exact-bytes port n)
-  (let ((buf (make-u8vector n 0)))
-    (let lp ((got 0))
-      (if (= got n)
-        buf
-        (let ((k (host-port-read-subu8vector! buf got n port)))
-          (if (or (not (number? k)) (<= k 0)) #f (lp (+ got k))))))))
-
-(def %full-rt-rpc-io-faults (make-atomic-fxbox 0))
-(def %full-rt-active-turns  (make-atomic-fxbox 0))
-(def %full-rt-kv-gen        (make-atomic-fxbox 0))
-(def %full-rt-silence-warm  (%feat silence-warm make-controller))
-
-;; Pure Lean-bound Zero-Spawn Inline Loopback Wave Egress policy
-;; (`ZeroSpawnEgressTileQuantumAndHttpBridgeLaw.lean` Theorems 1-6):
-;; Single-processor workers (`procs <= 1`, e.g. `-:p1`) or small wave payloads
-;; (`wlen <= 4096 B << 131072 B SO_SNDBUF`) write directly to the loopback socket
-;; after draining any prior async flush, eliminating 1.1-6.0 ms/wave actor-spawn churn.
-(def +egress-inline-write-cap+ 4096)
-
-(def (egress-use-inline-write? (wlen : :fixnum)
-                               (procs : :fixnum)
-                               (inline-cap : :fixnum := +egress-inline-write-cap+)) => :boolean
-  (or (fx<= procs 1) (fx<= wlen inline-cap)))
-
-(def (full-rt-rpc-io-fault-count) => :fixnum
-  (atomic-fxbox-ref %full-rt-rpc-io-faults (memory-order acquire)))
-
-(def (reset-full-rt-rpc-io-fault-count!) => :void
-  (atomic-fxbox-set! %full-rt-rpc-io-faults 0 (memory-order release)) (void))
-
-(def (%full-rt-ecc-swa-ring-slack prog) => :fixnum
-  (let ((nops (gpu-prog-op-count prog))
-        (op   (make-u32vector 40 0))
-        (min-s #x3FFFFFFF))
-    (do ((i 0 (fx+ i 1))) ((fx>= i nops))
-      (gpu-prog-read-op prog i op)
-      (when (fx= (u32vector-ref op 0) +mg-op-gqa-attn+)
-        (let ((kv-cap  (u32vector-ref op 28))
-              (swa-win (u32vector-ref op 30)))
-          (when (and (fx> kv-cap 0) (fx> swa-win 0))
-            (set! min-s (fxmin min-s (fxmax 1 (fx- kv-cap swa-win))))))))
-    (if (fx= min-s #x3FFFFFFF) 0 min-s)))
-
-;; Preserve bit-exact EMUU-KV live prefix coherence after `use-ecc?` (LALR(1)
-;; structural collapse) turns on non-recurrent models when `delta + 16 < swa-slack`,
-;; restoring `gpu-prog-pos == live-kv-len` so Turn k+1 hits `live-exact`/`gqa-rewind`
-;; instead of falling back to `'cold-reset` (`saved=0/N`). Fails closed otherwise.
-(def (%full-rt-sync-ecc-live-kv-locked!
-       (st : full-rt-worker-ctx) prog (pos-before : :fixnum)) => :void
-  (let* ((pos-after (:- (gpu-prog-pos prog) :fixnum))
-         (delta     (fx- pos-after pos-before))
-         (swa-slack (%full-rt-ecc-swa-ring-slack prog))
-         (live-ok?  (and (not (gpu-prog-has-recurrent? prog))
-                         (fx> pos-before 0)
-                         (fx= pos-before (full-rt-worker-ctx-live-kv-len st))
-                         (fx>= delta 0)
-                         (or (fx<= swa-slack 0) (fx< (fx+ delta 16) swa-slack)))))
-    (if live-ok?
-      (when (fx> delta 0)
-        (gpu-prog-set-pos! prog pos-before)
-        (full-rt-wave-session-rollback-dflash! prog pos-before))
-      (when (not (fx= pos-after (full-rt-worker-ctx-live-kv-len st)))
-        (set! (full-rt-worker-ctx-live-kv-rev st) '())
-        (set! (full-rt-worker-ctx-live-kv-len st) 0))))
-  (void))
-
-(def (%full-rt-rpc-step! (label : :string) thunk) => :void
-  (with-catch
-    (lambda (e)
-      (atomic-fxbox-fetch-add! %full-rt-rpc-io-faults 1 (memory-order acquire-release))
-      (display (string-append "[full-rt-rpc] " label " fault: ") (host-console-error-port))
-      (display-exception e (host-console-error-port))
-      (void))
-    (lambda () (thunk) (void))))
-
-;; Opcode 28 (`+op-idwr-full-warm+`): thin RPC wrapper delegating single-flight
-;; preemptible Silence Warm lifecycle to `(%feat silence-warm dispatch! ...)`.
-(def (full-rt-worker-handle-warm! host st conn req seq close-moe-fn)
-  (with-catch
-    (lambda (e)
-      (display "[full-rt-worker] warm error: " (host-console-error-port)) (display-exception e (host-console-error-port))
-      (let* ((ebuf (string->utf8 (let ((os (open-output-string))) (display-exception e os) (get-output-string os))))
-             (elen (fxmin 1024 (u8vector-length ebuf))))
-        (%full-rt-rpc-step! "warm-error-reply" (lambda ()
-          (%write-frame+payload! conn (%enc-frame +op-idwr-full-warm+ seq 2 (list 4 elen)) ebuf elen) (force-output conn)))))
-    (lambda ()
-      (let* ((slot   (max 1 (%get-u32 req 4)))
-             (async? (not (fx= (%get-u32 req 5) 0)))
-             (entry  (assv slot (.@ host profile-registry))))
-        (if (not entry)
-          (let* ((ebuf (string->utf8 (string-append "unknown worker slot=" (number->string slot) " (check KONTINUUM_MODELS_ROOT)"))))
-            (%write-frame+payload! conn (%enc-frame +op-idwr-full-warm+ seq 2 (list 4 (u8vector-length ebuf))) ebuf (u8vector-length ebuf))
-            (force-output conn))
-          (let-values (((_act res)
-                        (%feat silence-warm dispatch! %full-rt-silence-warm slot async?
-                          (lambda ()
-                            (let ((wres (full-rt-run-silence-warm-phases!
-                                          host st slot entry close-moe-fn
-                                          %full-rt-silence-warm %full-rt-active-turns %full-rt-rpc-step!))
-                                  (rt-w (full-rt-worker-ctx-rt st)))
-                              (when (and rt-w (model-session-graph rt-w))
-                                (full-rt-worker-trigger-quiescent-cold-trim!
-                                  (model-session-graph rt-w) 1))
-                              wres))
-                          (lambda (ph)
-                            (let* ((rt  (full-rt-worker-ctx-rt st))
-                                   (vs  (if rt (model-session-vocab-size rt) 0))
-                                   (rss (quotient (host-os-port-footprint-kb) 1024)))
-                              (list slot vs 1 rss ph))))))
-            (host-port-write-subu8vector! (%enc-frame +op-idwr-full-warm+ seq 1 res) 0 64 conn)
-            (force-output conn)))))))
-
-;; Opcode 25 (`+op-idwr-full-prefill+`)
-(def (full-rt-worker-handle-prefill! host st conn req seq close-moe-fn)
-  (with-catch
-    (lambda (e)
-      (display "[full-rt-worker] prefill error: " (host-console-error-port)) (display-exception e (host-console-error-port))
-      (%full-rt-rpc-step! "prefill-error-reply" (lambda () (host-port-write-subu8vector! (%enc-frame +op-idwr-full-prefill+ seq 2 '(0)) 0 64 conn) (force-output conn))))
-    (lambda ()
-      (let* ((slot (max 1 (%get-u32 req 4))) (plen (%get-u32 req 5))
-             (pbuf (if (> plen 0) (%read-exact-bytes conn plen) (make-u8vector 0)))
-             (turns-str (if pbuf (utf8->string pbuf) "")) (entry (assv slot (.@ host profile-registry))))
-        (if (not entry)
-          (begin (host-console-displayln "[full-rt-worker] unknown slot=" slot (host-console-error-port))
-                 (host-port-write-subu8vector! (%enc-frame +op-idwr-full-prefill+ seq 2 '(0)) 0 64 conn) (force-output conn))
-          (begin
-            (%feat silence-warm enter-live-turn! %full-rt-silence-warm)
-            (try
-              (with-completion-fifo-gate (full-rt-worker-ctx-mu st)
-                (let* ((t0 (full-rt-slot-now-us)) (gguf (list-ref (cdr entry) 1)))
-                  (full-rt-ensure-slot-session-locked! host st slot gguf close-moe-fn %full-rt-silence-warm %full-rt-rpc-step!)
-                  (full-rt-ensure-slot-backend-locked! st (resolve-decode-strategy "tree-spec") #f)
-                  (let-values (((ntoks _saved) (%feat idwr-span-stream begin-chat-lcp-locked! st turns-str)))
-                    (let* ((rt (full-rt-worker-ctx-rt st)) (vs (model-session-vocab-size rt))
-                           (dt (max 1 (- (full-rt-slot-now-us) t0))) (rss (quotient (host-os-port-footprint-kb) 1024)))
-                      (if (<= ntoks 0)
-                        (begin (display (string-append "[full-rt-worker] begin-chat failed ntoks=" (number->string ntoks) "\n") (host-console-error-port))
-                               (force-output (host-console-error-port))
-                               (host-port-write-subu8vector! (%enc-frame +op-idwr-full-prefill+ seq 2 '(0)) 0 64 conn))
-                        (host-port-write-subu8vector! (%enc-frame +op-idwr-full-prefill+ seq 1 (list slot vs ntoks dt rss)) 0 64 conn))
-                      (force-output conn)))))
-              (finally
-                (%feat silence-warm leave-live-turn! %full-rt-silence-warm)))))))))
-
-;; Opcode 26 (`+op-idwr-full-step+`)
-(def (full-rt-worker-handle-step! host st conn req seq)
-  (with-catch
-    (lambda (e)
-      (display "[full-rt-worker] step error: " (host-console-error-port)) (display-exception e (host-console-error-port))
-      (%full-rt-rpc-step! "step-error-reply" (lambda () (host-port-write-subu8vector! (%enc-frame +op-idwr-full-step+ seq 2 '(0)) 0 64 conn) (force-output conn))))
-    (lambda ()
-      (with-completion-fifo-gate (full-rt-worker-ctx-mu st)
-        (%feat idwr-span-stream drain-evict-locked! st)
-        (full-rt-refresh-open-breaker-locked!)
-        (let ((rt (full-rt-worker-ctx-rt st)))
-          (if (or (not rt) (not (residency-wave-budget-admit-gpu-wave? (residency-wave-guard-snapshot-budget))))
-            (begin (host-port-write-subu8vector! (%enc-frame +op-idwr-full-step+ seq 2 '(0)) 0 64 conn) (force-output conn))
-            (let* ((temp (exact->inexact (/ (%get-u32 req 4) 1000.0)))
-                   (seed (%get-u32 req 5))
-                   (in-tok (:- (model-session-next-input-tok rt) :fixnum))
-                   (out-u8 (make-u8vector 256 0))
-                   (out-u4 (make-u32vector 4 0))
-                   (plen (:- (residency-wave-guard-execute!
-                               (lambda () (model-session-next-piece! rt temp seed out-u8 out-u4))
-                               (lambda (_d) -99) #f 'primary-gen)
-                             :fixnum))
-                   (rss (quotient (host-os-port-footprint-kb) 1024)))
-              (if (< plen 0)
-                (begin
-                  (host-port-write-subu8vector! (%enc-frame +op-idwr-full-step+ seq 2 '(0)) 0 64 conn)
-                  (force-output conn))
-                (let ((hdr (%enc-frame +op-idwr-full-step+ seq 1
-                             (list (u32vector-ref out-u4 0) (u32vector-ref out-u4 1)
-                                   (u32vector-ref out-u4 2) (u32vector-ref out-u4 3)
-                                   plen rss))))
-                  (set! (full-rt-worker-ctx-live-kv-rev st) (cons in-tok (full-rt-worker-ctx-live-kv-rev st)))
-                  (set! (full-rt-worker-ctx-live-kv-len st) (fx+ (full-rt-worker-ctx-live-kv-len st) 1))
-                  (atomic-box-update! (.@ host step-cnt-box) (lambda (cur) (+ cur 1)))
-                  (%write-frame+payload! conn hdr out-u8 plen)
-                  (force-output conn))))))))))
 
 ;; Opcode 27 (`+op-idwr-full-stream+`): Thin TCP burst-stream frame wrapper
 ;; delegating all decode/residency/quiescent logic to `full-rt-slot-orchestrator.ss`.
@@ -406,12 +182,12 @@
                        (strat     (with-catch (lambda (_) (atomic-fxbox-fetch-add! %full-rt-rpc-io-faults 1 (memory-order relaxed)) (resolve-decode-strategy "tree-spec"))
                                               (lambda () (resolve-decode-strategy strat-nm)))))
                   (full-rt-ensure-slot-session-locked! host st slot gguf close-moe-fn %full-rt-silence-warm %full-rt-rpc-step!)
-                  (when (not (active-idwr-runtime-module-plan))
-                    (let* ((rt-c   (full-rt-worker-ctx-rt st))
-                           (prog-c (and rt-c (model-session-graph rt-c)))
-                           (pdrv-c (and prog-c (pre-wired-expert-slab-driver-for-prog prog-c))))
-                      (when rt-c
-                        (full-rt-resolve-and-publish-slot-module-plan! rt-c pdrv-c slot-pid gguf))))
+                  (let* ((rt-c   (full-rt-worker-ctx-rt st))
+                         (prog-c (and rt-c (model-session-graph rt-c)))
+                         (pdrv-c (and prog-c (pre-wired-expert-slab-driver-for-prog prog-c))))
+                    (when (and rt-c (or (not (active-idwr-runtime-module-plan))
+                                        (and prog-c (not (full-rt-slot-resolved-dflash-path prog-c)))))
+                      (full-rt-resolve-and-publish-slot-module-plan! rt-c pdrv-c slot-pid gguf)))
                   (let ((bk (full-rt-ensure-slot-backend-locked! st strat use-span?)))
                     (full-rt-refresh-open-breaker-locked!)
                     (if (not (residency-wave-budget-admit-gpu-wave? (residency-wave-guard-snapshot-budget)))
@@ -469,7 +245,10 @@
                                       (ontology-session-surge-begin-turn!
                                         obk oeh-focals
                                         same-topic?: (not t-shift?)
-                                        demand-bps: (if think-val 9500 9000)))))))))
+                                        demand-bps: (if think-val 9500 9000))))))
+                              ;; Attach cached `.kdfl` DFlash after Tri-Tier surge expand and strictly before
+                              ;; Turn 1 prefill (`TTP-4a/b`) so Turn 1 captures taps + prewarms `FR-Spec 88K`.
+                              (full-rt-slot-maybe-attach-dflash-immediate! st rt-pre prog-pre slot-pid %full-rt-rpc-step!))))
                         (let* ((tf0     (full-rt-slot-now-us))
                                (rt-pre0 (full-rt-worker-ctx-rt st))
                                (em-st   (or (full-rt-worker-ctx-emmu-org-gql st)

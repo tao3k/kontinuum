@@ -80,8 +80,11 @@
            ;; - In-RAM GDN (`has-r?`) / MoE (`has-m?`): `8 -> 16` at `streak >= 2`
            ;; - Dense pure-attention AMX: `<= 32`
            (pdrv-w      (and prog (pre-wired-expert-slab-driver-for-prog prog)))
+           (sg-fast?    (and (pre-wired-expert-slab-driver? pdrv-w)
+                             (pre-wired-expert-slab-driver-surge-dflash-fastpath? pdrv-w)))
            (over-m?     (and (pre-wired-expert-slab-driver? pdrv-w)
-                             (not (pre-wired-expert-slab-driver-inram-strided? pdrv-w))))
+                             (not (pre-wired-expert-slab-driver-inram-strided? pdrv-w))
+                             (not sg-fast?)))
            (hw-wave-cap (cond
                           ((and has-m? over-m?) (if (fx>= s.accept-streak 2) 4 3))
                           (has-r? (if (fx>= s.accept-streak 2) 16 8))

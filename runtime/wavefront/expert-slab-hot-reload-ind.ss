@@ -52,6 +52,8 @@
   expert-slab-ind-t2-bind-slot!
   expert-slab-ind-set-surge-cap-extra!
   expert-slab-ind-set-q2-surge-cap-extra!
+  expert-slab-ind-set-min-live-per-layer!
+  %ind-effective-min-live
   expert-slab-ind-assemble-superblock!
   expert-slab-ind-run-superblock!
   expert-slab-b1-safe-floor-q16
@@ -81,6 +83,7 @@
    (t2-binds : :fixnum) (t2-evicts : :fixnum) (t2-tmp2 : :u32vector)
    (surge-cap-extra : :fixnum)
    (q2-surge-cap-extra : :fixnum)
+   (min-live-per-layer : :fixnum)
    ;; Profitability-gated Concurrent-DAG compilation telemetry
    (dag-tapes : :fixnum) (dag-bars-emit : :fixnum) (dag-bars-saved : :fixnum))
   transparent: #t final: #t id: tao3k/kontinuum#expert-slab-ind-table)
@@ -238,7 +241,7 @@
             (make-u8vector (fx* 768 +dev-disp-bytes+) 0) 768 (make-hash-table) #f -1
             0 0 0 0 (if (fx>= cap E) 2 0) 8 0 -1 #f
             (expert-slab-coal-ind-create! prog nl H lays lay-gu-type-fn lay-dn-type-fn)
-            #f 0 0 0 0 0 (make-s32vector 0 -1) (make-s32vector 0 -1) 0 0 (make-u32vector 2 0) 0 0
+            #f 0 0 0 0 0 (make-s32vector 0 -1) (make-s32vector 0 -1) 0 0 (make-u32vector 2 0) 0 0 0
             0 0 0))))))
 
 (def (expert-slab-ind-preseed-pool! tbl (lays : :vector) (materialize-fn : :procedure)) => :void
@@ -340,6 +343,22 @@
   (when (expert-slab-ind-table? tbl)
     (set! (expert-slab-ind-table-q2-surge-cap-extra (:- tbl expert-slab-ind-table)) (fxmax 0 extra)))
   (void))
+
+(def (expert-slab-ind-set-min-live-per-layer! tbl (min-live : :fixnum)) => :void
+  (when (expert-slab-ind-table? tbl)
+    (set! (expert-slab-ind-table-min-live-per-layer (:- tbl expert-slab-ind-table)) (fxmax 0 min-live)))
+  (void))
+
+(def (%ind-effective-min-live (tbl : expert-slab-ind-table) (fl-spec-q16 : :fixnum)) => :fixnum
+  (let ((q4-cap (fxmin (expert-slab-ind-table-n-experts tbl)
+                       (fx+ (expert-slab-ind-table-cap-per-layer tbl)
+                            (expert-slab-ind-table-surge-cap-extra tbl)))))
+    (if (fx>= fl-spec-q16 65536)
+      q4-cap
+      (let* ((q2-ext (expert-slab-ind-table-q2-surge-cap-extra tbl))
+             (cap    (fxmin (expert-slab-ind-table-n-experts tbl) (fx+ q4-cap q2-ext)))
+             (ml     (expert-slab-ind-table-min-live-per-layer tbl)))
+        (if (fx> ml 0) (fxmin cap ml) q4-cap)))))
 
 (def (expert-slab-ind-attach-t2-ring!
        tbl prog (sc : :fixnum) (sgu-buf : :fixnum) (sdn-buf : :fixnum)
@@ -459,8 +478,9 @@
     (def q2-ext   (if (fx>= fl-spec-q16 65536) 0 t.q2-surge-cap-extra))
     (def emit-q2? (fx> q2-ext 0))
     (def mnd      (if coal? (expert-slab-coal-ind-layer-dispatch-count (:- coal expert-slab-coal-ind-state) emit-q2?) 2))
-    (def q4-eff   (fxmin t.n-experts (fx+ t.cap-per-layer t.surge-cap-extra)))
-    (def psx?     (and (fx<= B +single-cb-max-batch+) (fx< q4-eff t.n-experts)))
+    (def eff-lv   (%ind-effective-min-live tbl fl-spec-q16))
+    ;; Skip per-layer `save-x` blits under 100% Tri-Tier Full Pyramid (`eff-lv >= E`, 0 misses possible).
+    (def psx?     (and (fx<= B +single-cb-max-batch+) (fx< eff-lv t.n-experts)))
     (def segs     '())
     (def tot-nd   (if save-x? 2 1))
     (let lp ((k 0) (cur-op blk-lo))
@@ -625,6 +645,7 @@
     (def use-c? (and (fx<= B 16) (not comp?) (fx<= ext-nd 32)))
     (def rev    (fx+ (object-state-revision (graph-tape-encoder-lib-state enc))
                      (object-state-revision (graph-tape-encoder-tape-state enc))))
+    (def full-lv? (fx>= (%ind-effective-min-live tbl fl-spec-q16) t.n-experts))
     (when (and use-c? (or (not (eq? enc t.sb-cache-enc)) (not (fx= rev t.sb-cache-rev))))
       (hash-clear! t.sb-cache)
       (set! t.sb-cache-enc enc)
@@ -644,7 +665,7 @@
                            (rb    (and rb-fn (rb-fn)))
                            (rb-at (lambda (i) (if (and (vector? rb) (fx> (vector-length rb) i)) (vector-ref rb i) -1)))
                            (key   (list B s e blk-lo blk-hi blk-lm? akb fl-root-q16 fl-spec-q16 save-x? u-cap surge-1cb?
-                                        (fx> t.q2-surge-cap-extra 0)
+                                        (fx> t.q2-surge-cap-extra 0) full-lv?
                                         (and rw (car rw)) (and ph (car ph)) (graph-tape-rewriter-subtags enc)
                                         (graph-tape-encoder-shortlist-buf-id enc) (graph-tape-encoder-shortlist-len enc)
                                         (graph-tape-encoder-moe-verify-count enc) (graph-tape-encoder-moe-confine-buf-id enc)

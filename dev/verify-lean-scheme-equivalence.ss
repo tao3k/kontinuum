@@ -120,7 +120,16 @@
         %lean-rdq-gdn-ok
         %lean-rdq-anc-ok
         %lean-rdq-ref-ok
-        %lean-rdq-rep-bud)
+        %lean-rdq-rep-bud
+        %lean-ttp-pyr-bud
+        %lean-ttp-tri-part
+        %lean-ttp-row0-fl
+        %lean-ttp-mode-a
+        %lean-ttp-ucap
+        %lean-ttp-mma-ok
+        %lean-ttp-mma-rd
+        %lean-ttp-df-att
+        %lean-ttp-sl-pw)
 
 (begin-foreign
   (namespace ("tao3k/kontinuum/dev/verify-lean-scheme-equivalence#"
@@ -214,7 +223,16 @@
               %lean-rdq-gdn-ok
               %lean-rdq-anc-ok
               %lean-rdq-ref-ok
-              %lean-rdq-rep-bud))
+              %lean-rdq-rep-bud
+              %lean-ttp-pyr-bud
+              %lean-ttp-tri-part
+              %lean-ttp-row0-fl
+              %lean-ttp-mode-a
+              %lean-ttp-ucap
+              %lean-ttp-mma-ok
+              %lean-ttp-mma-rd
+              %lean-ttp-df-att
+              %lean-ttp-sl-pw))
   (c-declare #<<END-C
 #include <dlfcn.h>
 #include <stdint.h>
@@ -313,6 +331,15 @@ static uint64_t (*g_fn_rdq_gdn_ok)(uint8_t, uint8_t, uint64_t, uint64_t, uint64_
 static uint64_t (*g_fn_rdq_anc_ok)(uint8_t, uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
 static uint64_t (*g_fn_rdq_ref_ok)(uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
 static uint64_t (*g_fn_rdq_rep_bud)(uint64_t) = NULL;
+static uint64_t (*g_fn_ttp_pyr_bud)(uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_ttp_tri_part)(uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_ttp_row0_fl)(uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_ttp_mode_a)(uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_ttp_ucap)(uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_ttp_mma_ok)(uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_ttp_mma_rd)(uint64_t) = NULL;
+static uint64_t (*g_fn_ttp_df_att)(uint8_t, uint8_t, uint8_t, uint8_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_ttp_sl_pw)(uint8_t, uint8_t, uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
 
 static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     if (g_fn_resync != NULL) return 1;
@@ -430,6 +457,15 @@ static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     g_fn_rdq_anc_ok   = dlsym(h, "kont_eq_rdq_recurrent_anchor_coherent");
     g_fn_rdq_ref_ok   = dlsym(h, "kont_eq_rdq_retained_refresh_admissible");
     g_fn_rdq_rep_bud  = dlsym(h, "kont_eq_rdq_layer_replace_budget");
+    g_fn_ttp_pyr_bud  = dlsym(h, "kont_eq_ttp_pyramid_budget_mib");
+    g_fn_ttp_tri_part = dlsym(h, "kont_eq_ttp_tri_tier_partition_packed");
+    g_fn_ttp_row0_fl  = dlsym(h, "kont_eq_ttp_row0_root_floor_q16");
+    g_fn_ttp_mode_a   = dlsym(h, "kont_eq_ttp_mode_a_full_1cb");
+    g_fn_ttp_ucap     = dlsym(h, "kont_eq_ttp_spec_union_cap");
+    g_fn_ttp_mma_ok   = dlsym(h, "kont_eq_ttp_q3q2_mma_admissible");
+    g_fn_ttp_mma_rd   = dlsym(h, "kont_eq_ttp_q3q2_mma_reads");
+    g_fn_ttp_df_att   = dlsym(h, "kont_eq_ttp_http_dflash_attach");
+    g_fn_ttp_sl_pw    = dlsym(h, "kont_eq_ttp_lumi_shortlist_prewarm");
     return (g_fn_resync && g_fn_root_w && g_fn_horizon &&
             g_fn_scratch && g_fn_ewma && g_fn_regime &&
             g_fn_sc3_ucap && g_fn_quot_acc && g_fn_coexist && g_fn_latent &&
@@ -455,7 +491,10 @@ static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
             g_fn_aqs_sg_kib && g_fn_aqs_sg_b63 &&
             g_fn_rdq_part && g_fn_rdq_h2_off && g_fn_rdq_q3_kib &&
             g_fn_rdq_tag_ok && g_fn_rdq_mrow_ld && g_fn_rdq_gdn_ok &&
-            g_fn_rdq_anc_ok && g_fn_rdq_ref_ok && g_fn_rdq_rep_bud) ? 1 : 0;
+            g_fn_rdq_anc_ok && g_fn_rdq_ref_ok && g_fn_rdq_rep_bud &&
+            g_fn_ttp_pyr_bud && g_fn_ttp_tri_part && g_fn_ttp_row0_fl &&
+            g_fn_ttp_mode_a && g_fn_ttp_ucap && g_fn_ttp_mma_ok &&
+            g_fn_ttp_mma_rd && g_fn_ttp_df_att && g_fn_ttp_sl_pw) ? 1 : 0;
 }
 
 static int64_t kont_call_resync(int so, int es, int cg, int64_t db, int64_t da, int64_t tp) {
@@ -803,6 +842,42 @@ static int64_t kont_call_rdq_ref_ok(int64_t oe, int64_t le, int64_t pr, int64_t 
 static int64_t kont_call_rdq_rep_bud(int64_t cap) {
     return (int64_t)g_fn_rdq_rep_bud((uint64_t)cap);
 }
+static int64_t kont_call_ttp_pyr_bud(int q3s, int q2s, int64_t tram, int64_t av, int64_t bfl, int64_t bsg,
+                                     int64_t bc, int64_t nl, int64_t ne, int64_t q4k, int64_t q2k,
+                                     int64_t prs, int64_t swp) {
+    return (int64_t)g_fn_ttp_pyr_bud((uint8_t)q3s, (uint8_t)q2s, (uint64_t)tram, (uint64_t)av, (uint64_t)bfl,
+                                     (uint64_t)bsg, (uint64_t)bc, (uint64_t)nl, (uint64_t)ne, (uint64_t)q4k,
+                                     (uint64_t)q2k, (uint64_t)prs, (uint64_t)swp);
+}
+static int64_t kont_call_ttp_tri_part(int q3s, int q2s, int64_t sm, int64_t bc, int64_t nl, int64_t ne,
+                                      int64_t tk, int64_t q4k, int64_t q3k, int64_t q2k, int64_t ws) {
+    return (int64_t)g_fn_ttp_tri_part((uint8_t)q3s, (uint8_t)q2s, (uint64_t)sm, (uint64_t)bc, (uint64_t)nl,
+                                      (uint64_t)ne, (uint64_t)tk, (uint64_t)q4k, (uint64_t)q3k, (uint64_t)q2k, (uint64_t)ws);
+}
+static int64_t kont_call_ttp_row0_fl(int sg, int64_t rk, int64_t rf, int64_t B, int64_t ml, int64_t ne) {
+    return (int64_t)g_fn_ttp_row0_fl((uint8_t)sg, (uint64_t)rk, (uint64_t)rf, (uint64_t)B, (uint64_t)ml, (uint64_t)ne);
+}
+static int64_t kont_call_ttp_mode_a(int sg, int cr, int64_t cap, int64_t ml, int64_t ne, int64_t B, int64_t cc) {
+    return (int64_t)g_fn_ttp_mode_a((uint8_t)sg, (uint8_t)cr, (uint64_t)cap, (uint64_t)ml, (uint64_t)ne, (uint64_t)B, (uint64_t)cc);
+}
+static int64_t kont_call_ttp_ucap(int sg, int64_t fls, int64_t B, int64_t tk, int64_t ec, int64_t ml,
+                                  int64_t cl, int64_t ne, int64_t cp) {
+    return (int64_t)g_fn_ttp_ucap((uint8_t)sg, (uint64_t)fls, (uint64_t)B, (uint64_t)tk, (uint64_t)ec,
+                                  (uint64_t)ml, (uint64_t)cl, (uint64_t)ne, (uint64_t)cp);
+}
+static int64_t kont_call_ttp_mma_ok(int64_t B, int64_t H, int64_t ffe) {
+    return (int64_t)g_fn_ttp_mma_ok((uint64_t)B, (uint64_t)H, (uint64_t)ffe);
+}
+static int64_t kont_call_ttp_mma_rd(int64_t cnt) {
+    return (int64_t)g_fn_ttp_mma_rd((uint64_t)cnt);
+}
+static int64_t kont_call_ttp_df_att(int act, int pdf, int kd, int esd, int64_t prs, int64_t swp) {
+    return (int64_t)g_fn_ttp_df_att((uint8_t)act, (uint8_t)pdf, (uint8_t)kd, (uint8_t)esd, (uint64_t)prs, (uint64_t)swp);
+}
+static int64_t kont_call_ttp_sl_pw(int ir, int sc, int yld, int slv, int64_t kfr, int64_t vsz, int64_t prs, int64_t swp) {
+    return (int64_t)g_fn_ttp_sl_pw((uint8_t)ir, (uint8_t)sc, (uint8_t)yld, (uint8_t)slv,
+                                   (uint64_t)kfr, (uint64_t)vsz, (uint64_t)prs, (uint64_t)swp);
+}
 END-C
 )
   (define %oracle-load! (c-lambda (UTF-8-string UTF-8-string) int "kont_oracle_load"))
@@ -895,7 +970,16 @@ END-C
   (define %lean-rdq-gdn-ok (c-lambda (int int int64 int64 int64) int64 "kont_call_rdq_gdn_ok"))
   (define %lean-rdq-anc-ok (c-lambda (int int int int64 int64 int64 int64) int64 "kont_call_rdq_anc_ok"))
   (define %lean-rdq-ref-ok (c-lambda (int64 int64 int64 int64) int64 "kont_call_rdq_ref_ok"))
-  (define %lean-rdq-rep-bud (c-lambda (int64) int64 "kont_call_rdq_rep_bud")))
+  (define %lean-rdq-rep-bud (c-lambda (int64) int64 "kont_call_rdq_rep_bud"))
+  (define %lean-ttp-pyr-bud (c-lambda (int int int64 int64 int64 int64 int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_ttp_pyr_bud"))
+  (define %lean-ttp-tri-part (c-lambda (int int int64 int64 int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_ttp_tri_part"))
+  (define %lean-ttp-row0-fl (c-lambda (int int64 int64 int64 int64 int64) int64 "kont_call_ttp_row0_fl"))
+  (define %lean-ttp-mode-a (c-lambda (int int int64 int64 int64 int64 int64) int64 "kont_call_ttp_mode_a"))
+  (define %lean-ttp-ucap (c-lambda (int int64 int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_ttp_ucap"))
+  (define %lean-ttp-mma-ok (c-lambda (int64 int64 int64) int64 "kont_call_ttp_mma_ok"))
+  (define %lean-ttp-mma-rd (c-lambda (int64) int64 "kont_call_ttp_mma_rd"))
+  (define %lean-ttp-df-att (c-lambda (int int int int int64 int64) int64 "kont_call_ttp_df_att"))
+  (define %lean-ttp-sl-pw (c-lambda (int int int int int64 int64 int64 int64) int64 "kont_call_ttp_sl_pw")))
 
 (def (%lcg-next (s : :fixnum)) => :fixnum
   (fxand (fx+ (fx* (fxand s #x7fffff) 1103515245) 12345) #x3fffffff))
@@ -1954,8 +2038,117 @@ END-C
                   (ewm.rdq-layer-replace-budget cap)
                   (%lean-rdq-rep-bud cap)
                   (list cap)))
+          ;; 91. `ttpPyramidSurgeBudgetMib` (`TTP-1a`)
+          (let* ((q3s? (fx= (next-r! 2) 1))
+                 (q2s? (fx= (next-r! 2) 1))
+                 (tram (fx* 1024 (fx+ 8 (next-r! 64))))
+                 (av   (fxmin tram (fx* 512 (next-r! 96))))
+                 (bfl  (fx* 256 (fx+ 4 (next-r! 24))))
+                 (bsg  (fx* 128 (next-r! 32)))
+                 (bc   (next-r! 48))
+                 (nl   (fx+ 1 (next-r! 48)))
+                 (ne   (fx+ bc (next-r! 160)))
+                 (q2k  (fx+ 64 (next-r! 2560)))
+                 (q4k  (fx+ q2k (next-r! 3072)))
+                 (prs  (if (fx= (next-r! 6) 0) 1 0))
+                 (swp  (if (fx= (next-r! 6) 0) 1 0)))
+            (chk! "ttp-pyramid-surge-budget-mib"
+                  (ewm.ttp-pyramid-surge-budget-mib q3s? q2s? tram av bfl bsg bc nl ne q4k q2k prs swp)
+                  (%lean-ttp-pyr-bud (if q3s? 1 0) (if q2s? 1 0) tram av bfl bsg bc nl ne q4k q2k prs swp)
+                  (list q3s? q2s? tram av bfl bsg bc nl ne q4k q2k prs swp)))
+          ;; 92. `ttpTriTierPyramidPartitionPacked` (`TTP-1b`)
+          (let* ((q3s? (fx= (next-r! 2) 1))
+                 (q2s? (fx= (next-r! 2) 1))
+                 (sm   (fx* 256 (next-r! 48)))
+                 (bc   (next-r! 32))
+                 (nl   (fx+ 1 (next-r! 40)))
+                 (ne   (fx+ bc (fx+ 1 (next-r! 140))))
+                 (tk   (fx+ 1 (next-r! 16)))
+                 (q2k  (fx+ 64 (next-r! 2048)))
+                 (q3k  (fx+ q2k (fx+ 1 (next-r! 1024))))
+                 (q4k  (fx+ q3k (fx+ 1 (next-r! 2048))))
+                 (ws   (next-r! 160)))
+            (chk! "ttp-tri-tier-pyramid-partition-packed"
+                  (ewm.ttp-tri-tier-pyramid-partition-packed q3s? q2s? sm bc nl ne tk q4k q3k q2k ws)
+                  (%lean-ttp-tri-part (if q3s? 1 0) (if q2s? 1 0) sm bc nl ne tk q4k q3k q2k ws)
+                  (list q3s? q2s? sm bc nl ne tk q4k q3k q2k ws)))
+          ;; 93. `ttpRow0RootFloorQ16` (`TTP-2a`)
+          (let* ((sg? (fx= (next-r! 2) 1))
+                 (rk  (next-r! 3))
+                 (rf  (vector-ref '#(32768 39322 52429 65536) (next-r! 4)))
+                 (B   (fx+ 1 (next-r! 20)))
+                 (ne  (fx+ 8 (next-r! 136)))
+                 (ml  (if (fx= (next-r! 3) 0) ne (next-r! (fx+ ne 8)))))
+            (chk! "ttp-row0-root-floor-q16"
+                  (ewm.ttp-row0-root-floor-q16 sg? rk rf B ml ne)
+                  (%lean-ttp-row0-fl (if sg? 1 0) rk rf B ml ne)
+                  (list sg? rk rf B ml ne)))
+          ;; 94. `ttpModeAFullSingleCbAdmissible` (`TTP-2b`)
+          (let* ((sg? (fx= (next-r! 2) 1))
+                 (cr? (fx= (next-r! 2) 1))
+                 (ne  (fx+ 8 (next-r! 136)))
+                 (cap (next-r! (fx+ ne 8)))
+                 (ml  (if (fx= (next-r! 3) 0) ne (next-r! (fx+ ne 8))))
+                 (B   (next-r! 20))
+                 (cc  (next-r! 4)))
+            (chk! "ttp-mode-a-full-1cb"
+                  (if (ewm.ttp-mode-a-full-single-cb-admissible? cap ml ne sg? cr? B cc) 1 0)
+                  (%lean-ttp-mode-a (if sg? 1 0) (if cr? 1 0) cap ml ne B cc)
+                  (list cap ml ne sg? cr? B cc)))
+          ;; 95. `ttpTriTierSpecUnionCap` (`TTP-2c`)
+          (let* ((sg? (fx= (next-r! 2) 1))
+                 (fls (vector-ref '#(32768 39322 52429 65536) (next-r! 4)))
+                 (B   (fx+ 1 (next-r! 16)))
+                 (tk  (fx+ 1 (next-r! 16)))
+                 (ne  (fx+ 16 (next-r! 128)))
+                 (ec  (next-r! (fx+ ne 8)))
+                 (ml  (if (fx= (next-r! 3) 0) ne (next-r! (fx+ ne 8))))
+                 (cl  (next-r! (fx+ ne 8)))
+                 (cp  (fx+ 10 (next-r! 91))))
+            (chk! "ttp-tri-tier-spec-union-cap"
+                  (ewm.ttp-tri-tier-spec-union-cap sg? fls B tk ec ml cl ne cp)
+                  (%lean-ttp-ucap (if sg? 1 0) fls B tk ec ml cl ne cp)
+                  (list sg? fls B tk ec ml cl ne cp)))
+          ;; 96. `ttpQ3Q2KmajorMmaAdmissible` (`TTP-3a`)
+          (let* ((B   (next-r! 20))
+                 (H   (fx* 32 (next-r! 128)))
+                 (ffe (fx* 32 (next-r! 64))))
+            (chk! "ttp-q3q2-mma-admissible"
+                  (if (ewm.ttp-q3q2-kmajor-mma-admissible? B H ffe) 1 0)
+                  (%lean-ttp-mma-ok B H ffe)
+                  (list B H ffe)))
+          ;; 97. `ttpQ3Q2MmaWeightReadsPerExpert` (`TTP-3b`)
+          (let ((cnt (next-r! 40)))
+            (chk! "ttp-q3q2-mma-reads"
+                  (ewm.ttp-q3q2-mma-weight-reads cnt)
+                  (%lean-ttp-mma-rd cnt)
+                  (list cnt)))
+          ;; 98. `ttpLiveHttpDflashAttachAdmissible` (`TTP-4a`)
+          (let* ((act? (fx= (next-r! 2) 1))
+                 (pdf? (fx= (next-r! 2) 1))
+                 (kd?  (fx= (next-r! 2) 1))
+                 (esd? (fx= (next-r! 2) 1))
+                 (prs  (if (fx= (next-r! 5) 0) 1 0))
+                 (swp  (if (fx= (next-r! 5) 0) 1 0)))
+            (chk! "ttp-live-http-dflash-attach"
+                  (if (ewm.ttp-live-http-dflash-attach-admissible? act? pdf? kd? esd? prs swp) 1 0)
+                  (%lean-ttp-df-att (if act? 1 0) (if pdf? 1 0) (if kd? 1 0) (if esd? 1 0) prs swp)
+                  (list act? pdf? kd? esd? prs swp)))
+          ;; 99. `ttpLumiShortlistPrewarmAdmissible` (`TTP-4b`)
+          (let* ((ir?  (fx= (next-r! 2) 1))
+                 (sc?  (fx= (next-r! 2) 1))
+                 (yld? (fx= (next-r! 4) 0))
+                 (slv? (fx= (next-r! 2) 1))
+                 (vsz  (fx+ 1024 (fx* 1024 (next-r! 300))))
+                 (kfr  (fx* 1024 (next-r! 320)))
+                 (prs  (if (fx= (next-r! 5) 0) 1 0))
+                 (swp  (if (fx= (next-r! 5) 0) 1 0)))
+            (chk! "ttp-lumi-shortlist-prewarm"
+                  (if (ewm.ttp-lumi-shortlist-prewarm-admissible? ir? sc? yld? slv? kfr vsz prs swp) 1 0)
+                  (%lean-ttp-sl-pw (if ir? 1 0) (if sc? 1 0) (if yld? 1 0) (if slv? 1 0) kfr vsz prs swp)
+                  (list ir? sc? yld? slv? kfr vsz prs swp)))
           (lp (fx+ i 1))))
-      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=90 samples_per_law=" samples
+      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=99 samples_per_law=" samples
                  " total_checks=" total " mismatches=" mismatches)
       total)))
 

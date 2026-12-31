@@ -533,7 +533,8 @@
                      (expert-slab-coal-ind-state-ready? (:- cs expert-slab-coal-ind-state))
                      #t))))))
 
-(def (pre-wired-expert-slab-driver-surge-dflash-fastpath? drv) => :boolean
+(def (pre-wired-expert-slab-driver-surge-dflash-fastpath?
+       drv caller-floor-rank: (caller-rk : :fixnum := -1)) => :boolean
   (if (not (pre-wired-expert-slab-driver? drv))
     #f
     (let* ((d   (:- drv pre-wired-expert-slab-driver))
@@ -544,8 +545,11 @@
                (pool  (pre-wired-expert-slab-driver-pool d))
                (lslab (and (pre-wired-transient-staging? stg)
                            (pre-wired-transient-staging-lumi-slab (:- stg pre-wired-transient-staging))))
+               (q2ok? (if (fx>= caller-rk 0)
+                        (fx< caller-rk 2)
+                        (not (eq? (pre-wired-expert-slab-driver-cert-kind d) 'zero-ulp-exact))))
                (q4-l  (lumi-nocache-slab-surge-live-at lslab 0))
-               (q2-l  (lumi-nocache-slab-q2-surge-live-at lslab 0))
+               (q2-l  (if q2ok? (lumi-nocache-slab-q2-surge-live-at lslab 0) 0))
                (sg-l  (fx+ q4-l q2-l))
                (tf    (and (pre-wired-transient-staging? stg)
                            (pre-wired-transient-staging-ind-table (:- stg pre-wired-transient-staging))))

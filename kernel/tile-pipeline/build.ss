@@ -119,6 +119,7 @@
         "features/graph-ast/per-expert-sliced-moe-split-ind-mrow-tiles"
         "features/graph-ast/q2-eora-elastic-moe-tiles"
         "features/graph-ast/q2-dual-tier-surge-tiles"
+        "features/graph-ast/q3q2-kmajor-mma-tiles"
         "features/graph-ast/graph-hc-ssm-algebra"
         "features/graph-ast/graph-moe-algebra"
         "features/graph-ast/sxhalf-quant-tiles"

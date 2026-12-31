@@ -35,13 +35,22 @@
                  gpu-program-last-plan-linear?-set!)
         (only-in :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
                  graph-tape-encoder? graph-tape-set-shortlist! graph-tape-clear-shortlist!
+                 graph-tape-compile-or-patch-range!
                  graph-tape-encoder-pre-submit-hook graph-tape-run-pre-submit!
                  graph-tape-encoder-cache-hits graph-tape-encoder-cache-hits-set!
                  graph-tape-encoder-cache-misses graph-tape-encoder-cache-misses-set!)
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver? pre-wired-expert-slab-driver-for-prog
                  pre-wired-expert-slab-driver-inram-strided?
+                 pre-wired-expert-slab-driver-surge-coal-ready?
+                 pre-wired-expert-slab-driver-layers
+                 pre-wired-slab-layer-merge-lo
                  pre-wired-expert-slab-driver-prewarm-inram-ind-cache!)
+        (prefix-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/interface ewm.)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
+                 host-os-detailed-memory-telemetry
+                 host-memory-telemetry-kernel-pressure-level
+                 host-memory-telemetry-swapout-pages-per-s)
         (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner
                  oopp-prefill-enabled?)
         (only-in :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
@@ -203,17 +212,23 @@
                         (ir?   (and (pre-wired-expert-slab-driver? pdrv)
                                     (pre-wired-expert-slab-driver-inram-strided? pdrv)
                                     #t))
+                        (sg-c? (and (pre-wired-expert-slab-driver? pdrv)
+                                    (pre-wired-expert-slab-driver-surge-coal-ready? pdrv)
+                                    #t))
                         (bg-warm? (procedure? should-yield?-fn))
                         (slbid (:- ((.@ jl dflash-frspec-ids-bid) df) :fixnum))
                         (kfr   (:- ((.@ jl dflash-k-fr) df) :fixnum))
-                        (vsz   (:- (model-session-vocab-size rt-opt) :fixnum)))
-                   (when (and ir? (not (yielded?)) (fx>= slbid 0) (>= (* kfr 3) vsz) (fx< kfr vsz))
+                        (vsz   (:- (model-session-vocab-size rt-opt) :fixnum))
+                        (tel-s (host-os-detailed-memory-telemetry))
+                        (prs-s (host-memory-telemetry-kernel-pressure-level tel-s))
+                        (swp-s (host-memory-telemetry-swapout-pages-per-s tel-s)))
+                   (when (ewm.ttp-lumi-shortlist-prewarm-admissible?
+                           ir? sg-c? (yielded?) (fx>= slbid 0) kfr vsz prs-s swp-s)
                      (with-catch
                        (lambda (_e) (void))
                        (lambda ()
-                         ;; Complete odd/even shortlist prewarm across `(2..8) x (0 256 1088) x (#f #t)`
-                         ;; wrapped in Super32/Split-K mode-tag alignment whenever `cs32` is active
-                         ;; (`ZeroMissPrewarmAndDyadicPrefillLaw.lean` Section 3).
+                         ;; Prewarm shortlist tapes across In-RAM (`prewarm-inram-ind-cache!`) AND
+                         ;; LUMI Surge (`FR-Spec 88K` tail compile, `TTP-4b`).
                          (let* ((saved-hits   (:- (graph-tape-encoder-cache-hits tenc) :fixnum))
                                 (saved-misses (:- (graph-tape-encoder-cache-misses tenc) :fixnum))
                                 (saved-lin?   (and (gpu-program-last-plan-linear? prog) #t))
@@ -221,12 +236,17 @@
                                                    (c4-rewriter-stack-active-certified-super32 c4-opt)))
                                 (cs32         (and (certified-super32-bank? cs32-raw) cs32-raw))
                                 (with-mode!   (.@ (.@ FullRtWorkerFeatures. idwr-tape-prewarm) with-prewarm-mode!))
-                                (sl-widths    (if bg-warm?
+                                (sl-widths    (if (and ir? bg-warm?)
                                                 ((.@ (.@ FullRtWorkerFeatures. silence-warm) shortlist-prewarm-widths))
                                                 '(1 2 4 8)))
-                                (sl-pos       (if bg-warm?
+                                (sl-pos       (if (and ir? bg-warm?)
                                                 (inram-shortlist-prewarm-positions (and cs32 #t))
-                                                '(0))))
+                                                '(0)))
+                                (lays-p       (and (not ir?) (pre-wired-expert-slab-driver-layers pdrv)))
+                                (tail-lo      (if (and (vector? lays-p) (fx> (vector-length lays-p) 0))
+                                                (pre-wired-slab-layer-merge-lo
+                                                  (vector-ref lays-p (fx- (vector-length lays-p) 1)))
+                                                0)))
                            (dynamic-wind
                              (lambda () (graph-tape-set-shortlist! tenc slbid kfr))
                              (lambda ()
@@ -241,8 +261,11 @@
                                                (unless (yielded?)
                                                  (let ((body (lambda ()
                                                                (set! (gpu-program-last-plan-linear? prog) lin?)
-                                                               (pre-wired-expert-slab-driver-prewarm-inram-ind-cache!
-                                                                 pdrv tenc (list bw) (list pos-h)))))
+                                                               (if ir?
+                                                                 (pre-wired-expert-slab-driver-prewarm-inram-ind-cache!
+                                                                   pdrv tenc (list bw) (list pos-h))
+                                                                 (graph-tape-compile-or-patch-range!
+                                                                   tenc tail-lo (:- (gpu-prog-op-count prog) :fixnum) bw pos-h #t 0)))))
                                                    (if (and cs32 (procedure? with-mode!)
                                                             (or (shortlist-prewarm-mode-tag-required? #t pos-h) #t))
                                                      (with-mode! cs32 tenc #t lin? bw pos-h body)

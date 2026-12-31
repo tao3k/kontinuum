@@ -273,7 +273,8 @@
     (let* ((old-eff b.eff-rank)
            (partial-sg? (and (pre-wired-expert-slab-driver? b.slab-drv-opt)
                              (not (pre-wired-expert-slab-driver-inram-strided? b.slab-drv-opt))
-                             (pre-wired-expert-slab-driver-surge-dflash-fastpath? b.slab-drv-opt))))
+                             (pre-wired-expert-slab-driver-surge-dflash-fastpath?
+                               b.slab-drv-opt caller-floor-rank: b.floor-rank))))
       (let-values (((nxt-gov nxt-eff nxt-dw)
                     (if (ewm.eqd-partial-surge-span-cert-override-admissible?
                           b.asym-root-exact? partial-sg? b.floor-rank)

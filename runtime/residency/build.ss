@@ -450,6 +450,7 @@
         "features/idwr-mesh/full-rt-slot-orchestrator"
         "features/idwr-mesh/worker-tier1-trim-actor"
         "features/idwr-mesh/quiescent-post-turn-actor"
+        "features/idwr-mesh/full-rt-rpc-wire"
         "features/idwr-mesh/full-rt-rpc"
         "features/online-cut-policy/policy"
         "features/idwr-mesh/actor-amb"

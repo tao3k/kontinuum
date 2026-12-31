@@ -11,6 +11,7 @@
 (import :std/sync/atomic
         (only-in :clan/poo/object .@)
         "full-rt-feature-assembly.ss"
+        "full-rt-slot-orchestrator-core.ss"
         "runtime-module-graph.ss"
         "wave-session-runner.ss"
         (only-in "../idwr-span-stream/span-stream.ss"
@@ -108,10 +109,11 @@
         (%feat idwr-natural-fork summary-vec nf-a 0 0 0.0 0 0 #f #f))
       (let* ((greedy?  (fl<= temp 1e-4))
              (eng      (and (not greedy?) (make-decode-engine strat bk)))
+             (caller-rk (stream-cert-governance-config-caller-floor-rank gov-cfg))
              (pdrv-d   (pre-wired-expert-slab-driver-for-prog prog))
              (inram-d? (and pdrv-d (pre-wired-expert-slab-driver-inram-strided? pdrv-d) #t))
              (coal-d?  (and pdrv-d (pre-wired-expert-slab-driver-coal-ready? pdrv-d) #t))
-             (sg-df?   (and pdrv-d (pre-wired-expert-slab-driver-surge-dflash-fastpath? pdrv-d) #t))
+             (sg-df?   (and pdrv-d (pre-wired-expert-slab-driver-surge-dflash-fastpath? pdrv-d caller-floor-rank: caller-rk) #t))
              (sg-coal? (and pdrv-d (pre-wired-expert-slab-driver-surge-coal-ready? pdrv-d) #t))
              (eff-ir?  (or inram-d? sg-df?))
              (eff-co?  (or coal-d? (and sg-df? sg-coal?)))
@@ -121,7 +123,6 @@
                          inram-strided?: inram-d?
                          oopp-enabled?:  (and (oopp-prefill-enabled?) #t)))
              (rk->c    (lambda (rk) (cond ((fx>= rk 2) ZeroUlpExactCert.) ((fx= rk 1) ArgmaxInvariantCert.) (else BoundedKlCert.))))
-             (caller-rk (stream-cert-governance-config-caller-floor-rank gov-cfg))
              (base-rk0 (wave-gov-residency-invariant-collapse-cert-rank
                          (and pdrv-d #t) #t 0
                          (fxmax caller-rk (:- (.@ WaveExecutionGovernorSpec. prewired-decode-min-cert-rank) :fixnum))))
@@ -164,10 +165,11 @@
              (_cb      (when cb (entropy-certificate-bridge-reset! cb dec-fl) (atomic-box-set! cb-box cb) (when eng (decode-engine-attach-cert-bridge! eng cb))))
              (hist-ids (let ((lrev (full-rt-worker-ctx-live-kv-rev st))) (if (pair? lrev) (reverse lrev) (model-session-last-prompt-ids rt))))
              (eos-ids  (model-session-eos-ids rt))
+             (df-path  (full-rt-slot-resolved-dflash-path prog))
              (run-pass!
                (lambda (tok0 hist0 rem0 sd0 sfn)
                  (if greedy?
-                   (full-rt-wave-session-run-stream! prog tenc tjb eos-ids tok0 hist0 rem0 emit-token! flush-wave! sfn broken?-fn rt c4 tg (full-rt-worker-ctx-emmu-org-gql st) #f #f slot-pid cb on-think-close!-opt exact-lossless?)
+                   (full-rt-wave-session-run-stream! prog tenc tjb eos-ids tok0 hist0 rem0 emit-token! flush-wave! sfn broken?-fn rt c4 tg (full-rt-worker-ctx-emmu-org-gql st) df-path #f slot-pid cb on-think-close!-opt exact-lossless?)
                    (let-values (((obs-loop! loop-stop?) (full-rt-make-abliterated-loop-stopper slot-pid rt)))
                      (let ((t (decode-engine-run! eng tok0 hist0 rem0 temp sd0 (lambda (tk) (obs-loop! tk) (emit-token! tk)) flush-wave! #f (lambda () (or (sfn) (loop-stop?))))))
                        (vector (decode-telemetry-tokens-emitted t) (decode-telemetry-waves t) (decode-telemetry-draft-proposed t) (decode-telemetry-draft-accepted t) (decode-telemetry-elapsed-ms t))))))))
@@ -288,6 +290,7 @@
                  (hist-ids (let ((lrev (full-rt-worker-ctx-live-kv-rev st)))
                              (if (pair? lrev) (reverse lrev) (model-session-last-prompt-ids rt))))
                  (eos-ids  (model-session-eos-ids rt))
+                 (df-path  (full-rt-slot-resolved-dflash-path prog))
                  (stop-p1? (lambda ()
                              (or (not (%feat think-oopp in-think-phase? tg))
                                  (%feat think-oopp force-close-ready? tg))))
@@ -296,7 +299,7 @@
                                prog tenc tjb eos-ids first-in-tok hist-ids max-toks
                                emit-token! flush-wave! stop-p1? broken?-fn
                                rt c4 tg (full-rt-worker-ctx-emmu-org-gql st)
-                               #f #f slot-pid #f on-think-close!-opt exact-lossless?)
+                               df-path #f slot-pid #f on-think-close!-opt exact-lossless?)
                              (let ((t (decode-engine-run!
                                         eng first-in-tok hist-ids max-toks temp seed
                                         emit-token! flush-wave! #f stop-p1?)))

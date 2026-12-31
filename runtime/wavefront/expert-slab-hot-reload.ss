@@ -45,9 +45,10 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/surge-wave-union-dag-policy
                  swu-coalesced-spec-floor-q16
                  swu-surge-lmhead-tail-fuse-admissible?)
-        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/elastic-q2-dual-tier-policy
-                 eqd-dual-tier-spec-union-cap
-                 eqd-surge-coalesced-root-floor-q16)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/tri-tier-pyramid-policy
+                 ttp-row0-root-floor-q16
+                 ttp-mode-a-full-single-cb-admissible?
+                 ttp-tri-tier-spec-union-cap)
         (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.)
         (only-in :tao3k/kontinuum/runtime/config/active-snapshot active-headroom-bkl-single-cb-min-cap-pct)
         (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy
@@ -297,7 +298,9 @@
         t.closed? (and (gpu-prog-has-recurrent? prog) #t) t.t2-ready?
         B +single-cb-max-batch+ cd sg-ext cap E K))
     (cond
-      ((and (fx>= cap E) (fx>= B 17)
+      ;; Pure-Q4 AMX indirect prefill requires 100% untagged Q4 pointers (`q2-ext == 0`);
+      ;; Tri-Tier compressed pointers (Bits 62-63) must never enter untagged Q4 AMX prefill!
+      ((and (fx= q2-ext 0) (fx>= (fx+ t.cap-per-layer t.surge-cap-extra) E) (fx>= B 17)
             (expert-slab-prefill-amx-ind-try-submit!
               t.coal-st t.e2addr-gu-bufs t.e2addr-dn-bufs prog enc lvec B op-start op-end pos0 lm? akb
               lay-idx-fn lay-gu-op-fn lay-merge-lo-fn lay-b-hm-fn lay-b-ids-fn lay-b-w-fn
@@ -310,27 +313,27 @@
        #f)
       (else
        (let ()
-         (def m       (vector-length lvec))
-         (def ends    t.layer-end-ops)
-         (def fl-root (if (and surge-1cb? (fx< cap E) (or (fx>= B 2) (fx= ck-rk 1)))
-                        (eqd-surge-coalesced-root-floor-q16 #t ck-rk res-floor-q16 (fxmax 2 B) cap E)
-                        (single-cb-row-floor-q16 B 0 fl-eff res-floor-q16)))
-         (def fl-spec (swu-coalesced-spec-floor-q16 ck-rk res-floor-q16 B surge-1cb?))
-         (def live-h  (:- (current-fused-ind-live-h-mbits) :fixnum))
-         (def ad-pct  (wavefront-inram-mi-preserving-union-cap-pct
-                        B ck-rk (fx>= live-h 0) (fxmax 0 live-h) (wavefront-inram-effective-union-cap-pct)))
-         (def u-cap   (eqd-dual-tier-spec-union-cap surge-1cb? fl-spec B K cap q2-ext E ad-pct))
-         (def xbytes  (fx* B (fx* t.H 4)))
-         (def split   (fxmin 4 (fx- m 1)))
+         (def m        (vector-length lvec))
+         (def ends     t.layer-end-ops)
+         (def fl-spec  (swu-coalesced-spec-floor-q16 ck-rk res-floor-q16 B surge-1cb?))
+         (def min-live (%ind-effective-min-live tbl fl-spec))
+         ;; `TTP-2a`: Restore exact Row-0 Sanctity (`fl-root = 65536`) under full 100% Tri-Tier Pyramid.
+         (def fl-root  (if (and surge-1cb? (or (fx>= B 2) (fx= ck-rk 1)))
+                         (ttp-row0-root-floor-q16 #t ck-rk res-floor-q16 (fxmax 2 B) min-live E)
+                         (single-cb-row-floor-q16 B 0 fl-eff res-floor-q16)))
+         (def live-h   (:- (current-fused-ind-live-h-mbits) :fixnum))
+         (def ad-pct   (wavefront-inram-mi-preserving-union-cap-pct
+                         B ck-rk (fx>= live-h 0) (fxmax 0 live-h) (wavefront-inram-effective-union-cap-pct)))
+         (def u-cap    (ttp-tri-tier-spec-union-cap surge-1cb? fl-spec B K cap min-live q2-ext E ad-pct))
+         (def xbytes   (fx* B (fx* t.H 4)))
+         (def split    (fxmin 4 (fx- m 1)))
          (def split-op (and (fx= B 1) (fx>= m 8)
                             (s32vector-ref ends (:- (lay-idx-fn (vector-ref lvec (fx- split 1))) :fixnum))))
          (def can-split? (and (fixnum? split-op) (fx> split-op op-start) (fx< split-op op-end)))
+         (def coal-ok? (expert-slab-coal-ind-admissible? t.coal-st B t.H K))
+         ;; `TTP-2b`: Lift Mode-A 1-CB to `B <= 16` when full Tri-Tier Pyramid (`min-live >= E`).
          (def full?
-           (or (fx>= cap E)
-               (and surge-1cb?
-                    (or (fx= B 1)
-                        (and (fx<= B 8) (expert-slab-coal-ind-admissible? t.coal-st B t.H K)))
-                    (fx>= t.consec-clean 1))
+           (or (ttp-mode-a-full-single-cb-admissible? cap min-live E surge-1cb? coal-ok? B t.consec-clean)
                (wavefront-mode-a-batch-admissible?
                  #f B cap E fl-eff can-split? t.consec-clean
                  (:- (.@ WavefrontGroupedGemmPolicy. mode-a-promote-consec-bkl) :fixnum)
@@ -382,7 +385,7 @@
                     (s (vector-ref h 0)) (e (vector-ref h 1))
                     (lo (vector-ref h 2)) (hi (vector-ref h 3)) (hlm? (vector-ref h 4))
                     (mf (expert-slab-ind-run-superblock!
-                          tbl prog enc lvec s e B lo hi pos0 hlm? akb fl-root fl-spec (and (fx< cap E) (fx> lo op-start))
+                          tbl prog enc lvec s e B lo hi pos0 hlm? akb fl-root fl-spec (and (fx< min-live E) (fx> lo op-start))
                           lay-idx-fn lay-gu-op-fn lay-merge-lo-fn lay-b-hm-fn lay-b-ids-fn lay-b-w-fn
                           lay-b-act-fn lay-b-ym-fn lay-H-fn lay-ffe-fn lay-E-fn lay-K-fn lay-act-fn
                           htpair u-cap surge-1cb?)))

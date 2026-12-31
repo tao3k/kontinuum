@@ -142,6 +142,7 @@
   full-rt-slot-now-us full-rt-live-avail-ram-mb full-rt-live-swap-pressure full-rt-live-arena-floor-mb
   full-rt-resolve-session-max-seq full-rt-slot-skip-certified-super32? full-rt-slot-phase1-allow-sync-pack?
   full-rt-ensure-slot-session-locked! full-rt-resolve-and-publish-slot-module-plan!
+  full-rt-slot-resolved-dflash-path full-rt-slot-maybe-attach-dflash-immediate!
   full-rt-ensure-slot-backend-locked! full-rt-sync-stream-live-kv-locked!
   full-rt-refresh-open-breaker-locked! full-rt-breaker-deny-detail
   full-rt-run-silence-warm-phases! full-rt-run-standard-decode-turn!

@@ -128,6 +128,7 @@ import BeyondTransformerEdvm.SurgeWaveUnionDagAndMidturnBlitLaw
 import BeyondTransformerEdvm.ElasticQ2DualTierSurgeLaw
 import BeyondTransformerEdvm.AdaptiveWaterfillQ2SpilloverLaw
 import BeyondTransformerEdvm.RateDistortionQ3SurgeAndGdnPrefixLaw
+import BeyondTransformerEdvm.TriTierZeroMissPyramidAndMmaSurgeLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors

@@ -20,6 +20,7 @@ import BeyondTransformerEdvm.SurgeWaveUnionDagAndMidturnBlitLaw
 import BeyondTransformerEdvm.ElasticQ2DualTierSurgeLaw
 import BeyondTransformerEdvm.AdaptiveWaterfillQ2SpilloverLaw
 import BeyondTransformerEdvm.RateDistortionQ3SurgeAndGdnPrefixLaw
+import BeyondTransformerEdvm.TriTierZeroMissPyramidAndMmaSurgeLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -59,6 +60,7 @@ open BeyondTransformerEdvm.SurgeWaveUnionDagAndMidturnBlitLaw
 open BeyondTransformerEdvm.ElasticQ2DualTierSurgeLaw
 open BeyondTransformerEdvm.AdaptiveWaterfillQ2SpilloverLaw
 open BeyondTransformerEdvm.RateDistortionQ3SurgeAndGdnPrefixLaw
+open BeyondTransformerEdvm.TriTierZeroMissPyramidAndMmaSurgeLaw
 
 /-- Canonical 2-bit C-ABI encoding of `ResyncAction`:
     `0 = noop`, `1 = syncPrefill`, `2 = rollbackPrefix`, `3 = purgeReset`. -/
@@ -811,6 +813,66 @@ def kontEqRdqRetainedRefreshAdmissible
 @[export kont_eq_rdq_layer_replace_budget]
 def kontEqRdqLayerReplaceBudget (cap : UInt64) : UInt64 :=
   UInt64.ofNat (rdqLayerReplaceBudget cap.toNat)
+
+@[export kont_eq_ttp_pyramid_budget_mib]
+def kontEqTtpPyramidBudgetMib
+    (q3Sup q2Sup : UInt8)
+    (tram av bfl bsg bc nl ne q4k q2k prs swp : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (ttpPyramidSurgeBudgetMib
+      (q3Sup != 0) (q2Sup != 0)
+      tram.toNat av.toNat bfl.toNat bsg.toNat bc.toNat nl.toNat ne.toNat
+      q4k.toNat q2k.toNat prs.toNat swp.toNat)
+
+@[export kont_eq_ttp_tri_tier_partition_packed]
+def kontEqTtpTriTierPartitionPacked
+    (q3Sup q2Sup : UInt8)
+    (smib bcap nl ne tk q4k q3k q2k ws : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (ttpTriTierPyramidPartitionPacked
+      (q3Sup != 0) (q2Sup != 0)
+      smib.toNat bcap.toNat nl.toNat ne.toNat tk.toNat
+      q4k.toNat q3k.toNat q2k.toNat ws.toNat)
+
+@[export kont_eq_ttp_row0_root_floor_q16]
+def kontEqTtpRow0RootFloorQ16
+    (sg : UInt8) (rk rf B ml ne : UInt64) : UInt64 :=
+  UInt64.ofNat (ttpRow0RootFloorQ16 (sg != 0) rk.toNat rf.toNat B.toNat ml.toNat ne.toNat)
+
+@[export kont_eq_ttp_mode_a_full_1cb]
+def kontEqTtpModeAFull1cb
+    (sg cr : UInt8) (cap ml ne B cc : UInt64) : UInt64 :=
+  if ttpModeAFullSingleCbAdmissible cap.toNat ml.toNat ne.toNat (sg != 0) (cr != 0) B.toNat cc.toNat
+  then 1 else 0
+
+@[export kont_eq_ttp_spec_union_cap]
+def kontEqTtpSpecUnionCap
+    (sg : UInt8) (fls B tk ec ml cl ne cp : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (ttpTriTierSpecUnionCap
+      (sg != 0) fls.toNat B.toNat tk.toNat ec.toNat ml.toNat cl.toNat ne.toNat cp.toNat)
+
+@[export kont_eq_ttp_q3q2_mma_admissible]
+def kontEqTtpQ3Q2MmaAdmissible (B H ffe : UInt64) : UInt64 :=
+  if ttpQ3Q2KmajorMmaAdmissible B.toNat H.toNat ffe.toNat then 1 else 0
+
+@[export kont_eq_ttp_q3q2_mma_reads]
+def kontEqTtpQ3Q2MmaReads (cnt : UInt64) : UInt64 :=
+  UInt64.ofNat (ttpQ3Q2MmaWeightReadsPerExpert cnt.toNat)
+
+@[export kont_eq_ttp_http_dflash_attach]
+def kontEqTtpHttpDflashAttach
+    (act pdf kd esd : UInt8) (prs swp : UInt64) : UInt64 :=
+  if ttpLiveHttpDflashAttachAdmissible
+      (act != 0) (pdf != 0) (kd != 0) (esd != 0) prs.toNat swp.toNat
+  then 1 else 0
+
+@[export kont_eq_ttp_lumi_shortlist_prewarm]
+def kontEqTtpLumiShortlistPrewarm
+    (ir sc yld slv : UInt8) (kfr vsz prs swp : UInt64) : UInt64 :=
+  if ttpLumiShortlistPrewarmAdmissible
+      (ir != 0) (sc != 0) (yld != 0) (slv != 0) kfr.toNat vsz.toNat prs.toNat swp.toNat
+  then 1 else 0
 
 /-- `encodeResyncAction` is injective across all 4 `ResyncAction` constructors. -/
 theorem encode_resync_action_injective (a b : ResyncAction)

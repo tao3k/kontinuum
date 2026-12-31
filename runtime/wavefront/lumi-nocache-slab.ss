@@ -18,6 +18,9 @@
   (struct-out lumi-nocache-slab)
   lumi-nocache-slab-create!
   lumi-nocache-slab-configure-q2-meta!
+  lumi-nocache-slab-q3-surge-cap
+  lumi-nocache-slab-q2-tail-cap
+  lumi-nocache-slab-min-total-live
   lumi-nocache-slab-tier1-arg
   lumi-nocache-slab-t1-slot-eid
   lumi-nocache-slab-slot-gpu-addrs
@@ -25,6 +28,7 @@
   lumi-nocache-slab-blit-t2-to-t1!
   lumi-nocache-slab-blit-q4-surge-to-t1!
   lumi-nocache-slab-record-evicts!
+  lumi-nocache-slab-mount-tri-surge!
   lumi-nocache-slab-mount-dual-surge!
   lumi-nocache-slab-mount-surge!
   lumi-nocache-slab-unload-surge!
@@ -92,6 +96,8 @@
           (oeh-q2-supported?      . ,(lumi-nocache-slab-q2-supported? s))
           (oeh-q3-supported?      . ,(lumi-nocache-slab-q3-supported? s))
           (oeh-compressed-tier    . ,(lumi-nocache-slab-compressed-tier s))
+          (oeh-q3-surge-cap       . ,(lumi-nocache-slab-q3-surge-cap s))
+          (oeh-q2-tail-cap        . ,(lumi-nocache-slab-q2-tail-cap s))
           (oeh-q2-surge-cap       . ,(lumi-nocache-slab-q2-surge-cap s))
           (oeh-total-surge-cap    . ,(fx+ (lumi-nocache-slab-surge-cap s)
                                           (lumi-nocache-slab-q2-surge-cap s)))

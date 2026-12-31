@@ -259,12 +259,16 @@
 (def (resolve-live-oeh-adaptive-envelope
        (dense-mib : :fixnum) (kv-base-mib : :fixnum)
        (n-layers : :fixnum) (n-experts : :fixnum) (top-k : :fixnum) (slice-kib : :fixnum)
-       intent-demand-bps: (demand-opt : :t := #f)) => oeh-adaptive-envelope-plan
+       intent-demand-bps: (demand-opt : :t := #f)
+       reclaimable-surge-mib: (reclaim-mib : :fixnum := 0)) => oeh-adaptive-envelope-plan
   (let* ((tel   (host-os-detailed-memory-telemetry))
          (tram  (host-memory-telemetry-total-ram-mib tel))
-         (avail (host-memory-telemetry-effective-avail-mib tel))
+         (raw-a (host-memory-telemetry-effective-avail-mib tel))
          (prs   (host-memory-telemetry-kernel-pressure-level tel))
          (swp   (host-memory-telemetry-swapout-pages-per-s tel))
+         (avail (if (and (fx= prs 0) (fx= swp 0) (fx> reclaim-mib 0))
+                  (fxmin tram (fx+ raw-a reclaim-mib))
+                  raw-a))
          (dem   (if (not (%surge-enabled-live?))
                   0
                   (let ((d (if (fixnum? demand-opt) (:- demand-opt :fixnum) (current-oeh-intent-demand-bps))))

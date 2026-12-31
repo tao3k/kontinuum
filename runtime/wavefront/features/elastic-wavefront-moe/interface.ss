@@ -16,7 +16,8 @@
         "./surge-wave-union-dag-policy.ss"
         "./elastic-q2-dual-tier-policy.ss"
         "./adaptive-waterfill-q2-policy.ss"
-        "./rate-distortion-q3-surge-policy.ss")
+        "./rate-distortion-q3-surge-policy.ss"
+        "./tri-tier-pyramid-policy.ss")
 
 (export Feature
         (import: "./types.ss" "./objects.ss" "./coexistent-spacetime-policy.ss"
@@ -28,7 +29,8 @@
                  "./surge-wave-union-dag-policy.ss"
                  "./elastic-q2-dual-tier-policy.ss"
                  "./adaptive-waterfill-q2-policy.ss"
-                 "./rate-distortion-q3-surge-policy.ss"))
+                 "./rate-distortion-q3-surge-policy.ss"
+                 "./tri-tier-pyramid-policy.ss"))
 
 (.def Feature
   requires: '(wavefront/expert-planner wavefront/wavefront-runtime wavefront/spine-lda-wavefront)

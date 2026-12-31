@@ -22,6 +22,7 @@
   %q2-ceil-div
   %q2-pso-for-type
   %q3-pso-for-type
+  %pso-for-tier-and-type
   %comp-gu-strides
   %comp-up-strides
   %comp-dn-strides
@@ -30,6 +31,16 @@
   %lumi-dag-telemetry-record!
   %lumi-dag-telemetry-ref
   %lumi-dag-telemetry-delete!
+  (struct-out lumi-tri-tail-state)
+  %lumi-tri-tail-ref
+  %lumi-tri-tail-set!
+  %lumi-tri-tail-delete!
+  %comp-primary-cap
+  %comp-tail-cap
+  %comp-slot-target
+  lumi-nocache-slab-q3-surge-cap
+  lumi-nocache-slab-q2-tail-cap
+  lumi-nocache-slab-min-total-live
   lumi-nocache-slab-create!
   lumi-nocache-slab-configure-q2-meta!
   lumi-nocache-slab-tier1-arg
@@ -158,6 +169,79 @@
 (def (%lumi-dag-telemetry-delete! slab) => :void
   (concurrent-table-delete! +lumi-slab-dag-telemetry+ slab)
   (void))
+
+;; Side-table Tri-Tier (`Q3_NU32` primary + `Q2_0_OPT` cold-tail) slab metadata,
+;; preserving exact `make-lumi-nocache-slab` positional arity across all callers.
+(defstruct lumi-tri-tail-state
+  ((pri-cap       : :fixnum)
+   (tail-cap      : :fixnum)
+   (tail-gu-bufs  : :t)
+   (tail-up-bufs  : :t)
+   (tail-dn-bufs  : :t)
+   (tail-gu-bases : :t)
+   (tail-up-bases : :t)
+   (tail-dn-bases : :t))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum#lumi-tri-tail-state)
+
+(def +lumi-slab-tri-tail+ (make-concurrent-table 16 eq? eq?-hash))
+
+(def (%lumi-tri-tail-ref slab)
+  (concurrent-table-ref +lumi-slab-tri-tail+ slab #f))
+
+(def (%lumi-tri-tail-set! slab st) => :void
+  (if st
+    (concurrent-table-set! +lumi-slab-tri-tail+ slab st)
+    (concurrent-table-delete! +lumi-slab-tri-tail+ slab))
+  (void))
+
+(def (%lumi-tri-tail-delete! slab) => :void
+  (concurrent-table-delete! +lumi-slab-tri-tail+ slab)
+  (void))
+
+(def (%comp-primary-cap (slab : lumi-nocache-slab)) => :fixnum
+  (let ((tt (%lumi-tri-tail-ref slab)))
+    (if (lumi-tri-tail-state? tt)
+      (lumi-tri-tail-state-pri-cap (:- tt lumi-tri-tail-state))
+      (:- (lumi-nocache-slab-q2-surge-cap slab) :fixnum))))
+
+(def (%comp-tail-cap (slab : lumi-nocache-slab)) => :fixnum
+  (let ((tt (%lumi-tri-tail-ref slab)))
+    (if (lumi-tri-tail-state? tt)
+      (lumi-tri-tail-state-tail-cap (:- tt lumi-tri-tail-state))
+      0)))
+
+(def (lumi-nocache-slab-q3-surge-cap slab) => :fixnum
+  (if (and (lumi-nocache-slab? slab)
+           (fx= (lumi-nocache-slab-compressed-tier (:- slab lumi-nocache-slab)) +rdq-tier-q3-nu32+))
+    (%comp-primary-cap (:- slab lumi-nocache-slab))
+    0))
+
+(def (lumi-nocache-slab-q2-tail-cap slab) => :fixnum
+  (if (not (lumi-nocache-slab? slab))
+    0
+    (let ((s (:- slab lumi-nocache-slab)))
+      (if (fx= (lumi-nocache-slab-compressed-tier s) +rdq-tier-q3-nu32+)
+        (%comp-tail-cap s)
+        (:- (lumi-nocache-slab-q2-surge-cap s) :fixnum)))))
+
+(def (lumi-nocache-slab-min-total-live slab (t1-live-fn : :procedure)) => :fixnum
+  (if (not (lumi-nocache-slab? slab))
+    0
+    (let* ((s   (:- slab lumi-nocache-slab))
+           (nl  (lumi-nocache-slab-n-layers s))
+           (lv4 (lumi-nocache-slab-surge-live-v s))
+           (lvc (lumi-nocache-slab-q2-surge-live-v s)))
+      (if (fx<= nl 0)
+        0
+        (let lp ((l 0) (mn 1000000))
+          (if (fx>= l nl)
+            (if (fx= mn 1000000) 0 mn)
+            (let* ((a (:- (t1-live-fn l) :fixnum))
+                   (b (if (s32vector? lv4) (s32vector-ref (:- lv4 :s32vector) l) 0))
+                   (c (if (s32vector? lvc) (s32vector-ref (:- lvc :s32vector) l) 0)))
+              (lp (fx+ l 1) (fxmin mn (fx+ a (fx+ b c)))))))))))
 
 (def (%h-dev (bid : :fixnum)) => :fixnum
   (bitwise-ior +dev-buf-device+ bid))
@@ -315,6 +399,49 @@
     ((12) (lumi-nocache-slab-pso-req-q3-q4-k slab))
     ((14) (lumi-nocache-slab-pso-req-q3-q6-k slab))
     (else -1)))
+
+(def (%pso-for-tier-and-type (slab : lumi-nocache-slab) (tier : :fixnum) (qt : :fixnum)) => :fixnum
+  (if (fx= tier +rdq-tier-q3-nu32+)
+    (%q3-pso-for-type slab qt)
+    (case qt
+      ((2)  (lumi-nocache-slab-pso-req-q4-0 slab))
+      ((6)  (lumi-nocache-slab-pso-req-q5-0 slab))
+      ((8)  (lumi-nocache-slab-pso-req-q8-0 slab))
+      ((12) (lumi-nocache-slab-pso-req-q4-k slab))
+      ((14) (lumi-nocache-slab-pso-req-q6-k slab))
+      (else -1))))
+
+;; Resolve `(values tier local-slot gbuf ubuf dbuf gbase ubase dbase gstr ustr dstr tag)`
+;; for unified compressed slot `slot` across primary (`[0 .. pri-cap)`) and cold-tail (`[pri-cap .. tot)`).
+(def (%comp-slot-target (slab : lumi-nocache-slab) (li : :fixnum) (slot : :fixnum))
+  (let* ((sp? (lumi-nocache-slab-split-gu? slab))
+         (pc  (%comp-primary-cap slab))
+         (tc  (%comp-tail-cap slab))
+         (tt  (%lumi-tri-tail-ref slab)))
+    (if (and (fx> tc 0) (fx>= slot pc) (lumi-tri-tail-state? tt))
+      (let ((ts (:- tt lumi-tri-tail-state)))
+        (values +rdq-tier-q2-0-opt+ (fx- slot pc)
+                (s32vector-ref (:- (lumi-tri-tail-state-tail-gu-bufs ts) :s32vector) li)
+                (if sp? (s32vector-ref (:- (lumi-tri-tail-state-tail-up-bufs ts) :s32vector) li) -1)
+                (s32vector-ref (:- (lumi-tri-tail-state-tail-dn-bufs ts) :s32vector) li)
+                (vector-ref (:- (lumi-tri-tail-state-tail-gu-bases ts) :vector) li)
+                (if sp? (vector-ref (:- (lumi-tri-tail-state-tail-up-bases ts) :vector) li) 0)
+                (vector-ref (:- (lumi-tri-tail-state-tail-dn-bases ts) :vector) li)
+                (vector-ref (:- (lumi-nocache-slab-q2-gu-strides slab) :vector) li)
+                (if sp? (vector-ref (:- (lumi-nocache-slab-q2-up-strides slab) :vector) li) 0)
+                (vector-ref (:- (lumi-nocache-slab-q2-dn-strides slab) :vector) li)
+                +rdq-q2-addr-tag+))
+      (values (lumi-nocache-slab-compressed-tier slab) slot
+              (s32vector-ref (:- (lumi-nocache-slab-q2-surge-gu-bufs slab) :s32vector) li)
+              (if sp? (s32vector-ref (:- (lumi-nocache-slab-q2-surge-up-bufs slab) :s32vector) li) -1)
+              (s32vector-ref (:- (lumi-nocache-slab-q2-surge-dn-bufs slab) :s32vector) li)
+              (vector-ref (:- (lumi-nocache-slab-q2-surge-gu-bases slab) :vector) li)
+              (if sp? (vector-ref (:- (lumi-nocache-slab-q2-surge-up-bases slab) :vector) li) 0)
+              (vector-ref (:- (lumi-nocache-slab-q2-surge-dn-bases slab) :vector) li)
+              (vector-ref (%comp-gu-strides slab) li)
+              (if sp? (vector-ref (%comp-up-strides slab) li) 0)
+              (vector-ref (%comp-dn-strides slab) li)
+              (%comp-addr-tag slab)))))
 
 (def (%comp-gu-strides (slab : lumi-nocache-slab)) => :vector
   (:- (if (fx= (lumi-nocache-slab-compressed-tier slab) +rdq-tier-q3-nu32+)
