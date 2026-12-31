@@ -71,6 +71,7 @@
         "features/ascend/objects"
         "features/ascend/interface"
         "algebra"
+        "dispatch-mop-core"
         "dispatch-mop"
         "dispatch-mop-ssm"
         "superwave-ssm"

@@ -13,6 +13,7 @@
         "features/graph-ast/base-hc-ssm"
         "features/graph-ast/split-ind-gu-nr2-dot"
         "features/graph-ast/base-reduce-and-mtp-ops"
+        "features/graph-ast/qkv-prep-vec"
         "features/graph-ast/batch-gqa-attn-vec"
         "features/graph-ast/base-transformer-ops"
         "features/graph-ast/batch-embed-attn"

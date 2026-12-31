@@ -143,7 +143,11 @@
     (multi-branch-quant-dequant-8row-reg-cliff
      . ((scope . moe-ind-hot-reg-quant)
         (severity . block)
-        (reason . "Cloning an 8-accumulator quantized dequant loop (e.g. mg_moe_down_ind_hot_reg_q8_0 / q4_k) into 2-way or 3-way cnt branches inside one Metal PSO inflates function-wide register pressure and I-cache footprint, regressing cnt=8 by +10.39% (2-way) to +26.77% (3-way) on Apple Silicon despite winning at cnt=2; restrict in-kernel batch/count loop hoisting to lightweight <= 4-accumulator FP32 dot loops (where it wins 1.71x-2.86x across B=1..8) or dispatch separate specialized PSOs")))))
+        (reason . "Cloning an 8-accumulator quantized dequant loop (e.g. mg_moe_down_ind_hot_reg_q8_0 / q4_k) into 2-way or 3-way cnt branches inside one Metal PSO inflates function-wide register pressure and I-cache footprint, regressing cnt=8 by +10.39% (2-way) to +26.77% (3-way) on Apple Silicon despite winning at cnt=2; restrict in-kernel batch/count loop hoisting to lightweight <= 4-accumulator FP32 dot loops (where it wins 1.71x-2.86x across B=1..8) or dispatch separate specialized PSOs")))
+    (same-abi-vec4-under-occupancy-cliff
+     . ((scope . kv-compact-1d-copy)
+        (severity . block)
+        (reason . "Applying same-ABI 4x vectorization (c4 = c << 2; if (c4 >= stride) return) inside a small 1D element-wise copy kernel (mg_kv_compact_tree, stride=4096) shrinks active threadgroups from 16 to 4 below Apple Silicon GPU core saturation, regressing +1.13% median / +1.63% min (0.98x); reserve same-ABI vec4 for multi-pass/per-TG loops (e.g. mg_kv_super32_summarize_b half4: 2.27x-3.94x) or scale launch grid alongside vector width")))))
 
 (def (resolve-metal-knowledge-ledger (physics MetalAppleSiliconPhysics.))
   +metal-knowledge-ledger+)

@@ -85,7 +85,7 @@
           amx-bn16-kmajor-scalar-store-penalty mv-b4-sb2-wide-x-reg-spill
           mv-b4-inner-branch-predication-cliff q80-grouped-cnt2-uncond-4slot-lsu-cliff dflash-q6k-16ptr-reg-spill
           grouped-4float4-4slot-x-reg-spill q40-zshift-alu-overhead-vs-half2-bias
-          gdn-b1-16warp-float4-sram-reduction-overhead dflash-frspec-q4-q8-bd16-zero-bar-l1-thrash multi-branch-quant-dequant-8row-reg-cliff))
+          gdn-b1-16warp-float4-sram-reduction-overhead dflash-frspec-q4-q8-bd16-zero-bar-l1-thrash multi-branch-quant-dequant-8row-reg-cliff same-abi-vec4-under-occupancy-cliff))
       ;; Dynamic solver promotes Q4_K Shared-MLP B=16, Q4_K K>=4096 O-proj/SSMOut, and Q4_0 Dense B=16
       (let ((glu16  (spec-glu-plan 'q4_k 16 #t 2112 2816))
             (op-swa (spec-qmm-plan 'q4_k 16 #t 2816 4096))

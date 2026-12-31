@@ -19,6 +19,7 @@
         "features/bpat-governor/objects"
         "features/bpat-governor/interface"
         "features/dflash/types"
+        "features/dflash/tree-calibration"
         "features/dflash/tree-builder"
         "features/dflash/governance-horizon-and-shortlist"
         "features/dflash/governance"
