@@ -80,6 +80,7 @@
         "features/structural-grammar/packs"
         "features/structural-grammar/registry"
         "features/structural-grammar/types"
+        "features/structural-grammar/engine-verify"
         "features/structural-grammar/engine"
         "features/jacobi-lookahead/suffix-tree-drafter"
         "features/structural-grammar/grammar-compiler-frontend"

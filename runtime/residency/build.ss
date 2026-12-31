@@ -252,6 +252,7 @@
         "features/memory-floor-guard/objects"
         "features/kernel-staging/staging"
         "features/kv-disk-store/cot-span-sidecar"
+        "features/kv-disk-store/store-state"
         "features/kv-disk-store/store"
         "features/kv-slice-worker/worker"
         "features/spec-egress-broker/broker"

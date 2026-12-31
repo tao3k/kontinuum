@@ -43,6 +43,7 @@
         "persistent-branch-kv-packstore-closure"
         "hierarchical-emmu-kv-folding-closure"
         "stratum-prefix-gdn-keyframe-closure"
+        "slab-residency-core-laws"
         "slab-residency-single-cb-closure"
         "host-uma-process-lease"
         "residency-headroom"

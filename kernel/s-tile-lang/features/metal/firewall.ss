@@ -147,7 +147,11 @@
     (same-abi-vec4-under-occupancy-cliff
      . ((scope . kv-compact-1d-copy)
         (severity . block)
-        (reason . "Applying same-ABI 4x vectorization (c4 = c << 2; if (c4 >= stride) return) inside a small 1D element-wise copy kernel (mg_kv_compact_tree, stride=4096) shrinks active threadgroups from 16 to 4 below Apple Silicon GPU core saturation, regressing +1.13% median / +1.63% min (0.98x); reserve same-ABI vec4 for multi-pass/per-TG loops (e.g. mg_kv_super32_summarize_b half4: 2.27x-3.94x) or scale launch grid alongside vector width")))))
+        (reason . "Applying same-ABI 4x vectorization (c4 = c << 2; if (c4 >= stride) return) inside a small 1D element-wise copy kernel (mg_kv_compact_tree, stride=4096) shrinks active threadgroups from 16 to 4 below Apple Silicon GPU core saturation, regressing +1.13% median / +1.63% min (0.98x); reserve same-ABI vec4 for multi-pass/per-TG loops (e.g. mg_kv_super32_summarize_b half4: 2.27x-3.94x) or scale launch grid alongside vector width")))
+    (q6k-half2-magic-bias-enables-nr2-x-reuse
+     . ((scope . q6k-lmhead-nr2)
+        (severity . block)
+        (reason . "Loading X[0..B-1] twice per superblock across NR=2 rows in mg_dot2_mv8_q6_k and running 2*B threadgroup barriers in the argmax epilogue leaves 1.43x-1.53x on the table on Apple Silicon; unpack both Q6_K rows via 0-ULP FP16 magic-bias (0x64006400 - 1056.0h, keeping int8 sc in FP32 to avoid >2048 FP16 integer rounding) so both rows stay live in registers for single-pass X reuse + 1-barrier sv[32] epilogue (-30.21% B=4, -34.78% B=8)")))))
 
 (def (resolve-metal-knowledge-ledger (physics MetalAppleSiliconPhysics.))
   +metal-knowledge-ledger+)
