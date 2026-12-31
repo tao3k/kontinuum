@@ -376,7 +376,7 @@
   (def su     (and sp? (:- (pre-wired-inram-strided-ctx-stg-up ctx) pre-wired-split-up-staging)))
   (def ts     (and sp? (:- (pre-wired-split-up-staging-ind-table su) expert-slab-split-ind-table)))
   (def tf     (and (not sp?) (:- (pre-wired-transient-staging-ind-table stg) expert-slab-ind-table)))
-  (def tb     (and (fx>= B 1) (fx<= B 4) (current-fused-lmhead-tail-tape)))
+  (def tb     (and (fx>= B 1) (fx<= B 16) (current-fused-lmhead-tail-tape)))
   (def tpair  (and (vector? tb) (not (vector-ref tb 2)) (cons (vector-ref tb 0) (vector-ref tb 1))))
   (def ext-nd (if (pair? tpair) (:- (cdr tpair) :fixnum) 0))
   (let-values (((tape base-nd)

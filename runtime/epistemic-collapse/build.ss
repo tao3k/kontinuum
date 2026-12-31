@@ -13,6 +13,7 @@
         "cegar-early-exit-driver"
         "eagle-keg3-codec"
         "eagle-bottleneck-runtime"
+        "eagle-dag-compiler"
         "eagle-safetensors-loader"
         "dflash-tree-builder"
         (gxc: "dflash-config-and-taps"
