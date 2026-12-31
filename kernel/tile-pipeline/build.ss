@@ -18,6 +18,7 @@
         "features/graph-ast/base-transformer-ops"
         "features/graph-ast/batch-embed-attn"
         "features/graph-ast/superstage-norm-merge-tiles"
+        "features/graph-ast/superstage-router-gdn-tiles"
         "features/graph-ast/batch-mv-wide"
         "features/graph-ast/batch-amx-kmajor-dequant"
         "features/graph-ast/batch-qmm-glu-router"

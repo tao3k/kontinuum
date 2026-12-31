@@ -10,6 +10,8 @@
 ;;; Strictly pure Gerbil Scheme: ZERO C/FFI, ZERO model hardcodes, ZERO raw mutexes.
 
 (import (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops pack-gpu-dispatch-256b!)
+        (only-in :tao3k/kontinuum/std/algorithms/concurrent-tape-dag
+                 make-dag-access make-dag-node dag-extract-conservative-node)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy
                  wavefront-coal-hot-pk-w4-admissible?
                  wavefront-coal-hot-pk-w4-bk128-admissible?
@@ -511,9 +513,28 @@
                        (pdv   (expert-slab-coal-ind-state-pso-pf-dn-v s))
                        (m     (vector-length lvec))
                        (cur   1)
+                       (dnodes (make-vector (fxmax 64 (fx* (fx+ m 2) 24)) #f))
+                       (ensure-dn!
+                         (lambda (need)
+                           (when (fx> need (vector-length dnodes))
+                             (let* ((nc (fxmax need (fx* (vector-length dnodes) 2)))
+                                    (nv (make-vector nc #f)))
+                               (do ((i 0 (fx+ i 1))) ((fx>= i cur))
+                                 (vector-set! nv i (vector-ref dnodes i)))
+                               (set! dnodes nv)))))
+                       (copy-seg-dnodes!
+                         (lambda (tu tn base)
+                           (ensure-dn! (fx+ base tn))
+                           (let ((snv (graph-tape-dag-lookup tu)))
+                             (do ((j 0 (fx+ j 1))) ((fx>= j tn))
+                               (vector-set! dnodes (fx+ base j)
+                                 (if (and (vector? snv) (fx< j (vector-length snv)))
+                                   (vector-ref snv j)
+                                   (dag-extract-conservative-node tu j)))))))
                        (op-c  op-start)
                        (eb-all-amx #x80000000))
                   (pack-gpu-dispatch-256b! (%pf-ensure-tape! s 1) 0 +dev-disp-use-weights+ 0 0 0 0 0 0 0 '() '())
+                  (vector-set! dnodes 0 (make-dag-node '() '() #t))
                   (let lp ((idx 0))
                     (if (fx>= idx m)
                       (begin
@@ -522,9 +543,16 @@
                             (when (fx> tn 0)
                               (let ((tape (%pf-ensure-tape! s (fx+ cur tn))))
                                 (subu8vector-move! tu 0 (fx* tn +dev-disp-bytes+) tape (fx* cur +dev-disp-bytes+))
+                                (copy-seg-dnodes! tu tn cur)
                                 (set! cur (fx+ cur tn))))))
-                        (gpu-prog-submit-tape! prog (expert-slab-coal-ind-state-pf-tape-u8 s) cur
-                          (if (and (fx= op-end (gpu-prog-op-count prog)) (gpu-program-wave-save-recur-in? prog)) 1 0)))
+                        (let* ((raw-u8 (expert-slab-coal-ind-state-pf-tape-u8 s))
+                               (nv     (make-vector cur #f)))
+                          (do ((k 0 (fx+ k 1))) ((fx>= k cur))
+                            (vector-set! nv k (or (vector-ref dnodes k) (dag-extract-conservative-node raw-u8 k))))
+                          (let-values (((sub-u8 sub-nd _conc?)
+                                        (graph-tape-compile-stitched-concurrent-tape! enc raw-u8 nv cur)))
+                            (gpu-prog-submit-tape! prog sub-u8 sub-nd
+                              (if (and (fx= op-end (gpu-prog-op-count prog)) (gpu-program-wave-save-recur-in? prog)) 1 0)))))
                       (let* ((lay  (vector-ref lvec idx))
                              (li   (:- (lay-idx-fn lay) :fixnum))
                              (guop (:- (lay-gu-op-fn lay) :fixnum))
@@ -546,26 +574,40 @@
                             (when (fx> tn 0)
                               (let ((tape (%pf-ensure-tape! s (fx+ cur tn))))
                                 (subu8vector-move! tu 0 (fx* tn +dev-disp-bytes+) tape (fx* cur +dev-disp-bytes+))
+                                (copy-seg-dnodes! tu tn cur)
                                 (set! cur (fx+ cur tn))))))
                         (let ((tape (%pf-ensure-tape! s (fx+ cur 4))))
+                          (ensure-dn! (fx+ cur 4))
                           ;; 1. GPU-only bucket sort (`all_amx = #x80000000`, `< 0.05 ms`, 0 CPU sync!)
                           (pack-gpu-dispatch-256b! tape cur +dev-disp-tg+ p-bkt 1 1 1 32 1 1
                             (list (list 0 h-id) (list 1 h-bkt) (list 7 h-tw) (list 9 h-pln))
                             (list (list 2 B) (list 3 K) (list 4 E) (list 5 ffe) (list 6 H) (list 8 eb-all-amx)))
+                          (vector-set! dnodes cur
+                            (make-dag-node (list (make-dag-access h-id 'all) (make-dag-access h-tw 'all) (make-dag-access h-pln 'all))
+                                           (list (make-dag-access h-bkt 'all)) #f))
                           ;; 2. Hardware Indirect Apple AMX 64x32 FP32-Acc Gate+Up (`bkt + 48`)
                           (pack-gpu-dispatch-256b! tape (fx+ cur 1) +dev-disp-indirect+ (s32vector-ref pgv li) 0 0 0 256 1 1
                             (list (list 0 h-gb) (list 1 h-hm) (list 2 h-bkt) (list 3 h-ma))
                             (list (list 4 H) (list 5 ffe) (list 6 K) (list 7 act))
                             h-bkt 48)
+                          (vector-set! dnodes (fx+ cur 1)
+                            (make-dag-node (list (make-dag-access h-hm 'all) (make-dag-access h-bkt 'all))
+                                           (list (make-dag-access h-ma 'all)) #f))
                           ;; 3. Hardware Indirect Apple AMX 64x64 FP32-Acc Down -> half mtmp (`bkt + 36`)
                           (pack-gpu-dispatch-256b! tape (fx+ cur 2) +dev-disp-indirect+ (s32vector-ref pdv li) 0 0 0 256 1 1
                             (list (list 0 h-db) (list 1 h-ma) (list 2 h-bkt) (list 3 h-mt))
                             (list (list 4 H) (list 5 ffe) (list 6 K))
                             h-bkt 36)
+                          (vector-set! dnodes (fx+ cur 2)
+                            (make-dag-node (list (make-dag-access h-ma 'all) (make-dag-access h-bkt 'all))
+                                           (list (make-dag-access h-mt 'all)) #f))
                           ;; 4. FP16->FP32 vectorized K-reduction (`mg_moe_down_reduce_h`)
                           (pack-gpu-dispatch-256b! tape (fx+ cur 3) +dev-disp-threads+ p-rdh (%ceil-div H 4) B 1 256 1 1
                             (list (list 0 h-mt) (list 1 h-tw) (list 2 h-ym))
                             (list (list 3 H) (list 4 K) (list 5 B)))
+                          (vector-set! dnodes (fx+ cur 3)
+                            (make-dag-node (list (make-dag-access h-mt 'all) (make-dag-access h-tw 'all))
+                                           (list (make-dag-access h-ym 'all)) #f))
                           (set! cur (fx+ cur 4))
                           (set! op-c mlo)
                           (lp (fx+ idx 1)))))))))))))))))

@@ -27,6 +27,8 @@
         (only-in :tao3k/kontinuum/std/algorithms/expert-slab-single-cb-and-cold-boot-policy
                  current-fused-lmhead-tail-tape
                  lmhead-pruner-bounded-ovf-cap)
+        (only-in :tao3k/kontinuum/std/algorithms/concurrent-tape-dag
+                 dag-fuse-adaptive-tapes!)
         "device-program.ss"
         "graph-dispatch-encoder.ss")
 
@@ -416,16 +418,14 @@
                 (begin (when (fx>= tk1 0) (gpu-prog-wait-ticket! prog tk1)) -1))))))
       (begin
         (graph-tape-run-pre-submit! tenc 0 nops B pos0 #t akb)
-        (let-values (((body-tape body-nd save-r)
-                      (graph-tape-compile-or-patch-range! tenc 0 (fx- nops 1) B pos0 #f akb)))
+        (let-values (((body-tape body-nd save-r body-conc?)
+                      (graph-tape-compile-or-patch-concurrent-range! tenc 0 (fx- nops 1) B pos0 #f akb)))
           (let* ((prn-nd  (%encode-pruner-tape! pruner B temp g-seed softcap-override margin-slack exact-only?))
-                 (tot-nd  (fx+ body-nd prn-nd))
-                 (body-nb (fx* body-nd +dev-disp-bytes+))
-                 (prn-nb  (fx* prn-nd +dev-disp-bytes+))
-                 (ftape   (%ensure-fused-tape! pruner (fx+ body-nb prn-nb)))
+                 (ftape   (%ensure-fused-tape! pruner (fx* (fx+ body-nd prn-nd 2) +dev-disp-bytes+)))
+                 (tot-nd  (dag-fuse-adaptive-tapes!
+                            ftape body-tape body-nd body-conc?
+                            (exact-lmhead-pruner-tape-u8 pruner) prn-nd #f))
                  (mark    (if (not (fx= save-r 0)) 1 0)))
-            (subu8vector-move! body-tape 0 body-nb ftape 0)
-            (subu8vector-move! (exact-lmhead-pruner-tape-u8 pruner) 0 prn-nb ftape body-nb)
             (let ((tk (gpu-prog-submit-tape! prog ftape tot-nd mark)))
               (when (>= tk 0)
                 (set! (exact-lmhead-pruner-pruner-wave-nonce pruner)

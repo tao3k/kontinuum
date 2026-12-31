@@ -7,7 +7,8 @@
 
 (import (only-in :clan/poo/object .call)
         :tao3k/kontinuum/std/ops/atomic-cell-ops
-        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops pack-gpu-dispatch-256b!)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
+                 pack-gpu-dispatch-256b! pack-gpu-barrier-256b! tape-record-set-concurrent!)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
                  active-graph-pipeline-profile)
         :tao3k/kontinuum/models/mtl-graph/dsl
@@ -478,10 +479,11 @@
                                        (h-h4in (bitwise-ior +dev-buf-device+ b-h4-in))
                                        (cur    0))
                                   (do ((i 0 (fx+ i 1))) ((fx>= i cap))
-                                    (let-values (((tu8 nd _sr)
-                                                  (graph-tape-compile-or-patch-range!
+                                    (let-values (((tu8 nd _sr conc?)
+                                                  (graph-tape-compile-or-patch-concurrent-range!
                                                     mg-tenc 0 mg-nops 1 (fx+ base-p i) #t dakb)))
-                                      (let ((need (fx+ cur (fx+ nd 1))))
+                                      (let* ((extra (if conc? (if (fx< (fx+ i 1) cap) 3 2) 1))
+                                             (need  (fx+ cur (fx+ nd extra))))
                                         (when (fx> need fused-cap)
                                           (let* ((nc (fxmax need (fx* fused-cap 2)))
                                                  (nt (make-u8vector (fx* nc +dev-disp-bytes+) 0)))
@@ -491,12 +493,19 @@
                                         (when (fx> nd 0)
                                           (subu8vector-move! tu8 0 (fx* nd +dev-disp-bytes+) fused-tape (fx* cur +dev-disp-bytes+))
                                           (set! cur (fx+ cur nd)))
+                                        (when conc?
+                                          (pack-gpu-barrier-256b! fused-tape cur)
+                                          (set! cur (fx+ cur 1)))
                                         (pack-gpu-dispatch-256b!
                                           fused-tape cur +dev-disp-tg+ pso-bridge 1 1 1 256 1 1
                                           (list (list 0 h-out) (list 1 h-dout) (list 2 h-rtk)
                                                 (list 3 h-h4) (list 4 h-h4in))
                                           (list (list 5 i) (list 6 (if (fx< (fx+ i 1) cap) 1 0)) (list 7 CH)))
-                                        (set! cur (fx+ cur 1)))))
+                                        (when conc? (tape-record-set-concurrent! fused-tape cur #t))
+                                        (set! cur (fx+ cur 1))
+                                        (when (and conc? (fx< (fx+ i 1) cap))
+                                          (pack-gpu-barrier-256b! fused-tape cur)
+                                          (set! cur (fx+ cur 1))))))
                                   (let* ((tkt (gpu-prog-submit-tape! mg fused-tape cur 0))
                                          (rc1 (if (fx>= tkt 0) (gpu-prog-wait-ticket! mg tkt) -1))
                                          (_rl (gpu-prog-release-tickets! mg))

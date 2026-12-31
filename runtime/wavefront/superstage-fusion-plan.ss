@@ -15,6 +15,7 @@
 ;;;   - Pattern 3  (`router-dual-norm`):     `ROUTER_TOPK + RMSNORM`
 ;;;   - Pattern 4  (`hc-post-norm`):         `HC_POST_INJECT + HC_GROUP_RMSNORM`
 ;;;   - Pattern 5  (`residual-add-rmsnorm`): `RESIDUAL_ADD + RMSNORM` (ALL `B >= 1`)
+;;;   - Pattern 6b (`rmsnorm-add-router-tri`): `RMSNORM_ADD + ROUTER_TOPK[norm] + RMSNORM [+ RMSNORM]` (ALL `B >= 1`)
 ;;;   - Pattern 6  (`rmsnorm-add-rmsnorm`):  `RMSNORM_ADD + RMSNORM` (ALL `B >= 1`)
 ;;;   - Pattern 7  (`linear-pair-concat-b1`):`LINEAR + LINEAR + BROADCAST_CONCAT(ord=2)` (zero-copy `B = 1`)
 ;;;
@@ -83,6 +84,7 @@
    (p-hc-post-norm         : :fixnum)
    (p-residual-add-rms     : :fixnum)
    (p-rmsnorm-add-rms      : :fixnum)
+   (p-rmsnorm-add-rtri     : :fixnum)
    (p-router-proj-b1       : :fixnum)
    (p-router-proj-b        : :fixnum)
    (p-router-proj-amx      : :fixnum)
@@ -98,6 +100,7 @@
    (plan-hc-post-norm      : :fixnum)
    (plan-residual-add-rms  : :fixnum)
    (plan-rmsnorm-add-rms   : :fixnum)
+   (plan-rmsnorm-add-rtri  : :fixnum)
    (plan-linear-pair-cat   : :fixnum)
    (gdn-conv-l2-hits       : :fixnum)
    (gdn-cat-conv-l2-hits   : :fixnum)
@@ -108,6 +111,7 @@
    (hc-post-norm-hits      : :fixnum)
    (residual-add-rms-hits  : :fixnum)
    (rmsnorm-add-rms-hits   : :fixnum)
+   (rmsnorm-add-rtri-hits  : :fixnum)
    (linear-pair-cat-hits   : :fixnum)
    (dispatches-saved       : :fixnum)
    (revision               : :fixnum))
@@ -133,6 +137,7 @@
   (def p-hcpn     (%resolve-slot1 tenc "mg_hc_post_inject_rmsnorm_b"))
   (def p-res-rms  (%resolve-slot1 tenc "mg_residual_add_rmsnorm_b"))
   (def p-rn-rms   (%resolve-slot1 tenc "mg_rmsnorm_add_rmsnorm_b"))
+  (def p-rn-rtri  (%resolve-slot1 tenc "mg_rmsnorm_add_router_tri_norm_b"))
   (def p-rproj-b1 (%resolve-slot1 tenc "mg_router_proj_b1"))
   (def p-rproj-b  (%resolve-slot1 tenc "mg_router_proj_b"))
   (def p-rproj-ax (%resolve-slot1 tenc "mg_router_proj_amx_b"))
@@ -149,6 +154,7 @@
   (def n-hcpn     0)
   (def n-res-rms  0)
   (def n-rn-rms   0)
+  (def n-rn-rtri  0)
   (def n-lcat     0)
   (do ((i 0 (fx+ i 1))) ((fx>= i nops))
     (let ((v (make-u32vector +gpu-op-meta-u32s+ 0)))
@@ -367,6 +373,67 @@
                    (set! n-res-rms (fx+ n-res-rms 1))
                    (lp (fx+ i 2)))
                  (lp (fx+ i 1)))))
+            ;; Pattern 6b: 4-op (or 3-op Over-RAM `CB A_L`) `RMSNORM_ADD(2) + ROUTER_TOPK[norm](8) + RMSNORM(1) [+ RMSNORM(1)]`
+            ;; Advances by `1` so index `i + 1` retains Pattern 3b/3 fallback if a sub-range starts at `i + 1`.
+            ((and (fx>= p-rn-rtri 0)
+                  (fx>= p-rproj-b 0) (fx>= p-rsel-b 0)
+                  (fx< (fx+ i 2) nops)
+                  (fx= k0 +sf-op-rmsnorm-add+)
+                  (fx= k1 +sf-op-router-topk+)
+                  (fx= (u32vector-ref (vector-ref ops (fx+ i 2)) 0) +sf-op-rmsnorm+))
+             (let* ((o2     (vector-ref ops (fx+ i 2)))
+                    (src0   (u32vector-ref o0 1)) (dst0   (u32vector-ref o0 2))
+                    (w0     (u32vector-ref o0 9)) (H0     (u32vector-ref o0 25))
+                    (eps0   (u32vector-ref o0 33))
+                    (src-r  (u32vector-ref o1 1)) (ids-b  (u32vector-ref o1 2))
+                    (tw-b   (u32vector-ref o1 3)) (b3-r   (u32vector-ref o1 4))
+                    (w0-r   (u32vector-ref o1 9)) (w1-r   (u32vector-ref o1 10))
+                    (w2-r   (u32vector-ref o1 11)) (w3-r  (u32vector-ref o1 12))
+                    (Hr     (u32vector-ref o1 25)) (E0    (u32vector-ref o1 26))
+                    (K0     (u32vector-ref o1 27)) (flags (u32vector-ref o1 28))
+                    (eps-r  (u32vector-ref o1 33))
+                    (src-m1 (u32vector-ref o2 1)) (dst-m1 (u32vector-ref o2 2))
+                    (w-m1   (u32vector-ref o2 9)) (Hm1    (u32vector-ref o2 25))
+                    (eps-m1 (u32vector-ref o2 33))
+                    (base-ok?
+                      (and (pvm-valid-buf? src0) (pvm-valid-buf? dst0) (%sf-valid-w? w0)
+                           (pvm-valid-buf? ids-b) (pvm-valid-buf? tw-b) (pvm-valid-buf? dst-m1)
+                           (%sf-valid-w? w0-r) (%sf-valid-w? w1-r) (%sf-valid-w? w-m1)
+                           (fx= src-r dst0) (fx= src-m1 dst0)
+                           (fx= Hr H0) (fx= Hm1 H0)
+                           (fx> H0 0) (fx= (fxmodulo H0 4) 0)
+                           (fx> E0 0) (fx> K0 0)
+                           (not (fx= (bitwise-and flags 1) 0))
+                           (fx= eps-r eps-m1)
+                           (not (fx= src0 dst0))
+                           (not (fx= dst-m1 src0)) (not (fx= dst-m1 dst0))
+                           (not (fx= dst-m1 ids-b)) (not (fx= dst-m1 tw-b))))
+                    (o3     (and base-ok? (fx< (fx+ i 3) nops) (vector-ref ops (fx+ i 3))))
+                    (quad-ok?
+                      (and o3 (fx= (u32vector-ref o3 0) +sf-op-rmsnorm+)
+                           (let ((src-m2 (u32vector-ref o3 1))
+                                 (dst-m2 (u32vector-ref o3 2))
+                                 (w-m2   (u32vector-ref o3 9))
+                                 (Hm2    (u32vector-ref o3 25))
+                                 (eps-m2 (u32vector-ref o3 33)))
+                             (and (pvm-valid-buf? dst-m2) (%sf-valid-w? w-m2)
+                                  (fx= src-m2 dst0) (fx= Hm2 H0) (fx= eps-r eps-m2)
+                                  (not (fx= dst-m2 src0)) (not (fx= dst-m2 dst0))
+                                  (not (fx= dst-m2 dst-m1)) (not (fx= dst-m2 ids-b))
+                                  (not (fx= dst-m2 tw-b)))))))
+               (if base-ok?
+                 (begin
+                   (vector-set! plan i
+                     (vector 'rmsnorm-add-router-tri
+                             src0 w0 dst0 eps0
+                             ids-b tw-b b3-r w0-r w1-r w2-r w3-r
+                             dst-m1 w-m1
+                             (if quad-ok? (u32vector-ref o3 2) -1)
+                             (if quad-ok? (u32vector-ref o3 9) -1)
+                             H0 E0 K0 flags eps-r))
+                   (set! n-rn-rtri (fx+ n-rn-rtri 1))
+                   (lp (fx+ i 1)))
+                 (lp (fx+ i 1)))))
             ;; Pattern 6: `RMSNORM_ADD(2) + RMSNORM(1)` (ALL `B >= 1`)
             ((and (fx>= p-rn-rms 0)
                   (fx= k0 +sf-op-rmsnorm-add+)
@@ -430,10 +497,10 @@
                  (lp (fx+ i 1)))))
             (else (lp (fx+ i 1))))))))
   (make-superstage-fusion-bank
-    p-gdn p-gdn-cat p-mrg p-mrg-rms p-rdual p-rtri p-hcpn p-res-rms p-rn-rms
+    p-gdn p-gdn-cat p-mrg p-mrg-rms p-rdual p-rtri p-hcpn p-res-rms p-rn-rms p-rn-rtri
     p-rproj-b1 p-rproj-b p-rproj-ax p-rsel-b p-rsel-m
-    plan n-gdn n-gdn-cat n-mrg n-mrg-rms n-rd n-rt n-hcpn n-res-rms n-rn-rms n-lcat
-    0 0 0 0 0 0 0 0 0 0 0 0))
+    plan n-gdn n-gdn-cat n-mrg n-mrg-rms n-rd n-rt n-hcpn n-res-rms n-rn-rms n-rn-rtri n-lcat
+    0 0 0 0 0 0 0 0 0 0 0 0 0))
 
 (def (superstage-fusion-bank-any-plan? (bank : superstage-fusion-bank)) => :boolean
   (using (b bank :- superstage-fusion-bank)
@@ -446,6 +513,7 @@
         (fx> b.plan-hc-post-norm 0)
         (fx> b.plan-residual-add-rms 0)
         (fx> b.plan-rmsnorm-add-rms 0)
+        (fx> b.plan-rmsnorm-add-rtri 0)
         (fx> b.plan-linear-pair-cat 0))))
 
 (def (superstage-fusion-bank-reset-stats! (bank : superstage-fusion-bank)) => :void
@@ -459,6 +527,7 @@
     (set! b.hc-post-norm-hits 0)
     (set! b.residual-add-rms-hits 0)
     (set! b.rmsnorm-add-rms-hits 0)
+    (set! b.rmsnorm-add-rtri-hits 0)
     (set! b.linear-pair-cat-hits 0)
     (set! b.dispatches-saved 0))
   (void))
@@ -474,6 +543,7 @@
       (plan-hc-post-norm      . ,b.plan-hc-post-norm)
       (plan-residual-add-rms  . ,b.plan-residual-add-rms)
       (plan-rmsnorm-add-rms   . ,b.plan-rmsnorm-add-rms)
+      (plan-rmsnorm-add-rtri  . ,b.plan-rmsnorm-add-rtri)
       (plan-linear-pair-cat   . ,b.plan-linear-pair-cat)
       (gdn-conv-l2-hits       . ,b.gdn-conv-l2-hits)
       (gdn-cat-conv-l2-hits   . ,b.gdn-cat-conv-l2-hits)
@@ -484,5 +554,6 @@
       (hc-post-norm-hits      . ,b.hc-post-norm-hits)
       (residual-add-rms-hits  . ,b.residual-add-rms-hits)
       (rmsnorm-add-rms-hits   . ,b.rmsnorm-add-rms-hits)
+      (rmsnorm-add-rtri-hits  . ,b.rmsnorm-add-rtri-hits)
       (linear-pair-cat-hits   . ,b.linear-pair-cat-hits)
       (dispatches-saved       . ,b.dispatches-saved))))

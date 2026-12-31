@@ -55,6 +55,7 @@
          'quant-dequant
          'spec-quant-tiles
          'superstage-norm-merge-tiles
+         'superstage-router-gdn-tiles
          'sxhalf-quant-formats
          'sxhalf-quant-tiles
          'zero-shift-hoisted-tiles))))

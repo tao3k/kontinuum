@@ -39,6 +39,7 @@
         "eagle-tree-draft-engine"
         "eagle-self-distiller"
         "eagle-bottleneck-distiller"
+        "features/jacobi-lookahead/laws-and-pool"
         "features/jacobi-lookahead/engine"
         "speculative-roi-policies"
         "speculative-roi-gate"

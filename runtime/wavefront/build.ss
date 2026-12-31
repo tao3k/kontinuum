@@ -99,6 +99,7 @@
         "graph-dispatch-spec"
         "graph-tape-core"
         "graph-tape-dag"
+        "graph-dispatch-ops"
         "graph-dispatch-encoder"
         "features/latent-depth-loop/types"
         "features/latent-depth-loop/func"
