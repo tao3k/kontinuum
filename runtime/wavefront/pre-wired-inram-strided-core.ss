@@ -24,9 +24,17 @@
                  wavefront-inram-clean-mmap-admissible?)
         (only-in :tao3k/kontinuum/std/lease/fused-prefill-verify-and-hotcore-closure
                  fp-lmhead-row-offset)
+        (only-in :tao3k/kontinuum/std/algorithms/concurrent-tape-dag
+                 make-dag-access make-dag-node
+                 dag-extract-conservative-node
+                 dag-compile-segmented-concurrent-tape!
+                 dag-concurrent-profitable?)
+        (only-in :tao3k/kontinuum/runtime/concurrency/ws-steal-pool
+                 default-ws-pool-for-each-range!)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy
                  WavefrontInRamStridedPolicy.
                  wavefront-inram-strided-admissible?
+                 wavefront-inram-concurrent-dag-enabled?
                  wavefront-strided-expert-addr)
         "gguf-mmap-store.ss"
         "device-program.ss"
@@ -52,6 +60,7 @@
   %ir-cache-hit-values
   %ir-collect-seg-pos-patches
   %ir-pack-wgg-layer!
+  %ir-record-wgg-moe-dag!
   %ir-cache-key
   %submit-grouped-gemm-1cb!
   inram-recurrent-save-flag
@@ -212,6 +221,27 @@
     [[0 h-ymp] [1 h-tw] [2 h-bks 0] [3 h-ym]]
     [[4 H] [5 K]])
   (fx+ c 4))
+
+;; Record exact Coffman-Bernstein DAG node descriptors for the 4 WGG MoE dispatches
+;; (`coalesce`, `GU`, `DN`, `reduce_k`) so Dense FFN and MoE FFN overlap concurrently
+;; while preserving every RAW/WAR/WAW barrier on `h-bkt`, `h-bks`, `h-ma`, `h-ymp`, `h-ym`.
+(def (%ir-record-wgg-moe-dag! (dnodes : :vector) (c0 : :fixnum)
+                              (h-ids : :fixnum) (h-tw : :fixnum) (h-hm : :fixnum)
+                              (h-ma : :fixnum) (h-ym : :fixnum)
+                              (h-bkt : :fixnum) (h-ymp : :fixnum) (h-bks : :fixnum)) => :void
+  (vector-set! dnodes c0
+    (make-dag-node [(make-dag-access h-ids 'all) (make-dag-access h-tw 'all)]
+                   [(make-dag-access h-bkt 'all) (make-dag-access h-bks 'all)] #f))
+  (vector-set! dnodes (fx+ c0 1)
+    (make-dag-node [(make-dag-access h-hm 'all) (make-dag-access h-bkt 'all)]
+                   [(make-dag-access h-ma 'all)] #f))
+  (vector-set! dnodes (fx+ c0 2)
+    (make-dag-node [(make-dag-access h-ma 'all) (make-dag-access h-bkt 'all)]
+                   [(make-dag-access h-ymp 'all)] #f))
+  (vector-set! dnodes (fx+ c0 3)
+    (make-dag-node [(make-dag-access h-ymp 'all) (make-dag-access h-tw 'all) (make-dag-access h-bks 'all)]
+                   [(make-dag-access h-ym 'all)] #f))
+  (void))
 
 ;; Create and hydrate In-RAM Zero-Copy Strided 1-CB context when compute weights fit RAM.
 (def (pre-wired-inram-strided-create!
@@ -391,20 +421,34 @@
             (set! tot-nd (fx+ tot-nd (fx+ nd 4))))
           (lp (fx+ k 1) mlo))))
     (def u (%ir-ensure-tape! ctx (fx+ tot-nd 16)))
+    (def dnodes (make-vector (fx+ tot-nd 16) #f))
     (def c 1) (def p0 '()) (def p1 '()) (def ok-t? (and ckey #t))
     (pack-gpu-dispatch-256b! u 0 +dev-disp-use-weights+ 0 0 0 0 0 0 0 '() '())
+    (vector-set! dnodes 0 (make-dag-node '() '() #t))
     (for-each
       (lambda (it)
         (if (eq? (vector-ref it 0) 'seg)
           (let ((su8 (vector-ref it 1)) (nd (vector-ref it 2)))
             (when (fx> nd 0)
-              (let (boff (fx* c +dev-disp-bytes+))
+              (let ((boff (fx* c +dev-disp-bytes+))
+                    (snv  (graph-tape-dag-lookup su8)))
                 (subu8vector-move! su8 0 (fx* nd +dev-disp-bytes+) u boff)
+                (do ((j 0 (fx+ j 1))) ((fx>= j nd))
+                  (vector-set! dnodes (fx+ c j)
+                    (if (and (vector? snv) (fx< j (vector-length snv)))
+                      (vector-ref snv j)
+                      (dag-extract-conservative-node su8 j))))
                 (when ok-t?
                   (let-values (((found? np0 np1) (%ir-collect-seg-pos-patches enc su8 boff p0 p1)))
                     (if found? (begin (set! p0 np0) (set! p1 np1)) (set! ok-t? #f))))
                 (set! c (fx+ c nd)))))
-          (let* ((lay (vector-ref it 1)) (li (:- (lay-idx-fn lay) :fixnum)))
+          (let* ((lay   (vector-ref it 1)) (li (:- (lay-idx-fn lay) :fixnum))
+                 (h-ids (%h-dev (:- (lay-b-ids-fn lay) :fixnum)))
+                 (h-tw  (%h-dev (:- (lay-b-w-fn lay) :fixnum)))
+                 (h-hm  (%h-dev (:- (lay-b-hm-fn lay) :fixnum)))
+                 (h-ma  (%h-dev (:- (lay-b-act-fn lay) :fixnum)))
+                 (h-ym  (%h-dev (:- (lay-b-ym-fn lay) :fixnum)))
+                 (c0    c))
             (set! c
               (%ir-pack-wgg-layer!
                 u c sp? gg stg su li B
@@ -414,20 +458,50 @@
                 (%h-dev (s32vector-ref gbufs li))
                 (if sp? (%h-dev (s32vector-ref ubufs li)) 0)
                 (%h-dev (s32vector-ref dbufs li))
-                (%h-dev (:- (lay-b-ids-fn lay) :fixnum)) (%h-dev (:- (lay-b-w-fn lay) :fixnum))
-                (%h-dev (:- (lay-b-hm-fn lay) :fixnum)) (%h-dev (:- (lay-b-act-fn lay) :fixnum))
-                (%h-dev (:- (lay-b-ym-fn lay) :fixnum))
-                h-bkt h-ymp h-bks)))))
+                h-ids h-tw h-hm h-ma h-ym
+                h-bkt h-ymp h-bks))
+            (%ir-record-wgg-moe-dag! dnodes c0 h-ids h-tw h-hm h-ma h-ym h-bkt h-ymp h-bks))))
       (reverse segs))
     (if (and ok-t? ckey)
-      (let* ((uc  (make-u8vector (fx* (fx+ c 16) +dev-disp-bytes+) 0))
-             (p0v (list->u32vector (reverse p0)))
-             (p1v (list->u32vector (reverse p1))))
-        (subu8vector-move! u 0 (fx* c +dev-disp-bytes+) uc 0)
-        (when (or (not (graph-tape-oopp-compacted? enc))
-                  (graph-tape-patch-oopp-kv-pos! enc uc p0v p1v))
-          (hash-put! ht ckey (vector uc c p0v p1v (graph-tape-encoder-last-lm-nb enc))))
-        (values uc c))
+      (let* ((p0v0 (list->u32vector (reverse p0)))
+             (p1v0 (list->u32vector (reverse p1)))
+             (store-entry!
+               (lambda (uc nd vp0 vp1)
+                 (when (or (not (graph-tape-oopp-compacted? enc))
+                           (graph-tape-patch-oopp-kv-pos! enc uc vp0 vp1))
+                   (hash-put! ht ckey (vector uc nd vp0 vp1 (graph-tape-encoder-last-lm-nb enc))))
+                 (values uc nd))))
+        (if (not (wavefront-inram-concurrent-dag-enabled?))
+          (let ((uc (make-u8vector (fx* (fx+ c 16) +dev-disp-bytes+) 0)))
+            (subu8vector-move! u 0 (fx* c +dev-disp-bytes+) uc 0)
+            (store-entry! uc c p0v0 p1v0))
+          (let* ((nv  (make-vector c #f))
+                 (par (lambda (fn items)
+                        (let* ((v   (list->vector items))
+                               (ln  (vector-length v))
+                               (out (make-vector ln #f)))
+                          (default-ws-pool-for-each-range! 4 ln
+                            (lambda (_wid _scratch lo hi)
+                              (do ((i lo (fx+ i 1))) ((fx>= i hi))
+                                (vector-set! out i (fn (vector-ref v i))))))
+                          (vector->list out)))))
+            (do ((k 0 (fx+ k 1))) ((fx>= k c))
+              (vector-set! nv k (or (vector-ref dnodes k) (dag-extract-conservative-node u k))))
+            (let-values (((du8 dnd dp0 dp1 nbars nsav)
+                          (dag-compile-segmented-concurrent-tape! u nv p0v0 p1v0 par)))
+              (if (dag-concurrent-profitable? (fxmax 0 (fx- c 1)) nbars 10)
+                (let ((uc (make-u8vector (fx* (fx+ dnd 16) +dev-disp-bytes+) 0)))
+                  (subu8vector-move! du8 0 (fx* dnd +dev-disp-bytes+) uc 0)
+                  (set! (pre-wired-inram-strided-ctx-dag-tapes ctx)
+                    (fx+ (pre-wired-inram-strided-ctx-dag-tapes ctx) 1))
+                  (set! (pre-wired-inram-strided-ctx-dag-bars-emit ctx)
+                    (fx+ (pre-wired-inram-strided-ctx-dag-bars-emit ctx) nbars))
+                  (set! (pre-wired-inram-strided-ctx-dag-bars-saved ctx)
+                    (fx+ (pre-wired-inram-strided-ctx-dag-bars-saved ctx) nsav))
+                  (store-entry! uc dnd dp0 dp1))
+                (let ((uc (make-u8vector (fx* (fx+ c 16) +dev-disp-bytes+) 0)))
+                  (subu8vector-move! u 0 (fx* c +dev-disp-bytes+) uc 0)
+                  (store-entry! uc c p0v0 p1v0)))))))
       (values u c)))
   (let-values (((tape cur) (if ent (%ir-cache-hit-values enc ent pos0) (build-tape))))
     (set! (pre-wired-grouped-gemm-ctx-waves-count gg) (fx+ (pre-wired-grouped-gemm-ctx-waves-count gg) m))

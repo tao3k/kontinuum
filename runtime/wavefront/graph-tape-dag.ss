@@ -114,8 +114,8 @@
     ;; `0 (EMBED)`
     ((and (fx= k0 0) (fx= cnt 1))
      (%set-node! enc r0 (list (%rt-slot enc 0)) (list b0)))
-    ;; `1 (RMSNORM)` — single op OR fused `rmsnorm-merge` (`rw-n == 2` -> layer fence)
-    ((and (fx= k0 1) (fx= rw-n 2) (fx= cnt 1))
+    ;; `1 (RMSNORM)` — single op OR fused `rmsnorm-merge` (`rw-n == 2`) / `rmsnorm-merge-rmsnorm` (`rw-n == 3`)
+    ((and (fx= k0 1) (or (fx= rw-n 2) (fx= rw-n 3)) (fx= cnt 1))
      (%set-node! enc r0 '() '() #t))
     ((and (fx= k0 1) (fx= cnt 1))
      (%set-node! enc r0 (list b0) (list b1)))
@@ -127,7 +127,20 @@
     ;; `3 (MERGE_NORM_SCALE)` — layer-end residual join acts as clean block boundary
     ((fx= k0 3)
      (do ((r r0 (fx+ r 1))) ((fx>= r r1)) (%set-node! enc r '() '() #t)))
-    ;; `4 (LINEAR)` — unlocks `Q ∥ K ∥ V`, `GDN qkv ∥ gate ∥ beta ∥ alpha`, `PLE key ∥ value`, `dense_down ∥ MoE`
+    ;; `4 (LINEAR)` — single op OR zero-copy `linear-pair-concat-b1` (`rw-n == 3`, `cnt == 2`)
+    ;; Disjoint `'cold` / `'hot` region writes on `dst` allow both linear slices to execute
+    ;; concurrently in 1 barrier-free wave while serializing any downstream `'all` reader of `dst`!
+    ((and (fx= k0 4) (fx= rw-n 3) (fx= cnt 2))
+     (let* ((h0  (%rec-buf-handles u r0))
+            (dst (if (fx>= (length h0) 3) (caddr h0) +gpu-buf-none+))
+            (rds (%dag-acc-list (list b0))))
+       (if (dag-mutable-device-handle? dst)
+         (begin
+           (graph-tape-dag-set-node! enc r0 (make-dag-node rds (list (make-dag-access dst 'cold)) #f))
+           (graph-tape-dag-set-node! enc (fx+ r0 1) (make-dag-node rds (list (make-dag-access dst 'hot)) #f)))
+         (begin
+           (graph-tape-dag-set-node! enc r0 (dag-extract-conservative-node u r0))
+           (graph-tape-dag-set-node! enc (fx+ r0 1) (dag-extract-conservative-node u (fx+ r0 1)))))))
     ((and (fx= k0 4) (fx= cnt 1))
      (let* ((hs   (%rec-buf-handles u r0))
             (xtra (if (fx> (length hs) 3) (list (cadddr hs)) '()))

@@ -40,6 +40,7 @@
         "eagle-self-distiller"
         "eagle-bottleneck-distiller"
         "features/jacobi-lookahead/engine"
+        "speculative-roi-policies"
         "speculative-roi-gate"
         "dflash-governance-policy"
         "dflash-engine-state"
