@@ -14,6 +14,7 @@
         "syntax"
         "core-laws-kv-and-shortlist"
         "core-laws"
+        "tile-cliff-and-ast-laws"
         "objects"
         "features/bpat-governor/types"
         "features/bpat-governor/objects"

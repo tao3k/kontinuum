@@ -48,7 +48,9 @@
   %enc-patch-oopp-kv-pos! graph-tape-patch-oopp-kv-pos!
   graph-tape-append-raw-tape!
   graph-tape-dag-reset! graph-tape-dag-set-node!
-  graph-tape-dag-freeze! graph-tape-dag-lookup %clear-enc-dag-meta!)
+  graph-tape-dag-freeze! graph-tape-dag-lookup
+  graph-tape-conc-tpl-lookup graph-tape-conc-tpl-put!
+  %clear-enc-dag-meta!)
 
 (def +gpu-disp-bytes+ 256)
 (def +gpu-disp-tg+ 0) (def +gpu-disp-threads+ 1) (def +gpu-disp-indirect+ 2)
@@ -90,6 +92,13 @@
 
 (def +graph-tape-cur-dag-nodes+ (make-concurrent-table 16 eq? eq?-hash))
 (def +graph-tape-dag-meta-by-u8+ (make-concurrent-table 64 eq? eq?-hash))
+(def +graph-tape-conc-tpl-by-u8+ (make-concurrent-table 64 eq? eq?-hash))
+
+(def (graph-tape-conc-tpl-lookup (u8 : :u8vector))
+  (concurrent-table-ref +graph-tape-conc-tpl-by-u8+ u8 #f))
+
+(def (graph-tape-conc-tpl-put! (u8 : :u8vector) entry)
+  (concurrent-table-set! +graph-tape-conc-tpl-by-u8+ u8 entry))
 
 (def (graph-tape-dag-reset! (enc : graph-tape-encoder))
   (concurrent-table-set! +graph-tape-cur-dag-nodes+ enc (make-hash-table-eqv)))
@@ -116,8 +125,9 @@
     (hash-for-each
       (lambda (_k tpl)
         (when (compiled-tape-template? tpl)
-          (concurrent-table-delete! +graph-tape-dag-meta-by-u8+
-                                    (compiled-tape-template-tape-u8 tpl))))
+          (let ((u8 (compiled-tape-template-tape-u8 tpl)))
+            (concurrent-table-delete! +graph-tape-dag-meta-by-u8+ u8)
+            (concurrent-table-delete! +graph-tape-conc-tpl-by-u8+ u8))))
       ht)))
 
 (def (%sync-poo-caches! (enc : graph-tape-encoder))
@@ -157,8 +167,9 @@
       (lambda (pr)
         (let ((v (cdr pr)))
           (when (compiled-tape-template? v)
-            (concurrent-table-delete! +graph-tape-dag-meta-by-u8+
-                                      (compiled-tape-template-tape-u8 v))))
+            (let ((u8 (compiled-tape-template-tape-u8 v)))
+              (concurrent-table-delete! +graph-tape-dag-meta-by-u8+ u8)
+              (concurrent-table-delete! +graph-tape-conc-tpl-by-u8+ u8))))
         (hash-remove! ht (car pr)))
       victims)))
 (def (graph-tape-set-policy! (enc : graph-tape-encoder) new-policy)

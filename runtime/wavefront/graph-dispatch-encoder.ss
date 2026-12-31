@@ -25,10 +25,9 @@
                  wavefront-gqa-vgrp-admissible?
                  wavefront-gqa-regshare-queries-per-tg
                  wavefront-gqa-regshare-admissible?)
-        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-ref-u32-le)
         (only-in :tao3k/kontinuum/std/algorithms/concurrent-tape-dag
-                 make-dag-access make-dag-node dag-mutable-device-handle? dag-extract-conservative-node)
-        "graph-dispatch-spec.ss" "unified-wave-compiler.ss" "graph-tape-core.ss")
+                 dag-extract-conservative-node)
+        "graph-dispatch-spec.ss" "unified-wave-compiler.ss" "graph-tape-core.ss" "graph-tape-dag.ss")
 
 (export +gpu-disp-bytes+ +gpu-disp-tg+ +gpu-disp-threads+ +gpu-disp-indirect+ +gpu-disp-blit-copy+ +gpu-disp-blit-zero+
         +gpu-buf-scratch+ +gpu-buf-weight+ +gpu-buf-none+ +gpu-op-meta-u32s+ DispatchPolicy. (struct-out graph-tape-encoder)
@@ -41,7 +40,8 @@
         graph-tape-set-oopp-kv-hooks! graph-tape-oopp-compacted? graph-tape-patch-oopp-kv-pos! graph-tape-begin-oopp-wave! graph-tape-emit-oopp-tg! graph-tape-encode-oopp-op! graph-tape-encode-oopp-rmsnorm-override! graph-tape-submit-oopp-wave!
         graph-tape-encode-range! graph-tape-compile-or-patch-range! graph-tape-submit-range-raw! graph-tape-submit-range!
         save-recur-compute-copy-admissible?
-        graph-tape-dag-lookup)
+        graph-tape-dag-lookup
+        *graph-tape-enable-concurrent-dag* graph-tape-dag-stats graph-tape-dag-reset-stats!)
 
 ;; Pure-Scheme 23-Opcode Parametric Dispatch Encoder (ZERO POO `.@` lookups per op!).
 ;; `gdn-ro-mode`: 0=write, 1=ro-linear, 2=ro-tree.
@@ -580,122 +580,6 @@
 (def (graph-tape-submit-oopp-wave! (enc : graph-tape-encoder))
   ((graph-tape-encoder-submit-tape-fn enc) (graph-tape-encoder-tape-u8 enc) (graph-tape-encoder-tape-len enc) 0))
 
-(def (%dag-acc-list hs)
-  (let lp ((xs hs) (out '()))
-    (if (null? xs)
-      out
-      (let ((h (car xs)))
-        (lp (cdr xs)
-            (if (dag-mutable-device-handle? h)
-              (cons (make-dag-access h 'all) out)
-              out))))))
-
-(def (%rec-buf-handles (u : :u8vector) (rec-idx : :fixnum))
-  (let* ((base (fxarithmetic-shift-left rec-idx 8))
-         (nb   (fxmin 12 (##u8vector-ref u (fx+ base 40)))))
-    (let lp ((j 0) (acc '()))
-      (if (fx>= j nb) (reverse acc)
-        (lp (fx+ j 1) (cons (u8-ref-u32-le u (fx+ base (fx+ 44 (fx* j 4)))) acc))))))
-
-;; Record exact Lean-verified `(reads, writes, hard-fence?)` DAG descriptors for
-;; emitted records `[r0 .. r1)` of graph op `op` (`r1-post` = end including any post-op-hook).
-;; Unknown ops, unknown rewriters, and post-op-hooks conservatively fall back to
-;; `dag-extract-conservative-node` (`0` missed hazards possible!).
-(def (%record-op-dag-nodes! (enc : graph-tape-encoder) (op : :u32vector)
-                            (r0 : :fixnum) (r1 : :fixnum) (r1-post : :fixnum) (rw-n : :fixnum))
-  (let* ((u   (graph-tape-encoder-tape-u8 enc))
-         (k0  (u32vector-ref op 0))
-         (b0  (%h-scratch (u32vector-ref op 1)))
-         (b1  (%h-scratch (u32vector-ref op 2)))
-         (b2  (%h-scratch (u32vector-ref op 3)))
-         (b3  (%h-scratch (u32vector-ref op 4)))
-         (b4  (%h-scratch (u32vector-ref op 5)))
-         (u2  (u32vector-ref op 27))
-         (cnt (fx- r1 r0)))
-    (cond
-      ((fx<= cnt 0) (void))
-      ;; `0 (EMBED)`
-      ((and (fx= k0 0) (fx= cnt 1))
-       (graph-tape-dag-set-node! enc r0
-         (make-dag-node (%dag-acc-list (list (%rt-slot enc 0))) (%dag-acc-list (list b0)) #f)))
-      ;; `1 (RMSNORM)` — single op OR fused `rmsnorm-merge` (`rw-n == 2` -> layer-end hard fence!)
-      ((and (fx= k0 1) (fx= rw-n 2) (fx= cnt 1))
-       (graph-tape-dag-set-node! enc r0 (make-dag-node '() '() #t)))
-      ((and (fx= k0 1) (fx= cnt 1))
-       (graph-tape-dag-set-node! enc r0
-         (make-dag-node (%dag-acc-list (list b0)) (%dag-acc-list (list b1)) #f)))
-      ;; `2 (RMSNORM_ADD)`
-      ((and (fx= k0 2) (fx= cnt 1))
-       (graph-tape-dag-set-node! enc r0
-         (make-dag-node (%dag-acc-list (list b0 b1)) (%dag-acc-list (list b1)) #f)))
-      ;; `3 (MERGE_NORM_SCALE)` — layer-end residual join acts as clean SMP block boundary!
-      ((fx= k0 3)
-       (do ((r r0 (fx+ r 1))) ((fx>= r r1))
-         (graph-tape-dag-set-node! enc r (make-dag-node '() '() #t))))
-      ;; `4 (LINEAR)` — exact even under `q4gpu-arena` (`rw-n = 1`, `cnt = 1`) -> unlocks `Q ∥ K ∥ V` & `dense_down ∥ MoE`!
-      ((and (fx= k0 4) (fx= cnt 1))
-       (let* ((hs   (%rec-buf-handles u r0))
-              (xtra (if (fx> (length hs) 3) (list (cadddr hs)) '()))
-              (rds  (append (if (fx= u2 0) (list b0) (list b0 b1)) xtra)))
-         (graph-tape-dag-set-node! enc r0
-           (make-dag-node (%dag-acc-list rds) (%dag-acc-list (list b1)) #f))))
-      ;; `5 (GLU_LINEAR)` — unlocks `dense_glu ∥ router_proj`!
-      ((and (fx= k0 5) (fx= cnt 1))
-       (let* ((hs   (%rec-buf-handles u r0))
-              (xtra (if (fx> (length hs) 4) (list (list-ref hs 4)) '())))
-         (graph-tape-dag-set-node! enc r0
-           (make-dag-node (%dag-acc-list (list b0)) (%dag-acc-list (cons b1 xtra)) #f))))
-      ;; `6 (QKV_PREP)`
-      ((and (fx= k0 6) (fx= cnt 1))
-       (graph-tape-dag-set-node! enc r0
-         (make-dag-node (%dag-acc-list (list b0 b1 b2 (%rt-slot enc 1) (%rt-slot enc 8)))
-                        (%dag-acc-list (list b0 b3 b4)) #f)))
-      ;; `7 (GQA_ATTN)` — single-dispatch decode GQA
-      ((and (fx= k0 7) (fx= cnt 1))
-       (graph-tape-dag-set-node! enc r0
-         (make-dag-node (%dag-acc-list (list b0 b1 b2 (%rt-slot enc 1)))
-                        (%dag-acc-list (list b3)) #f)))
-      ;; `8 (ROUTER_TOPK)` — standard 2/3-rec OR `superstage-fusion` `router-tri-norm` / `router-dual-norm`!
-      ((and (fx= k0 8) (fx>= cnt 2) (fx<= cnt 3))
-       (let ((mtmp (%rt-slot enc 3)))
-         (cond
-           ((fx= cnt 3)
-            ;; rec 0: norm / dual-norm / tri-norm (reads slot 0 = `b0`, writes remaining mutable slots!)
-            (let* ((h0  (%rec-buf-handles u r0))
-                   (w0s (if (pair? h0) (cdr h0) '())))
-              (graph-tape-dag-set-node! enc r0
-                (make-dag-node (%dag-acc-list (list b0)) (%dag-acc-list w0s) #f)))
-            ;; rec 1: router_proj (reads `mtmp`, writes `mtmp` + `b3`)
-            (graph-tape-dag-set-node! enc (fx+ r0 1)
-              (make-dag-node (%dag-acc-list (list mtmp)) (%dag-acc-list (list mtmp b3)) #f))
-            ;; rec 2: router_sel (reads `mtmp`, writes remaining mutable slots `b1, b2, (rbuf/rt8)`)
-            (let* ((h2  (%rec-buf-handles u (fx+ r0 2)))
-                   (w2s (if (pair? h2) (cdr h2) (list b1 b2))))
-              (graph-tape-dag-set-node! enc (fx+ r0 2)
-                (make-dag-node (%dag-acc-list (list mtmp)) (%dag-acc-list w2s) #f))))
-           (else ;; cnt == 2: proj + sel (no norm)
-            (graph-tape-dag-set-node! enc r0
-              (make-dag-node (%dag-acc-list (list b0)) (%dag-acc-list (list mtmp b3)) #f))
-            (let* ((h1  (%rec-buf-handles u (fx+ r0 1)))
-                   (w1s (if (pair? h1) (cdr h1) (list b1 b2))))
-              (graph-tape-dag-set-node! enc (fx+ r0 1)
-                (make-dag-node (%dag-acc-list (list mtmp)) (%dag-acc-list w1s) #f)))))))
-      ;; `21 (RESIDUAL_ADD)`
-      ((and (fx= k0 21) (fx= cnt 1))
-       (graph-tape-dag-set-node! enc r0
-         (make-dag-node (%dag-acc-list (list b0 b1)) (%dag-acc-list (list b0)) #f)))
-      ;; `22 (BROADCAST_CONCAT)`
-      ((and (fx= k0 22) (fx= cnt 1))
-       (graph-tape-dag-set-node! enc r0
-         (make-dag-node (%dag-acc-list (list b0 b1)) (%dag-acc-list (list b2)) #f)))
-      (else
-       (do ((r r0 (fx+ r 1))) ((fx>= r r1))
-         (graph-tape-dag-set-node! enc r (dag-extract-conservative-node u r)))))
-    ;; Any extra records emitted by `post-op-hook` (e.g. holographic router tap, DFlash hidden tap)
-    ;; get conservative fail-closed R/W sets over their bound mutable buffers!
-    (do ((r r1 (fx+ r 1))) ((fx>= r r1-post))
-      (graph-tape-dag-set-node! enc r (dag-extract-conservative-node u r)))))
-
 ;; Encode ops `[op-start, op-end)` into `enc`'s reusable 256B-aligned POD tape.
 (def (graph-tape-encode-range! (enc : graph-tape-encoder) (op-start : :fixnum) (op-end : :fixnum)
                                (B : :fixnum) (pos0 : :fixnum) (run-lm? : :boolean) (akb : :fixnum))
@@ -737,6 +621,7 @@
                 ((fx= k0 17)
                  (let ((gi (let glp ((j 0) (c 0)) (if (fx>= j i) c (glp (fx+ j 1) (if (fx= (u32vector-ref (%get-op enc j) 0) 17) (fx+ c 1) c))))))
                    (when (fx< gi n-recur-gdn)
+                     (set! (graph-tape-encoder-gdn-idx enc) (fx+ gi 1))
                      (%emit-blit-batch! enc col (%h-scratch (u32vector-ref op 1)) (%rt-vec-slot enc 4 gi) B (u32vector-ref op 37))
                      (when (fx< (fx+ i 2) nops)
                        (let ((op2 (%get-op enc (fx+ i 2))))
@@ -770,15 +655,15 @@
                   (lp (fx+ i 1)))))))))
     (graph-tape-encoder-tape-len enc)))
 
-(def (graph-tape-compile-or-patch-range! (enc : graph-tape-encoder) (op-start : :fixnum) (op-end : :fixnum)
-                                         (B : :fixnum) (pos0 : :fixnum) (run-lm? : :boolean) (akb : :fixnum))
+(def (%compile-or-patch-range-with-tpl! (enc : graph-tape-encoder) (op-start : :fixnum) (op-end : :fixnum)
+                                        (B : :fixnum) (pos0 : :fixnum) (run-lm? : :boolean) (akb : :fixnum))
   (%sync-poo-caches! enc)
   (let* ((ws (graph-tape-encoder-ws4 enc)) (_ ((graph-tape-encoder-wave-state-fn enc) ws))
          (save-r (u32vector-ref ws 0)) (gdn-ro (u32vector-ref ws 1))
          (ps (graph-tape-encoder-policy-snap enc)) (comp? (%enc-oopp-compacted? enc)))
     (if (not (dispatch-policy-snapshot-enable-tape-cache? ps))
       (let ((nd (graph-tape-encode-range! enc op-start op-end B pos0 run-lm? akb)))
-        (values (graph-tape-encoder-tape-u8 enc) nd save-r))
+        (values (graph-tape-encoder-tape-u8 enc) nd save-r #f))
       (begin
         (when (fx= op-start 0) (graph-tape-reset-wave-cursor! enc))
         (let* ((b-cls  (if (and (fx>= B 1) (fx<= B +uwc-max-hardware-batch+)) (dyadic-batch-class B) B))
@@ -814,7 +699,7 @@
               (set! (graph-tape-encoder-gdn-idx enc) (compiled-tape-template-end-gdn hit))
               (when (fx> (compiled-tape-template-end-lm-nb hit) 0)
                 (set! (graph-tape-encoder-last-lm-nb enc) (compiled-tape-template-end-lm-nb hit)))
-              (values (compiled-tape-template-tape-u8 hit) (compiled-tape-template-n-dispatches hit) save-r))
+              (values (compiled-tape-template-tape-u8 hit) (compiled-tape-template-n-dispatches hit) save-r hit))
             (let* ((nd (graph-tape-encode-range! enc op-start op-end B pos0 run-lm? akb))
                    (nb (fx* nd +gpu-disp-bytes+)) (cp (make-u8vector nb 0)))
               (set! (graph-tape-encoder-cache-misses enc) (fx+ (graph-tape-encoder-cache-misses enc) 1))
@@ -832,11 +717,21 @@
                       (hash-clear! ht) (.call (default-dispatch-residency-governor) record-tape-eviction!)))
                   (graph-tape-dag-freeze! enc cp nd dag-extract-conservative-node)
                   (hash-put! ht (if non-dyadic? ekey dkey) tpl)
-                  (values cp nd save-r))))))))))
+                  (values cp nd save-r tpl))))))))))
+
+(def (graph-tape-compile-or-patch-range! (enc : graph-tape-encoder) (op-start : :fixnum) (op-end : :fixnum)
+                                         (B : :fixnum) (pos0 : :fixnum) (run-lm? : :boolean) (akb : :fixnum))
+  (let-values (((tape nd save-r _tpl)
+                (%compile-or-patch-range-with-tpl! enc op-start op-end B pos0 run-lm? akb)))
+    (values tape nd save-r)))
 
 (def (graph-tape-submit-range-raw! (enc : graph-tape-encoder) (op-start : :fixnum) (op-end : :fixnum) (B : :fixnum) (pos0 : :fixnum) (run-lmhead : :fixnum) (akb : :fixnum))
-  (let-values (((tape nd save-r) (graph-tape-compile-or-patch-range! enc op-start op-end B pos0 (not (fx= run-lmhead 0)) akb)))
-    ((graph-tape-encoder-submit-tape-fn enc) tape nd (if (and (not (fx= save-r 0)) (fx= op-end (graph-tape-encoder-n-ops enc))) 1 0))))
+  (let-values (((raw-tape raw-nd save-r tpl)
+                (%compile-or-patch-range-with-tpl! enc op-start op-end B pos0 (not (fx= run-lmhead 0)) akb)))
+    (let-values (((sub-tape sub-nd)
+                  (graph-tape-resolve-concurrent-tape! enc raw-tape raw-nd tpl pos0 B)))
+      ((graph-tape-encoder-submit-tape-fn enc) sub-tape sub-nd
+       (if (and (not (fx= save-r 0)) (fx= op-end (graph-tape-encoder-n-ops enc))) 1 0)))))
 (def (graph-tape-submit-range! (enc : graph-tape-encoder) (op-start : :fixnum) (op-end : :fixnum) (B : :fixnum) (pos0 : :fixnum) (run-lmhead : :fixnum) (akb : :fixnum))
   (let ((lm? (not (fx= run-lmhead 0))) (rh (concurrent-table-ref +graph-tape-range-hooks+ enc #f)))
     (graph-tape-run-pre-submit! enc op-start op-end B pos0 lm? akb)

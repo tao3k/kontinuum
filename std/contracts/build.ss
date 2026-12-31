@@ -26,6 +26,7 @@
         "host-os-port-capability"
         "host-device-port-capability"
         "host-console-port-capability"
+        "host-transport-io-port"
         "host-http-port-capability"
         "host-crypto-ensemble-port-capability"
         "host-endpoints-and-paths-capability"
