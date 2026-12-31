@@ -7,7 +7,7 @@
         (only-in :clan/poo/object .@ .+ .o .call)
         (only-in :tao3k/kontinuum/std/contracts/rate-distortion RateDistortionContractMixin.)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
-                 pack-gpu-dispatch-256b! pack-gpu-barrier-256b!)
+                 pack-gpu-dispatch-256b! pack-gpu-barrier-256b! tape-record-set-concurrent!)
         (only-in :tao3k/kontinuum/std/algorithms/concurrent-tape-dag dag-tape-concurrent?)
         (only-in :tao3k/kontinuum/std/lease/actor-staging-dispatch-law
                  staging-ring-hit-admissible?
@@ -30,7 +30,9 @@
                  host-os-detailed-memory-telemetry host-memory-telemetry-total-ram-mib
                  host-memory-telemetry-effective-avail-mib host-memory-telemetry-gpu-working-set-cap-mib
                  host-memory-telemetry-kernel-pressure-level host-memory-telemetry-swapout-pages-per-s)
-        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy shannon-adaptive-gg-batch-cap)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy
+                 shannon-adaptive-gg-batch-cap
+                 wavefront-inram-concurrent-dag-enabled?)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/slab-convergence split-ind-row-floor-q16 split-ind-subrange-is-prefill?)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/residency-stratum-policy
                  wavefront-thermodynamic-stratum-inram-working-set-mib
@@ -55,6 +57,79 @@
         (import: "pre-wired-expert-slab-types.ss"))
 
 (declare (block) (standard-bindings) (extended-bindings))
+
+;; Upgrade an in-place split-GU `B = 1` MoE prefix (`n-gu` disjoint `GU` dispatches
+;; followed by `1` `DN` dispatch) into `MTLDispatchTypeConcurrent` when `n-gu >= 2`:
+;; executes all `GU` slices in parallel (`GU_0 || ... || GU_{n-gu-1}`), inserts 1
+;; explicit `+gpu-disp-barrier+` before `DN`, and returns new `moe-nd` (`n-gu + 2`).
+(def (%promote-split-b1-moe-concurrent! (tape : :u8vector) (n-gu : :fixnum)) => :fixnum
+  (subu8vector-move! tape (fx* n-gu +dev-disp-bytes+) (fx* (fx+ n-gu 1) +dev-disp-bytes+)
+                     tape (fx* (fx+ n-gu 1) +dev-disp-bytes+))
+  (do ((i 0 (fx+ i 1))) ((fx>= i n-gu))
+    (tape-record-set-concurrent! tape i #t))
+  (pack-gpu-barrier-256b! tape n-gu)
+  (tape-record-set-concurrent! tape (fx+ n-gu 1) #t)
+  (fx+ n-gu 2))
+
+;; Pack multi-group Two-Tier `use-grp?` MoE (`act-ng >= 2` disjoint 8-expert groups)
+;; into `MTLDispatchTypeConcurrent`: all `act-ng` `GU` dispatches execute in parallel
+;; -> `1` barrier -> all `act-ng` `DN` dispatches execute in parallel -> (`1` barrier
+;; -> `p-redk` if `last?`), eliminating `2 * (act-ng - 1)` barriers per layer AND
+;; unifying with concurrent `tail-u8` inside ONE Metal compute encoder.
+(def (pre-wired-two-tier-pack-concurrent-grouped-moe!
+       (tape : :u8vector) (pool : pre-wired-pool-state) (stg : pre-wired-transient-staging)
+       (li : :fixnum) (slot-gu-wids : :s32vector) (slot-dn-wids : :s32vector) stage-e2s
+       (groups : :list) (nt-list : :list) (act-ng : :fixnum)
+       (p-gu8g : :fixnum) (p-dn8g : :fixnum) (p-redk : :fixnum)
+       (gx-gu : :fixnum) (gx-dn : :fixnum) (gx-rd : :fixnum)
+       (B : :fixnum) (H : :fixnum) (ff-e : :fixnum) (K : :fixnum) (act : :fixnum)
+       (pstr-u32 : :fixnum) (h-hm : :fixnum) (h-ma : :fixnum) (h-ymp : :fixnum)
+       (h-tw : :fixnum) (h-ym : :fixnum) (h-bks : :fixnum) (last? : :boolean)) => :fixnum
+  (def ri 0)
+  (let glp ((gs groups) (ns nt-list) (gi 0))
+    (when (pair? gs)
+      (let ((nt (:- (car ns) :fixnum)))
+        (when (fx> nt 0)
+          (let* ((g-vec (list->vector (car gs)))
+                 (moff  (fx* (fx+ 1 (fx* 2 gi)) pstr-u32 4))
+                 (boff  (fx+ moff (fx* pstr-u32 4))))
+            (pack-gpu-dispatch-256b!
+              tape ri +dev-disp-tg+ p-gu8g gx-gu nt 1 64 1 1
+              (pre-wired-transient-build-8args
+                pool stg li slot-gu-wids stage-e2s g-vec #t
+                (list (list 8 h-hm) (list 9 h-ma) (list 10 h-bks moff) (list 11 h-bks boff)))
+              (list (list 12 H) (list 13 ff-e) (list 14 K) (list 15 act)))
+            (tape-record-set-concurrent! tape ri #t)
+            (set! ri (fx+ ri 1))))
+        (glp (cdr gs) (cdr ns) (fx+ gi 1)))))
+  (pack-gpu-barrier-256b! tape ri)
+  (set! ri (fx+ ri 1))
+  (let dlp ((gs groups) (ns nt-list) (gi 0))
+    (when (pair? gs)
+      (let ((nt (:- (car ns) :fixnum)))
+        (when (fx> nt 0)
+          (let* ((g-vec (list->vector (car gs)))
+                 (moff  (fx* (fx+ 1 (fx* 2 gi)) pstr-u32 4))
+                 (boff  (fx+ moff (fx* pstr-u32 4))))
+            (pack-gpu-dispatch-256b!
+              tape ri +dev-disp-tg+ p-dn8g gx-dn nt 1 64 1 1
+              (pre-wired-transient-build-8args
+                pool stg li slot-dn-wids stage-e2s g-vec #f
+                (list (list 8 h-ma) (list 9 h-ymp) (list 10 h-bks moff) (list 11 h-bks boff)))
+              (list (list 12 H) (list 13 ff-e)))
+            (tape-record-set-concurrent! tape ri #t)
+            (set! ri (fx+ ri 1))))
+        (dlp (cdr gs) (cdr ns) (fx+ gi 1)))))
+  (when last?
+    (pack-gpu-barrier-256b! tape ri)
+    (set! ri (fx+ ri 1))
+    (pack-gpu-dispatch-256b!
+      tape ri +dev-disp-tg+ p-redk gx-rd B 1 256 1 1
+      (list (list 0 h-ymp) (list 1 h-tw) (list 2 h-bks 0) (list 3 h-ym))
+      (list (list 4 H) (list 5 K)))
+    (tape-record-set-concurrent! tape ri #t)
+    (set! ri (fx+ ri 1)))
+  ri)
 
 ;; Emit `B = 1` fused `CB C_L` with Two-Tier Hot-Core + Shared Pre-Wired Staging (`nw = 1`!).
 (def (%submit-layer-b1-two-tier!
@@ -95,20 +170,25 @@
         (let-values (((tail-u8 tail-nd _sr tail-c?)
                       (graph-tape-compile-or-patch-concurrent-range! enc (pre-wired-slab-layer-merge-lo lay) tail-end 1 pos0 lm? akb)))
           (let* ((sp?    (pre-wired-slab-layer-split-gu? lay))
-                 (moe-nd (if sp? (fx+ (%ceil-div K 4) 1) 2))
+                 (n-gu   (if sp? (%ceil-div K 4) 1))
+                 (sp-c?  (and sp? (fx>= n-gu 2) (wavefront-inram-concurrent-dag-enabled?)))
+                 (moe-nd (if sp? (fx+ n-gu (if sp-c? 2 1)) 2))
+                 (mt-bar (if (and sp-c? (fx> tail-nd 0) tail-c?) 1 0))
                  (tb     (and (fx= tail-end (fx- (gpu-prog-op-count prog) 1)) (current-fused-lmhead-tail-tape)))
                  (fuse?  (and (vector? tb) (not (vector-ref tb 2))))
                  (ext-nd (if fuse? (:- (vector-ref tb 1) :fixnum) 0))
                  (tb-c?   (and fuse? (fx> ext-nd 0) (dag-tape-concurrent? (vector-ref tb 0) ext-nd)))
                  (bar-nd  (if (and (fx> tail-nd 0) tail-c? tb-c?) 1 0))
-                 (tot-nd  (fx+ moe-nd (fx+ tail-nd (fx+ bar-nd ext-nd))))
+                 (tot-nd  (fx+ moe-nd (fx+ mt-bar (fx+ tail-nd (fx+ bar-nd ext-nd)))))
                  (tape    (%ensure-work-tape! drv tot-nd)))
             (if sp?
-              (pre-wired-split-pack-b1-dispatches!
-                tape pool stg (:- (pre-wired-expert-slab-driver-split-up drv) pre-wired-split-up-staging)
-                li H ff-e act (pre-wired-slab-layer-pso-gu8 lay) (pre-wired-slab-layer-pso-dn8 lay)
-                (pre-wired-slab-layer-slot-gu-wids lay) (pre-wired-slab-layer-slot-up-wids lay)
-                (pre-wired-slab-layer-slot-dn-wids lay) stage-e2s evec h-hm h-ma h-tw h-ym)
+              (begin
+                (pre-wired-split-pack-b1-dispatches!
+                  tape pool stg (:- (pre-wired-expert-slab-driver-split-up drv) pre-wired-split-up-staging)
+                  li H ff-e act (pre-wired-slab-layer-pso-gu8 lay) (pre-wired-slab-layer-pso-dn8 lay)
+                  (pre-wired-slab-layer-slot-gu-wids lay) (pre-wired-slab-layer-slot-up-wids lay)
+                  (pre-wired-slab-layer-slot-dn-wids lay) stage-e2s evec h-hm h-ma h-tw h-ym)
+                (when sp-c? (%promote-split-b1-moe-concurrent! tape n-gu)))
               (begin
                 (pack-gpu-dispatch-256b!
                   tape 0 +dev-disp-tg+ (pre-wired-slab-layer-pso-gu8 lay) gx-gu K 1 64 1 1
@@ -118,11 +198,12 @@
                   tape 1 +dev-disp-tg+ (pre-wired-slab-layer-pso-dn8 lay) gx-dn 1 1 256 1 1
                   (pre-wired-transient-build-8args pool stg li (pre-wired-slab-layer-slot-dn-wids lay) stage-e2s evec #f (list (list 8 h-ma) (list 9 h-tw) (list 10 h-ym)))
                   (list (list 11 H) (list 12 ff-e) (list 13 K)))))
-            (when (fx> tail-nd 0) (subu8vector-move! tail-u8 0 (fx* tail-nd +dev-disp-bytes+) tape (fx* moe-nd +dev-disp-bytes+)))
+            (when (fx> mt-bar 0) (pack-gpu-barrier-256b! tape moe-nd))
+            (when (fx> tail-nd 0) (subu8vector-move! tail-u8 0 (fx* tail-nd +dev-disp-bytes+) tape (fx* (fx+ moe-nd mt-bar) +dev-disp-bytes+)))
             (when fuse?
               (when (fx> bar-nd 0)
-                (pack-gpu-barrier-256b! tape (fx+ moe-nd tail-nd)))
-              (subu8vector-move! (vector-ref tb 0) 0 (fx* ext-nd +dev-disp-bytes+) tape (fx* (fx+ moe-nd (fx+ tail-nd bar-nd)) +dev-disp-bytes+))
+                (pack-gpu-barrier-256b! tape (fx+ moe-nd (fx+ mt-bar tail-nd))))
+              (subu8vector-move! (vector-ref tb 0) 0 (fx* ext-nd +dev-disp-bytes+) tape (fx* (fx+ moe-nd (fx+ mt-bar (fx+ tail-nd bar-nd))) +dev-disp-bytes+))
               (vector-set! tb 2 #t))
             (pre-wired-pool-mark-wave-submitted! pool li res-e wave-ep)
             (when (pair? trans-e) (pre-wired-transient-mark-stage-submitted! stg wave-ep))
@@ -308,11 +389,12 @@
                 (let* ((bk-id (pre-wired-expert-slab-driver-bk-slot-buf drv))
                        (h-bks (%h-dev bk-id))
                        (bks   (pre-wired-expert-slab-driver-tmp-bks-u32 drv)))
-                  (let-values (((tail-u8 tail-nd _sr _tail-c?)
+                  (let-values (((tail-u8 tail-nd _sr tail-c?)
                                 (if last?
                                   (graph-tape-compile-or-patch-concurrent-range!
                                     enc (pre-wired-slab-layer-merge-lo lay) tail-end B pos0 lm? akb)
                                   (values #f 0 0 #f))))
+                    (let ((moe-conc? #f))
                     (let ((moe-nd
                             (or (and use-grp?
                                      (pre-wired-grouped-gemm-pack-wave!
@@ -351,35 +433,47 @@
                                 (gpu-prog-write-u32! prog bk-id 0 bks tot-u32)
                                 (let* ((act-ng (let c ((ns nt-list) (a 0))
                                                  (if (null? ns) a (c (cdr ns) (if (fx> (car ns) 0) (fx+ a 1) a)))))
-                                       (mnd    (fx+ (fx* 2 act-ng) (if last? 1 0)))
-                                       (tape   (%ensure-work-tape! drv (fx+ mnd tail-nd))))
-                                  (let elp ((gs groups) (ns nt-list) (gi 0) (ri 0))
-                                    (when (pair? gs)
-                                      (let ((nt (:- (car ns) :fixnum)))
-                                        (if (fx<= nt 0)
-                                          (elp (cdr gs) (cdr ns) (fx+ gi 1) ri)
-                                          (let* ((g-vec (list->vector (car gs)))
-                                                 (moff  (fx* (fx+ 1 (fx* 2 gi)) pstr-u32 4))
-                                                 (boff  (fx+ moff (fx* pstr-u32 4))))
-                                            (pack-gpu-dispatch-256b!
-                                              tape ri +dev-disp-tg+ p-gu8g gx-gu nt 1 64 1 1
-                                              (pre-wired-transient-build-8args
-                                                pool stg li (pre-wired-slab-layer-slot-gu-wids lay) stage-e2s g-vec #t
-                                                (list (list 8 h-hm) (list 9 h-ma) (list 10 h-bks moff) (list 11 h-bks boff)))
-                                              (list (list 12 H) (list 13 ff-e) (list 14 K) (list 15 act)))
-                                            (pack-gpu-dispatch-256b!
-                                              tape (fx+ ri 1) +dev-disp-tg+ p-dn8g gx-dn nt 1 64 1 1
-                                              (pre-wired-transient-build-8args
-                                                pool stg li (pre-wired-slab-layer-slot-dn-wids lay) stage-e2s g-vec #f
-                                                (list (list 8 h-ma) (list 9 h-ymp) (list 10 h-bks moff) (list 11 h-bks boff)))
-                                              (list (list 12 H) (list 13 ff-e)))
-                                            (elp (cdr gs) (cdr ns) (fx+ gi 1) (fx+ ri 2)))))))
-                                  (when last?
-                                    (pack-gpu-dispatch-256b!
-                                      tape (fx* 2 act-ng) +dev-disp-tg+ p-redk gx-rd B 1 256 1 1
-                                      (list (list 0 h-ymp) (list 1 h-tw) (list 2 h-bks 0) (list 3 h-ym))
-                                      (list (list 4 H) (list 5 K))))
-                                  mnd))
+                                       (use-c? (and (wavefront-inram-concurrent-dag-enabled?) (fx>= act-ng 2))))
+                                  (if use-c?
+                                    (let* ((mnd-cap (fx+ (fx* 2 act-ng) (if last? 3 1)))
+                                           (tape    (%ensure-work-tape! drv (fx+ mnd-cap (fx+ tail-nd 2)))))
+                                      (set! moe-conc? #t)
+                                      (pre-wired-two-tier-pack-concurrent-grouped-moe!
+                                        tape pool stg li
+                                        (pre-wired-slab-layer-slot-gu-wids lay)
+                                        (pre-wired-slab-layer-slot-dn-wids lay)
+                                        stage-e2s groups nt-list act-ng
+                                        p-gu8g p-dn8g p-redk gx-gu gx-dn gx-rd
+                                        B H ff-e K act pstr-u32 h-hm h-ma h-ymp h-tw h-ym h-bks last?))
+                                    (let* ((mnd  (fx+ (fx* 2 act-ng) (if last? 1 0)))
+                                           (tape (%ensure-work-tape! drv (fx+ mnd tail-nd))))
+                                      (let elp ((gs groups) (ns nt-list) (gi 0) (ri 0))
+                                        (when (pair? gs)
+                                          (let ((nt (:- (car ns) :fixnum)))
+                                            (if (fx<= nt 0)
+                                              (elp (cdr gs) (cdr ns) (fx+ gi 1) ri)
+                                              (let* ((g-vec (list->vector (car gs)))
+                                                     (moff  (fx* (fx+ 1 (fx* 2 gi)) pstr-u32 4))
+                                                     (boff  (fx+ moff (fx* pstr-u32 4))))
+                                                (pack-gpu-dispatch-256b!
+                                                  tape ri +dev-disp-tg+ p-gu8g gx-gu nt 1 64 1 1
+                                                  (pre-wired-transient-build-8args
+                                                    pool stg li (pre-wired-slab-layer-slot-gu-wids lay) stage-e2s g-vec #t
+                                                    (list (list 8 h-hm) (list 9 h-ma) (list 10 h-bks moff) (list 11 h-bks boff)))
+                                                  (list (list 12 H) (list 13 ff-e) (list 14 K) (list 15 act)))
+                                                (pack-gpu-dispatch-256b!
+                                                  tape (fx+ ri 1) +dev-disp-tg+ p-dn8g gx-dn nt 1 64 1 1
+                                                  (pre-wired-transient-build-8args
+                                                    pool stg li (pre-wired-slab-layer-slot-dn-wids lay) stage-e2s g-vec #f
+                                                    (list (list 8 h-ma) (list 9 h-ymp) (list 10 h-bks moff) (list 11 h-bks boff)))
+                                                  (list (list 12 H) (list 13 ff-e)))
+                                                (elp (cdr gs) (cdr ns) (fx+ gi 1) (fx+ ri 2)))))))
+                                      (when last?
+                                        (pack-gpu-dispatch-256b!
+                                          tape (fx* 2 act-ng) +dev-disp-tg+ p-redk gx-rd B 1 256 1 1
+                                          (list (list 0 h-ymp) (list 1 h-tw) (list 2 h-bks 0) (list 3 h-ym))
+                                          (list (list 4 H) (list 5 K))))
+                                      mnd))))
                               (let ((mnd (fx* 2 ng))
                                     (tape (%ensure-work-tape! drv (fx+ (fx* 2 ng) tail-nd))))
                                 (pre-wired-transient-pack-batch-bks! groups ids-u32 tot-p E pstr-u32 gmap bks)
@@ -404,17 +498,20 @@
                                         (list (list 12 H) (list 13 ff-e) (list 14 K) (list 15 aflag)))
                                       (elp (cdr gs) (fx+ gi 1)))))
                                 mnd))))))
-                      (let ((tape (pre-wired-expert-slab-driver-work-tape-u8 drv)))
+                      (let* ((mt-bar (if (and last? (fx> tail-nd 0) moe-conc? tail-c?) 1 0))
+                             (tot-nd (fx+ moe-nd (fx+ mt-bar tail-nd)))
+                             (tape   (%ensure-work-tape! drv tot-nd)))
+                        (when (fx> mt-bar 0) (pack-gpu-barrier-256b! tape moe-nd))
                         (when (and last? (fx> tail-nd 0))
                           (subu8vector-move! tail-u8 0 (fx* tail-nd +dev-disp-bytes+)
-                                             tape (fx* moe-nd +dev-disp-bytes+)))
+                                             tape (fx* (fx+ moe-nd mt-bar) +dev-disp-bytes+)))
                         (pre-wired-pool-mark-wave-submitted! pool li (if last? res-e '()) ep)
                         (when (pair? tc) (pre-wired-transient-mark-stage-submitted! stg ep))
-                        (let ((tk (gpu-prog-submit-tape! prog tape (fx+ moe-nd tail-nd)
+                        (let ((tk (gpu-prog-submit-tape! prog tape tot-nd
                                     (if (and last? (fx= tail-end (gpu-prog-op-count prog)) (gpu-program-wave-save-recur-in? prog)) 1 0))))
                           (if last? tk
                             (begin (when (fx>= tk 0) (gpu-prog-wait-ticket! prog tk))
-                                   (pre-wired-pool-complete-epoch! pool ep) (lp (cdr cs) (fx+ wi 1)))))))))))))))))
+                                   (pre-wired-pool-complete-epoch! pool ep) (lp (cdr cs) (fx+ wi 1))))))))))))))))))
 
 ;; Helper: check if `(li, eid)` is currently staged in the Tier-2 ring.
 (def (%split-ind-in-t2-ring? (stg : pre-wired-transient-staging) (li : :fixnum) (eid : :fixnum)) => :boolean

@@ -13,7 +13,8 @@
 ;;; Strictly ZERO C/FFI, ZERO `std/` additions, ZERO model-name hardcodes.
 
 (import (only-in :clan/poo/object .@)
-        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops pack-gpu-dispatch-256b!)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
+                 pack-gpu-dispatch-256b! pack-gpu-barrier-256b!)
         (only-in :tao3k/kontinuum/std/algorithms/expert-slab-single-cb-and-cold-boot-policy
                  current-fused-lmhead-tail-tape)
         (only-in "wavefront-residency-algebra.ss" ect-moe-shannon-k-min)
@@ -22,6 +23,8 @@
         (only-in :tao3k/kontinuum/std/algorithms/concurrent-tape-dag
                  make-dag-access make-dag-node
                  dag-extract-conservative-node
+                 dag-tape-concurrent?
+                 dag-concurrent-profitable?
                  dag-compile-segmented-concurrent-tape!)
         (only-in :tao3k/kontinuum/runtime/concurrency/ws-steal-pool
                  default-ws-pool-for-each-range!)
@@ -104,7 +107,15 @@
     [[6 H] [7 ff-e] [8 E] [9 K]])
   (fx+ cur 2))
 
-;; Finalize a compiled 1-CB indirect tape: optionally run concurrent DAG barrier elision & cache it.
+;; Finalize a compiled 1-CB indirect tape: run profitability-gated concurrent DAG
+;; barrier elision (`>= 10%` savings) & cache with `+34` tail-fusion record slack.
+(def (%ir-count-compute-records (u : :u8vector) (nd : :fixnum)) => :fixnum
+  (let lp ((i 0) (c 0))
+    (if (fx>= i nd)
+      c
+      (let ((k0 (##u8vector-ref u (fxarithmetic-shift-left i 8))))
+        (lp (fx+ i 1) (if (or (fx= k0 0) (fx= k0 1) (fx= k0 2)) (fx+ c 1) c))))))
+
 (def (%finalize-ind-cache-entry! (ctx : pre-wired-inram-strided-ctx) (enc : graph-tape-encoder)
                                  ht ckey (u : :u8vector) (dnodes : :vector) (cur : :fixnum)
                                  (p0 : :list) (p1 : :list))
@@ -116,11 +127,12 @@
       (hash-put! ht ckey (vector uc nd vp0 vp1 (graph-tape-encoder-last-lm-nb enc))))
     (values uc nd))
   (if (not (wavefront-inram-concurrent-dag-enabled?))
-    (let (uc (make-u8vector (fx* (fx+ cur 16) +dev-disp-bytes+) 0))
+    (let (uc (make-u8vector (fx* (fx+ cur 34) +dev-disp-bytes+) 0))
       (subu8vector-move! u 0 (fx* cur +dev-disp-bytes+) uc 0)
       (store-entry! uc cur p0v0 p1v0))
     (let ()
-      (def nv (make-vector cur #f))
+      (def nv    (make-vector cur #f))
+      (def n-cmp (%ir-count-compute-records u cur))
       (def (par fn items)
         (def v   (list->vector items))
         (def ln  (vector-length v))
@@ -134,12 +146,16 @@
         (vector-set! nv k (or (vector-ref dnodes k) (dag-extract-conservative-node u k))))
       (let-values (((du8 dnd dp0 dp1 nbars nsav)
                     (dag-compile-segmented-concurrent-tape! u nv p0v0 p1v0 par)))
-        (def uc (make-u8vector (fx* (fx+ dnd 16) +dev-disp-bytes+) 0))
-        (subu8vector-move! du8 0 (fx* dnd +dev-disp-bytes+) uc 0)
-        (set! (pre-wired-inram-strided-ctx-dag-tapes ctx) (fx+ (pre-wired-inram-strided-ctx-dag-tapes ctx) 1))
-        (set! (pre-wired-inram-strided-ctx-dag-bars-emit ctx) (fx+ (pre-wired-inram-strided-ctx-dag-bars-emit ctx) nbars))
-        (set! (pre-wired-inram-strided-ctx-dag-bars-saved ctx) (fx+ (pre-wired-inram-strided-ctx-dag-bars-saved ctx) nsav))
-        (store-entry! uc dnd dp0 dp1)))))
+        (if (dag-concurrent-profitable? n-cmp (fxmax 0 (fx- (fxmax 0 (fx- n-cmp 1)) nsav)) 10)
+          (let (uc (make-u8vector (fx* (fx+ dnd 34) +dev-disp-bytes+) 0))
+            (subu8vector-move! du8 0 (fx* dnd +dev-disp-bytes+) uc 0)
+            (set! (pre-wired-inram-strided-ctx-dag-tapes ctx) (fx+ (pre-wired-inram-strided-ctx-dag-tapes ctx) 1))
+            (set! (pre-wired-inram-strided-ctx-dag-bars-emit ctx) (fx+ (pre-wired-inram-strided-ctx-dag-bars-emit ctx) nbars))
+            (set! (pre-wired-inram-strided-ctx-dag-bars-saved ctx) (fx+ (pre-wired-inram-strided-ctx-dag-bars-saved ctx) nsav))
+            (store-entry! uc dnd dp0 dp1))
+          (let (uc (make-u8vector (fx* (fx+ cur 34) +dev-disp-bytes+) 0))
+            (subu8vector-move! u 0 (fx* cur +dev-disp-bytes+) uc 0)
+            (store-entry! uc cur p0v0 p1v0)))))))
 
 ;; Pure CPU-only 1-CB Indirect MoE tape compile/lookup (`ZERO` GPU submits, `ZERO` KV mutations).
 (def (%compile-or-lookup-indirect-1cb!
@@ -161,7 +177,7 @@
   (def su   (and sp? (:- (pre-wired-inram-strided-ctx-stg-up ctx) pre-wired-split-up-staging)))
   (def ts   (and sp? (:- (pre-wired-split-up-staging-ind-table su) expert-slab-split-ind-table)))
   (def tf   (and (not sp?) (:- (pre-wired-transient-staging-ind-table stg) expert-slab-ind-table)))
-  (def ckey (and (fx<= ext-nd 16)
+  (def ckey (and (fx<= ext-nd 32)
                  (%ir-cache-key ctx prog enc (if allow-coal? 'ind-coal 'ind)
                                 B op-start op-end lm? akb fl-root fl-spec kmin -1 u-cap)))
   (def ht   (pre-wired-inram-strided-ctx-ind-cache ctx))
@@ -369,14 +385,25 @@
                   lay-idx-fn lay-gu-op-fn lay-merge-lo-fn lay-b-hm-fn lay-b-ids-fn lay-b-w-fn
                   lay-b-act-fn lay-b-ym-fn lay-H-fn lay-ffe-fn lay-E-fn lay-K-fn lay-act-fn
                   allow-coal? u-cap ext-nd)))
+    (def tb-bar (if (and (fx> ext-nd 0)
+                         (dag-tape-concurrent? tape base-nd)
+                         (dag-tape-concurrent? (car tpair) ext-nd))
+                  1 0))
+    (def tot-nd (fx+ base-nd (fx+ tb-bar ext-nd)))
     (when (fx> ext-nd 0)
-      (subu8vector-move! (car tpair) 0 (fx* ext-nd +dev-disp-bytes+) tape (fx* base-nd +dev-disp-bytes+))
+      (when (fx> (fx* tot-nd +dev-disp-bytes+) (u8vector-length tape))
+        (let ((nb (%ir-ensure-tape! ctx (fx+ tot-nd 4))))
+          (subu8vector-move! tape 0 (fx* base-nd +dev-disp-bytes+) nb 0)
+          (set! tape nb)))
+      (when (fx> tb-bar 0) (pack-gpu-barrier-256b! tape base-nd))
+      (subu8vector-move! (car tpair) 0 (fx* ext-nd +dev-disp-bytes+)
+                         tape (fx* (fx+ base-nd tb-bar) +dev-disp-bytes+))
       (vector-set! tb 2 #t))
     (if sp?
       (set! (expert-slab-split-ind-table-fast-1cb-hits ts) (fx+ (expert-slab-split-ind-table-fast-1cb-hits ts) 1))
       (set! (expert-slab-ind-table-fast-1cb-hits tf) (fx+ (expert-slab-ind-table-fast-1cb-hits tf) 1)))
     (set! (pre-wired-inram-strided-ctx-decode-1cb ctx) (fx+ (pre-wired-inram-strided-ctx-decode-1cb ctx) 1))
-    (gpu-prog-submit-tape! prog tape (fx+ base-nd ext-nd)
+    (gpu-prog-submit-tape! prog tape tot-nd
       (inram-recurrent-save-flag (and (gpu-program-wave-save-recur-in? prog) #t) op-end (gpu-prog-op-count prog)))))
 
 (def (%gg-layer-ready? (gg : pre-wired-grouped-gemm-ctx) (li : :fixnum)) => :boolean

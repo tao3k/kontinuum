@@ -79,6 +79,7 @@
         "batch-layer-major-moe"
         "batch-layer-major"
         "execution-engine-batch"
+        "execution-engine-state"
         "execution-engine"
         "execution-policy"
         "engine-runtime"
