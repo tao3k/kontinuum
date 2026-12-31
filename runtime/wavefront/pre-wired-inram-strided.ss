@@ -185,7 +185,6 @@
   (if ent
     (%ir-cache-hit-values enc ent pos0)
     (let ()
-      (set! (graph-tape-encoder-cache-misses enc) (fx+ (graph-tape-encoder-cache-misses enc) 1))
       (def p-gu-v (if sp? (expert-slab-split-ind-table-pso-gu-ind-v ts) (expert-slab-ind-table-pso-gu-ind-v tf)))
       (def p-dn-v (if sp? (expert-slab-split-ind-table-pso-dn-ind-v ts) (expert-slab-ind-table-pso-dn-ind-v tf)))
       (def gbufs  (if sp? (expert-slab-split-ind-table-e2addr-g-bufs ts) (expert-slab-ind-table-e2addr-gu-bufs tf)))
@@ -199,6 +198,7 @@
                        (expert-slab-coal-ind-admissible?
                          coal B (:- (lay-H-fn lay0) :fixnum) (:- (lay-K-fn lay0) :fixnum))))
       (def mnd    (if coal? 6 2))
+      (set! (graph-tape-encoder-cache-misses enc) (fx+ (graph-tape-encoder-cache-misses enc) 1))
       (let-values (((segs tot-nd)
                     (let lp ((k 0) (cur-op op-start) (segs '()) (tot-nd 1))
                       (if (fx>= k m)
@@ -467,23 +467,23 @@
                  (wavefront-inram-zero-ulp-coal-ind-admissible? coal? B 2))))
         (when (and (not use-coal-b?) (fx>= B min-gb) (> need-b (gpu-program-moe-tmp-bytes prog)))
           (gpu-prog-ensure-moe-tmp-bytes! prog need-b))
-        (def tmp-ok? (and (fx>= (gpu-program-moe-tmp-buf prog) 0) (>= (gpu-program-moe-tmp-bytes prog) need-b)))
-        (def gg-ok?  (and tmp-ok? (%gg-all-layers-ready? gg lvec lay-idx-fn)))
-        (def mode    (if use-coal-b? 'indirect-1cb (wavefront-inram-strided-dispatch-mode #t B gg-ok? min-gb)))
-        (match mode
-          ('grouped-gemm-1cb
-           (ensure-bk-buf! (fxmax 64 (fx+ (fx* B K) 16)))
-           (%submit-grouped-gemm-1cb!
-             c prog enc s gg lvec op-start op-end B pos0 lm? akb p-redk (get-bk-buf)
-             lay-idx-fn lay-gu-op-fn lay-merge-lo-fn lay-b-hm-fn lay-b-ids-fn lay-b-w-fn
-             lay-b-act-fn lay-b-ym-fn lay-H-fn lay-ffe-fn lay-E-fn lay-K-fn lay-act-fn))
-          ('indirect-1cb
-           (%submit-indirect-1cb!
-             c prog enc s lvec op-start op-end B pos0 lm? akb fl-root fl-spec kmin
-             lay-idx-fn lay-gu-op-fn lay-merge-lo-fn lay-b-hm-fn lay-b-ids-fn lay-b-w-fn
-             lay-b-act-fn lay-b-ym-fn lay-H-fn lay-ffe-fn lay-E-fn lay-K-fn lay-act-fn
-             use-coal-b? u-cap))
-          (_ #f))))))
+        (let* ((tmp-ok? (and (fx>= (gpu-program-moe-tmp-buf prog) 0) (>= (gpu-program-moe-tmp-bytes prog) need-b)))
+               (gg-ok?  (and tmp-ok? (%gg-all-layers-ready? gg lvec lay-idx-fn)))
+               (mode    (if use-coal-b? 'indirect-1cb (wavefront-inram-strided-dispatch-mode #t B gg-ok? min-gb))))
+          (match mode
+            ('grouped-gemm-1cb
+             (ensure-bk-buf! (fxmax 64 (fx+ (fx* B K) 16)))
+             (%submit-grouped-gemm-1cb!
+               c prog enc s gg lvec op-start op-end B pos0 lm? akb p-redk (get-bk-buf)
+               lay-idx-fn lay-gu-op-fn lay-merge-lo-fn lay-b-hm-fn lay-b-ids-fn lay-b-w-fn
+               lay-b-act-fn lay-b-ym-fn lay-H-fn lay-ffe-fn lay-E-fn lay-K-fn lay-act-fn))
+            ('indirect-1cb
+             (%submit-indirect-1cb!
+               c prog enc s lvec op-start op-end B pos0 lm? akb fl-root fl-spec kmin
+               lay-idx-fn lay-gu-op-fn lay-merge-lo-fn lay-b-hm-fn lay-b-ids-fn lay-b-w-fn
+               lay-b-act-fn lay-b-ym-fn lay-H-fn lay-ffe-fn lay-E-fn lay-K-fn lay-act-fn
+               use-coal-b? u-cap))
+            (_ #f)))))))
 
 ;; Single-CB OOPP prefill inline MoE emitter: appends WGG (or direct-indirect) dispatches onto `enc`.
 (def (pre-wired-inram-strided-emit-oopp-op!
@@ -525,13 +525,7 @@
                          E K (:- (.@ WavefrontInRamStridedPolicy. min-verify-grouped-gemm-batch) :fixnum)))
            (def tmp    (pre-wired-inram-strided-ctx-tape-u8 c))
            (def cur 0)
-           (when (fx= l 0)
-             (pack-gpu-dispatch-256b! tmp cur +dev-disp-use-weights+ 0 0 0 0 0 0 0 '() '())
-             (set! cur 1)
-             (set! (pre-wired-inram-strided-ctx-prefill-1cb c) (fx+ (pre-wired-inram-strided-ctx-prefill-1cb c) 1)))
-           (when (and (fx>= B min-gb) (> need-b (gpu-program-moe-tmp-bytes prog)))
-             (gpu-prog-ensure-moe-tmp-bytes! prog need-b))
-           (def tmp-ok? (and (fx>= (gpu-program-moe-tmp-buf prog) 0) (>= (gpu-program-moe-tmp-bytes prog) need-b)))
+           (def tmp-ok? #f)
            (def h-ids   (%h-dev (:- (lay-b-ids-fn lay) :fixnum)))
            (def h-tw    (%h-dev (:- (lay-b-w-fn lay) :fixnum)))
            (def h-hm    (%h-dev (:- (lay-b-hm-fn lay) :fixnum)))
@@ -540,6 +534,13 @@
            (def h-e2g   (%h-dev (s32vector-ref (if sp? (expert-slab-split-ind-table-e2addr-g-bufs ts) (expert-slab-ind-table-e2addr-gu-bufs tf)) l)))
            (def h-e2u   (if sp? (%h-dev (s32vector-ref (expert-slab-split-ind-table-e2addr-u-bufs ts) l)) 0))
            (def h-e2d   (%h-dev (s32vector-ref (if sp? (expert-slab-split-ind-table-e2addr-d-bufs ts) (expert-slab-ind-table-e2addr-dn-bufs tf)) l)))
+           (when (fx= l 0)
+             (pack-gpu-dispatch-256b! tmp cur +dev-disp-use-weights+ 0 0 0 0 0 0 0 '() '())
+             (set! cur 1)
+             (set! (pre-wired-inram-strided-ctx-prefill-1cb c) (fx+ (pre-wired-inram-strided-ctx-prefill-1cb c) 1)))
+           (when (and (fx>= B min-gb) (> need-b (gpu-program-moe-tmp-bytes prog)))
+             (gpu-prog-ensure-moe-tmp-bytes! prog need-b))
+           (set! tmp-ok? (and (fx>= (gpu-program-moe-tmp-buf prog) 0) (>= (gpu-program-moe-tmp-bytes prog) need-b)))
            (if (and (fx>= B min-gb) tmp-ok? (%gg-layer-ready? gg l))
              (begin
                (ensure-bk-buf! (fxmax 64 (fx+ (fx* B K) 16)))

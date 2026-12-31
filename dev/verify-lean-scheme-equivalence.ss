@@ -129,7 +129,12 @@
         %lean-ttp-mma-ok
         %lean-ttp-mma-rd
         %lean-ttp-df-att
-        %lean-ttp-sl-pw)
+        %lean-ttp-sl-pw
+        %lean-zpr-pruner-mbits
+        %lean-zpr-resident-df
+        %lean-zpr-tau16-obs
+        %lean-zpr-wide-probe
+        %lean-zpr-init-tau16)
 
 (begin-foreign
   (namespace ("tao3k/kontinuum/dev/verify-lean-scheme-equivalence#"
@@ -232,7 +237,12 @@
               %lean-ttp-mma-ok
               %lean-ttp-mma-rd
               %lean-ttp-df-att
-              %lean-ttp-sl-pw))
+              %lean-ttp-sl-pw
+              %lean-zpr-pruner-mbits
+              %lean-zpr-resident-df
+              %lean-zpr-tau16-obs
+              %lean-zpr-wide-probe
+              %lean-zpr-init-tau16))
   (c-declare #<<END-C
 #include <dlfcn.h>
 #include <stdint.h>
@@ -340,6 +350,11 @@ static uint64_t (*g_fn_ttp_mma_ok)(uint64_t, uint64_t, uint64_t) = NULL;
 static uint64_t (*g_fn_ttp_mma_rd)(uint64_t) = NULL;
 static uint64_t (*g_fn_ttp_df_att)(uint8_t, uint8_t, uint8_t, uint8_t, uint64_t, uint64_t) = NULL;
 static uint64_t (*g_fn_ttp_sl_pw)(uint8_t, uint8_t, uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_zpr_prn_mb)(uint8_t, uint64_t) = NULL;
+static uint64_t (*g_fn_zpr_res_df)(uint8_t, uint8_t, uint8_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_zpr_t16_obs)(uint8_t, uint8_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_zpr_probe)(uint64_t, uint64_t, uint8_t, uint64_t, uint8_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_zpr_it16)(uint8_t, uint64_t, uint64_t, uint64_t) = NULL;
 
 static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     if (g_fn_resync != NULL) return 1;
@@ -466,6 +481,11 @@ static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     g_fn_ttp_mma_rd   = dlsym(h, "kont_eq_ttp_q3q2_mma_reads");
     g_fn_ttp_df_att   = dlsym(h, "kont_eq_ttp_http_dflash_attach");
     g_fn_ttp_sl_pw    = dlsym(h, "kont_eq_ttp_lumi_shortlist_prewarm");
+    g_fn_zpr_prn_mb   = dlsym(h, "kont_eq_zpr_pruner_calibrated_mbits");
+    g_fn_zpr_res_df   = dlsym(h, "kont_eq_zpr_resident_dflash_regime");
+    g_fn_zpr_t16_obs  = dlsym(h, "kont_eq_zpr_tau16_obs_valid");
+    g_fn_zpr_probe    = dlsym(h, "kont_eq_zpr_wide_horizon_probe");
+    g_fn_zpr_it16     = dlsym(h, "kont_eq_zpr_resident_coal_init_tau16");
     return (g_fn_resync && g_fn_root_w && g_fn_horizon &&
             g_fn_scratch && g_fn_ewma && g_fn_regime &&
             g_fn_sc3_ucap && g_fn_quot_acc && g_fn_coexist && g_fn_latent &&
@@ -494,7 +514,9 @@ static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
             g_fn_rdq_anc_ok && g_fn_rdq_ref_ok && g_fn_rdq_rep_bud &&
             g_fn_ttp_pyr_bud && g_fn_ttp_tri_part && g_fn_ttp_row0_fl &&
             g_fn_ttp_mode_a && g_fn_ttp_ucap && g_fn_ttp_mma_ok &&
-            g_fn_ttp_mma_rd && g_fn_ttp_df_att && g_fn_ttp_sl_pw) ? 1 : 0;
+            g_fn_ttp_mma_rd && g_fn_ttp_df_att && g_fn_ttp_sl_pw &&
+            g_fn_zpr_prn_mb && g_fn_zpr_res_df && g_fn_zpr_t16_obs &&
+            g_fn_zpr_probe && g_fn_zpr_it16) ? 1 : 0;
 }
 
 static int64_t kont_call_resync(int so, int es, int cg, int64_t db, int64_t da, int64_t tp) {
@@ -878,6 +900,23 @@ static int64_t kont_call_ttp_sl_pw(int ir, int sc, int yld, int slv, int64_t kfr
     return (int64_t)g_fn_ttp_sl_pw((uint8_t)ir, (uint8_t)sc, (uint8_t)yld, (uint8_t)slv,
                                    (uint64_t)kfr, (uint64_t)vsz, (uint64_t)prs, (uint64_t)swp);
 }
+static int64_t kont_call_zpr_prn_mb(int valid, int64_t mm) {
+    return (int64_t)g_fn_zpr_prn_mb((uint8_t)valid, (uint64_t)mm);
+}
+static int64_t kont_call_zpr_res_df(int ir, int fp, int cr, int64_t rk, int64_t prs, int64_t swp) {
+    return (int64_t)g_fn_zpr_res_df((uint8_t)ir, (uint8_t)fp, (uint8_t)cr,
+                                    (uint64_t)rk, (uint64_t)prs, (uint64_t)swp);
+}
+static int64_t kont_call_zpr_t16_obs(int ct, int tmb, int64_t ablk, int64_t obsb) {
+    return (int64_t)g_fn_zpr_t16_obs((uint8_t)ct, (uint8_t)tmb, (uint64_t)ablk, (uint64_t)obsb);
+}
+static int64_t kont_call_zpr_probe(int64_t cfg, int64_t cur, int cal, int64_t ow, int rzm, int64_t ep, int64_t nk, int64_t mvc) {
+    return (int64_t)g_fn_zpr_probe((uint64_t)cfg, (uint64_t)cur, (uint8_t)cal, (uint64_t)ow,
+                                   (uint8_t)rzm, (uint64_t)ep, (uint64_t)nk, (uint64_t)mvc);
+}
+static int64_t kont_call_zpr_it16(int sl, int64_t lane, int64_t t8, int64_t t16) {
+    return (int64_t)g_fn_zpr_it16((uint8_t)sl, (uint64_t)lane, (uint64_t)t8, (uint64_t)t16);
+}
 END-C
 )
   (define %oracle-load! (c-lambda (UTF-8-string UTF-8-string) int "kont_oracle_load"))
@@ -979,7 +1018,12 @@ END-C
   (define %lean-ttp-mma-ok (c-lambda (int64 int64 int64) int64 "kont_call_ttp_mma_ok"))
   (define %lean-ttp-mma-rd (c-lambda (int64) int64 "kont_call_ttp_mma_rd"))
   (define %lean-ttp-df-att (c-lambda (int int int int int64 int64) int64 "kont_call_ttp_df_att"))
-  (define %lean-ttp-sl-pw (c-lambda (int int int int int64 int64 int64 int64) int64 "kont_call_ttp_sl_pw")))
+  (define %lean-ttp-sl-pw (c-lambda (int int int int int64 int64 int64 int64) int64 "kont_call_ttp_sl_pw"))
+  (define %lean-zpr-pruner-mbits (c-lambda (int int64) int64 "kont_call_zpr_prn_mb"))
+  (define %lean-zpr-resident-df (c-lambda (int int int int64 int64 int64) int64 "kont_call_zpr_res_df"))
+  (define %lean-zpr-tau16-obs (c-lambda (int int int64 int64) int64 "kont_call_zpr_t16_obs"))
+  (define %lean-zpr-wide-probe (c-lambda (int64 int64 int int64 int int64 int64 int64) int64 "kont_call_zpr_probe"))
+  (define %lean-zpr-init-tau16 (c-lambda (int int64 int64 int64) int64 "kont_call_zpr_it16")))
 
 (def (%lcg-next (s : :fixnum)) => :fixnum
   (fxand (fx+ (fx* (fxand s #x7fffff) 1103515245) 12345) #x3fffffff))
@@ -2147,8 +2191,57 @@ END-C
                   (if (ewm.ttp-lumi-shortlist-prewarm-admissible? ir? sc? yld? slv? kfr vsz prs swp) 1 0)
                   (%lean-ttp-sl-pw (if ir? 1 0) (if sc? 1 0) (if yld? 1 0) (if slv? 1 0) kfr vsz prs swp)
                   (list ir? sc? yld? slv? kfr vsz prs swp)))
+          ;; 100. `zprPrunerCalibratedEntropyMbits` (`ZPR-1`)
+          (let* ((ok? (not (fx= (next-r! 8) 0)))
+                 (mm  (next-r! 8000)))
+            (chk! "zpr-pruner-calibrated-entropy-mbits"
+                  (ewm.zpr-pruner-calibrated-entropy-mbits ok? mm)
+                  (%lean-zpr-pruner-mbits (if ok? 1 0) mm)
+                  (list ok? mm)))
+          ;; 101. `zprZeroMissResidentDflashRegime` (`ZPR-2`)
+          (let* ((ir? (fx= (next-r! 3) 0))
+                 (fp? (fx= (next-r! 2) 1))
+                 (cr? (fx= (next-r! 2) 1))
+                 (rk  (next-r! 4))
+                 (prs (if (fx= (next-r! 5) 0) 1 0))
+                 (swp (if (fx= (next-r! 5) 0) 1 0)))
+            (chk! "zpr-zero-miss-resident-dflash-regime"
+                  (if (ewm.zpr-zero-miss-resident-dflash-regime? ir? fp? cr? rk prs swp) 1 0)
+                  (%lean-zpr-resident-df (if ir? 1 0) (if fp? 1 0) (if cr? 1 0) rk prs swp)
+                  (list ir? fp? cr? rk prs swp)))
+          ;; 102. `zprTau16ObsValid` (`ZPR-3a`)
+          (let* ((ct?  (fx= (next-r! 4) 0))
+                 (tmb? (fx= (next-r! 4) 0))
+                 (ablk (vector-ref '#(1 4 8 12 16 24) (next-r! 6)))
+                 (obsb (next-r! 20)))
+            (chk! "zpr-tau16-obs-valid"
+                  (if (ewm.zpr-tau16-obs-valid? ct? tmb? ablk obsb) 1 0)
+                  (%lean-zpr-tau16-obs (if ct? 1 0) (if tmb? 1 0) ablk obsb)
+                  (list ct? tmb? ablk obsb)))
+          ;; 103. `zprWideHorizonProbeAdmissible` (`ZPR-3b`)
+          (let* ((cfg  (vector-ref '#(4 8 12 16 24) (next-r! 5)))
+                 (cur  (vector-ref '#(4 8 12 16) (next-r! 4)))
+                 (cal? (fx= (next-r! 3) 0))
+                 (ow   (next-r! 6))
+                 (rzm? (fx= (next-r! 2) 1))
+                 (ep   (fx+ 400 (next-r! 601)))
+                 (nk   (next-r! 10))
+                 (mvc  (vector-ref '#(0 8 12 16 24) (next-r! 5))))
+            (chk! "zpr-wide-horizon-probe-admissible"
+                  (if (ewm.zpr-wide-horizon-probe-admissible? cfg cur cal? ow rzm? ep nk mvc) 1 0)
+                  (%lean-zpr-wide-probe cfg cur (if cal? 1 0) ow (if rzm? 1 0) ep nk mvc)
+                  (list cfg cur cal? ow rzm? ep nk mvc)))
+          ;; 104. `zprResidentCoalInitTau16Milli` (`ZPR-3c`)
+          (let* ((sl?  (fx= (next-r! 2) 1))
+                 (lane (next-r! 4))
+                 (t8   (fx+ 1500 (next-r! 2000)))
+                 (t16  (fx+ 1800 (next-r! 2000))))
+            (chk! "zpr-resident-coal-init-tau16-milli"
+                  (ewm.zpr-resident-coal-init-tau16-milli sl? lane t8 t16)
+                  (%lean-zpr-init-tau16 (if sl? 1 0) lane t8 t16)
+                  (list sl? lane t8 t16)))
           (lp (fx+ i 1))))
-      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=99 samples_per_law=" samples
+      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=104 samples_per_law=" samples
                  " total_checks=" total " mismatches=" mismatches)
       total)))
 

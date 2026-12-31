@@ -645,11 +645,6 @@
                  (tot-ret-u 0) (tot-pri-u 0) (tot-ff 0) (tot-sw 0) (tot-adv 0)
                  (tot-rehome 0) (tot-lazy-saved 0) (tot-pending 0)
                  (bloat-v 0) (drift-v 0) (def-intact-tot 0) (max-live 0) (min-live 1000000))
-            (when as-rep
-              (for-each (lambda (k) (hash-put! safe-ht (:- k :fixnum) #t)) (causal-expert-trigger-report-safe-evict as-rep))
-              (for-each (lambda (k) (hash-put! retc-ht (:- k :fixnum) #t)) (causal-expert-trigger-report-retracted-cone as-rep))
-              (for-each (lambda (k) (hash-put! pin-ht  (:- k :fixnum) #t)) (causal-expert-trigger-report-must-pin as-rep))
-              (for-each (lambda (k) (hash-put! act-ht  (:- k :fixnum) #t)) (causal-expert-trigger-report-causal-active as-rep)))
             (def (slot-evict-ok? (sl : :fixnum) (psl : pre-wired-pool-slot) (l : :fixnum) (k : :fixnum) (dcap-l : :fixnum) (cap-l : :fixnum)) => :boolean
               (and (hash-ref safe-ht k #f)
                    (temporal-scope-dynamic-victim-admissible?
@@ -657,6 +652,11 @@
                      (fx< sl (fxmin flr dcap-l)) (and (hash-ref pin-ht k #f) #t) (and (hash-ref act-ht k #f) #t)
                      (pre-wired-pool-slot-last-gpu-epoch psl) comp-ep
                      (pre-wired-pool-slot-pinned-wave-epoch psl) next-wp)))
+            (when as-rep
+              (for-each (lambda (k) (hash-put! safe-ht (:- k :fixnum) #t)) (causal-expert-trigger-report-safe-evict as-rep))
+              (for-each (lambda (k) (hash-put! retc-ht (:- k :fixnum) #t)) (causal-expert-trigger-report-retracted-cone as-rep))
+              (for-each (lambda (k) (hash-put! pin-ht  (:- k :fixnum) #t)) (causal-expert-trigger-report-must-pin as-rep))
+              (for-each (lambda (k) (hash-put! act-ht  (:- k :fixnum) #t)) (causal-expert-trigger-report-causal-active as-rep)))
             ;; 5. Per-layer Anti-Zombie/Re-Home -> Demand-Backed Lazy Trim -> Batched Bind + Bind-Matched Advise (`DHT-9`)!
             (do ((l 0 (fx+ l 1))) ((fx>= l s.n-layers))
               (let* ((slots  (:- (vector-ref (pre-wired-pool-state-layers-vec pool) l) :vector))

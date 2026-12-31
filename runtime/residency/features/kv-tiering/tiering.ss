@@ -193,7 +193,6 @@
                  (slice-sz (if has-victim? (kv-slice-slabs-config) 0))
                  (dispatched-slice? #f)
                  (any-active? #f))
-            ;; 1. Commit any finished sliced offloads (`off-state == 2`) & advance paused slices (`== 4`).
             (def (step-table! tbl)
               (hash-for-each
                 (lambda (_k (ps :- pinned-session))
@@ -242,14 +241,6 @@
                               (set! any-active? #t))))
                         (set! any-active? #t))))))
                 tbl))
-            (when need-scan?
-              (let ((gen0 (atomic-fxbox-ref *kv-scan-gen* (memory-order acquire))))
-                (step-table! s.spine-seqs)
-                (step-table! s.session-seqs)
-                (when (and (not any-active?)
-                           (fx= (atomic-fxbox-ref *kv-scan-gen* (memory-order acquire)) gen0))
-                  (atomic-fxbox-try-transition! *kv-scan-needed* 1 0))))
-            ;; 2. Kick newly arrived hints & queued requests (subject to 1-slice pacing when victim active).
             (def (maybe-kick! sid sh scope-or-prod-key)
               (let ((sess-matched? #f)
                     (scope-ok? (lambda ((ps :- pinned-session))
@@ -275,6 +266,15 @@
                           (when (schedule-async-prefetch-for-entry! s ps max-blks act-rem has-victim? slice-sz)
                             (set! dispatched-slice? #t)))
                          ((fx= pst 3) (commit-ready-prefetch! s ps #f now)))))))))
+            ;; 1. Commit any finished sliced offloads (`off-state == 2`) & advance paused slices (`== 4`).
+            (when need-scan?
+              (let ((gen0 (atomic-fxbox-ref *kv-scan-gen* (memory-order acquire))))
+                (step-table! s.spine-seqs)
+                (step-table! s.session-seqs)
+                (when (and (not any-active?)
+                           (fx= (atomic-fxbox-ref *kv-scan-gen* (memory-order acquire)) gen0))
+                  (atomic-fxbox-try-transition! *kv-scan-needed* 1 0))))
+            ;; 2. Kick newly arrived hints & queued requests (subject to 1-slice pacing when victim active).
             (when has-hints?
               (atomic-fxbox-take-flag! *kv-pending-hints*)
               (let drain ()

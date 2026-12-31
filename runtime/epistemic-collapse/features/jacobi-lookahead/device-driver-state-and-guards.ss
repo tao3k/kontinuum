@@ -23,6 +23,8 @@
                  pre-wired-expert-slab-driver-split-ind-batch-ready?)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/elastic-surge-dflash-policy
                  esd-mtp-preserve-ewma-on-begin-turn?)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/calibrated-pruner-and-resident-dflash-policy
+                 zpr-pruner-calibrated-entropy-bits)
         "../../speculative-roi-gate.ss"
         "types.ss"
         "decode-optimality-policy.ss"
@@ -339,7 +341,7 @@
            (kind   (jacobi-dual-sensor-poll-outcome #f has-p? cur last-nonce)))
       (if (eq? kind 'pruner-margin)
         (let* ((mrg (exact-lmhead-pruner-last-margin (:- d.pruner-opt exact-lmhead-pruner) 0))
-               (h   (exact-margin->conservative-entropy-bits mrg)))
+               (h   (zpr-pruner-calibrated-entropy-bits mrg)))
           (values #t h mrg cur))
         (values #f 0.0 0.0 last-nonce)))))
 

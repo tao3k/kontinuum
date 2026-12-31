@@ -73,8 +73,9 @@
                  c4-rewriter-stack-set-logit-entropy-sensor!)
         (only-in :tao3k/kontinuum/runtime/wavefront/exact-lmhead-pruner
                  exact-lmhead-pruner exact-lmhead-pruner?
-                 exact-lmhead-pruner-wave-nonce exact-lmhead-pruner-last-margin
-                 exact-margin->conservative-entropy-bits)
+                 exact-lmhead-pruner-wave-nonce exact-lmhead-pruner-last-margin)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/calibrated-pruner-and-resident-dflash-policy
+                 zpr-pruner-calibrated-entropy-bits)
         (only-in :tao3k/kontinuum/std/algorithms/entropy-tree-governor
                  entropy-tree-governor? entropy-governor-observe-silicon-entropy!)
         :tao3k/kontinuum/runtime/emmu-kv/types
@@ -412,7 +413,7 @@
                       (set! last-pn cur)
                       (entropy-governor-observe-silicon-entropy!
                         egov
-                        (exact-margin->conservative-entropy-bits
+                        (zpr-pruner-calibrated-entropy-bits
                           (exact-lmhead-pruner-last-margin p 0))))))))))))))
 
 (.def (EpistemicSessionWarmup. self [AlgorithmEngineBase.])

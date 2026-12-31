@@ -199,8 +199,6 @@
            (seen  (make-hash-table))
            (out   '())
            (cnt   0))
-      (for-each (lambda (s) (when (string? s) (hash-put! seen s #t))) focal-ids)
-      (for-each (lambda (s) (when (string? s) (hash-put! seen s #t))) exclude-ids)
       (def (try-add-neighbor! (nid : :string) (edge-code : :fixnum) (tag-sib? : :boolean) (wq : :fixnum))
         (when (and (fx< cnt max-neighbors)
                    (not (hash-ref seen nid #f)))
@@ -216,6 +214,8 @@
                   (hash-put! seen nid #t)
                   (set! out (cons (cons nid wq) out))
                   (set! cnt (fx+ cnt 1))))))))
+      (for-each (lambda (s) (when (string? s) (hash-put! seen s #t))) focal-ids)
+      (for-each (lambda (s) (when (string? s) (hash-put! seen s #t))) exclude-ids)
       ;; 1-hop positive lateral edges first (`DEPENDS_ON`, `SUPPORTS`, `MITIGATES`).
       (for-each
         (lambda (fid)

@@ -18,7 +18,12 @@
                  pre-wired-expert-slab-driver-inram-strided?
                  pre-wired-expert-slab-driver-coal-ready?
                  pre-wired-expert-slab-driver-surge-coal-ready?
-                 pre-wired-expert-slab-driver-surge-dflash-fastpath?))
+                 pre-wired-expert-slab-driver-surge-dflash-fastpath?
+                 pre-wired-expert-slab-driver-full-pyramid-live?)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/calibrated-pruner-and-resident-dflash-policy
+                 zpr-tau16-obs-valid?
+                 zpr-wide-horizon-probe-admissible?
+                 zpr-resident-coal-init-tau16-milli))
 
 (export
   dflash-effective-cal-scale
@@ -50,7 +55,11 @@
   dflash-init-tau-for-cert
   dflash-init-tau-for-regime
   %dflash-inram-strided?
+  %dflash-resident-zero-miss?
   %dflash-coal-ready?
+  dflash-zpr-tau16-obs-valid?
+  dflash-zpr-wide-horizon-probe-admissible?
+  dflash-zpr-resident-coal-init-tau16-milli
   dflash-frspec-head-size
   dflash-adaptive-frspec-k
   dflash-draft-frspec-k
@@ -125,16 +134,30 @@
 ;; Runtime live residency probes (require `pre-wired-expert-slab-driver` or dense `gpu-program`).
 ;; Dense models (`gpu-program?` with `has-moe? = #f`) are fully resident in RAM with zero
 ;; Over-RAM SSD expert-slab paging and therefore share the In-RAM DFlash residency path.
+(def (%dflash-resident-zero-miss? prog) => :boolean
+  (let ((pdrv (and prog (pre-wired-expert-slab-driver-for-prog prog))))
+    (cond
+      ((pre-wired-expert-slab-driver? pdrv)
+       (and (pre-wired-expert-slab-driver-full-pyramid-live? pdrv) #t))
+      ((and (gpu-program? prog) (not (gpu-program-has-moe? prog)))
+       #t)
+      (else #f))))
+
 (def (%dflash-inram-strided? prog) => :boolean
   (let ((pdrv (and prog (pre-wired-expert-slab-driver-for-prog prog))))
     (cond
       ((pre-wired-expert-slab-driver? pdrv)
        (and (or (pre-wired-expert-slab-driver-inram-strided? pdrv)
+                (pre-wired-expert-slab-driver-full-pyramid-live? pdrv)
                 (pre-wired-expert-slab-driver-surge-dflash-fastpath? pdrv))
             #t))
       ((and (gpu-program? prog) (not (gpu-program-has-moe? prog)))
        #t)
       (else #f))))
+
+(def dflash-zpr-tau16-obs-valid?              zpr-tau16-obs-valid?)
+(def dflash-zpr-wide-horizon-probe-admissible? zpr-wide-horizon-probe-admissible?)
+(def dflash-zpr-resident-coal-init-tau16-milli zpr-resident-coal-init-tau16-milli)
 
 (def (%dflash-coal-ready? prog) => :boolean
   (let ((pdrv (and prog (pre-wired-expert-slab-driver-for-prog prog))))

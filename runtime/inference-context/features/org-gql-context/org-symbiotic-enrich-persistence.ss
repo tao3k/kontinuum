@@ -173,13 +173,6 @@
               (upd-ht  (make-hash-table))  ;; `section-id -> hash-table of KEY -> NEW-VAL`
               (order   '())
               (applied 0))
-         (for-each
-           (lambda (h)
-             (let* ((props (.ref h 'properties))
-                    (sid   (%prop-ci props "ID")))
-               (when (and (string? sid) (fx> (string-length sid) 0))
-                 (hash-put! cur-ht sid props))))
-           hls)
          (def (get-current-val sid key)
            (let ((u (hash-ref upd-ht sid #f)))
              (if (and u (hash-key? u key))
@@ -195,6 +188,13 @@
                             t))))
                (hash-put! u key val)
                (set! applied (fx+ applied 1)))))
+         (for-each
+           (lambda (h)
+             (let* ((props (.ref h 'properties))
+                    (sid   (%prop-ci props "ID")))
+               (when (and (string? sid) (fx> (string-length sid) 0))
+                 (hash-put! cur-ht sid props))))
+           hls)
          (for-each
            (lambda (prop)
              (using (p prop :- llm-enrichment-proposal)

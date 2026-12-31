@@ -378,10 +378,6 @@
         (reads   '())
         (dpos    '())
         (opaque? #f))
-    (for-each (lambda (s) (when (symbol? s) (hash-put! pure-ht s #t)))
-              +default-pure-scheme-primitives+)
-    (for-each (lambda (s) (when (symbol? s) (hash-put! pure-ht s #t)))
-              extra-pure-syms)
     (def (add-read! k (pos : :fixnum))
       (unless (member k reads)
         (set! reads (cons k reads)))
@@ -460,6 +456,10 @@
             (for-each walk! tl))
            (else
             (for-each walk! tl))))))
+    (for-each (lambda (s) (when (symbol? s) (hash-put! pure-ht s #t)))
+              +default-pure-scheme-primitives+)
+    (for-each (lambda (s) (when (symbol? s) (hash-put! pure-ht s #t)))
+              extra-pure-syms)
     (for-each walk! body-forms)
     (values (reverse reads) dpos opaque?)))
 

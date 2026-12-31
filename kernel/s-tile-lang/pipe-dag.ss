@@ -409,11 +409,6 @@
          (has-xc?   #f)
          (deadlock? #f)
          (seq-idx   0))
-    (for-each (lambda (p)
-                (hash-put! free-t p 0.0)
-                (hash-put! wait-t p 0.0)
-                (hash-put! busy-t p 0.0))
-              all-trks)
     (def (op-dur trk mag tier)
       ;; Hockney/LogP hardware latency model: `alpha_issue (0.0045 us, ~8 AI Core cycles) + payload / rate`.
       ;; Strictly monotonic in bytes/FLOPs (no flat floor cliff) while preserving realistic pipe issue cost.
@@ -520,6 +515,11 @@
            (let ((t (fl+ (max-trks (role-tracks role)) pall-us)))
              (for-each (lambda (p) (hash-put! wait-t p (flmax (hash-ref wait-t p 0.0) t)))
                        (role-tracks role)))))))
+    (for-each (lambda (p)
+                (hash-put! free-t p 0.0)
+                (hash-put! wait-t p 0.0)
+                (hash-put! busy-t p 0.0))
+              all-trks)
     (let ((stream-ready?
             (lambda (stream)
               (and (pair? stream)

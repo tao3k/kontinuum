@@ -21,6 +21,7 @@ import BeyondTransformerEdvm.ElasticQ2DualTierSurgeLaw
 import BeyondTransformerEdvm.AdaptiveWaterfillQ2SpilloverLaw
 import BeyondTransformerEdvm.RateDistortionQ3SurgeAndGdnPrefixLaw
 import BeyondTransformerEdvm.TriTierZeroMissPyramidAndMmaSurgeLaw
+import BeyondTransformerEdvm.ZeroPingPongCalibratedPrunerAndResidentDflashLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -61,6 +62,7 @@ open BeyondTransformerEdvm.ElasticQ2DualTierSurgeLaw
 open BeyondTransformerEdvm.AdaptiveWaterfillQ2SpilloverLaw
 open BeyondTransformerEdvm.RateDistortionQ3SurgeAndGdnPrefixLaw
 open BeyondTransformerEdvm.TriTierZeroMissPyramidAndMmaSurgeLaw
+open BeyondTransformerEdvm.ZeroPingPongCalibratedPrunerAndResidentDflashLaw
 
 /-- Canonical 2-bit C-ABI encoding of `ResyncAction`:
     `0 = noop`, `1 = syncPrefill`, `2 = rollbackPrefix`, `3 = purgeReset`. -/
@@ -873,6 +875,35 @@ def kontEqTtpLumiShortlistPrewarm
   if ttpLumiShortlistPrewarmAdmissible
       (ir != 0) (sc != 0) (yld != 0) (slv != 0) kfr.toNat vsz.toNat prs.toNat swp.toNat
   then 1 else 0
+
+@[export kont_eq_zpr_pruner_calibrated_mbits]
+def kontEqZprPrunerCalibratedMbits (valid : UInt8) (marginMilli : UInt64) : UInt64 :=
+  UInt64.ofNat (zprPrunerCalibratedEntropyMbits (valid != 0) marginMilli.toNat)
+
+@[export kont_eq_zpr_resident_dflash_regime]
+def kontEqZprResidentDflashRegime
+    (ir fp cr : UInt8) (rk prs swp : UInt64) : UInt64 :=
+  if zprZeroMissResidentDflashRegime
+      (ir != 0) (fp != 0) (cr != 0) rk.toNat prs.toNat swp.toNat
+  then 1 else 0
+
+@[export kont_eq_zpr_tau16_obs_valid]
+def kontEqZprTau16ObsValid (ct tmb : UInt8) (ablk obsb : UInt64) : UInt64 :=
+  if zprTau16ObsValid (ct != 0) (tmb != 0) ablk.toNat obsb.toNat
+  then 1 else 0
+
+@[export kont_eq_zpr_wide_horizon_probe]
+def kontEqZprWideHorizonProbe
+    (cfg cur : UInt64) (cal : UInt8) (ow : UInt64) (rzm : UInt8)
+    (ep nk mvc : UInt64) : UInt64 :=
+  if zprWideHorizonProbeAdmissible
+      cfg.toNat cur.toNat (cal != 0) ow.toNat (rzm != 0) ep.toNat nk.toNat mvc.toNat
+  then 1 else 0
+
+@[export kont_eq_zpr_resident_coal_init_tau16]
+def kontEqZprResidentCoalInitTau16
+    (sl : UInt8) (lane t8 t16 : UInt64) : UInt64 :=
+  UInt64.ofNat (zprResidentCoalInitTau16Milli (sl != 0) lane.toNat t8.toNat t16.toNat)
 
 /-- `encodeResyncAction` is injective across all 4 `ResyncAction` constructors. -/
 theorem encode_resync_action_injective (a b : ResyncAction)

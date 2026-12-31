@@ -51,6 +51,7 @@
         "features/elastic-wavefront-moe/adaptive-waterfill-q2-policy"
         "features/elastic-wavefront-moe/rate-distortion-q3-surge-policy"
         "features/elastic-wavefront-moe/tri-tier-pyramid-policy"
+        "features/elastic-wavefront-moe/calibrated-pruner-and-resident-dflash-policy"
         "features/epistemic-wave-governor/types"
         "features/expert-planner/types"
         "features/expert-planner/planner"

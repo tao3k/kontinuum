@@ -36,5 +36,6 @@ roots = [
   "BeyondTransformerEdvm.AdaptiveWaterfillQ2SpilloverLaw",
   "BeyondTransformerEdvm.RateDistortionQ3SurgeAndGdnPrefixLaw",
   "BeyondTransformerEdvm.TriTierZeroMissPyramidAndMmaSurgeLaw",
+  "BeyondTransformerEdvm.ZeroPingPongCalibratedPrunerAndResidentDflashLaw",
   "BeyondTransformerEdvm.DomainEquivalenceOracle"
 ]

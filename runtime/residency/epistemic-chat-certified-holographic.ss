@@ -36,6 +36,8 @@
         :tao3k/kontinuum/runtime/wavefront/holographic-moe-corouter
         :tao3k/kontinuum/runtime/wavefront/logit-entropy-sensor
         :tao3k/kontinuum/runtime/wavefront/exact-lmhead-pruner
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/calibrated-pruner-and-resident-dflash-policy
+                 zpr-pruner-calibrated-entropy-bits)
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver-for-prog
                  pre-wired-expert-slab-driver-set-certificate!)
@@ -397,7 +399,7 @@
                  (cur (exact-lmhead-pruner-wave-nonce p)))
             (if (fx> cur last-pruner-nonce)
               (let* ((mrg (exact-lmhead-pruner-last-margin p 0))
-                     (h   (exact-margin->conservative-entropy-bits mrg)))
+                     (h   (zpr-pruner-calibrated-entropy-bits mrg)))
                 (values #t h h mrg 'pruner-margin cur))
               (values #f 0.0 0.0 0.0 'none last-pruner-nonce)))
           (values #f 0.0 0.0 0.0 'none last-pruner-nonce))))))

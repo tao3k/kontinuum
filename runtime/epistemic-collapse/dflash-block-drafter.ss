@@ -307,10 +307,18 @@
                                     (idx (cond ((fx<= eff 0) 0) ((fx= eff 1) 1) (else 2))))
                                (fxarithmetic-shift-left 1 idx)))))
                (t16-cal? (not (fx= (fxand e.tau16-obs-mask t16-bit) 0)))
-               (nblk     (dflash-bellman-horizon-block-size
+               (nblk0    (dflash-bellman-horizon-block-size
                            e.max-block-size e.block-size need-k nobs nsat
                            next-p (%dflash-tau-for-width e 8) (%dflash-tau-for-width e 16)
-                           c-d max-verify-cap t16-cal?)))
+                           c-d max-verify-cap t16-cal?))
+               (nblk     (if (and (fx= nblk0 8)
+                                  (dflash-zpr-wide-horizon-probe-admissible?
+                                    e.max-block-size e.block-size t16-cal? nobs
+                                    (%dflash-resident-zero-miss? e.prog)
+                                    (inexact->exact (round (fl* (flmax 0.0 (flmin 1.0 next-p)) 1000.0)))
+                                    need-k max-verify-cap))
+                           16
+                           nblk0)))
           (set! e.emp-p-ewma next-p)
           (set! e.diff-cal-b2-q16 (dflash-update-decoupled-b2-cal-q16 e.diff-cal-b2-q16 core-acc (fl+ 1.0 e.last-p1-prob) core-sw))
           (set! e.diff-cal-q16 (dflash-update-decoupled-frechet-cal-q16 e.diff-cal-q16 core-acc core-el core-sw))

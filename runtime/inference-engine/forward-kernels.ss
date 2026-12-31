@@ -678,7 +678,6 @@
                    hidden-io (make-f32vector hdim 0.0)))
          (xb     (make-f32vector hdim 0.0))
          (xb2    (make-f32vector hdim 0.0)))
-    (when (fx= slice-start 0) (forward-row-embed! m tok x))
     (def (run-layer! l lslot)
       (when (and (>= l slice-start) (< l slice-end))
         (when (fx= l slice-start)
@@ -690,6 +689,7 @@
           (%exec-ffn-or-moe! m (vector-ref lvec l) xb xb2 seq lslot
                              (not (or (not mask-or-u64) (and (integer? mask-or-u64) (<= mask-or-u64 0)))))
           (forward-row-layer-ffn-epilogue! m l seq xb xb2 x))))
+    (when (fx= slice-start 0) (forward-row-embed! m tok x))
     (if (and ad (> passes 1))
       (let ((ncore (- cend cstart)) (s-ref (make-f32vector hdim 0.0)))
         (let plp ((l 0)) (when (fx< l cstart) (run-layer! l l) (plp (fx+ l 1))))

@@ -183,10 +183,18 @@
      (set! e.tau-coal-regime? #t)
      (set! e.tau16-obs-mask 0)
      (do ((lane 0 (fx+ lane 1))) ((fx>= lane 3))
-       (f64vector-set! e.tau-b2-by-cert lane (dflash-init-tau-for-regime #t #t lane 2 #f))
-       (f64vector-set! e.tau-b4-by-cert lane (dflash-init-tau-for-regime #t #t lane 4 #f))
-       (f64vector-set! e.tau-b8-by-cert lane (dflash-init-tau-for-regime #t #t lane 8 #f))
-       (f64vector-set! e.tau-b16-by-cert lane (dflash-init-tau-for-regime #t #t lane 16 #f))))
+       (let* ((b8  (dflash-init-tau-for-regime #t #t lane 8 #f))
+              (b16 (dflash-init-tau-for-regime #t #t lane 16 #f))
+              (t16 (fl/ (exact->inexact
+                          (dflash-zpr-resident-coal-init-tau16-milli
+                            #f lane
+                            (inexact->exact (round (fl* b8 1000.0)))
+                            (inexact->exact (round (fl* b16 1000.0)))))
+                        1000.0)))
+         (f64vector-set! e.tau-b2-by-cert lane (dflash-init-tau-for-regime #t #t lane 2 #f))
+         (f64vector-set! e.tau-b4-by-cert lane (dflash-init-tau-for-regime #t #t lane 4 #f))
+         (f64vector-set! e.tau-b8-by-cert lane b8)
+         (f64vector-set! e.tau-b16-by-cert lane t16))))
     ((and (not ir?) e.tau-coal-regime?)
      (set! e.tau-inram-regime? #f)
      (set! e.tau-coal-regime? #f)
@@ -254,7 +262,7 @@
                   exec-cert-rank-opt
                   (%dflash-active-cert-rank e.prog))))
         (if (fx< rk 0)
-          (when (fx>= B 9)
+          (when (dflash-zpr-tau16-obs-valid? cold-tape? transient-miss-burst? e.block-size B)
             (when (fx= (fxand e.tau16-obs-mask 8) 0)
               (let* ((r0 (fl/ wave-ms (flmax 1.0 t1-ms)))
                      (r  (flmax (entropy-tree-governor-tau-b8 e.governor) (flmax 1.0 (flmin 6.0 r0)))))
@@ -267,33 +275,35 @@
                  (idx (cond ((fx<= eff 0) 0) ((fx= eff 1) 1) (else 2)))
                  (r0  (fl/ wave-ms (flmax 1.0 t1-ms)))
                  (bk  (dflash-hw-tau-bucket B))
-                 (tv  (case bk
-                        ((2)  e.tau-b2-by-cert)
-                        ((4)  e.tau-b4-by-cert)
-                        ((8)  e.tau-b8-by-cert)
-                        (else e.tau-b16-by-cert)))
-                 (b16-bit (fxarithmetic-shift-left 1 idx))
-                 (first16? (and (fx= bk 16) (fx= (fxand e.tau16-obs-mask b16-bit) 0)))
-                 (r   (if first16?
-                        (flmax 1.0 (flmin 6.0 r0))
-                        (dflash-robust-tau-obs-ratio (f64vector-ref tv idx) r0))))
-            (if first16?
-              (begin
-                (f64vector-set! e.tau-b16-by-cert idx r)
-                (set! e.tau16-obs-mask (fxior e.tau16-obs-mask b16-bit)))
-              (dflash-cert-stratified-tau-update! tv eff r))
-            (when (fx>= eff 2)
-              (set! e.lane2-obs (fx+ e.lane2-obs 1)))
-            (let-values (((m2 m4 m8 m16)
-                          (dflash-monotone-tau-quad
-                            (f64vector-ref e.tau-b2-by-cert idx)
-                            (f64vector-ref e.tau-b4-by-cert idx)
-                            (f64vector-ref e.tau-b8-by-cert idx)
-                            (f64vector-ref e.tau-b16-by-cert idx))))
-              (f64vector-set! e.tau-b2-by-cert idx m2)
-              (f64vector-set! e.tau-b4-by-cert idx m4)
-              (f64vector-set! e.tau-b8-by-cert idx m8)
-              (f64vector-set! e.tau-b16-by-cert idx m16)))))))
+                 (t16-valid? (dflash-zpr-tau16-obs-valid? cold-tape? transient-miss-burst? e.block-size B)))
+            (unless (and (fx= bk 16) (not t16-valid?))
+              (let* ((tv  (case bk
+                            ((2)  e.tau-b2-by-cert)
+                            ((4)  e.tau-b4-by-cert)
+                            ((8)  e.tau-b8-by-cert)
+                            (else e.tau-b16-by-cert)))
+                     (b16-bit (fxarithmetic-shift-left 1 idx))
+                     (first16? (and (fx= bk 16) t16-valid? (fx= (fxand e.tau16-obs-mask b16-bit) 0)))
+                     (r   (if first16?
+                            (flmax 1.0 (flmin 6.0 r0))
+                            (dflash-robust-tau-obs-ratio (f64vector-ref tv idx) r0))))
+                (if first16?
+                  (begin
+                    (f64vector-set! e.tau-b16-by-cert idx r)
+                    (set! e.tau16-obs-mask (fxior e.tau16-obs-mask b16-bit)))
+                  (dflash-cert-stratified-tau-update! tv eff r))
+                (when (fx>= eff 2)
+                  (set! e.lane2-obs (fx+ e.lane2-obs 1)))
+                (let-values (((m2 m4 m8 m16)
+                              (dflash-monotone-tau-quad
+                                (f64vector-ref e.tau-b2-by-cert idx)
+                                (f64vector-ref e.tau-b4-by-cert idx)
+                                (f64vector-ref e.tau-b8-by-cert idx)
+                                (f64vector-ref e.tau-b16-by-cert idx))))
+                  (f64vector-set! e.tau-b2-by-cert idx m2)
+                  (f64vector-set! e.tau-b4-by-cert idx m4)
+                  (f64vector-set! e.tau-b8-by-cert idx m8)
+                  (f64vector-set! e.tau-b16-by-cert idx m16)))))))))
   (void))
 
 ;; Unified POO-parameterized zero-regret online DFlash Renewal-Reward ROI gate
