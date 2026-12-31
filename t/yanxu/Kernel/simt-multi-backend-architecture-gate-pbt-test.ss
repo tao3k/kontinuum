@@ -467,7 +467,7 @@
       (check (object? cuda-rt.CudaFeatureContract) => #t)
       (check (procedure? cuda-rt.CudaFeatureIface?) => #t)
       (check (object? cuda-rt.CudaFeatureExports) => #t)
-      ;; 3. Static S-exp audit matching `gebril-yuanxu@60ad102e` `module-feature-interface?`
+      ;; 3. Static S-exp audit matching `gerbil-yuanxu@60ad102e` `module-feature-interface?`
       (let* ((read-forms
                (lambda (path)
                  (call-with-input-file path

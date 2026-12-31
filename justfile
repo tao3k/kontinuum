@@ -22,7 +22,7 @@ homebrew_openssl := if os() == "macos" { `command -v brew >/dev/null 2>&1 && bre
 darwin_host_macos := if os() == "macos" { `sw_vers -productVersion 2>/dev/null | awk -F. '{print $1".0"}'` } else { "" }
 darwin_cc_extra := if os() == "macos" { " -fno-asynchronous-unwind-tables -fno-unwind-tables -Wno-disabled-optimization" } else { " -Wno-disabled-optimization" }
 darwin_ld_extra := if os() == "macos" { " -Wl,-no_compact_unwind" } else { "" }
-darwin_env := if os() == "macos" { "env -u SDKROOT -u DEVELOPER_DIR -u CPATH -u LIBRARY_PATH MACOSX_DEPLOYMENT_TARGET='" + darwin_host_macos + "' MACOSX_DEPLOYMENT_TARGET_arm64_apple_darwin='" + darwin_host_macos + "' COMPILER_PATH=/usr/bin CPATH='" + homebrew_openssl + "/include' LIBRARY_PATH='" + homebrew_openssl + "/lib'" } else { "env" }
+darwin_env := if os() == "macos" { "env -u SDKROOT -u DEVELOPER_DIR -u CPATH -u LIBRARY_PATH MACOSX_DEPLOYMENT_TARGET='" + darwin_host_macos + "' MACOSX_DEPLOYMENT_TARGET_arm64_apple_darwin='" + darwin_host_macos + "' COMPILER_PATH=/usr/bin CPATH='" + homebrew_openssl + "/include' LIBRARY_PATH='" + homebrew_openssl + "/lib' PKG_CONFIG_PATH='" + homebrew_openssl + "/lib/pkgconfig:${PKG_CONFIG_PATH:-}'" } else { "env" }
 run_env := if os() == "macos" { darwin_env + " DYLD_FALLBACK_LIBRARY_PATH=\"" + native_runtime_dir + ":${DYLD_FALLBACK_LIBRARY_PATH:-}\"" } else { "env LD_LIBRARY_PATH=\"" + native_runtime_dir + ":${LD_LIBRARY_PATH:-}\"" }
 
 [group('discovery')]
