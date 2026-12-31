@@ -40,6 +40,7 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-multiquant-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-coalesced-ind-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/q3-rate-distortion-surge-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/q2-dual-tier-surge-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-split-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-split-grouped-tiles
@@ -94,6 +95,7 @@
           (emit-per-expert-sliced-moe-tiles-ast)
           (emit-per-expert-sliced-moe-multiquant-tiles-ast)
           (emit-per-expert-sliced-moe-coalesced-ind-tiles-ast)
+          (emit-q3-rate-distortion-surge-tiles-ast)
           (emit-q2-dual-tier-surge-tiles-ast)
           (emit-per-expert-sliced-moe-split-tiles-ast)
           (emit-per-expert-sliced-moe-split-grouped-tiles-ast)

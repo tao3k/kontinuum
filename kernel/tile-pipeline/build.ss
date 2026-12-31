@@ -112,6 +112,7 @@
         "features/attention-moe-ast/flash-gqa-ast"
         "features/decode-ssm-ast/fused-ext-ast"
         "features/graph-ast/compact-hc-amx-tiles"
+        "features/graph-ast/q3-rate-distortion-surge-tiles"
         "features/graph-ast/per-expert-sliced-moe-split-ind-tiles"
         "features/graph-ast/per-expert-sliced-moe-split-ind-mrow-tiles"
         "features/graph-ast/q2-eora-elastic-moe-tiles"

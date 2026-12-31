@@ -16,7 +16,18 @@
         (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.)
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver-for-prog pre-wired-expert-slab-driver-inram-strided?
-                 pre-wired-expert-slab-driver-gg-batch-cap)
+                 pre-wired-expert-slab-driver-gg-batch-cap pre-wired-expert-slab-driver-staging)
+        (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-transient-staging
+                 pre-wired-transient-staging pre-wired-transient-staging? pre-wired-transient-staging-lumi-slab)
+        (only-in :tao3k/kontinuum/runtime/wavefront/lumi-nocache-slab
+                 lumi-nocache-slab lumi-nocache-slab? lumi-nocache-slab-surge-cap lumi-nocache-slab-q2-surge-cap)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/rate-distortion-q3-surge-policy
+                 rdq-calm-surge-gdn-snapshot-admissible?
+                 rdq-recurrent-anchor-kv-coherent?)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
+                 host-os-detailed-memory-telemetry
+                 host-memory-telemetry-kernel-pressure-level
+                 host-memory-telemetry-swapout-pages-per-s)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/decode-optimality-policy
                  shannon-bpat-inram-prefill-chunk-cap)
         (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner
@@ -166,12 +177,24 @@
                           (fxmax 0 (fxmin (fx- n-pids 1) (fx- n-pids eph-tail)))
                           (fxmax 0 (fx- n-pids 1))))
              (bp0       (residency-wave-budget-pressure budget))
+             (bp0-tier  (cond ((eq? bp0 'nominal) 0) ((eq? bp0 'critical) 2) (else 1)))
              (pdrv-pf0  (pre-wired-expert-slab-driver-for-prog prog))
-             (inram-pf? (and pdrv-pf0 (pre-wired-expert-slab-driver-inram-strided? pdrv-pf0)))
-             ;; `SB-55b` (`RED-NEG-SB-65`): In-RAM strided recurrent GDN snapshots (~6 MiB) are admissible
-             ;; at `pressure <= 'warn` and fail closed strictly at `'critical`, preventing Turn 2..1000 re-prefill.
-             (nominal?  (or (eq? bp0 'nominal) (and inram-pf? (not (eq? bp0 'critical)))))
+             (inram-pf? (and pdrv-pf0 (pre-wired-expert-slab-driver-inram-strided? pdrv-pf0) #t))
+             (surge-pf? (let ((stg0 (and pdrv-pf0 (pre-wired-expert-slab-driver-staging pdrv-pf0))))
+                          (and (pre-wired-transient-staging? stg0)
+                               (let ((ls0 (pre-wired-transient-staging-lumi-slab (:- stg0 pre-wired-transient-staging))))
+                                 (and (lumi-nocache-slab? ls0)
+                                      (or (fx> (lumi-nocache-slab-surge-cap (:- ls0 lumi-nocache-slab)) 0)
+                                          (fx> (lumi-nocache-slab-q2-surge-cap (:- ls0 lumi-nocache-slab)) 0)))))))
+             (tel-pf0   (and (fx= bp0-tier 1) (or inram-pf? surge-pf?) (host-os-detailed-memory-telemetry)))
+             (os-prs0   (if tel-pf0 (host-memory-telemetry-kernel-pressure-level tel-pf0) 0))
+             (os-swp0   (if tel-pf0 (host-memory-telemetry-swapout-pages-per-s tel-pf0) 0))
+             ;; `RDQ-4`: Calm Elastic-Surge & In-RAM recurrent GDN snapshots (`~6 MiB`) stay
+             ;; admissible under `'warn` iff OS pressure == 0 and swapout == 0 (fail-closed on `'critical`!).
+             (nominal?  (rdq-calm-surge-gdn-snapshot-admissible? bp0-tier inram-pf? surge-pf? os-prs0 os-swp0))
              (cur-pos   (:- (gpu-prog-pos prog) :fixnum))
+             (oopp-cmp? (and (gpu-prog-oopp-compacted? prog) #t))
+             (clean-pf0 (full-rt-worker-ctx-last-clean-pf-len w))
              (live-ok?  (and (fx> (full-rt-worker-ctx-live-kv-len w) 0)
                              (fx= cur-pos (full-rt-worker-ctx-live-kv-len w))))
              (live-toks (if live-ok? (reverse (full-rt-worker-ctx-live-kv-rev w)) '()))
@@ -183,10 +206,12 @@
              (sys-len   (length (full-rt-worker-ctx-sys-pf-toks w)))
              (sys-anc   (if (and has-rec? nominal?) (%frt-system-prefix-len rt turns-str think? pids n-pids) 0))
              (pf-ok?    (and (fx>= (full-rt-worker-ctx-prefix-slot-id w) 0)
-                             (wave-gov-snapshot-kv-coherent? live-ok? live-lcp clen)
+                             (rdq-recurrent-anchor-kv-coherent?
+                               live-ok? live-lcp clen has-rec? oopp-cmp? clean-pf0 cur-pos)
                              (%frt-prefix? (full-rt-worker-ctx-prefix-pf-toks w) pids)))
              (mt-ok?    (and (fx>= (full-rt-worker-ctx-mt-slot-id w) 0)
-                             (wave-gov-snapshot-kv-coherent? live-ok? live-lcp mt-len)
+                             (rdq-recurrent-anchor-kv-coherent?
+                               live-ok? live-lcp mt-len has-rec? oopp-cmp? clean-pf0 cur-pos)
                              (%frt-prefix? (full-rt-worker-ctx-mt-pf-toks w) pids)))
              (sys-ok?   (and has-rec? (fx>= (full-rt-worker-ctx-sys-slot-id w) 0) (fx> sys-len 0)
                              (%frt-prefix? (full-rt-worker-ctx-sys-pf-toks w) pids))))

@@ -111,7 +111,16 @@
         %lean-aqs-dflash-miss
         %lean-aqs-half2-off
         %lean-aqs-split-q2-kib
-        %lean-aqs-split-bit63)
+        %lean-aqs-split-bit63
+        %lean-rdq-tier-part
+        %lean-rdq-h2-off
+        %lean-rdq-q3-kib
+        %lean-rdq-tag-ok
+        %lean-rdq-mrow-ld
+        %lean-rdq-gdn-ok
+        %lean-rdq-anc-ok
+        %lean-rdq-ref-ok
+        %lean-rdq-rep-bud)
 
 (begin-foreign
   (namespace ("tao3k/kontinuum/dev/verify-lean-scheme-equivalence#"
@@ -196,7 +205,16 @@
               %lean-aqs-dflash-miss
               %lean-aqs-half2-off
               %lean-aqs-split-q2-kib
-              %lean-aqs-split-bit63))
+              %lean-aqs-split-bit63
+              %lean-rdq-tier-part
+              %lean-rdq-h2-off
+              %lean-rdq-q3-kib
+              %lean-rdq-tag-ok
+              %lean-rdq-mrow-ld
+              %lean-rdq-gdn-ok
+              %lean-rdq-anc-ok
+              %lean-rdq-ref-ok
+              %lean-rdq-rep-bud))
   (c-declare #<<END-C
 #include <dlfcn.h>
 #include <stdint.h>
@@ -286,6 +304,15 @@ static uint64_t (*g_fn_aqs_df_miss)(uint8_t, uint8_t, uint64_t, uint64_t, uint64
 static uint64_t (*g_fn_aqs_h2_off)(uint64_t) = NULL;
 static uint64_t (*g_fn_aqs_sg_kib)(uint64_t, uint64_t) = NULL;
 static uint64_t (*g_fn_aqs_sg_b63)(uint8_t, uint8_t, uint8_t, uint8_t, uint64_t) = NULL;
+static uint64_t (*g_fn_rdq_part)(uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_rdq_h2_off)(uint64_t) = NULL;
+static uint64_t (*g_fn_rdq_q3_kib)(uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_rdq_tag_ok)(uint8_t, uint8_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_rdq_mrow_ld)(uint64_t) = NULL;
+static uint64_t (*g_fn_rdq_gdn_ok)(uint8_t, uint8_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_rdq_anc_ok)(uint8_t, uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_rdq_ref_ok)(uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_rdq_rep_bud)(uint64_t) = NULL;
 
 static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     if (g_fn_resync != NULL) return 1;
@@ -394,6 +421,15 @@ static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     g_fn_aqs_h2_off   = dlsym(h, "kont_eq_aqs_q2_half2_magic_signed_off");
     g_fn_aqs_sg_kib   = dlsym(h, "kont_eq_aqs_split_gu_q2_slice_kib");
     g_fn_aqs_sg_b63   = dlsym(h, "kont_eq_aqs_split_ind_bit63_admissible");
+    g_fn_rdq_part     = dlsym(h, "kont_eq_rdq_tier_partition_packed");
+    g_fn_rdq_h2_off   = dlsym(h, "kont_eq_rdq_q3_half2_magic_offset");
+    g_fn_rdq_q3_kib   = dlsym(h, "kont_eq_rdq_q3_slice_kib");
+    g_fn_rdq_tag_ok   = dlsym(h, "kont_eq_rdq_addr_tag_admissible");
+    g_fn_rdq_mrow_ld  = dlsym(h, "kont_eq_rdq_single_read_mrow_loads");
+    g_fn_rdq_gdn_ok   = dlsym(h, "kont_eq_rdq_calm_surge_gdn_snapshot");
+    g_fn_rdq_anc_ok   = dlsym(h, "kont_eq_rdq_recurrent_anchor_coherent");
+    g_fn_rdq_ref_ok   = dlsym(h, "kont_eq_rdq_retained_refresh_admissible");
+    g_fn_rdq_rep_bud  = dlsym(h, "kont_eq_rdq_layer_replace_budget");
     return (g_fn_resync && g_fn_root_w && g_fn_horizon &&
             g_fn_scratch && g_fn_ewma && g_fn_regime &&
             g_fn_sc3_ucap && g_fn_quot_acc && g_fn_coexist && g_fn_latent &&
@@ -416,7 +452,10 @@ static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
             g_fn_eqd_resize && g_fn_eqd_cert && g_fn_eqd_ucap && g_fn_eqd_root_fl &&
             g_fn_aqs_wf_part && g_fn_aqs_t1_spill && g_fn_aqs_t1_prom &&
             g_fn_aqs_prn_feed && g_fn_aqs_df_miss && g_fn_aqs_h2_off &&
-            g_fn_aqs_sg_kib && g_fn_aqs_sg_b63) ? 1 : 0;
+            g_fn_aqs_sg_kib && g_fn_aqs_sg_b63 &&
+            g_fn_rdq_part && g_fn_rdq_h2_off && g_fn_rdq_q3_kib &&
+            g_fn_rdq_tag_ok && g_fn_rdq_mrow_ld && g_fn_rdq_gdn_ok &&
+            g_fn_rdq_anc_ok && g_fn_rdq_ref_ok && g_fn_rdq_rep_bud) ? 1 : 0;
 }
 
 static int64_t kont_call_resync(int so, int es, int cg, int64_t db, int64_t da, int64_t tp) {
@@ -735,6 +774,35 @@ static int64_t kont_call_aqs_sg_kib(int64_t H, int64_t ff) {
 static int64_t kont_call_aqs_sg_b63(int agn, int aun, int agq, int auq, int64_t fl) {
     return (int64_t)g_fn_aqs_sg_b63((uint8_t)agn, (uint8_t)aun, (uint8_t)agq, (uint8_t)auq, (uint64_t)fl);
 }
+static int64_t kont_call_rdq_part(int q3s, int q2s, int64_t sm, int64_t bc, int64_t nl, int64_t ne,
+                                  int64_t tk, int64_t q4k, int64_t q3k, int64_t q2k, int64_t ws) {
+    return (int64_t)g_fn_rdq_part((uint8_t)q3s, (uint8_t)q2s, (uint64_t)sm, (uint64_t)bc, (uint64_t)nl,
+                                  (uint64_t)ne, (uint64_t)tk, (uint64_t)q4k, (uint64_t)q3k, (uint64_t)q2k, (uint64_t)ws);
+}
+static int64_t kont_call_rdq_h2_off(int64_t c) {
+    return (int64_t)g_fn_rdq_h2_off((uint64_t)c);
+}
+static int64_t kont_call_rdq_q3_kib(int64_t H, int64_t ff) {
+    return (int64_t)g_fn_rdq_q3_kib((uint64_t)H, (uint64_t)ff);
+}
+static int64_t kont_call_rdq_tag_ok(int agn, int aun, int64_t tg, int64_t tu, int64_t fl) {
+    return (int64_t)g_fn_rdq_tag_ok((uint8_t)agn, (uint8_t)aun, (uint64_t)tg, (uint64_t)tu, (uint64_t)fl);
+}
+static int64_t kont_call_rdq_mrow_ld(int64_t cnt) {
+    return (int64_t)g_fn_rdq_mrow_ld((uint64_t)cnt);
+}
+static int64_t kont_call_rdq_gdn_ok(int ir, int sg, int64_t bp, int64_t pr, int64_t sw) {
+    return (int64_t)g_fn_rdq_gdn_ok((uint8_t)ir, (uint8_t)sg, (uint64_t)bp, (uint64_t)pr, (uint64_t)sw);
+}
+static int64_t kont_call_rdq_anc_ok(int lo, int hr, int oc, int64_t ll, int64_t sl, int64_t lc, int64_t cp) {
+    return (int64_t)g_fn_rdq_anc_ok((uint8_t)lo, (uint8_t)hr, (uint8_t)oc, (uint64_t)ll, (uint64_t)sl, (uint64_t)lc, (uint64_t)cp);
+}
+static int64_t kont_call_rdq_ref_ok(int64_t oe, int64_t le, int64_t pr, int64_t sw) {
+    return (int64_t)g_fn_rdq_ref_ok((uint64_t)oe, (uint64_t)le, (uint64_t)pr, (uint64_t)sw);
+}
+static int64_t kont_call_rdq_rep_bud(int64_t cap) {
+    return (int64_t)g_fn_rdq_rep_bud((uint64_t)cap);
+}
 END-C
 )
   (define %oracle-load! (c-lambda (UTF-8-string UTF-8-string) int "kont_oracle_load"))
@@ -818,7 +886,16 @@ END-C
   (define %lean-aqs-dflash-miss (c-lambda (int int int64 int64 int64 int64) int64 "kont_call_aqs_df_miss"))
   (define %lean-aqs-half2-off (c-lambda (int64) int64 "kont_call_aqs_h2_off"))
   (define %lean-aqs-split-q2-kib (c-lambda (int64 int64) int64 "kont_call_aqs_sg_kib"))
-  (define %lean-aqs-split-bit63 (c-lambda (int int int int int64) int64 "kont_call_aqs_sg_b63")))
+  (define %lean-aqs-split-bit63 (c-lambda (int int int int int64) int64 "kont_call_aqs_sg_b63"))
+  (define %lean-rdq-tier-part (c-lambda (int int int64 int64 int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_rdq_part"))
+  (define %lean-rdq-h2-off (c-lambda (int64) int64 "kont_call_rdq_h2_off"))
+  (define %lean-rdq-q3-kib (c-lambda (int64 int64) int64 "kont_call_rdq_q3_kib"))
+  (define %lean-rdq-tag-ok (c-lambda (int int int64 int64 int64) int64 "kont_call_rdq_tag_ok"))
+  (define %lean-rdq-mrow-ld (c-lambda (int64) int64 "kont_call_rdq_mrow_ld"))
+  (define %lean-rdq-gdn-ok (c-lambda (int int int64 int64 int64) int64 "kont_call_rdq_gdn_ok"))
+  (define %lean-rdq-anc-ok (c-lambda (int int int int64 int64 int64 int64) int64 "kont_call_rdq_anc_ok"))
+  (define %lean-rdq-ref-ok (c-lambda (int64 int64 int64 int64) int64 "kont_call_rdq_ref_ok"))
+  (define %lean-rdq-rep-bud (c-lambda (int64) int64 "kont_call_rdq_rep_bud")))
 
 (def (%lcg-next (s : :fixnum)) => :fixnum
   (fxand (fx+ (fx* (fxand s #x7fffff) 1103515245) 12345) #x3fffffff))
@@ -1795,8 +1872,90 @@ END-C
                   (if (ewm.aqs-split-ind-bit63-admissible? agn? aun? agq? auq? fl) 1 0)
                   (%lean-aqs-split-bit63 (if agn? 1 0) (if aun? 1 0) (if agq? 1 0) (if auq? 1 0) fl)
                   (list agn? aun? agq? auq? fl)))
+          ;; 82. `rdqRateDistortionTierPartitionPacked` (`RDQ-1`)
+          (let* ((q3s? (fx> (next-r! 5) 0))
+                 (q2s? (fx> (next-r! 5) 0))
+                 (sm   (if (fx= (next-r! 10) 0) 0 (next-r! 12000)))
+                 (ne   (if (fx= (next-r! 12) 0) 0 (fx+ 1 (next-r! 256))))
+                 (bc   (next-r! (fx+ ne 16)))
+                 (nl   (if (fx= (next-r! 12) 0) 0 (fx+ 1 (next-r! 48))))
+                 (tk   (next-r! 16))
+                 (q4k  (if (fx= (next-r! 12) 0) 0 (fx+ 256 (next-r! 4096))))
+                 (q3k  (if (fx= (next-r! 12) 0) 0 (fx+ 192 (next-r! 4096))))
+                 (q2k  (if (fx= (next-r! 12) 0) 0 (fx+ 128 (next-r! 4096))))
+                 (ws   (if (fx= (next-r! 10) 0) 0 (next-r! (fx+ ne 32)))))
+            (chk! "rdq-rate-distortion-tier-partition"
+                  (ewm.rdq-rate-distortion-tier-partition-packed q3s? q2s? sm bc nl ne tk q4k q3k q2k ws)
+                  (%lean-rdq-tier-part (if q3s? 1 0) (if q2s? 1 0) sm bc nl ne tk q4k q3k q2k ws)
+                  (list q3s? q2s? sm bc nl ne tk q4k q3k q2k ws)))
+          ;; 83. `rdqQ3Half2MagicDecodeOffset` (`RDQ-2a`)
+          (let ((c (next-r! 64)))
+            (chk! "rdq-q3-half2-magic-offset"
+                  (ewm.rdq-q3-half2-magic-decode-offset c)
+                  (%lean-rdq-h2-off c)
+                  (list c)))
+          ;; 84. `rdqQ3SliceKib` (`RDQ-2b`)
+          (let* ((H  (if (fx= (next-r! 4) 0) (next-r! 4096) (fx* 32 (next-r! 160))))
+                 (ff (if (fx= (next-r! 4) 0) (next-r! 2048) (fx* 32 (next-r! 96)))))
+            (chk! "rdq-q3-slice-kib"
+                  (ewm.rdq-q3-slice-kib H ff)
+                  (%lean-rdq-q3-kib H ff)
+                  (list H ff)))
+          ;; 85. `rdqAddrTagAdmissible` (`RDQ-2c`)
+          (let* ((agn? (fx> (next-r! 6) 0))
+                 (aun? (fx> (next-r! 6) 0))
+                 (tg   (next-r! 5))
+                 (tu   (if (fx= (next-r! 2) 0) tg (next-r! 5)))
+                 (fl   (if (fx= (next-r! 3) 0) 65536 (next-r! 80000))))
+            (chk! "rdq-addr-tag-admissible"
+                  (if (ewm.rdq-addr-tag-admissible? agn? aun? tg tu fl) 1 0)
+                  (%lean-rdq-tag-ok (if agn? 1 0) (if aun? 1 0) tg tu fl)
+                  (list agn? aun? tg tu fl)))
+          ;; 86. `rdqSingleReadMrowWeightLoads` (`RDQ-3`)
+          (let ((cnt (next-r! 8)))
+            (chk! "rdq-single-read-mrow-loads"
+                  (ewm.rdq-single-read-mrow-weight-loads cnt)
+                  (%lean-rdq-mrow-ld cnt)
+                  (list cnt)))
+          ;; 87. `rdqCalmSurgeGdnSnapshotAdmissible` (`RDQ-4a`)
+          (let* ((bp (next-r! 4))
+                 (ir? (fx= (next-r! 2) 1))
+                 (sg? (fx= (next-r! 2) 1))
+                 (pr  (if (fx= (next-r! 5) 0) (fx+ 1 (next-r! 2)) 0))
+                 (sw  (if (fx= (next-r! 5) 0) (fx+ 1 (next-r! 3)) 0)))
+            (chk! "rdq-calm-surge-gdn-snapshot"
+                  (if (ewm.rdq-calm-surge-gdn-snapshot-admissible? bp ir? sg? pr sw) 1 0)
+                  (%lean-rdq-gdn-ok (if ir? 1 0) (if sg? 1 0) bp pr sw)
+                  (list bp ir? sg? pr sw)))
+          ;; 88. `rdqRecurrentAnchorKvCoherent` (`RDQ-4b`)
+          (let* ((lo? (fx= (next-r! 2) 1))
+                 (hr? (fx= (next-r! 2) 1))
+                 (oc? (fx= (next-r! 4) 0))
+                 (ll  (next-r! 1024))
+                 (sl  (if (fx= (next-r! 8) 0) 0 (next-r! 1024)))
+                 (lc  (next-r! 1024))
+                 (cp  (next-r! 1024)))
+            (chk! "rdq-recurrent-anchor-coherent"
+                  (if (ewm.rdq-recurrent-anchor-kv-coherent? lo? ll sl hr? oc? lc cp) 1 0)
+                  (%lean-rdq-anc-ok (if lo? 1 0) (if hr? 1 0) (if oc? 1 0) ll sl lc cp)
+                  (list lo? ll sl hr? oc? lc cp)))
+          ;; 89. `rdqRetainedRefreshAdmissible` (`RDQ-5a`)
+          (let* ((oe (next-r! 128))
+                 (le (if (fx= (next-r! 2) 0) oe (next-r! 128)))
+                 (pr (if (fx= (next-r! 6) 0) 1 0))
+                 (sw (if (fx= (next-r! 6) 0) 1 0)))
+            (chk! "rdq-retained-refresh-admissible"
+                  (if (ewm.rdq-retained-refresh-admissible? oe le pr sw) 1 0)
+                  (%lean-rdq-ref-ok oe le pr sw)
+                  (list oe le pr sw)))
+          ;; 90. `rdqLayerReplaceBudget` (`RDQ-5b`)
+          (let ((cap (next-r! 256)))
+            (chk! "rdq-layer-replace-budget"
+                  (ewm.rdq-layer-replace-budget cap)
+                  (%lean-rdq-rep-bud cap)
+                  (list cap)))
           (lp (fx+ i 1))))
-      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=81 samples_per_law=" samples
+      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=90 samples_per_law=" samples
                  " total_checks=" total " mismatches=" mismatches)
       total)))
 

@@ -86,7 +86,8 @@
    (pressure-drops   : :fixnum)
    (midturn-blits    : :fixnum)
    (midturn-wave-ep  : :fixnum)
-   (midturn-wave-cnt : :fixnum))
+   (midturn-wave-cnt : :fixnum)
+   (last-refresh-obs : :fixnum))
   transparent: #t
   final: #t
   id: tao3k/kontinuum#ontology-intent-residency-bank)
@@ -143,7 +144,7 @@
             (let* ((E  (pre-wired-slab-layer-n-experts (:- (vector-ref lays 0) pre-wired-slab-layer)))
                    (bk (make-ontology-intent-residency-bank
                          d nl E (make-default-context-ontology-contract)
-                         (make-hash-table) '() '() #f 0 0 0 0 0 0 0 -1 0)))
+                         (make-hash-table) '() '() #f 0 0 0 0 0 0 0 -1 0 -1)))
               (pre-wired-expert-slab-driver-set-observe-hook!
                 (lambda (d0 li B K E0 ids ws)
                   (when (eq? d0 d) (%observe-router-for-ontology! bk li B K E0 ids ws))))
@@ -376,9 +377,8 @@
           (when (and sp? (fx>= tup 0)) (gpu-prog-free-buf! prog tup))
           (when (fx>= tdn 0) (gpu-prog-free-buf! prog tdn)))))))
 
-;; Compute Dual-Tier (`Q4` Hot Core + `Q2_0_OPT` Warm Tail) Surge caps via `AQS-1`
-;; exact integer water-filling (`100%` exact `Q4` when compact, minimal `Q4->Q2`
-;; trade-off when wide, strictly inside calm `OEH-1` Surge RAM envelope!).
+;; Compute Rate-Distortion Optimal Dual-Tier (`Q4` Hot Core + `Q3_NU32` 14 B/32 or `Q2_0_OPT` 10 B/32)
+;; Surge caps via `RDQ-1` exact integer water-filling (`0 B` extra RAM above calm `OEH-1` envelope!).
 (def (%compute-dual-tier-surge-caps
        (bk : ontology-intent-residency-bank) (ls : lumi-nocache-slab)
        env (max-c : :fixnum))
@@ -396,13 +396,15 @@
                    (pre-wired-slab-layer-up-stride lay0)
                    (pre-wired-slab-layer-dn-stride lay0)))
          (q4k   (:- (quotient (+ sbyte 1023) 1024) :fixnum))
+         (q3k   (ewm.rdq-q3-slice-kib H ffe))
          (q2k   (ewm.aqs-split-gu-q2-slice-kib H ffe))
          (smib  (ewm.oeh-adaptive-envelope-plan-surge-extra-mib env))
+         (q3ok?   (and (lumi-nocache-slab-q3-supported? ls) (fx> q3k 0)))
          (q2ok?   (and (lumi-nocache-slab-q2-supported? ls) (fx> q2k 0)))
          (ws-need (if (fx<= max-c 0)
                     0
                     (ewm.swu-working-set-surge-target (fxmax 0 (fx- E bcap)) bcap E K (fx+ max-c K) #t))))
-    (ewm.aqs-waterfill-dual-tier-partition q2ok? smib bcap nl E K q4k q2k ws-need)))
+    (ewm.rdq-rate-distortion-tier-partition q3ok? q2ok? smib bcap nl E K q4k q3k q2k ws-need)))
 
 (def (%sync-driver-surge-extra! (drv : pre-wired-expert-slab-driver)
                                 (q4-extra : :fixnum) (q2-extra : :fixnum := 0)) => :void
@@ -496,15 +498,15 @@
                 (let ((cs (%top-concept-experts-for-layer bk pool l focal-concepts E)))
                   (vector-set! cands-v l cs)
                   (when (fx> (length cs) max-c) (set! max-c (length cs))))))
-            ;; Dual-Tier Shannon Water-Filling Surge sizing (`EQD-1`): strictly inside calm
-            ;; `OEH-1` Surge RAM (`0 B` extra RAM, `0` empty Surge when `max-c == 0`).
-            (let-values (((want-q4 want-q2) (%compute-dual-tier-surge-caps bk ls env max-c)))
+            ;; Rate-Distortion Optimal Dual-Tier Surge sizing (`RDQ-1`): selects `Q3_NU32`
+            ;; (`14 B/32`, `15.59 dB`) when coverage >= 85% or covers `want`, else `Q2_0_OPT`.
+            (let-values (((want-tier want-q4 want-q2) (%compute-dual-tier-surge-caps bk ls env max-c)))
               (cond
                 ((fx<= scap 0)
                  (lumi-nocache-slab-unload-surge! ls ufn)
                  (%sync-driver-surge-extra! drv 0 0))
                 ((and (fx> (fx+ want-q4 want-q2) 0)
-                      (lumi-nocache-slab-mount-dual-surge! ls E want-q4 want-q2 ufn))
+                      (lumi-nocache-slab-mount-dual-surge! ls E want-q4 want-q2 ufn comp-tier: want-tier))
                  (let ((owner-tag (if (pair? focal-concepts) (car focal-concepts) "intent"))
                        (rle2s     (pre-wired-transient-staging-ring-le2s stg)))
                    (%with-q2-transient-stg ls (fx> want-q2 0)
@@ -615,7 +617,9 @@
                    (%sync-driver-surge-extra!
                      drv (lumi-nocache-slab-surge-cap ls) (lumi-nocache-slab-q2-surge-cap ls))
                    (set! (ontology-intent-residency-bank-hot-loaded-exps bk)
-                     (fx+ (ontology-intent-residency-bank-hot-loaded-exps bk) loaded)))))))))
+                     (fx+ (ontology-intent-residency-bank-hot-loaded-exps bk) loaded))
+                   (set! (ontology-intent-residency-bank-last-refresh-obs bk)
+                     (ontology-intent-residency-bank-observations bk)))))))))
       (let ((all-pred-c (append focal-concepts nbr-ids)))
         (do ((l 0 (fx+ l 1))) ((fx>= l nl))
           (vector-set! preds-vec l (map car (%top-concept-experts-for-layer bk pool l all-pred-c 6)))))
@@ -710,16 +714,21 @@
 ;; fills open `Q4` -> open `Q2` -> hysteresis `Q4` replace (with `0-NVMe` `Q4 -> Q2` victim
 ;; demotion!) -> hysteresis `Q2` replace, using `0-NVMe` Tier-2 blits/requants first.
 (def (ontology-intent-refresh-surge!
-       (bk : ontology-intent-residency-bank) (focal-concepts : :list)) => :fixnum
+       (bk : ontology-intent-residency-bank) (focal-concepts : :list)
+       force?: (force? : :boolean := #f)) => :fixnum
   (let* ((drv   (ontology-intent-residency-bank-drv bk))
          (pool  (:- (pre-wired-expert-slab-driver-pool drv) pre-wired-pool-state))
          (stg   (:- (pre-wired-expert-slab-driver-staging drv) pre-wired-transient-staging))
          (lslab (pre-wired-transient-staging-lumi-slab stg))
          (tel   (host-os-detailed-memory-telemetry))
          (prs   (host-memory-telemetry-kernel-pressure-level tel))
-         (swp   (host-memory-telemetry-swapout-pages-per-s tel)))
+         (swp   (host-memory-telemetry-swapout-pages-per-s tel))
+         (obs   (ontology-intent-residency-bank-observations bk))
+         (lobs  (ontology-intent-residency-bank-last-refresh-obs bk)))
     (set! (ontology-intent-residency-bank-active-focals bk) focal-concepts)
-    (if (or (fx> prs 0) (fx> swp 0)
+    (if (or (and (not force?)
+                 (not (ewm.rdq-retained-refresh-admissible? obs lobs prs swp)))
+            (fx> prs 0) (fx> swp 0)
             (not (and (lumi-nocache-slab? lslab)
                       (or (fx> (lumi-nocache-slab-surge-cap (:- lslab lumi-nocache-slab)) 0)
                           (fx> (lumi-nocache-slab-q2-surge-cap (:- lslab lumi-nocache-slab)) 0)))))
@@ -727,10 +736,12 @@
       (let* ((ls     (:- lslab lumi-nocache-slab))
              (cur-q4 (lumi-nocache-slab-surge-cap ls))
              (cur-q2 (lumi-nocache-slab-q2-surge-cap ls))
+             (max-r4 (ewm.rdq-layer-replace-budget cur-q4))
+             (max-r2 (ewm.rdq-layer-replace-budget cur-q2))
              (lays   (pre-wired-expert-slab-driver-layers drv))
              (nl     (ontology-intent-residency-bank-n-layers bk))
              (owner  (if (pair? focal-concepts) (car focal-concepts) "intent"))
-             (hyst   25)
+             (hyst   50)
              (sup0   (pre-wired-expert-slab-driver-split-up drv))
              (preds-v (make-vector nl '()))
              (loaded 0))
@@ -793,6 +804,7 @@
                                                        (vlp (fx+ s 1) bs ba)))))
                                                (values -1 2000000000))))
                                  (if (and (fx>= vic4 0)
+                                          (fx< rep4 max-r4)
                                           (ewm.srm-surge-replace-admissible?
                                             #f #f #f prs swp rep4 cur-q4 c-aff va4 hyst))
                                    (begin
@@ -826,6 +838,7 @@
                                                              (if (fx< va ba) (vlp2 (fx+ s 1) s va) (vlp2 (fx+ s 1) bs ba)))
                                                            (vlp2 (fx+ s 1) bs ba)))))))
                                        (when (and (fx>= vic2 0)
+                                                  (fx< rep2 max-r2)
                                                   (ewm.srm-surge-replace-admissible?
                                                     #f #f #f prs swp rep2 cur-q2 c-aff va2 hyst))
                                          (u8vector-set! pin2 vic2 1)
@@ -871,6 +884,7 @@
         (pre-wired-transient-set-ontology-preds! stg preds-v)
         (set! (ontology-intent-residency-bank-hot-loaded-exps bk)
           (fx+ (ontology-intent-residency-bank-hot-loaded-exps bk) loaded))
+        (set! (ontology-intent-residency-bank-last-refresh-obs bk) obs)
         loaded))))
 
 ;; Retained-Turn Dynamic Dual-Tier Surge Expansion (`Law EQD-3`):
@@ -905,7 +919,7 @@
              (max-c  (let lp ((l 0) (m 0))
                        (if (fx>= l nl) m
                          (lp (fx+ l 1) (fxmax m (length (%top-concept-experts-for-layer bk pool l focal-concepts E))))))))
-        (let-values (((wq4 wq2) (%compute-dual-tier-surge-caps bk ls env max-c)))
+        (let-values (((_wt wq4 wq2) (%compute-dual-tier-surge-caps bk ls env max-c)))
           (let ((act (ewm.eqd-retained-surge-resize-action
                        (lumi-nocache-slab-closed? ls) (fx> cur-c 0) prs swp cur-c (fx+ wq4 wq2))))
             (cond

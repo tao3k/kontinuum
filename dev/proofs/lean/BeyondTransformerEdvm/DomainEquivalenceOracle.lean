@@ -19,6 +19,7 @@ import BeyondTransformerEdvm.ElasticSurgeDflashAndMtpWidthLaw
 import BeyondTransformerEdvm.SurgeWaveUnionDagAndMidturnBlitLaw
 import BeyondTransformerEdvm.ElasticQ2DualTierSurgeLaw
 import BeyondTransformerEdvm.AdaptiveWaterfillQ2SpilloverLaw
+import BeyondTransformerEdvm.RateDistortionQ3SurgeAndGdnPrefixLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -57,6 +58,7 @@ open BeyondTransformerEdvm.ElasticSurgeDflashAndMtpWidthLaw
 open BeyondTransformerEdvm.SurgeWaveUnionDagAndMidturnBlitLaw
 open BeyondTransformerEdvm.ElasticQ2DualTierSurgeLaw
 open BeyondTransformerEdvm.AdaptiveWaterfillQ2SpilloverLaw
+open BeyondTransformerEdvm.RateDistortionQ3SurgeAndGdnPrefixLaw
 
 /-- Canonical 2-bit C-ABI encoding of `ResyncAction`:
     `0 = noop`, `1 = syncPrefill`, `2 = rollbackPrefix`, `3 = purgeReset`. -/
@@ -756,6 +758,59 @@ def kontEqAqsSplitIndBit63Admissible
   if aqsSplitIndBit63Admissible
       (agNz != 0) (auNz != 0) (agQ2 != 0) (auQ2 != 0) floorQ16.toNat
   then 1 else 0
+
+@[export kont_eq_rdq_tier_partition_packed]
+def kontEqRdqTierPartitionPacked
+    (q3Sup q2Sup : UInt8)
+    (smib bcap nl ne tk q4k q3k q2k ws : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (rdqRateDistortionTierPartitionPacked
+      (q3Sup != 0) (q2Sup != 0)
+      smib.toNat bcap.toNat nl.toNat ne.toNat tk.toNat
+      q4k.toNat q3k.toNat q2k.toNat ws.toNat)
+
+@[export kont_eq_rdq_q3_half2_magic_offset]
+def kontEqRdqQ3Half2MagicOffset (c : UInt64) : UInt64 :=
+  UInt64.ofNat (rdqQ3Half2MagicDecodeOffset c.toNat)
+
+@[export kont_eq_rdq_q3_slice_kib]
+def kontEqRdqQ3SliceKib (H ffE : UInt64) : UInt64 :=
+  UInt64.ofNat (rdqQ3SliceKib H.toNat ffE.toNat)
+
+@[export kont_eq_rdq_addr_tag_admissible]
+def kontEqRdqAddrTagAdmissible
+    (agNz auNz : UInt8) (tagG tagU floorQ16 : UInt64) : UInt64 :=
+  if rdqAddrTagAdmissible (agNz != 0) (auNz != 0) tagG.toNat tagU.toNat floorQ16.toNat
+  then 1 else 0
+
+@[export kont_eq_rdq_single_read_mrow_loads]
+def kontEqRdqSingleReadMrowLoads (cnt : UInt64) : UInt64 :=
+  UInt64.ofNat (rdqSingleReadMrowWeightLoads cnt.toNat)
+
+@[export kont_eq_rdq_calm_surge_gdn_snapshot]
+def kontEqRdqCalmSurgeGdnSnapshot
+    (inram surgeAct : UInt8) (bpTier osPrs osSwp : UInt64) : UInt64 :=
+  if rdqCalmSurgeGdnSnapshotAdmissible
+      bpTier.toNat (inram != 0) (surgeAct != 0) osPrs.toNat osSwp.toNat
+  then 1 else 0
+
+@[export kont_eq_rdq_recurrent_anchor_coherent]
+def kontEqRdqRecurrentAnchorCoherent
+    (liveOk hasRec ooppComp : UInt8) (liveLcp slotLen lastCleanPf curPos : UInt64) : UInt64 :=
+  if rdqRecurrentAnchorKvCoherent
+      (liveOk != 0) liveLcp.toNat slotLen.toNat
+      (hasRec != 0) (ooppComp != 0) lastCleanPf.toNat curPos.toNat
+  then 1 else 0
+
+@[export kont_eq_rdq_retained_refresh_admissible]
+def kontEqRdqRetainedRefreshAdmissible
+    (obsEp lastEp osPrs osSwp : UInt64) : UInt64 :=
+  if rdqRetainedRefreshAdmissible obsEp.toNat lastEp.toNat osPrs.toNat osSwp.toNat
+  then 1 else 0
+
+@[export kont_eq_rdq_layer_replace_budget]
+def kontEqRdqLayerReplaceBudget (cap : UInt64) : UInt64 :=
+  UInt64.ofNat (rdqLayerReplaceBudget cap.toNat)
 
 /-- `encodeResyncAction` is injective across all 4 `ResyncAction` constructors. -/
 theorem encode_resync_action_injective (a b : ResyncAction)

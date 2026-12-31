@@ -18,7 +18,8 @@
         "./elastic-surge-dflash-policy.ss"
         "./surge-wave-union-dag-policy.ss"
         "./elastic-q2-dual-tier-policy.ss"
-        "./adaptive-waterfill-q2-policy.ss")
+        "./adaptive-waterfill-q2-policy.ss"
+        "./rate-distortion-q3-surge-policy.ss")
 
 (export DecodeElasticWavefrontMoeExports
         EnableDecodeElasticWavefrontMoe)
@@ -46,7 +47,8 @@
       (ElasticSurgeDflashAndMtpWidthPolicy. := ElasticSurgeDflashAndMtpWidthPolicy.)
       (SurgeWaveUnionDagPolicy. := SurgeWaveUnionDagPolicy.)
       (ElasticQ2DualTierSurgePolicy. := ElasticQ2DualTierSurgePolicy.)
-      (AdaptiveWaterfillQ2SpilloverPolicy. := AdaptiveWaterfillQ2SpilloverPolicy.)))
+      (AdaptiveWaterfillQ2SpilloverPolicy. := AdaptiveWaterfillQ2SpilloverPolicy.)
+      (RateDistortionQ3SurgePolicy. := RateDistortionQ3SurgePolicy.)))
 
 (def (EnableDecodeElasticWavefrontMoe (inherited :~ object?))
   (.o (:: self inherited)

@@ -169,7 +169,7 @@
                      (vector 65536 65536) (vector 65536 65536) (vector 32768 32768)
                      -1 (make-u32vector 2 0)
                      0 0 0 #f #f #f #f #f #f #f #f #f #f
-                     #f 0 0 #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f -1 -1 -1 -1 -1 #f 0 0 0 0 #f 0
+                     #f #f 0 0 0 #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 #f 0 0 0 0 #f 0
                      496 (* 1582 1048576) 0 0 0 0 0 0 0 0 0 #f)))
         (check (lumi-nocache-slab? slab) => #t)
         (check (lumi-nocache-slab-tier1-arg slab 1 3 'gu 2) => (list 2 11 (* 3 65536)))

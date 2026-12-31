@@ -24,6 +24,8 @@
                  actor-staging-stripe-count)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/elastic-q2-dual-tier-policy
                  +eqd-q2-addr-tag+)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/rate-distortion-q3-surge-policy
+                 +rdq-tier-q3-nu32+ +rdq-tier-q2-0-opt+ +rdq-q3-addr-tag+ +rdq-q2-addr-tag+)
         "device-program.ss")
 
 (export
@@ -97,13 +99,18 @@
    (surge-slot-eids : :t)   ;; `vector(nl)` of `s32vector(surge-cap)` -> `eid | -1`
    (surge-slot-own  : :t)   ;; `vector(nl)` of `vector(surge-cap)` -> `owner-tag | #f`
    (surge-live-v    : :t)   ;; `s32vector(nl)` live count per layer
-   ;; Elastic Dual-Tier `Q2_0_OPT` Warm-Tail Surge (`EQD-1..EQD-2`, `10 B / 32 weights`)
+   ;; Elastic Dual-Tier Compressed Warm-Tail Surge (`Q3_NU32` 14 B/32 | `Q2_0_OPT` 10 B/32)
    (q2-supported?      : :boolean)
+   (q3-supported?      : :boolean)
+   (compressed-tier    : :fixnum)   ;; `0` = none, `1` = `Q3_NU32` (bit 62), `2` = `Q2_0_OPT` (bit 63)
    (q2-surge-cap       : :fixnum)
    (q2-surge-mib       : :fixnum)
    (q2-gu-strides      : :t)
    (q2-up-strides      : :t)
    (q2-dn-strides      : :t)
+   (q3-gu-strides      : :t)
+   (q3-up-strides      : :t)
+   (q3-dn-strides      : :t)
    (q2-gu-types        : :t)
    (q2-dn-types        : :t)
    (q2-gu-nblks        : :t)
@@ -123,6 +130,11 @@
    (pso-req-q5-0       : :fixnum)
    (pso-req-q8-0       : :fixnum)
    (pso-req-q6-k       : :fixnum)
+   (pso-req-q3-q4-0    : :fixnum)
+   (pso-req-q3-q4-k    : :fixnum)
+   (pso-req-q3-q5-0    : :fixnum)
+   (pso-req-q3-q8-0    : :fixnum)
+   (pso-req-q3-q6-k    : :fixnum)
    (req-tape-u8        : :t)
    (q2-requants        : :fixnum)
    (q2-demotions       : :fixnum)
@@ -273,20 +285,60 @@
                   lcaps gbufs ubufs dbufs gbases ubases dbases gstrs ustrs dstrs
                   tbuf tmp2
                   0 0 0 #f #f #f #f #f #f #f #f #f #f
-                  #f 0 0 #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f -1 -1 -1 -1 -1 #f 0 0 0 0 t1se 0
+                  #f #f 0 0 0 #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 #f 0 0 0 0 t1se 0
                   0 0 0 0 0 0 0 0 0 0 0 #f)))))))))
 
 (def (%q2-ceil-div (a : :fixnum) (b : :fixnum)) => :fixnum
   (if (or (fx<= a 0) (fx<= b 0)) 0 (fxquotient (fx+ a (fx- b 1)) b)))
 
 (def (%q2-pso-for-type (slab : lumi-nocache-slab) (qt : :fixnum)) => :fixnum
+  (if (fx= (lumi-nocache-slab-compressed-tier slab) +rdq-tier-q3-nu32+)
+    (case qt
+      ((2)  (lumi-nocache-slab-pso-req-q3-q4-0 slab))
+      ((6)  (lumi-nocache-slab-pso-req-q3-q5-0 slab))
+      ((8)  (lumi-nocache-slab-pso-req-q3-q8-0 slab))
+      ((12) (lumi-nocache-slab-pso-req-q3-q4-k slab))
+      ((14) (lumi-nocache-slab-pso-req-q3-q6-k slab))
+      (else -1))
+    (case qt
+      ((2)  (lumi-nocache-slab-pso-req-q4-0 slab))
+      ((6)  (lumi-nocache-slab-pso-req-q5-0 slab))
+      ((8)  (lumi-nocache-slab-pso-req-q8-0 slab))
+      ((12) (lumi-nocache-slab-pso-req-q4-k slab))
+      ((14) (lumi-nocache-slab-pso-req-q6-k slab))
+      (else -1))))
+
+(def (%q3-pso-for-type (slab : lumi-nocache-slab) (qt : :fixnum)) => :fixnum
   (case qt
-    ((2)  (lumi-nocache-slab-pso-req-q4-0 slab))
-    ((6)  (lumi-nocache-slab-pso-req-q5-0 slab))
-    ((8)  (lumi-nocache-slab-pso-req-q8-0 slab))
-    ((12) (lumi-nocache-slab-pso-req-q4-k slab))
-    ((14) (lumi-nocache-slab-pso-req-q6-k slab))
+    ((2)  (lumi-nocache-slab-pso-req-q3-q4-0 slab))
+    ((6)  (lumi-nocache-slab-pso-req-q3-q5-0 slab))
+    ((8)  (lumi-nocache-slab-pso-req-q3-q8-0 slab))
+    ((12) (lumi-nocache-slab-pso-req-q3-q4-k slab))
+    ((14) (lumi-nocache-slab-pso-req-q3-q6-k slab))
     (else -1)))
+
+(def (%comp-gu-strides (slab : lumi-nocache-slab)) => :vector
+  (:- (if (fx= (lumi-nocache-slab-compressed-tier slab) +rdq-tier-q3-nu32+)
+        (lumi-nocache-slab-q3-gu-strides slab)
+        (lumi-nocache-slab-q2-gu-strides slab))
+      :vector))
+
+(def (%comp-up-strides (slab : lumi-nocache-slab)) => :vector
+  (:- (if (fx= (lumi-nocache-slab-compressed-tier slab) +rdq-tier-q3-nu32+)
+        (lumi-nocache-slab-q3-up-strides slab)
+        (lumi-nocache-slab-q2-up-strides slab))
+      :vector))
+
+(def (%comp-dn-strides (slab : lumi-nocache-slab)) => :vector
+  (:- (if (fx= (lumi-nocache-slab-compressed-tier slab) +rdq-tier-q3-nu32+)
+        (lumi-nocache-slab-q3-dn-strides slab)
+        (lumi-nocache-slab-q2-dn-strides slab))
+      :vector))
+
+(def (%comp-addr-tag (slab : lumi-nocache-slab)) => :integer
+  (if (fx= (lumi-nocache-slab-compressed-tier slab) +rdq-tier-q3-nu32+)
+    +rdq-q3-addr-tag+
+    +rdq-q2-addr-tag+))
 
 (def (%q2-src-stride-matches? (qt : :fixnum) (row-dim : :fixnum) (nblks : :fixnum) (stride : :integer)) => :boolean
   (case qt
@@ -323,19 +375,33 @@
            (p-q50  (gpu-prog-resolve-pso! prog 1 "mg_requant_q5_0_to_q2_0" -1 0 0 0 0))
            (p-q80  (gpu-prog-resolve-pso! prog 1 "mg_requant_q8_0_to_q2_0" -1 0 0 0 0))
            (p-q6k  (gpu-prog-resolve-pso! prog 1 "mg_requant_q6_k_to_q2_0" -1 0 0 0 0))
+           (p3-q40 (gpu-prog-resolve-pso! prog 1 "mg_requant_q4_0_to_q3_nu32" -1 0 0 0 0))
+           (p3-q4k (gpu-prog-resolve-pso! prog 1 "mg_requant_q4_k_to_q3_nu32" -1 0 0 0 0))
+           (p3-q50 (gpu-prog-resolve-pso! prog 1 "mg_requant_q5_0_to_q3_nu32" -1 0 0 0 0))
+           (p3-q80 (gpu-prog-resolve-pso! prog 1 "mg_requant_q8_0_to_q3_nu32" -1 0 0 0 0))
+           (p3-q6k (gpu-prog-resolve-pso! prog 1 "mg_requant_q6_k_to_q3_nu32" -1 0 0 0 0))
            (q2gs   (make-vector nl 0))
            (q2us   (make-vector (if sp? nl 0) 0))
            (q2ds   (make-vector nl 0))
+           (q3gs   (make-vector nl 0))
+           (q3us   (make-vector (if sp? nl 0) 0))
+           (q3ds   (make-vector nl 0))
            (q2gt   (make-s32vector nl -1))
            (q2dt   (make-s32vector nl -1))
            (q2gnb  (make-s32vector nl 0))
            (q2dnb  (make-s32vector nl 0))
-           (ok?    #t))
+           (ok?    #t)
+           (ok3?   #t))
       (set! (lumi-nocache-slab-pso-req-q4-0 slab) p-q40)
       (set! (lumi-nocache-slab-pso-req-q4-k slab) p-q4k)
       (set! (lumi-nocache-slab-pso-req-q5-0 slab) p-q50)
       (set! (lumi-nocache-slab-pso-req-q8-0 slab) p-q80)
       (set! (lumi-nocache-slab-pso-req-q6-k slab) p-q6k)
+      (set! (lumi-nocache-slab-pso-req-q3-q4-0 slab) p3-q40)
+      (set! (lumi-nocache-slab-pso-req-q3-q4-k slab) p3-q4k)
+      (set! (lumi-nocache-slab-pso-req-q3-q5-0 slab) p3-q50)
+      (set! (lumi-nocache-slab-pso-req-q3-q8-0 slab) p3-q80)
+      (set! (lumi-nocache-slab-pso-req-q3-q6-k slab) p3-q6k)
       (do ((l 0 (fx+ l 1))) ((or (not ok?) (fx>= l nl)))
         (let* ((H    (:- (H-fn l) :fixnum))
                (ffe  (:- (ffe-fn l) :fixnum))
@@ -343,6 +409,8 @@
                (dt   (:- (dn-type-fn l) :fixnum))
                (pg   (%q2-pso-for-type slab gt))
                (pd   (%q2-pso-for-type slab dt))
+               (pg3  (%q3-pso-for-type slab gt))
+               (pd3  (%q3-pso-for-type slab dt))
                (gnb  (if (and (fx> H 0) (fx> ffe 0) (fx= (fxand H 31) 0))
                        (fx* (if sp? ffe (fx* 2 ffe)) (fxarithmetic-shift-right H 5))
                        0))
@@ -357,6 +425,10 @@
               (vector-set! q2gs l (* gnb 10))
               (when sp? (vector-set! q2us l (* gnb 10)))
               (vector-set! q2ds l (* dnb 10))
+              (vector-set! q3gs l (* gnb 14))
+              (when sp? (vector-set! q3us l (* gnb 14)))
+              (vector-set! q3ds l (* dnb 14))
+              (unless (and (fx>= pg3 0) (fx>= pd3 0)) (set! ok3? #f))
               (s32vector-set! q2gt l gt)
               (s32vector-set! q2dt l dt)
               (s32vector-set! q2gnb l gnb)
@@ -367,15 +439,20 @@
           (set! (lumi-nocache-slab-q2-gu-strides slab) q2gs)
           (set! (lumi-nocache-slab-q2-up-strides slab) q2us)
           (set! (lumi-nocache-slab-q2-dn-strides slab) q2ds)
+          (set! (lumi-nocache-slab-q3-gu-strides slab) q3gs)
+          (set! (lumi-nocache-slab-q3-up-strides slab) q3us)
+          (set! (lumi-nocache-slab-q3-dn-strides slab) q3ds)
           (set! (lumi-nocache-slab-q2-gu-types slab) q2gt)
           (set! (lumi-nocache-slab-q2-dn-types slab) q2dt)
           (set! (lumi-nocache-slab-q2-gu-nblks slab) q2gnb)
           (set! (lumi-nocache-slab-q2-dn-nblks slab) q2dnb)
           (set! (lumi-nocache-slab-req-tape-u8 slab) (make-u8vector (fx* 24 +dev-disp-bytes+) 0))
           (set! (lumi-nocache-slab-q2-supported? slab) #t)
+          (set! (lumi-nocache-slab-q3-supported? slab) ok3?)
           #t)
         (begin
           (set! (lumi-nocache-slab-q2-supported? slab) #f)
+          (set! (lumi-nocache-slab-q3-supported? slab) #f)
           #f)))))
 
 (def (lumi-nocache-slab-tier1-arg
@@ -542,16 +619,23 @@
 (def (lumi-nocache-slab-mount-dual-surge!
        (slab : lumi-nocache-slab) (n-experts : :fixnum)
        (q4-cap-per-layer : :fixnum) (q2-cap-per-layer : :fixnum)
-       (unbind-fn : :t := #f)) => :boolean
+       (unbind-fn : :t := #f)
+       comp-tier: (comp-tier : :fixnum := 2)) => :boolean
   (let* ((eff-q4 (fxmax 0 q4-cap-per-layer))
-         (eff-q2 (if (lumi-nocache-slab-q2-supported? slab) (fxmax 0 q2-cap-per-layer) 0)))
+         (eff-q2 (if (lumi-nocache-slab-q2-supported? slab) (fxmax 0 q2-cap-per-layer) 0))
+         (eff-tr (cond
+                   ((fx<= eff-q2 0) 0)
+                   ((and (fx= comp-tier +rdq-tier-q3-nu32+) (lumi-nocache-slab-q3-supported? slab))
+                    +rdq-tier-q3-nu32+)
+                   (else +rdq-tier-q2-0-opt+))))
     (cond
       ((or (lumi-nocache-slab-closed? slab)
            (fx<= n-experts 0)
            (and (fx<= eff-q4 0) (fx<= eff-q2 0)))
        #f)
       ((and (fx= (lumi-nocache-slab-surge-cap slab) eff-q4)
-            (fx= (lumi-nocache-slab-q2-surge-cap slab) eff-q2))
+            (fx= (lumi-nocache-slab-q2-surge-cap slab) eff-q2)
+            (fx= (lumi-nocache-slab-compressed-tier slab) eff-tr))
        #t)
       (else
        (when (or (fx> (lumi-nocache-slab-surge-cap slab) 0)
@@ -564,7 +648,16 @@
               (tmp2  (lumi-nocache-slab-tmp2-u32 slab))
               (gstrs (lumi-nocache-slab-gu-strides slab))
               (ustrs (lumi-nocache-slab-up-strides slab))
-              (dstrs (lumi-nocache-slab-dn-strides slab)))
+              (dstrs (lumi-nocache-slab-dn-strides slab))
+              (cgstr (if (fx= eff-tr +rdq-tier-q3-nu32+)
+                       (lumi-nocache-slab-q3-gu-strides slab)
+                       (lumi-nocache-slab-q2-gu-strides slab)))
+              (custr (if (fx= eff-tr +rdq-tier-q3-nu32+)
+                       (lumi-nocache-slab-q3-up-strides slab)
+                       (lumi-nocache-slab-q2-up-strides slab)))
+              (cdstr (if (fx= eff-tr +rdq-tier-q3-nu32+)
+                       (lumi-nocache-slab-q3-dn-strides slab)
+                       (lumi-nocache-slab-q2-dn-strides slab))))
          (let-values (((ok4? gbufs ubufs dbufs gbases ubases dbases tot4-b)
                        (if (fx> eff-q4 0)
                          (%alloc-layer-slabs!
@@ -578,9 +671,9 @@
                              (%alloc-layer-slabs!
                                prog tbuf tmp2 nl sp?
                                (lambda (_l) eff-q2)
-                               (:- (lumi-nocache-slab-q2-gu-strides slab) :vector)
-                               (if sp? (:- (lumi-nocache-slab-q2-up-strides slab) :vector) '#())
-                               (:- (lumi-nocache-slab-q2-dn-strides slab) :vector))
+                               (:- cgstr :vector)
+                               (if sp? (:- custr :vector) '#())
+                               (:- cdstr :vector))
                              (values #t #f #f #f #f #f #f 0))))
                (if (not ok2?)
                  (begin
@@ -617,6 +710,7 @@
                    (set! (lumi-nocache-slab-surge-slot-eids slab) seid)
                    (set! (lumi-nocache-slab-surge-slot-own slab) sown)
                    (set! (lumi-nocache-slab-surge-live-v slab) (and (fx> eff-q4 0) (make-s32vector nl 0)))
+                   (set! (lumi-nocache-slab-compressed-tier slab) eff-tr)
                    (set! (lumi-nocache-slab-q2-surge-cap slab) eff-q2)
                    (set! (lumi-nocache-slab-q2-surge-mib slab) (:- (quotient (+ tot2-b 1048575) 1048576) :fixnum))
                    (set! (lumi-nocache-slab-q2-surge-gu-bufs slab) q2gb)
@@ -701,17 +795,18 @@
 (def (lumi-nocache-slab-q2-surge-slot-gpu-addrs
        (slab : lumi-nocache-slab) (li : :fixnum) (slot : :fixnum))
   (let* ((sp? (lumi-nocache-slab-split-gu? slab))
+         (tag (%comp-addr-tag slab))
          (ga  (+ (vector-ref (:- (lumi-nocache-slab-q2-surge-gu-bases slab) :vector) li)
-                 (* slot (vector-ref (:- (lumi-nocache-slab-q2-gu-strides slab) :vector) li))))
+                 (* slot (vector-ref (%comp-gu-strides slab) li))))
          (ua  (if sp?
                 (+ (vector-ref (:- (lumi-nocache-slab-q2-surge-up-bases slab) :vector) li)
-                   (* slot (vector-ref (:- (lumi-nocache-slab-q2-up-strides slab) :vector) li)))
+                   (* slot (vector-ref (%comp-up-strides slab) li)))
                 0))
          (da  (+ (vector-ref (:- (lumi-nocache-slab-q2-surge-dn-bases slab) :vector) li)
-                 (* slot (vector-ref (:- (lumi-nocache-slab-q2-dn-strides slab) :vector) li)))))
-    (values (bitwise-ior ga +eqd-q2-addr-tag+)
-            (if sp? (bitwise-ior ua +eqd-q2-addr-tag+) 0)
-            (bitwise-ior da +eqd-q2-addr-tag+))))
+                 (* slot (vector-ref (%comp-dn-strides slab) li)))))
+    (values (bitwise-ior ga tag)
+            (if sp? (bitwise-ior ua tag) 0)
+            (bitwise-ior da tag))))
 
 (def (lumi-nocache-slab-surge-live-at (slab : :t) (li : :fixnum)) => :fixnum
   (if (not (lumi-nocache-slab? slab))
@@ -939,9 +1034,9 @@
              (p-dn  (%q2-pso-for-type slab dt))
              (gnb   (s32vector-ref (:- (lumi-nocache-slab-q2-gu-nblks slab) :s32vector) li))
              (dnb   (s32vector-ref (:- (lumi-nocache-slab-q2-dn-nblks slab) :s32vector) li))
-             (q2gs  (vector-ref (:- (lumi-nocache-slab-q2-gu-strides slab) :vector) li))
-             (q2us  (if sp? (vector-ref (:- (lumi-nocache-slab-q2-up-strides slab) :vector) li) 0))
-             (q2ds  (vector-ref (:- (lumi-nocache-slab-q2-dn-strides slab) :vector) li))
+             (q2gs  (vector-ref (%comp-gu-strides slab) li))
+             (q2us  (if sp? (vector-ref (%comp-up-strides slab) li) 0))
+             (q2ds  (vector-ref (%comp-dn-strides slab) li))
              (dst-g (s32vector-ref (:- (lumi-nocache-slab-q2-surge-gu-bufs slab) :s32vector) li))
              (dst-u (if sp? (s32vector-ref (:- (lumi-nocache-slab-q2-surge-up-bufs slab) :s32vector) li) -1))
              (dst-d (s32vector-ref (:- (lumi-nocache-slab-q2-surge-dn-bufs slab) :s32vector) li))
@@ -1097,9 +1192,9 @@
            (gs    (vector-ref (lumi-nocache-slab-gu-strides slab) li))
            (us    (if sp? (vector-ref (lumi-nocache-slab-up-strides slab) li) 0))
            (ds    (vector-ref (lumi-nocache-slab-dn-strides slab) li))
-           (q2gs  (vector-ref (:- (lumi-nocache-slab-q2-gu-strides slab) :vector) li))
-           (q2us  (if sp? (vector-ref (:- (lumi-nocache-slab-q2-up-strides slab) :vector) li) 0))
-           (q2ds  (vector-ref (:- (lumi-nocache-slab-q2-dn-strides slab) :vector) li))
+           (q2gs  (vector-ref (%comp-gu-strides slab) li))
+           (q2us  (if sp? (vector-ref (%comp-up-strides slab) li) 0))
+           (q2ds  (vector-ref (%comp-dn-strides slab) li))
            (gt    (s32vector-ref (:- (lumi-nocache-slab-q2-gu-types slab) :s32vector) li))
            (dt    (s32vector-ref (:- (lumi-nocache-slab-q2-dn-types slab) :s32vector) li))
            (p-gu  (%q2-pso-for-type slab gt))
@@ -1368,6 +1463,7 @@
       (set! (lumi-nocache-slab-surge-slot-eids slab) #f)
       (set! (lumi-nocache-slab-surge-slot-own slab) #f)
       (set! (lumi-nocache-slab-surge-live-v slab) #f)
+      (set! (lumi-nocache-slab-compressed-tier slab) 0)
       (set! (lumi-nocache-slab-q2-surge-cap slab) 0)
       (set! (lumi-nocache-slab-q2-surge-mib slab) 0)
       (set! (lumi-nocache-slab-q2-surge-gu-bufs slab) #f)
@@ -1420,6 +1516,8 @@
                                        (fx> (lumi-nocache-slab-q2-surge-cap s) 0)))
         (oeh-surge-cap          . ,(lumi-nocache-slab-surge-cap s))
         (oeh-q2-supported?      . ,(lumi-nocache-slab-q2-supported? s))
+        (oeh-q3-supported?      . ,(lumi-nocache-slab-q3-supported? s))
+        (oeh-compressed-tier    . ,(lumi-nocache-slab-compressed-tier s))
         (oeh-q2-surge-cap       . ,(lumi-nocache-slab-q2-surge-cap s))
         (oeh-total-surge-cap    . ,(fx+ (lumi-nocache-slab-surge-cap s)
                                         (lumi-nocache-slab-q2-surge-cap s)))
