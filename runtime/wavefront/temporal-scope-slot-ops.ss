@@ -18,7 +18,7 @@
                  slab-slot-owner-sync-keep?)
         (only-in :tao3k/kontinuum/std/lease/online-expert-residency-convergence batched-layer-expert-key)
         "device-program.ss"
-        (only-in "lumi-nocache-slab.ss" lumi-nocache-slab? lumi-nocache-slab-layer-caps)
+        (only-in "lumi-nocache-slab.ss" lumi-nocache-slab lumi-nocache-slab? lumi-nocache-slab-layer-caps)
         (only-in "wavefront-residency-algebra.ss"
                  ect-moe-rebalance-single-cb-floor-cap
                  ect-moe-reconcile-sync-bind-cap)
