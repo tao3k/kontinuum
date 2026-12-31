@@ -56,6 +56,9 @@
                  swu-surge-spec-union-cap
                  swu-surge-lmhead-tail-fuse-admissible?
                  swu-surge-concurrent-dag-admissible?)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/elastic-q2-dual-tier-policy
+                 eqd-dual-tier-spec-union-cap
+                 eqd-surge-coalesced-root-floor-q16)
         (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.)
         (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp current-epistemic-collapse-think-oopp-spec) (only-in :tao3k/kontinuum/runtime/config/active-snapshot active-headroom-bkl-single-cb-min-cap-pct)
         (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy
@@ -82,6 +85,7 @@
   expert-slab-ind-sync-bind-surge-u64! expert-slab-ind-sync-unbind-eid!
   expert-slab-ind-attach-t2-ring! expert-slab-ind-t2-unbind-slot! expert-slab-ind-t2-bind-slot!
   expert-slab-ind-set-surge-cap-extra!
+  expert-slab-ind-set-q2-surge-cap-extra!
   expert-slab-ind-run-superblock!
   expert-slab-ind-try-submit! expert-slab-ind-try-submit-b1! expert-slab-b1-safe-floor-q16
   expert-slab-ind-close! expert-slab-ind-stats)
@@ -330,7 +334,8 @@
    (t2-gs : :integer) (t2-ds : :integer)
    (t2-slot-layer : :s32vector) (t2-slot-eid : :s32vector)
    (t2-binds : :fixnum) (t2-evicts : :fixnum) (t2-tmp2 : :u32vector)
-   (surge-cap-extra : :fixnum))
+   (surge-cap-extra : :fixnum)
+   (q2-surge-cap-extra : :fixnum))
   transparent: #t final: #t id: tao3k/kontinuum#expert-slab-ind-table)
 
 (def (%ind-ceil-div (a : :fixnum) (b : :fixnum)) => :fixnum
@@ -340,8 +345,8 @@
 (def current-fused-ind-live-h-mbits (make-parameter -1))
 (def current-fused-ind-miss-promote-hook (make-parameter #f))
 
-;; Exact 3-value region DAG descriptors for Dual-Bucket Coalesced MoE (`COLD || HOT` overlap).
-(def (%ind-record-coal-dag! (dnodes : :vector) (c0 : :fixnum)
+;; Exact disjoint-region DAG descriptors for Coalesced MoE (`COLD || HOT [|| Q2]` overlap).
+(def (%ind-record-coal-dag! (dnodes : :vector) (c0 : :fixnum) (mnd : :fixnum)
                             (h-ids : :fixnum) (h-tw : :fixnum) (h-hm : :fixnum)
                             (h-ma : :fixnum) (h-ym : :fixnum) (h-wb : :fixnum)
                             (h-mf : :fixnum) (h-cm : :fixnum) (h-bv : :fixnum) (h-yp : :fixnum)) => :void
@@ -355,15 +360,33 @@
   (vector-set! dnodes (fx+ c0 2)
     (make-dag-node [(make-dag-access h-cm 'all) (make-dag-access h-hm 'all)]
                    [(make-dag-access h-ma 'hot)] #f))
-  (vector-set! dnodes (fx+ c0 3)
-    (make-dag-node [(make-dag-access h-cm 'all) (make-dag-access h-ma 'cold)]
-                   [(make-dag-access h-yp 'cold)] #f))
-  (vector-set! dnodes (fx+ c0 4)
-    (make-dag-node [(make-dag-access h-cm 'all) (make-dag-access h-ma 'hot)]
-                   [(make-dag-access h-yp 'hot)] #f))
-  (vector-set! dnodes (fx+ c0 5)
-    (make-dag-node [(make-dag-access h-yp 'all) (make-dag-access h-wb 'all) (make-dag-access h-bv 'all)]
-                   [(make-dag-access h-ym 'all)] #f))
+  (if (fx= mnd 8)
+    (begin
+      (vector-set! dnodes (fx+ c0 3)
+        (make-dag-node [(make-dag-access h-cm 'all) (make-dag-access h-hm 'all)]
+                       [(make-dag-access h-ma 'q2)] #f))
+      (vector-set! dnodes (fx+ c0 4)
+        (make-dag-node [(make-dag-access h-cm 'all) (make-dag-access h-ma 'cold)]
+                       [(make-dag-access h-yp 'cold)] #f))
+      (vector-set! dnodes (fx+ c0 5)
+        (make-dag-node [(make-dag-access h-cm 'all) (make-dag-access h-ma 'hot)]
+                       [(make-dag-access h-yp 'hot)] #f))
+      (vector-set! dnodes (fx+ c0 6)
+        (make-dag-node [(make-dag-access h-cm 'all) (make-dag-access h-ma 'q2)]
+                       [(make-dag-access h-yp 'q2)] #f))
+      (vector-set! dnodes (fx+ c0 7)
+        (make-dag-node [(make-dag-access h-yp 'all) (make-dag-access h-wb 'all) (make-dag-access h-bv 'all)]
+                       [(make-dag-access h-ym 'all)] #f)))
+    (begin
+      (vector-set! dnodes (fx+ c0 3)
+        (make-dag-node [(make-dag-access h-cm 'all) (make-dag-access h-ma 'cold)]
+                       [(make-dag-access h-yp 'cold)] #f))
+      (vector-set! dnodes (fx+ c0 4)
+        (make-dag-node [(make-dag-access h-cm 'all) (make-dag-access h-ma 'hot)]
+                       [(make-dag-access h-yp 'hot)] #f))
+      (vector-set! dnodes (fx+ c0 5)
+        (make-dag-node [(make-dag-access h-yp 'all) (make-dag-access h-wb 'all) (make-dag-access h-bv 'all)]
+                       [(make-dag-access h-ym 'all)] #f))))
   (void))
 
 (def (%ind-ensure-tape! (tbl : expert-slab-ind-table) (need : :fixnum)) => :u8vector
@@ -456,7 +479,7 @@
               (make-u32vector 1 0) (make-u32vector 1 0) (make-u32vector (fxmax 8 K) 0)
               (make-u8vector (fx* 768 +dev-disp-bytes+) 0) 768 (make-hash-table) #f -1
               0 0 0 0 (if (fx>= cap E) 2 0) 8 0 -1 #f (expert-slab-coal-ind-create! prog nl H lays lay-gu-type-fn lay-dn-type-fn)
-              #f 0 0 0 0 0 (make-s32vector 0 -1) (make-s32vector 0 -1) 0 0 (make-u32vector 2 0) 0)))))))
+              #f 0 0 0 0 0 (make-s32vector 0 -1) (make-s32vector 0 -1) 0 0 (make-u32vector 2 0) 0 0)))))))
 
 (def (expert-slab-ind-preseed-pool! tbl (lays : :vector) (materialize-fn : :procedure)) => :void
   (when (and (expert-slab-ind-table? tbl) (not (expert-slab-ind-table-closed? tbl)))
@@ -554,6 +577,11 @@
 (def (expert-slab-ind-set-surge-cap-extra! tbl (extra : :fixnum)) => :void
   (when (expert-slab-ind-table? tbl)
     (set! (expert-slab-ind-table-surge-cap-extra (:- tbl expert-slab-ind-table)) (fxmax 0 extra)))
+  (void))
+
+(def (expert-slab-ind-set-q2-surge-cap-extra! tbl (extra : :fixnum)) => :void
+  (when (expert-slab-ind-table? tbl)
+    (set! (expert-slab-ind-table-q2-surge-cap-extra (:- tbl expert-slab-ind-table)) (fxmax 0 extra)))
   (void))
 
 (def (expert-slab-ind-attach-t2-ring!
@@ -670,12 +698,15 @@
          (h-bx  (%ind-h-dev (expert-slab-ind-table-b-x tbl))) (h-sx (%ind-h-dev (expert-slab-ind-table-save-x-buf tbl)))
          (xb    (fx* B (fx* (expert-slab-ind-table-H tbl) 4)))
          (coal  (expert-slab-ind-table-coal-st tbl)) (coal? (expert-slab-coal-ind-admissible? coal B (expert-slab-ind-table-H tbl) (expert-slab-ind-table-top-k tbl)))
-         ;; Exact dispatch count per MoE layer (`6` for Dual-Bucket Coalesced, `2` for Direct Indirect).
-         (mnd   (if coal? 6 2))
-         (eff-c (fxmin (expert-slab-ind-table-n-experts tbl)
-                       (fx+ (expert-slab-ind-table-cap-per-layer tbl)
-                            (expert-slab-ind-table-surge-cap-extra tbl))))
-         (psx?  (and (fx<= B +single-cb-max-batch+) (fx< eff-c (expert-slab-ind-table-n-experts tbl))))
+         (q2-ext (if (fx>= fl-spec-q16 65536) 0 (expert-slab-ind-table-q2-surge-cap-extra tbl)))
+         (emit-q2? (fx> q2-ext 0))
+         ;; Exact dispatch count per MoE layer (`8` with active `Q2_0_OPT` bucket, `6` legacy Dual-Bucket, `2` Direct Indirect).
+         (mnd   (if coal? (expert-slab-coal-ind-layer-dispatch-count (:- coal expert-slab-coal-ind-state) emit-q2?) 2))
+         (q4-eff (fxmin (expert-slab-ind-table-n-experts tbl)
+                        (fx+ (expert-slab-ind-table-cap-per-layer tbl)
+                             (expert-slab-ind-table-surge-cap-extra tbl))))
+         (eff-c (fxmin (expert-slab-ind-table-n-experts tbl) (fx+ q4-eff q2-ext)))
+         (psx?  (and (fx<= B +single-cb-max-batch+) (fx< q4-eff (expert-slab-ind-table-n-experts tbl))))
          (segs  '()) (tot-nd (if save-x? 2 1)))
     (let lp ((k 0) (cur-op blk-lo))
       (if (fx>= k cnt)
@@ -749,8 +780,8 @@
                                      (s32vector-ref gbufs li) (s32vector-ref dbufs li) (s32vector-ref wbufs li) h-mf
                                      (:- (lay-b-hm-fn lay) :fixnum) (:- (lay-b-ids-fn lay) :fixnum)
                                      (:- (lay-b-w-fn lay) :fixnum) (:- (lay-b-act-fn lay) :fixnum)
-                                     (:- (lay-b-ym-fn lay) :fixnum) u-cap))
-                         (%ind-record-coal-dag! dnodes c0 h-ids h-tw h-hm h-ma h-ym h-wb h-mf
+                                     (:- (lay-b-ym-fn lay) :fixnum) u-cap emit-q2?))
+                         (%ind-record-coal-dag! dnodes c0 mnd h-ids h-tw h-hm h-ma h-ym h-wb h-mf
                            (%ind-h-dev (expert-slab-coal-ind-state-coal-meta-buf cs))
                            (%ind-h-dev (expert-slab-coal-ind-state-bk-valid-buf cs))
                            (%ind-h-dev (expert-slab-coal-ind-state-ym-tmp-buf cs))))
@@ -829,6 +860,7 @@
                            (mtmp  (if (and (vector? rb) (fx> (vector-length rb) 3)) (vector-ref rb 3) -1))
                            (ooppb (if (and (vector? rb) (fx> (vector-length rb) 8)) (vector-ref rb 8) -1))
                            (key   (list B s e blk-lo blk-hi blk-lm? akb fl-root-q16 fl-spec-q16 save-x? u-cap surge-1cb?
+                                        (fx> (expert-slab-ind-table-q2-surge-cap-extra tbl) 0)
                                         (and rw (car rw)) (and ph (car ph)) (graph-tape-rewriter-subtags enc)
                                         (graph-tape-encoder-shortlist-buf-id enc) (graph-tape-encoder-shortlist-len enc)
                                         (graph-tape-encoder-moe-verify-count enc) (graph-tape-encoder-moe-confine-buf-id enc)
@@ -878,12 +910,16 @@
        (lay-gu-path-fn : :procedure) (lay-gu-off-fn : :procedure) (lay-gu-stride-fn : :procedure)
        (lay-dn-path-fn : :procedure) (lay-dn-off-fn : :procedure) (lay-dn-stride-fn : :procedure))
   (let* ((raw-cap (expert-slab-ind-table-cap-per-layer tbl))
-         (sg-ext  (expert-slab-ind-table-surge-cap-extra tbl))
+         (ck  (cond ((fx>= res-floor-q16 65536) 'zero-ulp-exact) ((fx>= res-floor-q16 52429) 'argmax-invariant) (else 'bounded-kl)))
+         (ck-rk   (case ck ((zero-ulp-exact) 2) ((argmax-invariant) 1) (else 0)))
+         (q4-ext  (expert-slab-ind-table-surge-cap-extra tbl))
+         ;; Strict `EQD-2a` Zero-ULP isolation: `Q2_0_OPT` slots count `0` under `ZeroUlpExact`!
+         (q2-ext  (if (fx>= ck-rk 2) 0 (expert-slab-ind-table-q2-surge-cap-extra tbl)))
+         (sg-ext  (fx+ q4-ext q2-ext))
          (E   (expert-slab-ind-table-n-experts tbl))
          (cap (fxmin E (fx+ raw-cap sg-ext)))
          (K   (expert-slab-ind-table-top-k tbl))
          (cd  (expert-slab-ind-table-cooldown-left tbl))
-         (ck  (cond ((fx>= res-floor-q16 65536) 'zero-ulp-exact) ((fx>= res-floor-q16 52429) 'argmax-invariant) (else 'bounded-kl)))
          (fl-eff (bounded-kl-b1-effective-floor-q16 ck res-floor-q16))
          (bkl-p (fxmax 25 (fxmin 75 (active-headroom-bkl-single-cb-min-cap-pct))))
          (raw-ex-p (:- (.@ ChatWaveConvergenceSpec. exact-min-cap-pct) :fixnum))
@@ -910,14 +946,16 @@
       (else
        (let* ((m        (vector-length lvec))
               (ends     (expert-slab-ind-table-layer-end-ops tbl))
-              (ck-rk    (case ck ((zero-ulp-exact) 2) ((argmax-invariant) 1) (else 0)))
-              (fl-root  (single-cb-row-floor-q16 B 0 fl-eff res-floor-q16))
+              (fl-root  (if (and surge-1cb? (fx< cap E) (or (fx>= B 2) (fx= ck-rk 1)))
+                          (eqd-surge-coalesced-root-floor-q16 #t ck-rk res-floor-q16 (fxmax 2 B) cap E)
+                          (single-cb-row-floor-q16 B 0 fl-eff res-floor-q16)))
               (fl-spec  (swu-coalesced-spec-floor-q16 ck-rk res-floor-q16 B surge-1cb?))
               (live-h   (:- (current-fused-ind-live-h-mbits) :fixnum))
               (ad-pct   (wavefront-inram-mi-preserving-union-cap-pct
                           B ck-rk (fx>= live-h 0) (fxmax 0 live-h)
                           (wavefront-inram-effective-union-cap-pct)))
-              (u-cap    (swu-surge-spec-union-cap surge-1cb? fl-spec B K cap E ad-pct))
+              ;; `EQD-5`: Dual-Tier Surge Speculative Wave-Union Fidelity Cap (`20..28` on `Q4+Q2`!)
+              (u-cap    (eqd-dual-tier-spec-union-cap surge-1cb? fl-spec B K cap q2-ext E ad-pct))
               (bx       (expert-slab-ind-table-b-x tbl))
               (savex    (expert-slab-ind-table-save-x-buf tbl))
               (xbytes   (fx* B (fx* (expert-slab-ind-table-H tbl) 4)))

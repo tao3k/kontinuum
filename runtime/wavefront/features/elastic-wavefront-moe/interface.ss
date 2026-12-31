@@ -13,7 +13,8 @@
         "./session-ontology-surge-policy.ss"
         "./surge-refresh-mtp-policy.ss"
         "./elastic-surge-dflash-policy.ss"
-        "./surge-wave-union-dag-policy.ss")
+        "./surge-wave-union-dag-policy.ss"
+        "./elastic-q2-dual-tier-policy.ss")
 
 (export Feature
         (import: "./types.ss" "./objects.ss" "./coexistent-spacetime-policy.ss"
@@ -22,7 +23,8 @@
                  "./session-ontology-surge-policy.ss"
                  "./surge-refresh-mtp-policy.ss"
                  "./elastic-surge-dflash-policy.ss"
-                 "./surge-wave-union-dag-policy.ss"))
+                 "./surge-wave-union-dag-policy.ss"
+                 "./elastic-q2-dual-tier-policy.ss"))
 
 (.def Feature
   requires: '(wavefront/expert-planner wavefront/wavefront-runtime wavefront/spine-lda-wavefront)

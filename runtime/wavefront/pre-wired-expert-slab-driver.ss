@@ -448,7 +448,7 @@
                                   (if sp-nxt? (pre-wired-slab-layer-up-stride next-lay) 0)
                                   2
                                   (and (pre-wired-split-up-staging? sup)
-                                       (let ((sg-fn (lambda (l e) (lumi-nocache-slab-lookup-surge-slot lslab l e))))
+                                       (let ((sg-fn (lambda (l e) (lumi-nocache-slab-lookup-any-surge-slot lslab l e))))
                                          (lambda (s) (pre-wired-split-sync-ind-t2-unbind-slot! sup prog pool s sg-fn))))))))
                           (let ((advise?
                                   (if (wave-layer-residency-cache? lcache)
@@ -709,6 +709,12 @@
                                (lambda (l) (pre-wired-slab-layer-up-stride (:- (vector-ref ord l) pre-wired-slab-layer)))
                                (lambda (l) (pre-wired-slab-layer-dn-stride (:- (vector-ref ord l) pre-wired-slab-layer))))))
                   (when (lumi-nocache-slab? lslab)
+                    (lumi-nocache-slab-configure-q2-meta!
+                      (:- lslab lumi-nocache-slab)
+                      (lambda (l) (pre-wired-slab-layer-H (:- (vector-ref ord l) pre-wired-slab-layer)))
+                      (lambda (l) (pre-wired-slab-layer-ff-e (:- (vector-ref ord l) pre-wired-slab-layer)))
+                      (lambda (l) (pre-wired-slab-layer-gu-type (:- (vector-ref ord l) pre-wired-slab-layer)))
+                      (lambda (l) (pre-wired-slab-layer-dn-type (:- (vector-ref ord l) pre-wired-slab-layer))))
                     (set! (pre-wired-transient-staging-lumi-slab stg) lslab)
                     ;; Install `OEH-3` + `LBR-3` victim priority: prefill-only squatters (`dt == 0`)
                     ;; strictly receive priority `0` (evict FIRST!) while decode-warm / Base-Core
@@ -801,7 +807,9 @@
                (pool  (pre-wired-expert-slab-driver-pool d))
                (lslab (and (pre-wired-transient-staging? stg)
                            (pre-wired-transient-staging-lumi-slab (:- stg pre-wired-transient-staging))))
-               (sg-l  (lumi-nocache-slab-surge-live-at lslab 0))
+               (q4-l  (lumi-nocache-slab-surge-live-at lslab 0))
+               (q2-l  (lumi-nocache-slab-q2-surge-live-at lslab 0))
+               (sg-l  (fx+ q4-l q2-l))
                (tf    (and (pre-wired-transient-staging? stg)
                            (pre-wired-transient-staging-ind-table (:- stg pre-wired-transient-staging))))
                (t2r?  (and (expert-slab-ind-table? tf)

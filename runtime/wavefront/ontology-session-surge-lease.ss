@@ -61,6 +61,7 @@
    (lease-contracts   : :fixnum)
    (lease-expirations : :fixnum)
    (incremental-loads : :fixnum)
+   (lease-expands     : :fixnum)
    (last-ttl-sec      : :fixnum))
   transparent: #t
   final: #t
@@ -70,7 +71,7 @@
   => ontology-session-lease-state
   (or (concurrent-table-ref +ontology-session-leases+ bk #f)
       (let ((ls (make-ontology-session-lease-state
-                  bk '() (exact->inexact (host-clock-now-s)) 0 0 0 0 0 0)))
+                  bk '() (exact->inexact (host-clock-now-s)) 0 0 0 0 0 0 0)))
         (concurrent-table-set! +ontology-session-leases+ bk ls)
         ls)))
 
@@ -80,7 +81,9 @@
          (lslab (and (pre-wired-transient-staging? stg)
                      (pre-wired-transient-staging-lumi-slab (:- stg pre-wired-transient-staging)))))
     (and (lumi-nocache-slab? lslab)
-         (fx> (lumi-nocache-slab-surge-cap (:- lslab lumi-nocache-slab)) 0))))
+         (let ((s (:- lslab lumi-nocache-slab)))
+           (or (fx> (lumi-nocache-slab-surge-cap s) 0)
+               (fx> (lumi-nocache-slab-q2-surge-cap s) 0))))))
 
 (def (%live-host-lease-params)
   (let* ((tel   (host-os-detailed-memory-telemetry))
@@ -114,9 +117,12 @@
         ((fx= act 1)
          (set! (ontology-session-lease-state-lease-retains ls)
            (fx+ (ontology-session-lease-state-lease-retains ls) 1))
-         (let ((inc (ontology-intent-refresh-surge! bk focal-concepts)))
+         (let-values (((inc exp?) (ontology-intent-maybe-expand-surge! bk focal-concepts demand-bps: demand-bps)))
            (set! (ontology-session-lease-state-incremental-loads ls)
-             (fx+ (ontology-session-lease-state-incremental-loads ls) inc)))
+             (fx+ (ontology-session-lease-state-incremental-loads ls) inc))
+           (when exp?
+             (set! (ontology-session-lease-state-lease-expands ls)
+               (fx+ (ontology-session-lease-state-lease-expands ls) 1))))
          (ontology-intent-decay-concept-affinity! bk focal-concepts))
         ((fx= act 2)
          (ontology-intent-activate! bk focal-concepts demand-bps: demand-bps)
@@ -159,9 +165,12 @@
       (set! (ontology-session-lease-state-last-activity-s ls) now-s)
       (cond
         ((fx= act 1)
-         (let ((inc (ontology-intent-refresh-surge! bk focal-concepts)))
+         (let-values (((inc exp?) (ontology-intent-maybe-expand-surge! bk focal-concepts demand-bps: demand-bps)))
            (set! (ontology-session-lease-state-incremental-loads ls)
-             (fx+ (ontology-session-lease-state-incremental-loads ls) inc))))
+             (fx+ (ontology-session-lease-state-incremental-loads ls) inc))
+           (when exp?
+             (set! (ontology-session-lease-state-lease-expands ls)
+               (fx+ (ontology-session-lease-state-lease-expands ls) 1)))))
         ((fx= act 2)
          (ontology-intent-activate! bk focal-concepts demand-bps: demand-bps)
          (when (%bank-surge-active? bk)
@@ -232,6 +241,7 @@
             (oeh-lease-contracts   . ,(ontology-session-lease-state-lease-contracts s))
             (oeh-lease-expirations . ,(ontology-session-lease-state-lease-expirations s))
             (oeh-incremental-loads . ,(ontology-session-lease-state-incremental-loads s))
+            (oeh-lease-expands     . ,(ontology-session-lease-state-lease-expands s))
             (oeh-lease-ttl-sec     . ,(ontology-session-lease-state-last-ttl-sec s))))))))
 
 (def (ontology-session-surge-stats-for-driver drv) => :list

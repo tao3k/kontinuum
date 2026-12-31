@@ -17,6 +17,7 @@ import BeyondTransformerEdvm.SplitSurgeAndSessionOntologyLaw
 import BeyondTransformerEdvm.SurgeRefreshAndMtpWaveLaw
 import BeyondTransformerEdvm.ElasticSurgeDflashAndMtpWidthLaw
 import BeyondTransformerEdvm.SurgeWaveUnionDagAndMidturnBlitLaw
+import BeyondTransformerEdvm.ElasticQ2DualTierSurgeLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -53,6 +54,7 @@ open BeyondTransformerEdvm.SplitSurgeAndSessionOntologyLaw
 open BeyondTransformerEdvm.SurgeRefreshAndMtpWaveLaw
 open BeyondTransformerEdvm.ElasticSurgeDflashAndMtpWidthLaw
 open BeyondTransformerEdvm.SurgeWaveUnionDagAndMidturnBlitLaw
+open BeyondTransformerEdvm.ElasticQ2DualTierSurgeLaw
 
 /-- Canonical 2-bit C-ABI encoding of `ResyncAction`:
     `0 = noop`, `1 = syncPrefill`, `2 = rollbackPrefix`, `3 = purgeReset`. -/
@@ -631,6 +633,73 @@ def kontEqSwuPartialSurgeCertNext
     (swuPartialSurgeCertNextPacked
       (asymRootExact != 0) (partialSurge != 0) (inProtectedSpan != 0) (fresh != 0)
       curGovRank.toNat callerFloorRank.toNat calmDwell.toNat hMbits.toNat marginMilli.toNat)
+
+@[export kont_eq_eqd_dual_tier_partition]
+def kontEqEqdDualTierPartition
+    (q2Supported : UInt8)
+    (surgeExtraMib baseCap nLayers nExperts topK q4SliceKib q2SliceKib : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (eqdDualTierSurgePartitionPacked
+      (q2Supported != 0)
+      surgeExtraMib.toNat baseCap.toNat nLayers.toNat nExperts.toNat topK.toNat
+      q4SliceKib.toNat q2SliceKib.toNat)
+
+@[export kont_eq_eqd_tagged_addr_admissible]
+def kontEqEqdTaggedAddrAdmissible
+    (addrNonZero addrIsQ2 : UInt8) (floorQ16 : UInt64) : UInt8 :=
+  if eqdTaggedAddrAdmissible (addrNonZero != 0) (addrIsQ2 != 0) floorQ16.toNat then 1 else 0
+
+@[export kont_eq_eqd_midturn_dual_tier_blit]
+def kontEqEqdMidturnDualTierBlit
+    (slabClosed isPrefill inTier1 inQ4Surge inQ2Surge t2Inflight : UInt8)
+    (certRank batch pressureLevel swapoutPps
+     q4Cap q4Live q2Cap q2Live
+     t2Slot stageCap t2GpuEp compEp
+     waveBlits maxWaveBlits candAff q4VicAff q2VicAff hystPct : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (eqdMidturnDualTierBlitAction
+      (slabClosed != 0) (isPrefill != 0) (inTier1 != 0) (inQ4Surge != 0)
+      (inQ2Surge != 0) (t2Inflight != 0)
+      certRank.toNat batch.toNat pressureLevel.toNat swapoutPps.toNat
+      q4Cap.toNat q4Live.toNat q2Cap.toNat q2Live.toNat
+      t2Slot.toNat stageCap.toNat t2GpuEp.toNat compEp.toNat
+      waveBlits.toNat maxWaveBlits.toNat candAff.toNat q4VicAff.toNat q2VicAff.toNat hystPct.toNat)
+
+@[export kont_eq_eqd_retained_surge_resize]
+def kontEqEqdRetainedSurgeResize
+    (slabClosed activeSurge : UInt8)
+    (pressureLevel swapoutPps curTotalCap wantTotalCap : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (eqdRetainedSurgeResizeAction
+      (slabClosed != 0) (activeSurge != 0)
+      pressureLevel.toNat swapoutPps.toNat curTotalCap.toNat wantTotalCap.toNat)
+
+@[export kont_eq_eqd_protected_span_cert_next]
+def kontEqEqdProtectedSpanCertNext
+    (asymRootExact partialSurge inProtectedSpan fresh : UInt8)
+    (curGovRank callerFloorRank calmDwell hMbits marginMilli : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (eqdProtectedSpanCertNextPacked
+      (asymRootExact != 0) (partialSurge != 0) (inProtectedSpan != 0) (fresh != 0)
+      curGovRank.toNat callerFloorRank.toNat calmDwell.toNat hMbits.toNat marginMilli.toNat)
+
+@[export kont_eq_eqd_dual_tier_spec_union_cap]
+def kontEqEqdDualTierSpecUnionCap
+    (surge1cb : UInt8)
+    (flSpecQ16 batch topK effCap q2Live nExperts capPct : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (eqdDualTierSpecUnionCap
+      (surge1cb != 0)
+      flSpecQ16.toNat batch.toNat topK.toNat effCap.toNat q2Live.toNat nExperts.toNat capPct.toNat)
+
+@[export kont_eq_eqd_surge_root_floor_q16]
+def kontEqEqdSurgeRootFloorQ16
+    (surge1cb : UInt8)
+    (certRank resFloorQ16 batch effCap nExperts : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (eqdSurgeCoalescedRootFloorQ16
+      (surge1cb != 0)
+      certRank.toNat resFloorQ16.toNat batch.toNat effCap.toNat nExperts.toNat)
 
 /-- `encodeResyncAction` is injective across all 4 `ResyncAction` constructors. -/
 theorem encode_resync_action_injective (a b : ResyncAction)

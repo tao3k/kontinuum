@@ -269,6 +269,7 @@
             (for-each
               (lambda (mp)
                 (let ((eid (car mp)) (slot (cdr mp)))
+                  (lumi-nocache-slab-evict-q2-eid! ls li eid #f)
                   (let-values (((ga ua da) (lumi-nocache-slab-slot-gpu-addrs ls li slot)))
                     (if sp?
                       (pre-wired-split-sync-ind-bind-u64! (pre-wired-expert-slab-driver-split-up drv) prog li slot eid ga ua da)

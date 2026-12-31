@@ -96,7 +96,14 @@
         %lean-swu-concurrent-dag
         %lean-swu-midturn-blit
         %lean-swu-ws-target
-        %lean-swu-cert-next)
+        %lean-swu-cert-next
+        %lean-eqd-dual-tier-part
+        %lean-eqd-tagged-addr
+        %lean-eqd-midturn-blit
+        %lean-eqd-retained-resize
+        %lean-eqd-span-cert
+        %lean-eqd-spec-ucap
+        %lean-eqd-root-fl)
 
 (begin-foreign
   (namespace ("tao3k/kontinuum/dev/verify-lean-scheme-equivalence#"
@@ -166,7 +173,14 @@
               %lean-swu-concurrent-dag
               %lean-swu-midturn-blit
               %lean-swu-ws-target
-              %lean-swu-cert-next))
+              %lean-swu-cert-next
+              %lean-eqd-dual-tier-part
+              %lean-eqd-tagged-addr
+              %lean-eqd-midturn-blit
+              %lean-eqd-retained-resize
+              %lean-eqd-span-cert
+              %lean-eqd-spec-ucap
+              %lean-eqd-root-fl))
   (c-declare #<<END-C
 #include <dlfcn.h>
 #include <stdint.h>
@@ -241,6 +255,13 @@ static uint8_t  (*g_fn_swu_dag)(uint8_t, uint8_t, uint8_t, uint64_t, uint64_t, u
 static uint64_t (*g_fn_swu_blit)(uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
 static uint64_t (*g_fn_swu_ws_tgt)(uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
 static uint64_t (*g_fn_swu_cert)(uint8_t, uint8_t, uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_eqd_part)(uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint8_t  (*g_fn_eqd_addr)(uint8_t, uint8_t, uint64_t) = NULL;
+static uint64_t (*g_fn_eqd_blit)(uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_eqd_resize)(uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_eqd_cert)(uint8_t, uint8_t, uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_eqd_ucap)(uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_eqd_root_fl)(uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
 
 static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     if (g_fn_resync != NULL) return 1;
@@ -334,6 +355,13 @@ static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     g_fn_swu_blit     = dlsym(h, "kont_eq_swu_midturn_t2_blit_action");
     g_fn_swu_ws_tgt   = dlsym(h, "kont_eq_swu_working_set_surge_target");
     g_fn_swu_cert     = dlsym(h, "kont_eq_swu_partial_surge_cert_next");
+    g_fn_eqd_part     = dlsym(h, "kont_eq_eqd_dual_tier_partition");
+    g_fn_eqd_addr     = dlsym(h, "kont_eq_eqd_tagged_addr_admissible");
+    g_fn_eqd_blit     = dlsym(h, "kont_eq_eqd_midturn_dual_tier_blit");
+    g_fn_eqd_resize   = dlsym(h, "kont_eq_eqd_retained_surge_resize");
+    g_fn_eqd_cert     = dlsym(h, "kont_eq_eqd_protected_span_cert_next");
+    g_fn_eqd_ucap     = dlsym(h, "kont_eq_eqd_dual_tier_spec_union_cap");
+    g_fn_eqd_root_fl  = dlsym(h, "kont_eq_eqd_surge_root_floor_q16");
     return (g_fn_resync && g_fn_root_w && g_fn_horizon &&
             g_fn_scratch && g_fn_ewma && g_fn_regime &&
             g_fn_sc3_ucap && g_fn_quot_acc && g_fn_coexist && g_fn_latent &&
@@ -351,7 +379,9 @@ static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
             g_fn_esd_df_load && g_fn_esd_fused_1cb && g_fn_esd_df_fast &&
             g_fn_esd_mtp_cap && g_fn_esd_mtp_ewma && g_fn_esd_ws_target &&
             g_fn_swu_spec_fl && g_fn_swu_ucap && g_fn_swu_lm_fuse && g_fn_swu_dag &&
-            g_fn_swu_blit && g_fn_swu_ws_tgt && g_fn_swu_cert) ? 1 : 0;
+            g_fn_swu_blit && g_fn_swu_ws_tgt && g_fn_swu_cert &&
+            g_fn_eqd_part && g_fn_eqd_addr && g_fn_eqd_blit &&
+            g_fn_eqd_resize && g_fn_eqd_cert && g_fn_eqd_ucap && g_fn_eqd_root_fl) ? 1 : 0;
 }
 
 static int64_t kont_call_resync(int so, int es, int cg, int64_t db, int64_t da, int64_t tp) {
@@ -603,6 +633,41 @@ static int64_t kont_call_swu_cert(int ar, int ps, int isp, int fr,
     return (int64_t)g_fn_swu_cert((uint8_t)ar, (uint8_t)ps, (uint8_t)isp, (uint8_t)fr,
                                   (uint64_t)cg, (uint64_t)cf, (uint64_t)dw, (uint64_t)hm, (uint64_t)mg);
 }
+static int64_t kont_call_eqd_part(int q2s, int64_t sm, int64_t bc, int64_t nl, int64_t ne,
+                                  int64_t tk, int64_t q4k, int64_t q2k) {
+    return (int64_t)g_fn_eqd_part((uint8_t)q2s, (uint64_t)sm, (uint64_t)bc, (uint64_t)nl,
+                                  (uint64_t)ne, (uint64_t)tk, (uint64_t)q4k, (uint64_t)q2k);
+}
+static int64_t kont_call_eqd_addr(int nz, int isq2, int64_t fl) {
+    return (int64_t)g_fn_eqd_addr((uint8_t)nz, (uint8_t)isq2, (uint64_t)fl);
+}
+static int64_t kont_call_eqd_blit(int cl, int pf, int t1, int iq4, int iq2, int inf,
+                                  int64_t rk, int64_t b, int64_t pr, int64_t sw,
+                                  int64_t q4c, int64_t q4l, int64_t q2c, int64_t q2l,
+                                  int64_t t2s, int64_t stc, int64_t gep, int64_t cep,
+                                  int64_t wb, int64_t mwb, int64_t ca, int64_t va4, int64_t va2, int64_t hy) {
+    return (int64_t)g_fn_eqd_blit((uint8_t)cl, (uint8_t)pf, (uint8_t)t1, (uint8_t)iq4, (uint8_t)iq2, (uint8_t)inf,
+                                  (uint64_t)rk, (uint64_t)b, (uint64_t)pr, (uint64_t)sw,
+                                  (uint64_t)q4c, (uint64_t)q4l, (uint64_t)q2c, (uint64_t)q2l,
+                                  (uint64_t)t2s, (uint64_t)stc, (uint64_t)gep, (uint64_t)cep,
+                                  (uint64_t)wb, (uint64_t)mwb, (uint64_t)ca, (uint64_t)va4, (uint64_t)va2, (uint64_t)hy);
+}
+static int64_t kont_call_eqd_resize(int cl, int act, int64_t pr, int64_t sw, int64_t cur, int64_t wnt) {
+    return (int64_t)g_fn_eqd_resize((uint8_t)cl, (uint8_t)act, (uint64_t)pr, (uint64_t)sw, (uint64_t)cur, (uint64_t)wnt);
+}
+static int64_t kont_call_eqd_cert(int ar, int ps, int isp, int fr,
+                                  int64_t cg, int64_t cf, int64_t dw, int64_t hm, int64_t mg) {
+    return (int64_t)g_fn_eqd_cert((uint8_t)ar, (uint8_t)ps, (uint8_t)isp, (uint8_t)fr,
+                                  (uint64_t)cg, (uint64_t)cf, (uint64_t)dw, (uint64_t)hm, (uint64_t)mg);
+}
+static int64_t kont_call_eqd_ucap(int sg, int64_t fl, int64_t b, int64_t tk,
+                                  int64_t ec, int64_t q2l, int64_t ne, int64_t cp) {
+    return (int64_t)g_fn_eqd_ucap((uint8_t)sg, (uint64_t)fl, (uint64_t)b, (uint64_t)tk,
+                                  (uint64_t)ec, (uint64_t)q2l, (uint64_t)ne, (uint64_t)cp);
+}
+static int64_t kont_call_eqd_root_fl(int sg, int64_t rk, int64_t fl, int64_t b, int64_t ec, int64_t ne) {
+    return (int64_t)g_fn_eqd_root_fl((uint8_t)sg, (uint64_t)rk, (uint64_t)fl, (uint64_t)b, (uint64_t)ec, (uint64_t)ne);
+}
 END-C
 )
   (define %oracle-load! (c-lambda (UTF-8-string UTF-8-string) int "kont_oracle_load"))
@@ -671,7 +736,14 @@ END-C
   (define %lean-swu-concurrent-dag (c-lambda (int int int int64 int64 int64) int64 "kont_call_swu_dag"))
   (define %lean-swu-midturn-blit (c-lambda (int int int int int int64 int64 int64 int64 int64 int64 int64 int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_swu_blit"))
   (define %lean-swu-ws-target (c-lambda (int int64 int64 int64 int64 int64) int64 "kont_call_swu_ws_tgt"))
-  (define %lean-swu-cert-next (c-lambda (int int int int int64 int64 int64 int64 int64) int64 "kont_call_swu_cert")))
+  (define %lean-swu-cert-next (c-lambda (int int int int int64 int64 int64 int64 int64) int64 "kont_call_swu_cert"))
+  (define %lean-eqd-dual-tier-part (c-lambda (int int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_eqd_part"))
+  (define %lean-eqd-tagged-addr (c-lambda (int int int64) int64 "kont_call_eqd_addr"))
+  (define %lean-eqd-midturn-blit (c-lambda (int int int int int int int64 int64 int64 int64 int64 int64 int64 int64 int64 int64 int64 int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_eqd_blit"))
+  (define %lean-eqd-retained-resize (c-lambda (int int int64 int64 int64 int64) int64 "kont_call_eqd_resize"))
+  (define %lean-eqd-span-cert (c-lambda (int int int int int64 int64 int64 int64 int64) int64 "kont_call_eqd_cert"))
+  (define %lean-eqd-spec-ucap (c-lambda (int int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_eqd_ucap"))
+  (define %lean-eqd-root-fl (c-lambda (int int64 int64 int64 int64 int64) int64 "kont_call_eqd_root_fl")))
 
 (def (%lcg-next (s : :fixnum)) => :fixnum
   (fxand (fx+ (fx* (fxand s #x7fffff) 1103515245) 12345) #x3fffffff))
@@ -1460,8 +1532,111 @@ END-C
                   (%lean-swu-cert-next
                     (if ar? 1 0) (if ps? 1 0) (if isp? 1 0) (if fr? 1 0) cg cf dw hm mg)
                   (list ar? ps? isp? fr? cg cf dw hm mg)))
+          ;; 67. `eqdDualTierSurgePartitionPacked` (`EQD-1`)
+          (let* ((q2s? (fx> (next-r! 5) 0))
+                 (sm   (if (fx= (next-r! 10) 0) 0 (next-r! 16000)))
+                 (ne   (if (fx= (next-r! 12) 0) 0 (fx+ 1 (next-r! 256))))
+                 (bc   (next-r! (fx+ ne 16)))
+                 (nl   (if (fx= (next-r! 12) 0) 0 (fx+ 1 (next-r! 48))))
+                 (tk   (next-r! 16))
+                 (q4k  (if (fx= (next-r! 12) 0) 0 (fx+ 256 (next-r! 4096))))
+                 (q2k  (if (fx= (next-r! 12) 0) 0 (fx+ 128 (next-r! 4096)))))
+            (chk! "eqd-dual-tier-surge-partition"
+                  (ewm.eqd-dual-tier-surge-partition-packed q2s? sm bc nl ne tk q4k q2k)
+                  (%lean-eqd-dual-tier-part (if q2s? 1 0) sm bc nl ne tk q4k q2k)
+                  (list q2s? sm bc nl ne tk q4k q2k)))
+          ;; 68. `eqdTaggedAddrAdmissible` (`EQD-2a`)
+          (let* ((nz?  (fx= (next-r! 2) 1))
+                 (iq2? (fx= (next-r! 2) 1))
+                 (fl   (if (fx= (next-r! 4) 0) 65536 (next-r! 80000))))
+            (chk! "eqd-tagged-addr-admissible"
+                  (if (ewm.eqd-tagged-addr-admissible? nz? iq2? fl) 1 0)
+                  (%lean-eqd-tagged-addr (if nz? 1 0) (if iq2? 1 0) fl)
+                  (list nz? iq2? fl)))
+          ;; 69. `eqdMidturnDualTierBlitAction` (`EQD-2b`)
+          (let* ((cl?  (fx= (next-r! 8) 0))
+                 (pf?  (fx= (next-r! 8) 0))
+                 (t1?  (fx= (next-r! 8) 0))
+                 (iq4? (fx= (next-r! 8) 0))
+                 (iq2? (fx= (next-r! 4) 0))
+                 (inf? (fx= (next-r! 8) 0))
+                 (rk   (next-r! 3))
+                 (b    (next-r! 12))
+                 (pr   (if (fx= (next-r! 8) 0) 1 0))
+                 (sw   (if (fx= (next-r! 8) 0) 1 0))
+                 (q4c  (if (fx= (next-r! 8) 0) 0 (fx+ 1 (next-r! 48))))
+                 (q4l  (next-r! 52))
+                 (q2c  (if (fx= (next-r! 8) 0) 0 (fx+ 1 (next-r! 96))))
+                 (q2l  (next-r! 100))
+                 (stc  (fx+ 1 (next-r! 64)))
+                 (t2s  (next-r! (fx+ stc 4)))
+                 (gep  (next-r! 100))
+                 (cep  (next-r! 120))
+                 (wb   (next-r! 6))
+                 (mwb  (next-r! 6))
+                 (ca   (next-r! 20000))
+                 (va4  (next-r! 20000))
+                 (va2  (next-r! 20000))
+                 (hy   (next-r! 60)))
+            (chk! "eqd-midturn-dual-tier-blit"
+                  (ewm.eqd-midturn-dual-tier-blit-action
+                    cl? pf? t1? iq4? iq2? inf? rk b pr sw q4c q4l q2c q2l t2s stc gep cep wb mwb ca va4 va2 hy)
+                  (%lean-eqd-midturn-blit
+                    (if cl? 1 0) (if pf? 1 0) (if t1? 1 0) (if iq4? 1 0) (if iq2? 1 0) (if inf? 1 0)
+                    rk b pr sw q4c q4l q2c q2l t2s stc gep cep wb mwb ca va4 va2 hy)
+                  (list cl? pf? t1? iq4? iq2? inf? rk b pr sw q4c q4l q2c q2l t2s stc gep cep wb mwb ca va4 va2 hy)))
+          ;; 70. `eqdRetainedSurgeResizeAction` (`EQD-3`)
+          (let* ((cl?  (fx= (next-r! 8) 0))
+                 (act? (fx> (next-r! 4) 0))
+                 (pr   (if (fx= (next-r! 8) 0) 1 0))
+                 (sw   (if (fx= (next-r! 8) 0) 1 0))
+                 (cur  (next-r! 128))
+                 (wnt  (next-r! 160)))
+            (chk! "eqd-retained-surge-resize"
+                  (ewm.eqd-retained-surge-resize-action cl? act? pr sw cur wnt)
+                  (%lean-eqd-retained-resize (if cl? 1 0) (if act? 1 0) pr sw cur wnt)
+                  (list cl? act? pr sw cur wnt)))
+          ;; 71. `eqdProtectedSpanCertNextPacked` (`EQD-4`)
+          (let* ((ar?  (fx> (next-r! 5) 0))
+                 (ps?  (fx> (next-r! 5) 0))
+                 (isp? (fx= (next-r! 2) 1))
+                 (fr?  (fx> (next-r! 6) 0))
+                 (cg   (next-r! 4))
+                 (cf   (next-r! 4))
+                 (dw   (next-r! 6))
+                 (hm   (next-r! 4500))
+                 (mg   (next-r! 1800)))
+            (chk! "eqd-protected-span-cert-next"
+                  (ewm.eqd-protected-span-cert-next-packed ar? ps? isp? fr? cg cf dw hm mg)
+                  (%lean-eqd-span-cert
+                    (if ar? 1 0) (if ps? 1 0) (if isp? 1 0) (if fr? 1 0) cg cf dw hm mg)
+                  (list ar? ps? isp? fr? cg cf dw hm mg)))
+          ;; 72. `eqdDualTierSpecUnionCap` (`EQD-5`)
+          (let* ((sg? (fx> (next-r! 5) 0))
+                 (fl  (if (fx= (next-r! 6) 0) 65536 (fx+ 39322 (next-r! 26214))))
+                 (b   (next-r! 24))
+                 (tk  (next-r! 16))
+                 (ec  (next-r! 256))
+                 (q2l (if (fx= (next-r! 3) 0) 0 (next-r! 128)))
+                 (ne  (next-r! 256))
+                 (cp  (next-r! 350)))
+            (chk! "eqd-dual-tier-spec-union-cap"
+                  (ewm.eqd-dual-tier-spec-union-cap sg? fl b tk ec q2l ne cp)
+                  (%lean-eqd-spec-ucap (if sg? 1 0) fl b tk ec q2l ne cp)
+                  (list sg? fl b tk ec q2l ne cp)))
+          ;; 73. `eqdSurgeCoalescedRootFloorQ16` (`EQD-5b`)
+          (let* ((sg? (fx> (next-r! 5) 0))
+                 (rk  (next-r! 4))
+                 (fl  (if (fx= (next-r! 6) 0) 65536 (fx+ 35000 (next-r! 35000))))
+                 (b   (next-r! 24))
+                 (ne  (fx+ 16 (next-r! 240)))
+                 (ec  (next-r! (fx+ ne 16))))
+            (chk! "eqd-surge-coalesced-root-floor-q16"
+                  (ewm.eqd-surge-coalesced-root-floor-q16 sg? rk fl b ec ne)
+                  (%lean-eqd-root-fl (if sg? 1 0) rk fl b ec ne)
+                  (list sg? rk fl b ec ne)))
           (lp (fx+ i 1))))
-      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=66 samples_per_law=" samples
+      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=73 samples_per_law=" samples
                  " total_checks=" total " mismatches=" mismatches)
       total)))
 

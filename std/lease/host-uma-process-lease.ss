@@ -453,7 +453,13 @@
     ((fx<= pid 1) #f)
     ((fx= pid self-pid) #t)
     ((procedure? probe-fn) (and (probe-fn pid) #t))
-    (else (host-process-signal-pid! pid 0))))
+    ;; POSIX `kill(pid, 0)` returns alive for `<defunct>` zombie (`STAT=Z`, `RSS=0`)
+    ;; processes; cross-check `host-os-process-rss-bytes > 0` so dead zombie holders
+    ;; are reaped instead of permanently wedging the cross-process UMA guard!
+    (else
+     (and (host-process-signal-pid! pid 0)
+          (let ((rss (host-os-process-rss-bytes pid)))
+            (and (integer? rss) (> rss 0)))))))
 
 (def (%reap-dead-entries (acts : :list) (waits : :list) (self-pid : :fixnum) (probe-fn : :t))
   (let ((la (let lp ((r acts) (acc '()))

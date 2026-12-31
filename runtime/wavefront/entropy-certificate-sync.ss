@@ -275,10 +275,11 @@
                              (not (pre-wired-expert-slab-driver-inram-strided? b.slab-drv-opt))
                              (pre-wired-expert-slab-driver-surge-dflash-fastpath? b.slab-drv-opt))))
       (let-values (((nxt-gov nxt-eff nxt-dw)
-                    (if (ewm.swu-partial-surge-cert-override-admissible?
-                          b.asym-root-exact? partial-sg? b.in-protected-span? b.floor-rank)
-                      (ewm.swu-partial-surge-cert-next-state
-                        b.gov-rank b.floor-rank b.calm-dwell fresh? h-mbits margin-milli)
+                    (if (ewm.eqd-partial-surge-span-cert-override-admissible?
+                          b.asym-root-exact? partial-sg? b.floor-rank)
+                      (ewm.eqd-protected-span-cert-next-state
+                        b.gov-rank b.floor-rank b.calm-dwell b.in-protected-span?
+                        fresh? h-mbits margin-milli)
                       (asymmetric-root-exact-span-next-cert-state
                         b.asym-root-exact?
                         b.gov-rank b.floor-rank b.span-guard-rank b.calm-dwell

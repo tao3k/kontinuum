@@ -180,7 +180,7 @@
                        (pre-wired-expert-slab-driver-set-certificate! pdrv0 BoundedKlCert.)))
          (cb    (cond
                   ((entropy-certificate-bridge? cb-opt) cb-opt)
-                  (asym0?
+                  ((and asym0? (logit-entropy-sensor? sens))
                    (create-entropy-certificate-bridge
                      caller-floor: BoundedKlCert.
                      span-guard-cert: ZeroUlpExactCert.

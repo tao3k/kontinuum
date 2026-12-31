@@ -46,7 +46,9 @@
                  lumi-nocache-slab
                  lumi-nocache-slab?
                  lumi-nocache-slab-surge-cap
-                 lumi-nocache-slab-surge-live-at)
+                 lumi-nocache-slab-surge-live-at
+                 lumi-nocache-slab-q2-surge-cap
+                 lumi-nocache-slab-q2-surge-live-at)
         (prefix-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/interface ewm.)
         (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
                  host-os-detailed-memory-telemetry
@@ -130,8 +132,13 @@
                   (cap0 (if (pre-wired-pool-state? pl) (pre-wired-pool-state-cap-per-layer (:- pl pre-wired-pool-state)) 0))
                   (ne  (if (pre-wired-pool-state? pl) (pre-wired-pool-state-n-experts (:- pl pre-wired-pool-state)) 0))
                   (bh0 (if (pre-wired-transient-staging? st) (pre-wired-transient-layer-live-hot st 0) 0))
-                  (sgc (if (lumi-nocache-slab? ls) (lumi-nocache-slab-surge-cap (:- ls lumi-nocache-slab)) 0))
-                  (sgl (lumi-nocache-slab-surge-live-at ls 0))
+                  (q2ok? (not (eq? (pre-wired-expert-slab-driver-cert-kind pdrv) 'zero-ulp-exact)))
+                  (sgc (if (lumi-nocache-slab? ls)
+                         (fx+ (lumi-nocache-slab-surge-cap (:- ls lumi-nocache-slab))
+                              (if q2ok? (lumi-nocache-slab-q2-surge-cap (:- ls lumi-nocache-slab)) 0))
+                         0))
+                  (sgl (fx+ (lumi-nocache-slab-surge-live-at ls 0)
+                            (if q2ok? (lumi-nocache-slab-q2-surge-live-at ls 0) 0)))
                   (cap (ewm.srm-effective-residency cap0 sgc ne))
                   (h0  (ewm.srm-effective-residency bh0 sgl ne)))
              (when (overram-midturn-residency-canary-wake?
@@ -559,10 +566,14 @@
            (hot0  (if (pre-wired-transient-staging? stg)
                     (pre-wired-transient-layer-live-hot stg 0)
                     0))
+           (q2ok?  (and (pre-wired-expert-slab-driver? pdrv)
+                        (not (eq? (pre-wired-expert-slab-driver-cert-kind pdrv) 'zero-ulp-exact))))
            (sg-cap (if (lumi-nocache-slab? lslab)
-                     (lumi-nocache-slab-surge-cap (:- lslab lumi-nocache-slab))
+                     (fx+ (lumi-nocache-slab-surge-cap (:- lslab lumi-nocache-slab))
+                          (if q2ok? (lumi-nocache-slab-q2-surge-cap (:- lslab lumi-nocache-slab)) 0))
                      0))
-           (sg-liv (lumi-nocache-slab-surge-live-at lslab 0))
+           (sg-liv (fx+ (lumi-nocache-slab-surge-live-at lslab 0)
+                        (if q2ok? (lumi-nocache-slab-q2-surge-live-at lslab 0) 0)))
            (eff-h0 (ewm.srm-effective-residency hot0 sg-liv n-exp))
            (tel   (host-os-detailed-memory-telemetry))
            (prs   (host-memory-telemetry-kernel-pressure-level tel))

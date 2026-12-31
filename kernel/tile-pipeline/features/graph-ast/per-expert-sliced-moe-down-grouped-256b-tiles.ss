@@ -349,9 +349,14 @@
            (decl ulong addr (?: (< eid E) (ref e2addr_dn eid) (ul 0)))
            (decl float4 p (call float4 (f 0.0)))
            (if (and (> w (f 0.0)) (!= addr (ul 0)))
-             ((decl ,ro wd (cast ,ro addr))
-              (set! p (* w (call ,dot4-sym wd rb r0 H
-                                 (+ moe_act (* (call ulong bk) (call ulong ff_e))) ff_e lane)))))
+             ((decl ulong raw_addr (bit-and addr (bit-not (shl (ul 1) (int 63)))))
+              (decl ,ro wd (cast ,ro raw_addr))
+              (if (!= (shr addr (int 63)) (ul 0))
+                ((decl ulong rb2 (* (call ulong (shr ff_e (int 5))) (ul 10)))
+                 (set! p (* w (call mg_dot4_q2_0_opt wd rb2 r0 H
+                                    (+ moe_act (* (call ulong bk) (call ulong ff_e))) ff_e lane))))
+                ((set! p (* w (call ,dot4-sym wd rb r0 H
+                                    (+ moe_act (* (call ulong bk) (call ulong ff_e))) ff_e lane)))))))
            (if (== lane (u 0))
              ((decl uint po (shl sg (int 2)))
               (set! (ref tg_part (+ po (u 0))) (field p x))

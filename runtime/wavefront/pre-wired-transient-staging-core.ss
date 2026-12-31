@@ -80,6 +80,7 @@
   pre-wired-transient-sync-ind-bind-surge-u64!
   pre-wired-transient-sync-ind-unbind-eid!
   pre-wired-transient-set-surge-cap-extra!
+  pre-wired-transient-set-q2-surge-cap-extra!
   pre-wired-transient-try-ind!
   pre-wired-transient-try-ind-b1!
   pre-wired-transient-short-fpv-admissible?)
@@ -568,6 +569,12 @@
     (when ind (expert-slab-ind-set-surge-cap-extra! ind extra)))
   (void))
 
+(def (pre-wired-transient-set-q2-surge-cap-extra!
+       (stg : pre-wired-transient-staging) (extra : :fixnum)) => :void
+  (let (ind (pre-wired-transient-staging-ind-table stg))
+    (when ind (expert-slab-ind-set-q2-surge-cap-extra! ind extra)))
+  (void))
+
 (def (pre-wired-transient-try-ind!
        (stg : pre-wired-transient-staging) prog enc pool all-lays lvec B os oe p0 lm? akb aq rfq sub! . fns)
   (def ind (pre-wired-transient-staging-ind-table stg))
@@ -575,8 +582,15 @@
     #f
     (let* ((itbl   (:- ind expert-slab-ind-table))
            (lslab  (pre-wired-transient-staging-lumi-slab stg))
-           (sg-cap (if (lumi-nocache-slab? lslab) (lumi-nocache-slab-surge-cap (:- lslab lumi-nocache-slab)) 0))
-           (sg-liv (lumi-nocache-slab-surge-live-at lslab 0))
+           (q4-cap (if (lumi-nocache-slab? lslab) (lumi-nocache-slab-surge-cap (:- lslab lumi-nocache-slab)) 0))
+           (q4-liv (lumi-nocache-slab-surge-live-at lslab 0))
+           ;; Strict `EQD-2a`: `Q2_0_OPT` slots count `0` under `ZeroUlpExact` (`rfq >= 65536`)!
+           (q2-cap (if (and (fx< rfq 65536) (lumi-nocache-slab? lslab))
+                     (lumi-nocache-slab-q2-surge-cap (:- lslab lumi-nocache-slab))
+                     0))
+           (q2-liv (if (fx< rfq 65536) (lumi-nocache-slab-q2-surge-live-at lslab 0) 0))
+           (sg-cap (fx+ q4-cap q2-cap))
+           (sg-liv (fx+ q4-liv q2-liv))
            (E      (pre-wired-pool-state-n-experts pool))
            (K      (expert-slab-ind-table-top-k itbl))
            (eff-c  (fxmin E (fx+ (pre-wired-pool-state-cap-per-layer pool) sg-cap)))
