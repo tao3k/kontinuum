@@ -416,6 +416,9 @@
                                                 pstr-u32 gmap bks bk-id h-bks h-hm h-ma h-tw h-ym h-ymp wi last?)))
                                   (set! (pre-wired-expert-slab-driver-eg-grouped-tiles drv)
                                     (fx+ (pre-wired-expert-slab-driver-eg-grouped-tiles drv) tot-t))
+                                  (when (and (fx> mnd 0)
+                                             (dag-tape-concurrent? (%ensure-work-tape! drv mnd) mnd))
+                                    (set! moe-conc? #t))
                                   mnd)
                                 (let ((tape (%ensure-work-tape! drv (fx+ (fx+ ng4 ng) tail-nd))))
                                   (pre-wired-split-pack-batch-dispatches!

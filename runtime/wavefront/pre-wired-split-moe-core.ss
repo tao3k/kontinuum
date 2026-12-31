@@ -6,12 +6,14 @@
 ;;; Slab Table Bridge (`pre-wired-split-moe-core.ss`), split from
 ;;; `pre-wired-split-moe-ops.ss`.
 
-(import (only-in :tao3k/kontinuum/std/lease/actor-staging-dispatch-law
+(import (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops pack-gpu-dispatch-256b!)
+        (only-in :tao3k/kontinuum/std/lease/actor-staging-dispatch-law
                  actor-staging-direct-nocache-vm-map-free?
                  +actor-staging-nvme-stripe-bytes+
                  actor-staging-stripe-count)
         :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
         "device-program.ss"
+        "lumi-nocache-slab.ss"
         "pre-wired-transient-staging.ss"
         "expert-slab-split-ind.ss")
 
@@ -35,6 +37,9 @@
   pre-wired-split-up-staging-set-layer-stride!
   pre-wired-split-up-staging-stage-chunk!
   pre-wired-split-up-advise-expert!
+  pre-wired-split-resolve-layer-psos
+  pre-wired-split-build-4args
+  pre-wired-split-pack-b1-dispatches!
   pre-wired-split-attach-ind!
   pre-wired-split-attach-t2-ring!
   pre-wired-split-sync-ind-t2-unbind-slot!
@@ -374,3 +379,104 @@
   (if (pre-wired-split-up-staging? stg-up)
     (expert-slab-split-ind-stats (pre-wired-split-up-staging-ind-table (:- stg-up pre-wired-split-up-staging)))
     '()))
+
+(def (pre-wired-split-resolve-layer-psos prog (split-gu? : :boolean) (gu-type : :fixnum) (dn-type : :fixnum))
+  (if (not split-gu?)
+    (pre-wired-transient-resolve-layer-psos prog gu-type dn-type)
+    (let ((gu-tag (case gu-type ((2) "q4_0") ((8) "q8_0") ((12) "q4_k") ((13) "q5_k") ((23) "iq4xs") (else #f)))
+          (dn-tag (case dn-type ((2) "q4_0") ((6) "q5_0") ((8) "q8_0") ((12) "q4_k") ((13) "q5_k") ((14) "q6_k") (else #f))))
+      (if (not (and gu-tag dn-tag))
+        (values -1 -1 -1 -1 -1 -1)
+        (values
+          (gpu-prog-resolve-pso! prog 1 (string-append "mg_moe_gu_split_4slice_" gu-tag) -1 0 0 0 0)
+          (gpu-prog-resolve-pso! prog 1 (string-append "mg_moe_down_8slice_" dn-tag) -1 0 0 0 0)
+          (gpu-prog-resolve-pso! prog 1 (string-append "mg_moe_gu_split_4slice_batch_" gu-tag) -1 0 0 0 0)
+          (gpu-prog-resolve-pso! prog 1 (string-append "mg_moe_down_8slice_batch_" dn-tag) -1 0 0 0 0)
+          (gpu-prog-resolve-pso! prog 1 (string-append "mg_moe_gu_split_4slice_grouped_" gu-tag) -1 0 0 0 0)
+          (gpu-prog-resolve-pso! prog 1 (string-append "mg_moe_down_8slice_grouped_" dn-tag) -1 0 0 0 0))))))
+
+(def (%resolve-split-arg
+       (pool : pre-wired-pool-state) (li : :fixnum) (slot-wids : :s32vector)
+       (stage-e2s : :t) (hdev : :fixnum) (str : :integer)
+       (arg-slot : :fixnum) (eid : :fixnum)
+       (lumi-slab #f) (slab-kind : :symbol := 'gu))
+  (let ((t1s (pre-wired-pool-lookup-slot pool li eid)))
+    (if (fx>= t1s 0)
+      (if (lumi-nocache-slab? lumi-slab)
+        (lumi-nocache-slab-tier1-arg
+          (:- lumi-slab lumi-nocache-slab) li t1s slab-kind arg-slot)
+        (list arg-slot (bitwise-ior +dev-buf-weight+ (s32vector-ref slot-wids t1s))))
+      (let ((sg-s (lumi-nocache-slab-lookup-surge-slot lumi-slab li eid)))
+        (if (fx>= sg-s 0)
+          (lumi-nocache-slab-surge-arg
+            (:- lumi-slab lumi-nocache-slab) li sg-s slab-kind arg-slot)
+          (let ((t2s (if (s32vector? stage-e2s) (s32vector-ref (:- stage-e2s :s32vector) eid) -1)))
+            (when (fx< t2s 0)
+              (error "pre-wired-split-build-4args: expert absent from Tier-1, Surge & Tier-2" li eid))
+            (list arg-slot hdev (* t2s str))))))))
+
+;; Build buffer args 0..3 (`g0..g3`), 4..7 (`u0..u3`), plus `tail-args` (`<= 11` bufs <= 12).
+(def (pre-wired-split-build-4args
+       (pool : pre-wired-pool-state)
+       (stg : pre-wired-transient-staging)
+       (stg-up : pre-wired-split-up-staging)
+       (li : :fixnum)
+       (slot-g-wids : :s32vector)
+       (slot-u-wids : :s32vector)
+       (stage-e2s : :t)
+       (evec : :vector)
+       (k-lo : :fixnum)
+       (n-act : :fixnum)
+       (tail-args : :list)) => :list
+  (let* ((lslab  (pre-wired-transient-staging-lumi-slab stg))
+         (hdev-g (bitwise-ior +dev-buf-device+ (pre-wired-transient-staging-stage-gu-buf stg)))
+         (str-g  (pre-wired-transient-staging-gu-stride stg))
+         (hdev-u (bitwise-ior +dev-buf-device+ (pre-wired-split-up-staging-stage-up-buf stg-up)))
+         (str-u  (pre-wired-split-up-staging-up-stride stg-up))
+         (e0     (vector-ref evec k-lo)))
+    (let u-lp ((j 3) (acc tail-args))
+      (if (fx< j 0)
+        (let g-lp ((i 3) (acc2 acc))
+          (if (fx< i 0)
+            acc2
+            (let ((eid (if (fx< i n-act) (vector-ref evec (fx+ k-lo i)) e0)))
+              (g-lp (fx- i 1)
+                    (cons (%resolve-split-arg pool li slot-g-wids stage-e2s hdev-g str-g i eid lslab 'gu) acc2)))))
+        (let ((eid (if (fx< j n-act) (vector-ref evec (fx+ k-lo j)) e0)))
+          (u-lp (fx- j 1)
+                (cons (%resolve-split-arg pool li slot-u-wids stage-e2s hdev-u str-u (fx+ 4 j) eid lslab 'up) acc)))))))
+
+;; Pack B=1 split Gate+Up (`ceil(K/4)` 4-slice dispatches) + 1 Down 8-slice dispatch.
+;; Returns total MoE dispatch records packed (`2` or `3`).
+(def (pre-wired-split-pack-b1-dispatches!
+       (tape : :u8vector)
+       (pool : pre-wired-pool-state)
+       (stg : pre-wired-transient-staging)
+       (stg-up : pre-wired-split-up-staging)
+       (li : :fixnum) (H : :fixnum) (ff-e : :fixnum) (act : :fixnum)
+       (pso-gu : :fixnum) (pso-dn : :fixnum)
+       (slot-g-wids : :s32vector) (slot-u-wids : :s32vector) (slot-d-wids : :s32vector)
+       (stage-e2s : :t) (evec : :vector)
+       (h-hm : :fixnum) (h-ma : :fixnum) (h-tw : :fixnum) (h-ym : :fixnum)) => :fixnum
+  (let* ((K     (vector-length evec))
+         (gx-gu (%ceil-div ff-e 4))
+         (gx-dn (%ceil-div H 4))
+         (ri    0))
+    (let lp ((k-lo 0))
+      (when (fx< k-lo K)
+        (let ((n-act (fxmin 4 (fx- K k-lo))))
+          (pack-gpu-dispatch-256b!
+            tape ri +dev-disp-tg+ pso-gu gx-gu n-act 1 32 1 1
+            (pre-wired-split-build-4args
+              pool stg stg-up li slot-g-wids slot-u-wids stage-e2s evec k-lo n-act
+              (list (list 8 h-hm) (list 9 h-ma)))
+            (list (list 10 H) (list 11 ff-e) (list 12 act) (list 13 k-lo)))
+          (set! ri (fx+ ri 1))
+          (lp (fx+ k-lo 4)))))
+    (pack-gpu-dispatch-256b!
+      tape ri +dev-disp-tg+ pso-dn gx-dn 1 1 256 1 1
+      (pre-wired-transient-build-8args
+        pool stg li slot-d-wids stage-e2s evec #f
+        (list (list 8 h-ma) (list 9 h-tw) (list 10 h-ym)))
+      (list (list 11 H) (list 12 ff-e) (list 13 K)))
+    (fx+ ri 1)))

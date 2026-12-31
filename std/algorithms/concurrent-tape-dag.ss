@@ -582,7 +582,13 @@
       (values src-tape n p0-offs p1-offs bt-quads 0 0 #f)
       (let-values (((trimmed cur out-idx tot-bars tot-sav tot-cmp)
                     (%dag-compile-segmented-core! src-tape nodes par-map-fn)))
-        (if (dag-concurrent-profitable? tot-cmp tot-bars min-saved-pct)
+        ;; Evaluate profitability strictly from exact intra-block `tot-sav` so
+        ;; `MTLBlitCommandEncoder` boundaries (`is-bl = #t`, which reduce `tot-bars`
+        ;; without providing GPU parallelism) never falsely promote serial chains.
+        (if (dag-concurrent-profitable?
+              tot-cmp
+              (fxmax 0 (fx- (fxmax 0 (fx- tot-cmp 1)) tot-sav))
+              min-saved-pct)
           (values trimmed cur
                   (dag-remap-patch-u32vector out-idx p0-offs)
                   (dag-remap-patch-u32vector out-idx p1-offs)

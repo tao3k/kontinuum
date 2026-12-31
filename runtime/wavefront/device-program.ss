@@ -7,12 +7,7 @@
 ;;; Owns buffers, dtypes, ops, KV/recurrent snapshots, PSO caches, PLE lookup & wave cursors;
 ;;; talks to hardware only via `BlindGpuDeviceCap.` (`alloc/read/write/copy/pso/submit_tape`).
 
-(import (only-in :clan/poo/object .@)
-        :std/sync/concurrent
-        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
-                 u8-put-u32-le! pack-gpu-dispatch-256b!
-                 pack-gpu-blit-copy-256b! pack-gpu-blit-zero-256b!)
-        (only-in :tao3k/kontinuum/std/contracts/decision-head-device-capability
+(import (only-in :tao3k/kontinuum/std/contracts/decision-head-device-capability
                  make-decision-head-device-program-capability
                  register-decision-head-device-program-capability!)
         (only-in :tao3k/kontinuum/std/contracts/gpu-prog-staging-capability
@@ -21,22 +16,12 @@
         :tao3k/kontinuum/std/contracts/blind-gpu-device-capability
         (only-in :tao3k/kontinuum/runtime/substrate-actuators/blind-gpu-device-adapter
                  dock-blind-gpu-device-capability!)
-        (only-in :tao3k/kontinuum/std/contracts/execution-platform-port-capability
-                 active-execution-platform)
-        (only-in :tao3k/kontinuum/std/contracts/host-device-port-capability
-                 host-wake-pipe-open host-wake-pipe-drain!
-                 host-wake-pipe-wait-input! host-wake-pipe-close!
-                 host-device-foreign-handle?)
-        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability
-                 host-thread-yield!)
         (only-in :tao3k/kontinuum/std/lease/actor-staging-dispatch-law
-                 +actor-staging-nvme-stripe-bytes+
-                 actor-staging-stripe-count
-                 actor-staging-stripe-bounds)
+                 +actor-staging-nvme-stripe-bytes+)
         "gguf-mmap-store.ss"
         "ple-host-gather.ss"
         "unified-wave-compiler.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
+        "device-program-io.ss")
 
 (export
   ;; Pure-Scheme op-kind constants (ZERO C enum coupling!)
@@ -103,7 +88,10 @@
   gpu-prog-set-stage-slot!
   f32->u32-bits)
 
-;; Pure-Scheme op-kind IDs
+;; -------------------------------------------------------------------------
+;; 1. Pure-Scheme Constants & `gpu-program` Struct (In-Place for 100% ABI Stability)
+;; -------------------------------------------------------------------------
+
 (def +mg-none-buf+             #xFFFFFFFF)
 (def +mg-none-w+               -1)
 (def +mg-op-embed+             0)
@@ -130,64 +118,20 @@
 (def +mg-op-residual-add+      21)
 (def +mg-op-broadcast-concat+  22)
 
-;; Blind POD dispatch constants (`kont_gpu_dispatch.h`)
-(def +dev-disp-bytes+     256)
-(def +dev-disp-tg+        0)
-(def +dev-disp-threads+   1)
-(def +dev-disp-indirect+  2)
-(def +dev-disp-blit-copy+   3)
-(def +dev-disp-blit-zero+   4)
+(def +dev-disp-bytes+      256)
+(def +dev-disp-tg+         0)
+(def +dev-disp-threads+    1)
+(def +dev-disp-indirect+   2)
+(def +dev-disp-blit-copy+  3)
+(def +dev-disp-blit-zero+  4)
 (def +dev-disp-use-weights+ 5)
-(def +dev-buf-device+     #x00000000)
-(def +dev-buf-weight+     #x10000000)
-(def +dev-buf-dummy+      #x0FFFFFFF)
-
+(def +dev-buf-device+      #x00000000)
+(def +dev-buf-weight+      #x10000000)
+(def +dev-buf-dummy+       #x0FFFFFFF)
 (def +default-lean-batch-cap+ 64)
-(def +batch-scratch-cap+      (* 512 1024))
-(def +emmu-kv-plan-bytes+     1120)
-(def +lean-moe-tmp-bytes+     (* 4 1024 1024))
-(def +max-moe-tmp-bytes+      (* 64 1024 1024))
-
-(def +default-prefill-chunk-cap+ 2048)
-
-;; Optional bounded-RSS initial scratch batch capacity (`#f` -> platform default 2048;
-;; positive fixnum e.g. `256` cuts dirty anonymous scratch by ~500-800 MiB while
-;; preserving automatic on-demand growth via `gpu-prog-ensure-batch-capacity!`).
 (def current-gpu-prog-initial-batch-cap (make-parameter #f))
-
 (def (%platform-initial-batch-cap)
-  (let* ((ovr  (current-gpu-prog-initial-batch-cap))
-         (plat (active-execution-platform))
-         (mb   (and plat (.@ plat max-batch)))
-         (base (if (and (fixnum? mb) (> mb 0)) mb +default-lean-batch-cap+)))
-    (if (and (fixnum? ovr) (fx> ovr 0))
-      (fxmax +default-lean-batch-cap+ (fxmin +default-prefill-chunk-cap+ (:- ovr :fixnum)))
-      (max base +default-prefill-chunk-cap+))))
-
-(def (%ensure-vec-cap! vec need (fill 0))
-  (let ((len (vector-length vec)))
-    (if (< need len)
-      vec
-      (let* ((nc (let lp ((c (max 16 len))) (if (> c need) c (lp (* c 2)))))
-             (nv (make-vector nc fill)))
-        (do ((i 0 (+ i 1))) ((= i len))
-          (vector-set! nv i (vector-ref vec i)))
-        nv))))
-
-(def (%ensure-u32-cap vec need)
-  (if (<= need (u32vector-length vec)) vec (make-u32vector need 0)))
-
-(def (%ensure-s32-cap vec need)
-  (if (<= need (s32vector-length vec)) vec (make-s32vector need 0)))
-
-(def (%ensure-f32-cap vec need)
-  (if (<= need (f32vector-length vec)) vec (make-f32vector need 0.0)))
-
-(def (%now-ms) (* 1000.0 (host-clock-now-s)))
-
-;; -------------------------------------------------------------------------
-;; 1. Pure-Scheme `gpu-program` Struct & Tiny Blind Tape Builder
-;; -------------------------------------------------------------------------
+  (%platform-initial-batch-cap-impl (current-gpu-prog-initial-batch-cap) +default-lean-batch-cap+))
 
 (defstruct gpu-program
   (store dev max-seq vocab-size pos
@@ -195,39 +139,20 @@
    weight-dtypes n-weights
    ops-rev ops-vec ops-dirty?
    out-logits-buf out-tok-buf out-val-buf
-   ;; Scheme-owned ordinary device buffers (replacing C SPECIAL/REC_* hacks!)
    toks-buf plan-buf moe-buckets-buf moe-tmp-buf moe-tmp-bytes
-   ;; Scheme-owned PSO registry
    pso-cache amx-pso-cache
-   ;; Scheme-owned recurrent snapshot & saved-input buffers
    recur-scanned? recur-entries recur-gdn-qkv recur-gdn-ba
    recur-ple-h4 recur-ple-k recur-ple-v
    recur-inputs-saved? recur-snap-pos0 recur-wave-B recur-wave-toks recur-tape-cache
    wave-save-recur-in? wave-gdn-readonly? wave-t0-ms
-   ;; Pure-Scheme PLE host lookup state (optional)
    ple
-   ;; Reusable host scratch vectors (dynamically growable, zero alloc per steady-state wave!)
    tmp-toks-u32 tmp-plan-u8 tmp-out-u32 tmp-out-f32 tmp-bkt-u32
    shared-enc-cell
-   ;; Platform-derived dynamic wave batch capacity & OOPP pyramidal compaction state
    batch-cap
    oopp-state-buf layer-emuu-kv-pos oopp-compacted? oopp-layer-meta oopp-attn-lidx tmp-oopp-pos-u32
-   ;; N=2 async double-buffered staging banks (`slot 0` primary / `slot 1` alt) + max H cache
    toks-buf-alt plan-buf-alt oopp-state-buf-alt stage-slot max-moe-h has-moe? last-plan-linear?
-   ;; Monotonic KV epochs + prefix-floor watermark (appended at tail for ABI!)
    emuu-kv-write-epoch emuu-kv-compaction-epoch emuu-kv-prefix-epoch emuu-kv-valid-prefix-floor)
   transparent: #t)
-
-(def (%put-u32! u off val) (u8-put-u32-le! u off val))
-
-(def (%write-blit-copy! tape idx src-h dst-h (sz 0) (src-off 0) (dst-off 0))
-  (pack-gpu-blit-copy-256b! tape idx src-h dst-h sz src-off dst-off))
-
-(def (%write-blit-zero! tape idx dst-h (sz 0) (dst-off 0))
-  (pack-gpu-blit-zero-256b! tape idx dst-h sz dst-off))
-
-(def (%write-compute-rec! tape idx kind pso gx gy gz bx by bz bufs imms)
-  (pack-gpu-dispatch-256b! tape idx kind pso gx gy gz bx by bz bufs imms))
 
 (def (%ensure-ops-vec! prog)
   (when (gpu-program-ops-dirty? prog)
@@ -236,7 +161,7 @@
   (gpu-program-ops-vec prog))
 
 ;; -------------------------------------------------------------------------
-;; 3. Lifecycle, Buffer/Weight/Op Building & Direct UMA Helpers
+;; 2. Lifecycle, Buffer/Weight/Op Building & Direct UMA Helpers
 ;; -------------------------------------------------------------------------
 
 (def (gpu-prog-create store max-seq-len)
@@ -281,58 +206,20 @@
       (set! (gpu-program-moe-tmp-bytes p) +lean-moe-tmp-bytes+)
       (set! (gpu-program-oopp-state-buf p) oopp-b)
       (set! (gpu-program-oopp-state-buf-alt p) oopp-b1)
-      (%attach-gpu-prog-wake-pipe! p)
+      (%attach-gpu-prog-wake-pipe! p dev)
       p)))
 
 (def (gpu-prog-shared-encoder-cell prog) (gpu-program-shared-enc-cell prog))
 (def (gpu-prog-shared-tape-encoder! prog create-fn)
   (shared-encoder-cell-get-or-bind! (gpu-program-shared-enc-cell prog) create-fn))
-
-(def +gpu-prog-mtp-warm-table+ (make-concurrent-table 16 eq? eq?-hash))
-(def +gpu-prog-wake-table+ (make-concurrent-table 16 eq? eq?-hash))
-
-(def (%attach-gpu-prog-wake-pipe! prog) => :void
-  (with-catch
-    (lambda (_e) (void))
-    (lambda ()
-      (let-values (((idev ofd) (host-wake-pipe-open)))
-        (if (and (host-device-foreign-handle? idev) (fixnum? ofd) (fx>= ofd 0))
-          (let ((rc (blind-gpu-dev-bind-file-range!
-                      (gpu-program-dev prog) "" ofd (bitwise-ior #x0200000000000000 1))))
-            (if (and (fixnum? rc) (fx= rc 0))
-              (concurrent-table-set! +gpu-prog-wake-table+ prog (vector idev (make-u8vector 64 0)))
-              (host-wake-pipe-close! idev)))
-          (host-wake-pipe-close! idev)))))
-  (void))
-
-(def (%detach-gpu-prog-wake-pipe! prog) => :void
-  (let ((wp (concurrent-table-ref +gpu-prog-wake-table+ prog #f)))
-    (when wp
-      (concurrent-table-delete! +gpu-prog-wake-table+ prog)
-      (with-catch
-        (lambda (_e) (void))
-        (lambda ()
-          ;; Bit 57 + bit 1: atomically detach wake_write_fd = -1 and close write fd in C.
-          (blind-gpu-dev-bind-file-range!
-            (gpu-program-dev prog) "" #xFFFFFFFF (bitwise-ior #x0200000000000000 3))
-          (host-wake-pipe-close! (vector-ref wp 0))))))
-  (void))
-
-(def (gpu-prog-mtp-warm? prog) => :boolean
-  (and prog (concurrent-table-ref +gpu-prog-mtp-warm-table+ prog #f) #t))
-
-(def (gpu-prog-mark-mtp-warm! prog (flag : :boolean := #t)) => :void
-  (when prog
-    (if flag
-      (concurrent-table-set! +gpu-prog-mtp-warm-table+ prog #t)
-      (concurrent-table-delete! +gpu-prog-mtp-warm-table+ prog)))
-  (void))
+(def (gpu-prog-mtp-warm? prog) => :boolean (%gpu-prog-mtp-warm-ref prog))
+(def (gpu-prog-mark-mtp-warm! prog (flag : :boolean := #t)) => :void (%gpu-prog-mtp-warm-set! prog flag))
+(def (gpu-prog-set-suppress-mmap-advise! prog flag?) (%gpu-prog-suppress-advise-set! prog flag?))
 
 (def (gpu-prog-close! prog)
   (when (and prog (gpu-program-dev prog))
-    (concurrent-table-delete! +gpu-prog-mtp-warm-table+ prog)
-    (concurrent-table-delete! +gpu-prog-suppress-advise-table+ prog)
-    (%detach-gpu-prog-wake-pipe! prog)
+    (%gpu-prog-clear-tables! prog)
+    (%detach-gpu-prog-wake-pipe! prog (gpu-program-dev prog))
     (ple-host-binding-close! (gpu-program-ple prog))
     (shared-encoder-cell-close! (gpu-program-shared-enc-cell prog))
     (hash-clear! (gpu-program-recur-tape-cache prog))
@@ -352,15 +239,12 @@
     (when (>= id (gpu-program-n-bufs prog))
       (set! (gpu-program-n-bufs prog) (+ id 1)))))
 
-;; Allocate raw device buffer with exact byte size (`storage-kind`: 0=shared, 1=private).
-;; Raw buffers record `kind = 0` so `gpu-prog-reset!` never wipes persistent EMUU-KV slabs/arenas.
 (def (gpu-prog-alloc-raw-buf! prog n-bytes (storage-kind 0))
   (let ((id (blind-gpu-dev-alloc-buf! (gpu-program-dev prog) n-bytes storage-kind)))
     (when (< id 0) (error "gpu-prog-alloc-raw-buf! failed" n-bytes storage-kind))
     (%record-buf-meta! prog id n-bytes n-bytes 0)
     id))
 
-;; Epoch-quiesced physical buffer reclaim via zero-new-FFI `n_bytes == 0` sentinel.
 (def (gpu-prog-free-buf! prog buf-id)
   (if (or (not prog) (not (gpu-program-dev prog)) (< buf-id 0))
     -1
@@ -374,7 +258,6 @@
 (def (gpu-prog-batch-cap prog)
   (gpu-program-batch-cap prog))
 
-;; Dynamically grow host/device batch capacity beyond legacy 64 ceiling without leaks.
 (def (gpu-prog-ensure-batch-capacity! prog need-batch)
   (let ((cur (gpu-program-batch-cap prog)))
     (when (> need-batch cur)
@@ -395,8 +278,6 @@
         (set! (gpu-program-batch-cap prog) nc)))
     (gpu-program-batch-cap prog)))
 
-;; Grow transient private MoE grouped-tile scratch on demand (`<= 24 MiB`) so `B = 47..256`
-;; prefill waves stay on fast `O(U)` expert-grouped kernels instead of falling back to `8slice_batch`.
 (def (gpu-prog-ensure-moe-tmp-bytes! prog need-bytes)
   (let ((cur (gpu-program-moe-tmp-bytes prog)) (old (gpu-program-moe-tmp-buf prog)))
     (if (or (<= need-bytes cur) (> need-bytes +max-moe-tmp-bytes+)) cur
@@ -404,7 +285,6 @@
         (set! (gpu-program-moe-tmp-buf prog) nb) (set! (gpu-program-moe-tmp-bytes prog) need-bytes)
         (when (>= old 0) (gpu-prog-free-buf! prog old)) need-bytes))))
 
-;; Reclaim oversized transient private MoE scratch back to lean baseline under pressure.
 (def (gpu-prog-trim-scratch! prog (target-bytes +lean-moe-tmp-bytes+))
   (let ((cur-bytes (gpu-program-moe-tmp-bytes prog))
         (old-buf   (gpu-program-moe-tmp-buf prog))
@@ -417,8 +297,6 @@
         (- cur-bytes tgt))
       0)))
 
-;; Bounded decode/verify scratch allocation (`<= +default-lean-batch-cap+` rows,
-;; never multiplied by 2048-token prefill chunk cap — `ResidencySlimmingAndBatchedTopMSafety` Thm 2).
 (def (gpu-prog-alloc-decode-buf! prog stride-bytes (kind 0))
   (let* ((dcap        (min (gpu-program-batch-cap prog) +default-lean-batch-cap+))
          (alloc-bytes (if (and (= kind 0) (<= stride-bytes +batch-scratch-cap+))
@@ -430,8 +308,6 @@
     (%record-buf-meta! prog id stride-bytes alloc-bytes kind)
     id))
 
-;; Model-level buffer allocation (`kind`: 0=scratch [x batch-cap multiplier if <=512KiB],
-;; 1=shared persistent state [zeroed on reset], 2=private KV/state [zeroed on reset]).
 (def (gpu-prog-alloc-buf! prog stride-bytes kind)
   (let* ((bcap        (gpu-program-batch-cap prog))
          (alloc-bytes (if (and (= kind 0) (<= stride-bytes +batch-scratch-cap+))
@@ -449,123 +325,72 @@
     (let ((wd (%ensure-vec-cap! (gpu-program-weight-dtypes prog) wid 0)))
       (set! (gpu-program-weight-dtypes prog) wd) (vector-set! wd wid gt))
     (when (>= wid (gpu-program-n-weights prog)) (set! (gpu-program-n-weights prog) (+ wid 1)))) wid)
+
 (def (gpu-prog-bind-weight! prog tensor-name)
   (let ((hk (current-gpu-prog-bind-weight-hook)))
     (if hk (hk prog tensor-name)
       (let-values (((path off gt nb) (gguf-mmap-store-tensor-span (gpu-program-store prog) tensor-name)))
         (if (or (not path) (= nb 0)) -1
           (gpu-prog-record-weight-dtype! prog (blind-gpu-dev-bind-file-range! (gpu-program-dev prog) path off nb) gt))))))
-(def (gpu-prog-bind-file-slice! prog file-path byte-off byte-len) (if (and prog (string? file-path) (> byte-len 0)) (blind-gpu-dev-bind-file-range! (gpu-program-dev prog) file-path byte-off (bitwise-ior #x4000000000000000 byte-len)) -1))
-(def (gpu-prog-bind-file-shared-slice! prog file-path byte-off byte-len) (if (and prog (string? file-path) (> byte-len 0)) (blind-gpu-dev-bind-file-range! (gpu-program-dev prog) file-path byte-off byte-len) -1))
-(def (gpu-prog-unbind-weight-slice! prog wid) (if (and prog (>= wid 0)) (blind-gpu-dev-bind-file-range! (gpu-program-dev prog) "" wid (bitwise-ior #x2000000000000000 1)) -1))
-(def +gpu-prog-suppress-advise-table+ (make-concurrent-table 16 eq? eq?-hash))
-(def (gpu-prog-set-suppress-mmap-advise! prog flag?)
-  (when prog
-    (if flag?
-      (concurrent-table-set! +gpu-prog-suppress-advise-table+ prog #t)
-      (concurrent-table-delete! +gpu-prog-suppress-advise-table+ prog)))
-  (void))
+
+(def (gpu-prog-bind-file-slice! prog file-path byte-off byte-len)
+  (if (and prog (string? file-path) (> byte-len 0))
+    (blind-gpu-dev-bind-file-range! (gpu-program-dev prog) file-path byte-off (bitwise-ior #x4000000000000000 byte-len)) -1))
+(def (gpu-prog-bind-file-shared-slice! prog file-path byte-off byte-len)
+  (if (and prog (string? file-path) (> byte-len 0))
+    (blind-gpu-dev-bind-file-range! (gpu-program-dev prog) file-path byte-off byte-len) -1))
+(def (gpu-prog-unbind-weight-slice! prog wid)
+  (if (and prog (>= wid 0))
+    (blind-gpu-dev-bind-file-range! (gpu-program-dev prog) "" wid (bitwise-ior #x2000000000000000 1)) -1))
+
 (def (gpu-prog-advise-file-range! prog file-path byte-off byte-len)
   (cond
     ((not (and prog (string? file-path) (> byte-len 0))) -1)
-    ((concurrent-table-ref +gpu-prog-suppress-advise-table+ prog #f) 0)
+    ((%gpu-prog-suppress-advise? prog) 0)
     (else (blind-gpu-dev-bind-file-range! (gpu-program-dev prog) file-path byte-off (bitwise-ior #x8000000000000000 byte-len)))))
-(def (gpu-prog-evict-file-range! prog file-path byte-off byte-len) (if (and prog (string? file-path) (> byte-len 0)) (blind-gpu-dev-bind-file-range! (gpu-program-dev prog) file-path byte-off (bitwise-ior #x8400000000000000 byte-len)) -1))
-(def (gpu-prog-write-handle-gpu-addr! prog dst-buf-id slot-idx src-handle) (if (and prog (>= dst-buf-id 0) (>= slot-idx 0)) (blind-gpu-dev-bind-file-range! (gpu-program-dev prog) "" (bitwise-ior (arithmetic-shift dst-buf-id 32) (bitwise-and slot-idx #xFFFFFFFF)) (bitwise-ior #x0800000000000000 (bitwise-and src-handle #xFFFFFFFF))) -1))
-(def (gpu-prog-bind-mmap-handle! prog file-path) (if (and prog (string? file-path)) (blind-gpu-dev-bind-file-range! (gpu-program-dev prog) file-path 0 #x1000000000000000) -1))
-(def (gpu-prog-copy-mmap-to-buf! prog mmap-idx src-off dst-buf dst-off nb (evict-cold? #f)) (if (and prog (>= mmap-idx 0) (>= dst-buf 0)) (blind-gpu-dev-copy-buf! (gpu-program-dev prog) (bitwise-ior (if evict-cold? #xC0000000 #x80000000) mmap-idx) src-off (gpu-program-dev prog) dst-buf dst-off nb) -1))
-;; Non-blocking async Direct `F_NOCACHE` `pread` submit (`bit 31 | bit 30 | bit 29`):
-;; returns `(0x40000000 | slot)` immediately with ZERO Gambit SMP carrier pinning.
+
+(def (gpu-prog-evict-file-range! prog file-path byte-off byte-len)
+  (if (and prog (string? file-path) (> byte-len 0))
+    (blind-gpu-dev-bind-file-range! (gpu-program-dev prog) file-path byte-off (bitwise-ior #x8400000000000000 byte-len)) -1))
+
+(def (gpu-prog-write-handle-gpu-addr! prog dst-buf-id slot-idx src-handle)
+  (if (and prog (>= dst-buf-id 0) (>= slot-idx 0))
+    (blind-gpu-dev-bind-file-range!
+      (gpu-program-dev prog) ""
+      (bitwise-ior (arithmetic-shift dst-buf-id 32) (bitwise-and slot-idx #xFFFFFFFF))
+      (bitwise-ior #x0800000000000000 (bitwise-and src-handle #xFFFFFFFF)))
+    -1))
+
+(def (gpu-prog-bind-mmap-handle! prog file-path)
+  (if (and prog (string? file-path))
+    (blind-gpu-dev-bind-file-range! (gpu-program-dev prog) file-path 0 #x1000000000000000) -1))
+
+(def (gpu-prog-copy-mmap-to-buf! prog mmap-idx src-off dst-buf dst-off nb (evict-cold? #f))
+  (if (and prog (>= mmap-idx 0) (>= dst-buf 0))
+    (blind-gpu-dev-copy-buf! (gpu-program-dev prog) (bitwise-ior (if evict-cold? #xC0000000 #x80000000) mmap-idx) src-off
+                             (gpu-program-dev prog) dst-buf dst-off nb)
+    -1))
+
 (def (gpu-prog-copy-mmap-to-buf-async! prog mmap-idx src-off dst-buf dst-off nb)
   (if (and prog (>= mmap-idx 0) (>= dst-buf 0) (> nb 0))
-    (blind-gpu-dev-copy-buf! (gpu-program-dev prog) (bitwise-ior #xE0000000 mmap-idx) src-off (gpu-program-dev prog) dst-buf dst-off nb)
+    (blind-gpu-dev-copy-buf! (gpu-program-dev prog) (bitwise-ior #xE0000000 mmap-idx) src-off
+                             (gpu-program-dev prog) dst-buf dst-off nb)
     -1))
-;; Unified SSOT striped non-blocking async `F_NOCACHE` tensor submitter:
-;; partitions `[src-base, src-base + tbytes)` into pairwise-disjoint NVMe stripes
-;; (`stripe-sz`, default `+actor-staging-nvme-stripe-bytes+`), appending async tickets
-;; (`>= #x40000000`) into `tks` starting at `n-tks` and returning the updated count.
-;; Falls back synchronously ONLY if the 256-slot async ring is full or on a mock backend.
+
 (def (gpu-prog-copy-mmap-stripes-async!
        prog (mmap-idx : :fixnum) (src-base : :integer)
        (dst-buf : :fixnum) (dst-base : :integer) (tbytes : :integer)
        (tks : :s32vector) (n-tks : :fixnum)
        (stripe-sz : :integer := +actor-staging-nvme-stripe-bytes+)) => :fixnum
-  (if (or (not prog) (fx< mmap-idx 0) (fx< dst-buf 0) (<= tbytes 0))
-    n-tks
-    (let ((nst (actor-staging-stripe-count tbytes stripe-sz))
-          (cap (s32vector-length tks))
-          (cur n-tks))
-      (do ((si 0 (fx+ si 1))) ((fx>= si nst))
-        (let-values (((off len) (actor-staging-stripe-bounds tbytes stripe-sz si)))
-          (when (> len 0)
-            (let ((tk (if (fx< cur cap)
-                        (gpu-prog-copy-mmap-to-buf-async!
-                          prog mmap-idx (+ src-base off) dst-buf (+ dst-base off) len)
-                        -1)))
-              (if (and (fixnum? tk) (fx>= tk #x40000000))
-                (begin
-                  (s32vector-set! tks cur tk)
-                  (set! cur (fx+ cur 1)))
-                (let ((rc (gpu-prog-copy-mmap-to-buf!
-                            prog mmap-idx (+ src-base off) dst-buf (+ dst-base off) len #t)))
-                  (when (not (fx= rc 0))
-                    (error "gpu-prog-copy-mmap-stripes-async!: direct stripe copy failed"
-                           mmap-idx si rc))))))))
-      cur)))
-;; Wait-free non-blocking poll across `tickets[0..n-1]`: retires finished slots
-;; to `-1` and returns `0` when all finished OK, `1` while any remain pending, `< 0` on error.
-(def (gpu-prog-poll-async-io-tickets! prog (tickets : :s32vector) (n : :fixnum)) => :fixnum
-  (if (or (not prog) (fx<= n 0))
-    0
-    (let ((dev (gpu-program-dev prog)) (pend 0) (err 0))
-      (do ((i 0 (fx+ i 1))) ((fx>= i n) (if (fx< err 0) err (if (fx> pend 0) 1 0)))
-        (let ((tk (s32vector-ref tickets i)))
-          (when (fx>= tk 0)
-            (let ((st (blind-gpu-dev-poll-ticket dev tk)))
-              (cond
-                ((fx= st 1) (s32vector-set! tickets i -1))
-                ((fx< st 0) (s32vector-set! tickets i -1) (when (fx= err 0) (set! err st)))
-                (else (set! pend (fx+ pend 1)))))))))))
+  (if (not prog) n-tks
+    (%dev-copy-mmap-stripes-async!
+      (gpu-program-dev prog) mmap-idx src-base dst-buf dst-base tbytes tks n-tks stripe-sz)))
 
-;; Cooperatively await an arbitrary vector of `N` pending async `F_NOCACHE` I/O tickets
-;; without pinning Gambit SMP carriers (`check -> drain -> re-check -> wait-input!`).
-;; Safe to call after partial or full retirement via `gpu-prog-poll-async-io-tickets!`.
+(def (gpu-prog-poll-async-io-tickets! prog (tickets : :s32vector) (n : :fixnum)) => :fixnum
+  (if (not prog) 0 (%dev-poll-async-io-tickets! (gpu-program-dev prog) tickets n)))
+
 (def (gpu-prog-await-async-io-tickets! prog (tickets : :s32vector) (n : :fixnum)) => :fixnum
-  (if (or (not prog) (fx<= n 0))
-    0
-    (let ((dev (gpu-program-dev prog))
-          (wp  (concurrent-table-ref +gpu-prog-wake-table+ prog #f))
-          (err 0)
-          (rem 0))
-      (let ((poll-pass!
-              (lambda ()
-                (set! rem 0)
-                (do ((i 0 (fx+ i 1))) ((fx>= i n))
-                  (let ((tk (s32vector-ref tickets i)))
-                    (when (fx>= tk 0)
-                      (let ((st (blind-gpu-dev-poll-ticket dev tk)))
-                        (cond
-                          ((fx= st 1)
-                           (s32vector-set! tickets i -1))
-                          ((fx< st 0)
-                           (s32vector-set! tickets i -1)
-                           (when (fx= err 0) (set! err st)))
-                          (else
-                           (set! rem (fx+ rem 1)))))))))))
-        (let lp ()
-          (poll-pass!)
-          (if (fx<= rem 0)
-            err
-            (begin
-              (if wp
-                (let ((idev (vector-ref wp 0))
-                      (dbuf (vector-ref wp 1)))
-                  (host-wake-pipe-drain! idev dbuf)
-                  (poll-pass!)
-                  (when (fx> rem 0)
-                    (host-wake-pipe-wait-input! idev 0.002)))
-                (host-thread-yield!))
-              (lp))))))))
+  (if (not prog) 0 (%dev-await-async-io-tickets! prog (gpu-program-dev prog) tickets n)))
 
 (def (gpu-prog-bind-ple! prog tensor-name target-buf n-heads head-dim eos-id params-u64)
   (let ((binding (make-ple-host-binding
@@ -575,39 +400,10 @@
       (begin (set! (gpu-program-ple prog) binding) 1))))
 
 (def (gpu-prog-append-op! prog op-kind bufs weights u-params f-params)
-  (let ((v       (make-u32vector 40 0))
-        (wdts    (gpu-program-weight-dtypes prog))
-        (nw      (gpu-program-n-weights prog))
-        (strides (gpu-program-buf-strides prog))
-        (nb      (gpu-program-n-bufs prog)))
-    (u32vector-set! v 0 op-kind)
-    ;; Default bufs -> +mg-none-buf+, weights -> #xFFFFFFFF
-    (do ((i 0 (+ i 1))) ((= i 8))
-      (u32vector-set! v (+ 1 i) +mg-none-buf+)
-      (u32vector-set! v (+ 9 i) #xFFFFFFFF))
-    (let lp ((xs bufs) (i 0))
-      (when (and (pair? xs) (< i 8))
-        (u32vector-set! v (+ 1 i) (bitwise-and (car xs) #xFFFFFFFF))
-        (lp (cdr xs) (+ i 1))))
-    (let lp ((xs weights) (i 0))
-      (when (and (pair? xs) (< i 8))
-        (let ((w (car xs)))
-          (u32vector-set! v (+ 9 i) (bitwise-and w #xFFFFFFFF))
-          (when (and (>= w 0) (< w nw))
-            (u32vector-set! v (+ 17 i) (vector-ref wdts w))))
-        (lp (cdr xs) (+ i 1))))
-    (let lp ((xs u-params) (i 0))
-      (when (and (pair? xs) (< i 8))
-        (u32vector-set! v (+ 25 i) (bitwise-and (car xs) #xFFFFFFFF))
-        (lp (cdr xs) (+ i 1))))
-    (let lp ((xs f-params) (i 0))
-      (when (and (pair? xs) (< i 4))
-        (u32vector-set! v (+ 33 i) (f32->u32-bits (car xs)))
-        (lp (cdr xs) (+ i 1))))
-    (do ((i 0 (+ i 1))) ((= i 3))
-      (let ((bid (u32vector-ref v (+ 1 i))))
-        (when (< bid nb)
-          (u32vector-set! v (+ 37 i) (bitwise-and (vector-ref strides bid) #xFFFFFFFF)))))
+  (let ((v (%build-op-u32vector
+             op-kind bufs weights u-params f-params
+             (gpu-program-weight-dtypes prog) (gpu-program-n-weights prog)
+             (gpu-program-buf-strides prog) (gpu-program-n-bufs prog))))
     (set! (gpu-program-ops-rev prog) (cons v (gpu-program-ops-rev prog)))
     (set! (gpu-program-ops-dirty? prog) #t)
     0))
@@ -637,7 +433,6 @@
   (blind-gpu-dev-copy-buf! (gpu-program-dev src-p) src-b src-off
                            (gpu-program-dev dst-p) dst-b dst-off nb))
 
-;; Non-blocking same-device async BLIT_COPY via 1-record POD tape -> returns ticket id.
 (def (gpu-prog-copy-buf-async! prog src-b src-off dst-b dst-off nb)
   (let ((tape (make-u8vector +dev-disp-bytes+ 0)))
     (%write-blit-copy! tape 0 src-b dst-b nb src-off dst-off)
@@ -657,31 +452,11 @@
     tk))
 
 (def (gpu-prog-poll-ticket prog tk) (blind-gpu-dev-poll-ticket (gpu-program-dev prog) tk))
-;; Non-blocking N:M Actor GPU wait: parks only the calling green thread on
-;; `HostWakePipeCap.` (`device-wait-input!`) with 0 Gambit SMP carrier pinning,
-;; then retires the completed ticket instantly via `blind-gpu-dev-wait-ticket!`.
-(def (gpu-prog-wait-ticket! prog tk)
-  (let ((dev (gpu-program-dev prog))
-        (wp  (concurrent-table-ref +gpu-prog-wake-table+ prog #f)))
-    (if (and wp (fixnum? tk) (fx>= tk 0))
-      (let ((idev (vector-ref wp 0))
-            (dbuf (vector-ref wp 1)))
-        (let lp ()
-          (let ((st (blind-gpu-dev-poll-ticket dev tk)))
-            (if (not (fx= st 0))
-              (blind-gpu-dev-wait-ticket! dev tk)
-              (begin
-                (host-wake-pipe-drain! idev dbuf)
-                (if (not (fx= (blind-gpu-dev-poll-ticket dev tk) 0))
-                  (blind-gpu-dev-wait-ticket! dev tk)
-                  (begin
-                    (host-wake-pipe-wait-input! idev 0.002)
-                    (lp))))))))
-      (blind-gpu-dev-wait-ticket! dev tk))))
+(def (gpu-prog-wait-ticket! prog tk) (%gpu-prog-wake-wait-ticket! prog (gpu-program-dev prog) tk))
 (def (gpu-prog-release-tickets! prog) (blind-gpu-dev-release-tickets! (gpu-program-dev prog)))
 
 ;; -------------------------------------------------------------------------
-;; 4. Pure-Scheme Shader Library & PSO Registry
+;; 3. Pure-Scheme Shader Library & PSO Registry
 ;; -------------------------------------------------------------------------
 
 (def (gpu-prog-load-library! prog lib-slot shader-src (fast-math 1))
@@ -723,7 +498,7 @@
             pid))))))
 
 ;; -------------------------------------------------------------------------
-;; 5. Pure-Scheme Reset, Recurrent Scanning/Snapshot/Replay, KV Compaction & Waves
+;; 4. Pure-Scheme Reset, Recurrent Scanning, KV Epochs & OOPP Wave Cursors
 ;; -------------------------------------------------------------------------
 
 (def (gpu-prog-reset! prog)
@@ -818,11 +593,9 @@
       (set! (gpu-program-recur-gdn-ba prog)  (list->vector (reverse gdn-ba))))))
 
 (def (gpu-prog-emuu-kv-write-epoch prog) => :fixnum (:- (gpu-program-emuu-kv-write-epoch prog) :fixnum))
-;; Fail-closed default write-epoch bump: invalidates BOTH write & prefix epochs!
 (def (gpu-prog-bump-emuu-kv-write-epoch! prog) => :fixnum
   (let ((nxt (fx+ (:- (gpu-program-emuu-kv-write-epoch prog) :fixnum) 1)))
     (set! (gpu-program-emuu-kv-write-epoch prog) nxt) (gpu-prog-bump-emuu-kv-prefix-epoch! prog) nxt))
-;; Monotonic tail-append bump (`[pos0 .. pos0+n)`): preserves `emuu-kv-prefix-epoch` for O(1) envelope reuse!
 (def (gpu-prog-bump-emuu-kv-tail-epoch! prog) => :fixnum
   (let ((nxt (fx+ (:- (gpu-program-emuu-kv-write-epoch prog) :fixnum) 1)))
     (set! (gpu-program-emuu-kv-write-epoch prog) nxt) nxt))
@@ -861,13 +634,14 @@
         ((= np 0)
          (do ((i 0 (+ i 1))) ((= i len)) (u32vector-set! lkv i 0))
          (set! (gpu-program-oopp-compacted? prog) #f)
-  (set! (gpu-program-last-plan-linear? prog) #f))
+         (set! (gpu-program-last-plan-linear? prog) #f))
         ((not (gpu-program-oopp-compacted? prog))
          (do ((i 0 (+ i 1))) ((= i len)) (u32vector-set! lkv i np)))
         (else
          (let ((delta (- np old)))
            (do ((i 0 (+ i 1))) ((= i len))
              (u32vector-set! lkv i (max 0 (+ (u32vector-ref lkv i) delta))))))))))
+
 (def (%active-toks-buf prog)
   (if (= (gpu-program-stage-slot prog) 1) (gpu-program-toks-buf-alt prog) (gpu-program-toks-buf prog)))
 (def (%active-plan-buf prog)
@@ -886,6 +660,7 @@
 (def (gpu-prog-set-oopp-layer-meta! prog meta (attn-lidx '#()))
   (set! (gpu-program-oopp-layer-meta prog) meta)
   (set! (gpu-program-oopp-attn-lidx prog) attn-lidx))
+
 (def (gpu-prog-advance-oopp-pos! prog cb layer-tokens-vec)
   (set! (gpu-program-pos prog) (+ (gpu-program-pos prog) cb))
   (let* ((lkv (gpu-program-layer-emuu-kv-pos prog))
@@ -900,10 +675,12 @@
         (set! (gpu-program-oopp-compacted? prog) #t)
         (gpu-prog-invalidate-emuu-kv-from! prog 0))
       (gpu-prog-bump-emuu-kv-tail-epoch! prog))))
+
 (def (gpu-prog-snapshot-oopp-cursors prog)
   (let* ((src (gpu-program-layer-emuu-kv-pos prog)) (len (u32vector-length src)) (cp (make-u32vector len 0)))
     (do ((i 0 (+ i 1))) ((= i len)) (u32vector-set! cp i (u32vector-ref src i)))
     (values (gpu-program-pos prog) cp (gpu-program-oopp-compacted? prog))))
+
 (def (gpu-prog-restore-oopp-cursors! prog np lkv-snap compacted?)
   (when (and (>= np 0) (< np (gpu-program-max-seq prog)))
     (set! (gpu-program-pos prog) np)
@@ -914,15 +691,11 @@
           (do ((i 0 (+ i 1))) ((= i n)) (u32vector-set! dst i (u32vector-ref lkv-snap i))))
         (do ((i 0 (+ i 1))) ((= i (u32vector-length dst))) (u32vector-set! dst i np)))
       (set! (gpu-program-oopp-compacted? prog) (and compacted? #t)))))
+
 (def (gpu-prog-max-seq prog) (gpu-program-max-seq prog))
 (def (gpu-prog-vocab-size prog) (gpu-program-vocab-size prog))
-
-(def (gpu-prog-has-recurrent? prog)
-  (%ensure-recur-scanned! prog)
-  (pair? (gpu-program-recur-entries prog)))
-
-(def (gpu-prog-has-ple? prog)
-  (and (gpu-program-ple prog) #t))
+(def (gpu-prog-has-recurrent? prog) (%ensure-recur-scanned! prog) (pair? (gpu-program-recur-entries prog)))
+(def (gpu-prog-has-ple? prog) (and (gpu-program-ple prog) #t))
 
 (def (gpu-prog-wave-state! prog out-u32-4)
   (let ((ro-m (gpu-program-wave-gdn-readonly? prog)))
@@ -932,7 +705,6 @@
     (u32vector-set! out-u32-4 3 (if (>= (gpu-program-recur-ple-h4 prog) 0) 1 0))
     0))
 
-;; Returns Scheme-owned runtime buffer table for `graph-dispatch-encoder.ss`.
 (def (gpu-prog-runtime-bufs prog)
   (%ensure-recur-scanned! prog)
   (vector
@@ -959,7 +731,6 @@
       (let ((tk (blind-gpu-dev-submit-tape! (gpu-program-dev prog) tape nd)))
         (if (< tk 0) -2 (begin (gpu-prog-wait-ticket! prog tk) 0))))))
 
-;; Dock Tier-1 `:clan/poo/mop` staging & decision-head capabilities downward into `Std.Contracts`.
 (register-gpu-prog-staging-capability!
   (make-gpu-prog-staging-capability 'runtime-device-program-staging gpu-prog-load-library! gpu-prog-register-amx-pso!))
 (register-decision-head-device-program-capability!
