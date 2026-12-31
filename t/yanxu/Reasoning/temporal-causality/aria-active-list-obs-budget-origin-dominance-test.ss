@@ -60,9 +60,9 @@
                 "option 'Relevance'"))
              (inv (ics-extract-aria-ast-role-inventory sidebar-lines))
              (rendered (ics-render-aria-ast-role-inventory inv max-bpe: 220)))
-        (check (org-fold-ci-contains? rendered "STRUCTURAL_AST_SUMMARY:") => #t)
-        (check (org-fold-ci-contains? rendered "1:Account Home | 2:Order Archive [active] | 3:Saved Items") => #t)
-        (check (org-fold-ci-contains? rendered "headings (") => #t)
+        (check (org-fold-ci-contains? rendered "#+NAME: ast_inventory") => #t)
+        (check (org-fold-ci-contains? rendered "1:Account Home ; 2:Order Archive [active] ; 3:Saved Items") => #t)
+        (check (org-fold-ci-contains? rendered "| headings |") => #t)
         (check (org-fold-ci-contains? rendered "Featured Showcase") => #t)
         (check (org-fold-ci-contains? rendered "[combobox:Order Criteria]") => #t)))
 
@@ -93,12 +93,13 @@
                          st "Is searching `creator:{handle}` valid on this forum?" rsecs idf max-witnesses: 2))
                  (gtxt (ics-render-counterfactual-gotcha-section
                          (ics-gotcha-consolidation-receipt-admitted-contrasts grec) max-bpe: 140)))
-            (check (org-fold-ci-contains? gtxt "EMPIRICAL_FAILURE_TRAP VETOED_FAILED_ACTION") => #t)
+            (check (org-fold-ci-contains? gtxt "counterfactual_witnesses") => #t)
+            (check (org-fold-ci-contains? gtxt "EMPIRICAL_FAILURE_TRAP") => #t)
             (check (org-fold-ci-contains? gtxt "Zero matches") => #t)))
         (let-values (((ctx _rids _tel)
                       (ics-unified-org-fold-query st "Is searching `creator:{handle}` valid on this forum?"
                                                   ctx-budget: 1800 top-docs: 2 top-secs: 3)))
-          (check (org-fold-ci-contains? ctx "NEXT_OBS:") => #t)
+          (check (org-fold-ci-contains? ctx ":NEXT_OBS:") => #t)
           (check (org-fold-ci-contains? ctx "Zero matches") => #t))))
 
     (test-case "Theorem 174c: Origin-Dominance Uncapping & Distinct-Transition Per-Doc Diversity"

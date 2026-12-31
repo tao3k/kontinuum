@@ -64,8 +64,8 @@
              (inv   (ics-extract-aria-ast-role-inventory lines))
              (txt   (ics-render-aria-ast-role-inventory inv max-bpe: 240)))
         (check (and (string-contains txt "Product Showcases") #t) => #t)
-        (check (and (string-contains txt "Back | Force Reload | Delete Customer") #t) => #t)
-        (check (and (string-contains txt "Incident Mobile | Incident Portal | My Open Incidents") #t) => #t)
+        (check (and (string-contains txt "Back ; Force Reload ; Delete Customer") #t) => #t)
+        (check (and (string-contains txt "Incident Mobile ; Incident Portal ; My Open Incidents") #t) => #t)
         (check (and (string-contains txt "1 TB SSD [checked=false] (+$300.00)") #t) => #t)))
 
     (test-case "Theorems 166a & 166b: Query-ranked 2-wave abductive GQL unfold beats step_0 starvation & conserves prefix"
@@ -128,6 +128,6 @@
           (let* ((grec (ics-consolidate-counterfactual-gotchas st "Should I order Adobe Creative Cloud for Adobe Photoshop?" ranked-secs idf-ht))
                  (gtxt (ics-render-counterfactual-gotcha-section (ics-gotcha-consolidation-receipt-admitted-contrasts grec))))
             (check (fx>= (ics-gotcha-consolidation-receipt-contrasted-pairs grec) 1) => #t)
-            (check (and (string-contains gtxt "EMPIRICAL_FAILURE_TRAP") #t) => #t)
+            (check (and (string-contains gtxt "counterfactual_witnesses") #t) => #t)
             (check (and (string-contains gtxt "CONTRASTS_WITH_VERIFIED_SUCCESS") #t) => #t)
             (check (and (string-contains gtxt "checkbox 'Adobe Photoshop'") #t) => #t)))))))

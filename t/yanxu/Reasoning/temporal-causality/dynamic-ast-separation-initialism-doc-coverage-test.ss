@@ -132,8 +132,8 @@
         (check (%has-sub? hdr "0f8b85d0c7922010099a308dc7c2606a") => #f)
         (check (%has-sub? hdr "empmassimo20.service-now....") => #t)
         (check (%has-sub? gtxt "noop(2000)") => #f)
-        (check (%has-sub? gtxt "VETOED_FAILED_ACTION") => #t)
-        (check (%has-sub? gtxt "FAILED_ACTION=click(link 'BadBundle')") => #t)
+        (check (%has-sub? gtxt "vetoed_failed_action") => #t)
+        (check (%has-sub? gtxt "click(link 'BadBundle')") => #t)
         (check (%has-sub? gtxt "Developer Laptop") => #t)))
 
     (test-case "Theorem 172a: Complete W3C-ARIA AST retains expanded=True popup options, NAV_LINKS & StaticText"

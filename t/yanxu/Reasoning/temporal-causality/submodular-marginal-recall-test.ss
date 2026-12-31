@@ -42,7 +42,7 @@
              (s0 (make-ics-org-fold-section "docA" 0 "click(button 'Actions')" "Products"
                    '("RootWebArea 'Products'" "button 'Actions'" "StaticText 'Update Attributes'") '() '() "opening actions"))
              (s1 (make-ics-org-fold-section "docA" 1 "click(button 'Save')" "Products"
-                   '("RootWebArea 'Products'" "  StaticText '\\ue61a'" "  StaticText 'Task scheduled for update'" "  main ''" "    link '\\ue614 Set Ascending Direction'" "      StaticText '\\ue614'" "      StaticText 'Set Ascending Direction'" "    StaticText '\\ue62d'" "    StaticText 'Message is added to queue'" "    button 'Add Product'")
+                   '("RootWebArea 'Products'" "  StaticText '\\ue61a'" "  StaticText 'Task scheduled for update'" "  main ''" "    button 'Add Product', visible" "    link '\\ue614 Set Ascending Direction'" "      StaticText '\\ue614'" "      StaticText 'Set Ascending Direction'" "    button 'Add product of type', clickable" "    StaticText '\\ue62d'" "    StaticText 'Message is added to queue'" "    button 'Add Product'")
                    '("StaticText 'Message is added to queue'") '() "saved attributes"))
              (doc (make-ics-org-fold-document "docA" "Bulk update product attributes" 100 "2026-01-01" "t1" "cms" '("outcome_success") (list s0 s1) 60)))
         (ics-unified-org-fold-ingest-document! st doc)
@@ -51,7 +51,7 @@
           (check (and (assoc "docA#1" secs) #t) => #t))
         (let* ((inv (ics-extract-structural-ast-inventory (ics-org-fold-section-lines s1)))
                (sts (assq 'status inv)))
-          (check (and (pair? sts) (pair? (cdr sts)) (string=? (cadr sts) "Message is added to queue")) => #t)
+          (check (and (pair? sts) (pair? (cdr sts)) (string=? (cadr sts) "[main:icon=\\ue62d] 'Message is added to queue'")) => #t)
           (check (and (pair? sts) (not (member "Set Ascending Direction" (cdr sts))) (not (member "Task scheduled for update" (cdr sts)))) => #t))))
 
     (test-case "Multi-section doc.title protocol seeds sec-0 and preserves query-centered L1 excerpt"
@@ -66,7 +66,7 @@
                       (ics-unified-org-fold-query st "When scheduling non-overlapping changes, what besides `risk level` decides duration?" ctx-budget: 2400)))
           (check (and (member "prot1" dids) #t) => #t)
           (check (and (string-contains ctx "risk level") #t) => #t)
-          (check (and (string-contains ctx "ABSENT_FROM_MEMORY (never observed): risk level") #t) => #f))))
+          (check (and (string-contains ctx "not_observed={risk level") #t) => #f))))
 
     (test-case "BM25 unfold ranking ranks concise matching action section above bloated table section"
       (let* ((bloat-lines (let lp ((i 0) (acc '()))

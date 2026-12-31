@@ -183,9 +183,12 @@
       ht)))
 
 (def (%ast-header-line? (ln : :string)) => :boolean
-  (let ((n (string-length ln)))
-    (or (and (fx>= n 22) (string=? (substring ln 0 22) "STRUCTURAL_AST_SUMMARY"))
-        (and (fx>= n 3) (char=? (string-ref ln 0) #\space) (char=? (string-ref ln 1) #\space)))))
+  (def t (string-trim ln))
+  (def n (string-length ln))
+  (or (and (fx>= n 22) (string=? (substring ln 0 22) "STRUCTURAL_AST_SUMMARY"))
+      (and (fx>= (string-length t) 7) (string-ci=? (substring t 0 7) "#+NAME:"))
+      (and (fx>= (string-length t) 1) (char=? (string-ref t 0) #\|))
+      (and (fx>= n 3) (char=? (string-ref ln 0) #\space) (char=? (string-ref ln 1) #\space))))
 
 (def (%slice-row-payload-optimal (payload : :string) (val-cap : :fixnum) (q-idf : :t)) => :string
   (if (not (hash-table? q-idf))

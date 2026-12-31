@@ -101,7 +101,7 @@
                  '("用户：我们核心账本服务决定采用 PostgreSQL 16。" "助手：已记录。")) => '())
         (let-values (((ctx _dids _meta)
                       (ics-unified-org-fold-query st "我们核心账本数据库现在用的是什么？" ctx-budget: 2600)))
-          (check (string-contains ctx "STRUCTURAL_AST_SUMMARY") => #f)
+          (check (string-contains ctx "#+NAME: ast_inventory") => #f)
           (check (string-contains ctx "\\boxed{") => #f)
           (check (and (string-contains ctx "TiDB Serverless") #t) => #t)
           (check (and (string-contains ctx "PostgreSQL 16") #t) => #t))))
@@ -120,7 +120,7 @@
                       "[3] endpoint 'GET /v2/ledger'"))
              (inv   (ics-extract-structural-ast-inventory lines projection-rules: rules))
              (txt   (ics-render-structural-ast-inventory inv max-bpe: 180 projection-rules: rules)))
-        (check (and (string-contains txt "STRUCTURAL_AST_SUMMARY:") #t) => #t)
+        (check (and (string-contains txt "#+NAME: ast_inventory") #t) => #t)
         (check (and (string-contains txt "[service:BillingAPI]") #t) => #t)
         (check (and (string-contains txt "POST /v2/invoices [value='idempotent']") #t) => #t)
         (check (and (string-contains txt "GET /v2/ledger") #t) => #t)))
@@ -141,7 +141,7 @@
                 "columnheader 'Action'"))
              (inv (ics-extract-structural-ast-inventory unfold-lines))
              (txt (ics-render-structural-ast-inventory inv max-bpe: 220)))
-        (check (and (string-contains txt "Query | Store | Results | Uses | Action") #t) => #t)
+        (check (and (string-contains txt "Query ; Store ; Results ; Uses ; Action") #t) => #t)
         (check (string-contains txt "↓ Uses") => #f)))
 
     (test-case "Pure State-Transition Invariance blocks zero-delta steps and recovers non-looping empirical pivot"

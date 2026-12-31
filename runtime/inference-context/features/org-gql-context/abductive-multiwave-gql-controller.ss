@@ -49,7 +49,8 @@
 
 (def (%row-seen-in-org? (rid : :string) (mounted-org : :string)) => :boolean
   (and (fx> (string-length mounted-org) 0) (fx> (string-length rid) 0)
-       (org-fold-ci-contains? mounted-org (string-append "[id='" rid "'"))))
+       (or (org-fold-ci-contains? mounted-org (string-join [":ID:" rid] " "))
+           (org-fold-ci-contains? mounted-org (string-join ["[id='" rid "'"] "")))))
 
 (def (%score-unfold-row (row : :list) (row-atoms : :list) (idf-ht : :t) (phrases : :list) (anc-ht : :t) (mounted-org : :string) (inits : :list := '()) (avg-len : :fixnum := 64)) => :fixnum
   (let* ((kind (if (pair? row) (car row) "")) (rid (if (fx>= (length row) 2) (cadr row) "")) (val (if (fx>= (length row) 3) (caddr row) ""))

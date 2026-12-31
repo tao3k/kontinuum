@@ -119,4 +119,32 @@ theorem scope_cardinality_le_page_total (scopeCount otherCount : Nat) :
     scopeCount ≤ scopeCount + otherCount :=
   Nat.le_add_right scopeCount otherCount
 
+/-- Theorem 6: Eliminating a non-callable initial observation wrapper (`arity = 0`)
+    strictly reduces path length without dropping any executable action step. -/
+theorem baseline_zero_arity_elimination_monotone (s0 : TransitionStep) (actions : List TransitionStep) :
+    (quotientSteps actions).length < (s0 :: actions).length := by
+  exact Nat.lt_succ_of_le (quotient_length_le actions)
+
+/-- Theorem 7: W3C-ARIA live-region `status` salience priority strictly dominates
+    plain `text` even when plain `text` carries a single exact phrase match (`1200`). -/
+theorem live_status_salience_dominates_plain_text (statusPri textPhraseScore : Nat)
+    (hstat : statusPri = 2400) (htxt : textPhraseScore ≤ 1200) :
+    textPhraseScore < statusPri := by
+  omega
+
+/-- Theorem 8 (Laws CG-1/CG-2/CG-3): Gotcha admission predicate — a failure
+    witness is admitted only when grounded in the retrieved frontier, not
+    subsumed by a formal closed-world premise refutation, and either the top
+    retrieved evidence is non-success or a direct heading/loop trigger fired. -/
+def gotchaAdmitted (inFrontier cwRefuted top1Success headingOrLoopTrigger : Bool) : Bool :=
+  inFrontier && (!cwRefuted) && ((!top1Success) || headingOrLoopTrigger)
+
+theorem gotcha_subsumed_by_closed_world_refutation (inF t1 trig : Bool) :
+    gotchaAdmitted inF true t1 trig = false := by
+  simp [gotchaAdmitted]
+
+theorem gotcha_requires_retrieved_frontier (cw t1 trig : Bool) :
+    gotchaAdmitted false cw t1 trig = false := by
+  simp [gotchaAdmitted]
+
 end Kontinuum.Reasoning.EfficiencyCeilingHalting.MinimalTransitionPathAlgebraSafety

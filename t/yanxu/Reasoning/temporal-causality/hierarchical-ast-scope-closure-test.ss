@@ -50,7 +50,7 @@
         (check (and (string-contains (list-ref flds 2) "Forum") #t) => #t)
         (check (pair? rows) => #t)
         (check (car (car rows)) => "ADJACENT_WHY_NOT")
-        (check (caddr (car rows)) => "REFUTED_DIRECTLY_ADJACENT")
+        (check (caddr (car rows)) => "ZERO_ELEMENTS_BETWEEN")
         (check (and (string-contains (cadddr (car rows)) "Body")
                     (string-contains (cadddr (car rows)) "Forum") #t) => #t)))
 
@@ -67,8 +67,8 @@
                 "\t\t[7] link 'admin', visible"))
              (inv (ics-extract-structural-ast-inventory lines))
              (rendered (ics-render-structural-ast-inventory inv max-bpe: 220 phrases: '("View Details"))))
-        (check (and (string-contains rendered "STRUCTURAL_AST_SUMMARY:") #t) => #t)
-        (check (and (string-contains rendered "[scope:root (1)] | View Details") #t) => #t)
+        (check (and (string-contains rendered "#+NAME: ast_inventory") #t) => #t)
+        (check (and (string-contains rendered "[scope:root (1)]={View Details}") #t) => #t)
         (check (and (string-contains rendered "[scope:banner:Products (1)]") #t) => #t)))
 
     (test-case "Strictly nested child text guard prevents sibling-row label bleed onto prior checkbox"
@@ -98,7 +98,7 @@
         (let ((st (make-fresh-unified-org-fold-store)))
           (ics-unified-org-fold-ingest-document! st (make-ics-org-fold-document "d1" "Orders" 100 "2026-01-01" "t1" "cms" '("outcome_success") (list s-wrap) 40))
           (let-values (((ctx _dids _tel) (ics-unified-org-fold-query st "How to select \"Nonexistent Filter\" on Forum?" ctx-budget: 2400)))
-            (check (and (string-contains ctx "ABSENT_FROM_MEMORY (never observed):") #t) => #t))))
+            (check (and (string-contains ctx "ABSENT_FROM_MEMORY") #t) => #t))))
       ;; Sound closed-world intersection: >140 distractor sections sharing one atom MUST NOT falsely refute an observed 2-atom phrase!
       (let ((st2 (make-fresh-unified-org-fold-store)))
         (let ((target-sec (make-ics-org-fold-section "dt" 0 "edit" "Customer" '("button 'Delete Customer'") '() '() "")))
@@ -108,7 +108,7 @@
                  (s  (make-ics-org-fold-section id 0 "view" "List" '("StaticText 'Customer entry'") '() '() "")))
             (ics-unified-org-fold-ingest-document! st2 (make-ics-org-fold-document id "Distractor" (fx+ 10 i) "2026-01-01" "t1" "cms" '("outcome_success") (list s) 10))))
         (let-values (((ctx _dids _tel) (ics-unified-org-fold-query st2 "What is between \"Delete Customer\" and \"Back\"?" ctx-budget: 2400)))
-          (check (and (string-contains ctx "ABSENT_FROM_MEMORY (never observed): delete customer") #t) => #f)))
+          (check (and (string-contains ctx "not_observed={delete customer") #t) => #f)))
       ;; W3C-ARIA options vs menus separation + combobox sibling modifier attachment:
       (let* ((cb-lines '("RootWebArea 'Search'"
                          "  menubar ''"

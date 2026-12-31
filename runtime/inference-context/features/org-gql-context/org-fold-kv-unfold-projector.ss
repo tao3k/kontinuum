@@ -2,391 +2,608 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-fold-kv-unfold-projector
-;;; Boundary L4/L5: Prefix-Conserving Stratum-0/1/2 EMUU-KV Projector, Atomic Block Packer & GQL Unfold Exporter.
+;;; Prefix-conserving Stratum-0/1/2 EMUU-KV projector emitting native Org-mode
+;;; sub-headings, `:PROPERTIES:` drawers, and `OrgTable` blocks via upstream
+;;; `orgize` (`:orgize/languages/org/modules/org-edit/func`) and `OrgTableSpec`.
 
-(import (only-in :clan/poo/object .def) (only-in :std/list/list filter) (only-in :std/string/misc string-trim string-join)
+(import (only-in :clan/poo/object .def)
+        (only-in :std/list/list filter)
+        (only-in :std/string/misc string-trim string-join)
         (only-in :tao3k/kontinuum/compiler/stratum-graph-kv/core c4-stable-sort)
         (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-multilingual-structural-atoms
-                 epistemic-extract-multilingual-atoms epistemic-estimate-calibrated-bpe-tokens epistemic-truncate-to-calibrated-bpe)
+                 epistemic-extract-multilingual-atoms
+                 epistemic-estimate-calibrated-bpe-tokens
+                 epistemic-truncate-to-calibrated-bpe)
         (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-closed-world-premise-verifier
-                 epistemic-verify-closed-world-premise closed-world-premise-receipt-verdict closed-world-premise-receipt-missing-witnesses)
+                 epistemic-verify-closed-world-premise
+                 closed-world-premise-receipt-verdict
+                 closed-world-premise-receipt-missing-witnesses)
         (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-minimal-transition-path
                  epistemic-compress-minimal-transition-path)
-        "./org-fold-atomic-store.ss" "./org-fold-lineage-router.ss"
+        "./org-fold-atomic-store.ss"
+        "./org-fold-lineage-router.ss"
         (only-in "./conjunctive-transition-recall.ss" ics-extract-query-centered-title-excerpt)
-        (only-in "./open-ontology-gql-contract.ss" ascent-ontology-spec? make-base-ascent-ontology-spec render-ascent-ontology-spec-babel-block make-org-table-spec format-org-table)
-        (only-in "./structural-ast-scope-projector.ss" ics-extract-structural-ast-inventory ics-render-structural-ast-inventory)
+        (only-in :orgize/languages/org/modules/org-edit/func
+                 make-org-section-spec format-org-section
+                 +org-edit-default-done-keywords+)
+        (only-in "./open-ontology-gql-contract.ss"
+                 ascent-ontology-spec? make-base-ascent-ontology-spec
+                 render-ascent-ontology-spec-babel-block make-org-table-spec format-org-table)
+        (only-in "./structural-ast-scope-projector.ss"
+                 ics-extract-structural-ast-inventory ics-render-structural-ast-inventory)
         (only-in "./ascent-closed-ast-auditor.ss" ics-evaluate-ascent-closed-ast-audit)
-        "./counterfactual-gotcha-consolidator.ss" "./star-causal-org-kv-projector.ss"
+        "./counterfactual-gotcha-consolidator.ss"
+        "./star-causal-org-kv-projector.ss"
         (only-in "./symbolic-dred-proof-projector.ss" ics-symbolic-dred-redact-secrets)
-        (prefix-in "./memory-math-kernel.ss" math.) (prefix-in "./swa-envelope-policy.ss" swa.)
+        (prefix-in "./memory-math-kernel.ss" math.)
+        (prefix-in "./swa-envelope-policy.ss" swa.)
         (prefix-in "./epistemic-causal-lineage-frontier.ss" lin.))
 
-(export OrgFoldKvUnfoldProjector. ics-unified-org-fold-query ics-unified-org-fold-store->unfold-records)
+(export OrgFoldKvUnfoldProjector.
+        ics-unified-org-fold-query
+        ics-unified-org-fold-store->unfold-records)
+
 (declare (block) (standard-bindings) (extended-bindings))
+
 (.def OrgFoldKvUnfoldProjector.
-  feature-name: 'org-fold-kv-unfold-projector emuu-kv-prefix-conserving?: #t
-  atomic-verbatim-block-conserved?: #t swa-dual-turn-calibrated?: #t zero-nl-phrase-hardcoding?: #t zero-regex?: #t)
+  feature-name: 'org-fold-kv-unfold-projector
+  emuu-kv-prefix-conserving?: #t
+  atomic-verbatim-block-conserved?: #t
+  swa-dual-turn-calibrated?: #t
+  zero-nl-phrase-hardcoding?: #t
+  zero-regex?: #t)
+
+;; Delegates all Level-2 Org section emission directly to upstream `orgize`
+;; (`make-org-section-spec` + `format-org-section`) and `agentic-ai-lab` `OrgTableSpec`.
+(def (%clean-prop-val (raw : :string)) => :string
+  (string-join (filter (lambda (s) (fx> (string-length s) 0))
+                       (map string-trim (string-split raw #\newline)))
+               " "))
+
+(def (%emit-orgize-subsection (title : :string) (todo : :t) (tags : :list) (props : :list) (body : :string)) => :string
+  (def clean-title
+    (let (t (%clean-prop-val title))
+      (if (fx> (string-length t) 0) t "section")))
+  (def clean-props
+    (filter pair?
+      (map (lambda (pr)
+             (with ([k . v] pr)
+               (def sv (%clean-prop-val v))
+               (if (fx> (string-length sv) 0) (cons k sv) [])))
+           props)))
+  (string-trim
+    (format-org-section
+      (make-org-section-spec 2 clean-title
+        todo: todo tags: tags properties: clean-props body: body))))
+
+(def (%join-nonempty (parts : :list) (sep : :string := "\n")) => :string
+  (string-join (filter (lambda (s) (fx> (string-length s) 0)) parts) sep))
+
+(def (%doc-chron-less? (a : ics-org-fold-document) (b : ics-org-fold-document)) => :boolean
+  (def ta (ics-org-fold-document-timestamp a))
+  (def tb (ics-org-fold-document-timestamp b))
+  (if (= ta tb) (string<? (ics-org-fold-document-doc-id a) (ics-org-fold-document-doc-id b)) (< ta tb)))
 
 (def (%build-l0-corpus-directory (st : ics-unified-org-fold-store) (max-bpe : :fixnum))
-  (let* ((cht (ics-unified-org-fold-store-l0-atlas-cache st))
-         (cached (and (hash-table? cht) (hash-ref cht max-bpe #f))))
-    (if (pair? cached)
-      (values (car cached) (cadr cached) (caddr cached))
-      (let* ((docs (c4-stable-sort (ics-unified-org-fold-store-documents st)
-                     (lambda (a b)
-                       (let ((ta (ics-org-fold-document-timestamp a)) (tb (ics-org-fold-document-timestamp b)))
-                         (if (= ta tb) (string<? (ics-org-fold-document-doc-id a) (ics-org-fold-document-doc-id b)) (< ta tb))))))
-             (rows '()) (used 18) (cov (make-hash-table)) (n-docs (max 1 (length docs))) (topic-k (if (fx<= n-docs 32) 4 0))
-             (saht (ics-unified-org-fold-store-sec-atoms-ht st)) (ddht (ics-unified-org-fold-store-doc-df-table st)))
-        (for-each
-          (lambda (d)
-            (when (fx< used max-bpe)
-              (let* ((did (ics-org-fold-document-doc-id d)) (dom (org-fold-clip-str (ics-org-fold-document-domain d) 14))
-                     (out-s (let ((ol (swa.doc-outcome-label (ics-org-fold-document-tags d))))
-                              (cond ((org-fold-ci-contains? ol "fail") "FAIL")
-                                    ((org-fold-ci-contains? ol "succ") "PASS")
-                                    (else (org-fold-clip-str (ics-org-fold-document-date-str d) 10)))))
-                     (sum-s (if (fx> topic-k 0)
-                              (let ((ta (swa.compute-doc-shannon-topic-atoms
-                                          (map (lambda (s) (org-fold-sec-key did (ics-org-fold-section-sec-idx s)))
-                                               (ics-org-fold-document-sections d)) saht ddht n-docs max-atoms: topic-k)))
-                                (if (pair? ta) (string-join ta ",") (org-fold-clip-str (ics-org-fold-document-title d) 34)))
-                              (org-fold-clip-str (ics-org-fold-document-title d) 36)))
-                     (r    (list did dom out-s sum-s))
-                     (rbpe (max 5 (epistemic-estimate-calibrated-bpe-tokens (string-join r " | ")))))
-                (when (fx<= (fx+ used rbpe) max-bpe)
-                  (set! rows (cons r rows)) (set! used (fx+ used rbpe)) (hash-put! cov did #t)))))
-          docs)
-        (let* ((tbl-txt (if (pair? rows) (string-trim (format-org-table (make-org-table-spec headers: '("doc_id" "env" "status" "summary") rows: (reverse rows) name: "l0_corpus_directory"))) ""))
-               (act-used (if (fx> (string-length tbl-txt) 0) (fx+ 38 (epistemic-estimate-calibrated-bpe-tokens tbl-txt)) 0))
-               (secs (if (fx> (string-length tbl-txt) 0) (list (make-ics-star-causal-section-input "l0_folded_corpus_directory" "FOLDED L0 CORPUS DIRECTORY (GQL UNFOLDABLE)" tbl-txt 10 '())) '())))
-          (when (hash-table? cht) (hash-put! cht max-bpe (list secs cov act-used)))
-          (values secs cov act-used))))))
+  (using (store st :- ics-unified-org-fold-store)
+    (def cht store.l0-atlas-cache)
+    (cond
+      ((and (hash-table? cht) (hash-ref cht max-bpe #f))
+       => (lambda (cached) (with ([secs cov used] cached) (values secs cov used))))
+      (else
+       (def docs (c4-stable-sort store.documents %doc-chron-less?))
+       (def n-docs (fxmax 1 (length docs)))
+       (def topic-k (if (fx<= n-docs 32) 4 0))
+       (def rows [])
+       (def used 18)
+       (def cov (make-hash-table))
+       (for-each
+         (lambda (doc)
+           (when (fx< used max-bpe)
+             (using (d doc :- ics-org-fold-document)
+               (def ol (swa.doc-outcome-label d.tags))
+               (def out-s (cond ((org-fold-ci-contains? ol "fail") "FAILED")
+                                ((org-fold-ci-contains? ol "succ") "DONE")
+                                (else (org-fold-clip-str d.date-str 10))))
+               (def sum-s
+                 (if (fx> topic-k 0)
+                   (let (ta (swa.compute-doc-shannon-topic-atoms
+                              (map (lambda (s) (org-fold-sec-key d.doc-id (ics-org-fold-section-sec-idx s))) d.sections)
+                              store.sec-atoms-ht store.doc-df-table n-docs max-atoms: topic-k))
+                     (if (pair? ta) (string-join ta ",") (org-fold-clip-str d.title 34)))
+                   (org-fold-clip-str d.title 36)))
+               (def row [d.doc-id (org-fold-clip-str d.domain 14) out-s sum-s])
+               (def rbpe (fxmax 5 (epistemic-estimate-calibrated-bpe-tokens (string-join row " | "))))
+               (when (fx<= (fx+ used rbpe) max-bpe)
+                 (set! rows (cons row rows))
+                 (set! used (fx+ used rbpe))
+                 (hash-put! cov d.doc-id #t)))))
+         docs)
+       (let ()
+         (def tbl-txt
+           (if (pair? rows)
+             (string-trim (format-org-table (make-org-table-spec
+                                              headers: '("doc_id" "env" "status" "summary")
+                                              rows: (reverse rows)
+                                              name: "l0_corpus_directory")))
+             ""))
+         (def act-used (if (fx> (string-length tbl-txt) 0) (fx+ 38 (epistemic-estimate-calibrated-bpe-tokens tbl-txt)) 0))
+         (def secs
+           (if (fx> (string-length tbl-txt) 0)
+             [(make-ics-star-causal-section-input "l0_folded_corpus_directory" "FOLDED L0 CORPUS DIRECTORY (GQL UNFOLDABLE)" tbl-txt 10 [])]
+             []))
+         (when (hash-table? cht) (hash-put! cht max-bpe [secs cov act-used]))
+         (values secs cov act-used))))))
 
 (def (%clean-anchor-title (anc : :string) (dstr : :string) (cap : :fixnum := 18)) => :string
-  (if (or (fx= (string-length anc) 0) (string=? anc dstr)) ""
-    (let* ((n (string-length anc)) (q1 (let lp ((i 0)) (cond ((fx>= i n) #f) ((char=? (string-ref anc i) #\') (fx+ i 1)) (else (lp (fx+ i 1))))))
-           (q2 (and q1 (let lp2 ((j q1)) (cond ((fx>= j n) #f) ((char=? (string-ref anc j) #\') j) (else (lp2 (fx+ j 1)))))))
-           (r0 (if (and q1 q2 (fx> q2 q1)) (substring anc q1 q2) anc)) (rn (string-length r0))
-           (rw (let lp3 ((k 0)) (cond ((fx> (fx+ k 3) rn) r0) ((string=? (substring r0 k (fx+ k 3)) " | ") (substring r0 0 k)) (else (lp3 (fx+ k 1)))))))
+  (if (or (fx= (string-length anc) 0) (string=? anc dstr))
+    ""
+    (let* ((n  (string-length anc))
+           (q1 (let scan ((i 0)) (cond ((fx>= i n) #f) ((char=? (string-ref anc i) #\') (fx1+ i)) (else (scan (fx1+ i))))))
+           (q2 (and q1 (let scan ((j q1)) (cond ((fx>= j n) #f) ((char=? (string-ref anc j) #\') j) (else (scan (fx1+ j)))))))
+           (r0 (if (and q1 q2 (fx> q2 q1)) (substring anc q1 q2) anc))
+           (rn (string-length r0))
+           (rw (let scan ((k 0))
+                 (cond ((fx> (fx+ k 3) rn) r0)
+                       ((string=? (substring r0 k (fx+ k 3)) " | ") (substring r0 0 k))
+                       (else (scan (fx1+ k)))))))
       (org-fold-clip-str (string-trim rw) cap))))
 
 (def (%clip-action-ends (s : :string) (cap : :fixnum)) => :string
-  (let* ((sn (string-length s))
-         (cl (let ((os (open-output-string)))
-               (let lp ((i 0))
-                 (cond ((fx>= i sn) (string-trim (get-output-string os)))
-                       ((and (fx<= (fx+ i 6) sn) (char=? (string-ref s i) #\\) (char-ci=? (string-ref s (fx+ i 1)) #\u) (memv (char-downcase (string-ref s (fx+ i 2))) '(#\e #\f)))
-                        (lp (fx+ i (if (and (fx< (fx+ i 6) sn) (char=? (string-ref s (fx+ i 6)) #\space)) 7 6))))
-                       ((let ((cp (char->integer (string-ref s i)))) (and (fx>= cp #xe000) (fx<= cp #xf8ff))) (lp (fx+ i 1)))
-                       (else (write-char (string-ref s i) os) (lp (fx+ i 1)))))))
-         (n (string-length cl)))
-    (if (or (fx<= n cap) (fx< cap 20)) (org-fold-clip-str cl cap) (string-append (substring cl 0 (fx- cap 10)) ".." (substring cl (fx- n 8) n)))))
+  (def sn (string-length s))
+  (def os (open-output-string))
+  (def cl
+    (let scan ((i 0))
+      (cond ((fx>= i sn) (string-trim (get-output-string os)))
+            ((and (fx<= (fx+ i 6) sn) (char=? (string-ref s i) #\\)
+                  (char-ci=? (string-ref s (fx1+ i)) #\u) (memv (char-downcase (string-ref s (fx+ i 2))) '(#\e #\f)))
+             (scan (fx+ i (if (and (fx< (fx+ i 6) sn) (char=? (string-ref s (fx+ i 6)) #\space)) 7 6))))
+            ((let (cp (char->integer (string-ref s i))) (and (fx>= cp #xe000) (fx<= cp #xf8ff))) (scan (fx1+ i)))
+            (else (write-char (string-ref s i) os) (scan (fx1+ i))))))
+  (def n (string-length cl))
+  (if (or (fx<= n cap) (fx< cap 20))
+    (org-fold-clip-str cl cap)
+    (string-join [(substring cl 0 (fx- cap 10)) (substring cl (fx- n 8) n)] "..")))
 
-(def (%render-doc-l1-outline (doc : ics-org-fold-document) (idf-opt : :t := #f) (phs-opt : :list := '())) => :string
-  (let* ((did (ics-org-fold-document-doc-id doc)) (dstr (org-fold-clip-str (ics-org-fold-document-date-str doc) 10))
-         (secs (ics-org-fold-document-sections doc)) (raw-d (ics-org-fold-document-date-str doc))
-         (t-disp (if (or (hash-table? idf-opt) (pair? phs-opt))
-                   (ics-extract-query-centered-title-excerpt (ics-org-fold-document-title doc) idf-opt phs-opt 44)
-                   (org-fold-clip-str (ics-org-fold-document-title doc) 44)))
-         (hdr (string-append "id='" did "' (" dstr ") " t-disp))
-         (runs0 (let lp ((xs secs) (cur-t #f) (s0 0) (s1 0) (acc '()))
-                  (if (null? xs) (reverse (if cur-t (cons (list s0 s1 cur-t) acc) acc))
-                    (let* ((sec (car xs)) (idx (ics-org-fold-section-sec-idx sec))
-                           (pt (%clean-anchor-title (ics-org-fold-section-anchor sec) raw-d 18))
-                           (lbl (if (fx> (string-length pt) 0) pt (org-fold-clip-str (ics-org-fold-section-heading sec) 18))))
-                      (cond ((not cur-t) (lp (cdr xs) lbl idx idx acc))
-                            ((string=? lbl cur-t) (lp (cdr xs) cur-t s0 idx acc))
-                            (else (lp (cdr xs) lbl idx idx (cons (list s0 s1 cur-t) acc))))))))
-         (runs (if (fx<= (length runs0) 6) runs0
-                 (let ((seen-l (make-hash-table)))
-                   (filter (lambda (r) (and (not (hash-key? seen-l (caddr r))) (begin (hash-put! seen-l (caddr r) #t) #t))) runs0))))
-         (flow (string-join (map (lambda (r) (string-append "s" (number->string (car r)) (if (fx> (cadr r) (car r)) (string-append "-" (number->string (cadr r))) "") ":" (caddr r))) runs) ">"))
-         (act-all (epistemic-compress-minimal-transition-path
-                    (map (lambda (s)
-                           (list (ics-org-fold-section-sec-idx s)
-                                 (ics-org-fold-section-heading s)
-                                 (%clean-anchor-title (ics-org-fold-section-anchor s) raw-d 24)
-                                 (pair? (ics-org-fold-section-appeared s))))
-                         secs)))
-         (n-act (length act-all))
-         (act-l (let lp ((xs act-all) (pos 0) (k 0) (acc '()))
-                  (if (or (null? xs) (fx>= k 8)) (reverse acc)
-                    (let ((e (car xs)))
-                      (if (or (fx<= n-act 8) (fx< pos 4) (caddr e) (fx>= pos (fx- n-act 2)))
-                        (lp (cdr xs) (fx+ pos 1) (fx+ k 1) (cons (string-append "s" (number->string (car e)) ":" (%clip-action-ends (cadr e) 34)) acc))
-                        (lp (cdr xs) (fx+ pos 1) k acc))))))
-         (steps-s (if (pair? act-l) (string-append "\n  STEPS: " (string-join act-l ">")) "")))
-    (string-append hdr (if (fx> (string-length flow) 0) (string-append "\n  FLOW: " flow) "") steps-s)))
+;; Renders a document L1 outline as a native `orgize` subsection + `:PROPERTIES:` drawer.
+(def (%render-doc-l1-outline (doc : ics-org-fold-document) (idf-opt : :t := #f) (phs-opt : :list := [])) => :string
+  (using (d doc :- ics-org-fold-document)
+    (def dstr (org-fold-clip-str d.date-str 10))
+    (def out-l (swa.doc-outcome-label d.tags))
+    (def t-disp
+      (if (or (hash-table? idf-opt) (pair? phs-opt))
+        (ics-extract-query-centered-title-excerpt d.title idf-opt phs-opt 44)
+        (org-fold-clip-str d.title 44)))
+    (def runs0
+      (let scan ((xs d.sections) (cur-t #f) (s0 0) (s1 0) (acc []))
+        (match xs
+          ([] (reverse (if cur-t (cons [s0 s1 cur-t] acc) acc)))
+          ([sec . tail]
+           (using (s sec :- ics-org-fold-section)
+             (def pt  (%clean-anchor-title s.anchor d.date-str 18))
+             (def lbl (if (fx> (string-length pt) 0) pt (org-fold-clip-str s.heading 18)))
+             (cond ((not cur-t)          (scan tail lbl s.sec-idx s.sec-idx acc))
+                   ((string=? lbl cur-t) (scan tail cur-t s0 s.sec-idx acc))
+                   (else                 (scan tail lbl s.sec-idx s.sec-idx (cons [s0 s1 cur-t] acc)))))))))
+    (def runs
+      (if (fx<= (length runs0) 6)
+        runs0
+        (let (seen-l (make-hash-table))
+          (filter (lambda (r)
+                    (and (not (hash-key? seen-l (caddr r)))
+                         (begin (hash-put! seen-l (caddr r) #t) #t)))
+                  runs0))))
+    (def flow
+      (string-join
+        (map (lambda (r)
+               (with ([a b lbl] r)
+                 (def rng (if (fx> b a) (string-join [(number->string a) (number->string b)] "-") (number->string a)))
+                 (string-join ["s" rng ":" lbl] "")))
+             runs)
+        ">"))
+    (def act-all
+      (epistemic-compress-minimal-transition-path
+        (map (lambda (s)
+               (using (ss s :- ics-org-fold-section)
+                 [ss.sec-idx ss.heading (%clean-anchor-title ss.anchor d.date-str 24) (pair? ss.appeared)]))
+             d.sections)))
+    (def n-act (length act-all))
+    (def act-l
+      (let pick ((xs act-all) (pos 0) (k 0) (acc []))
+        (match xs
+          ([] (reverse acc))
+          ([[idx h chg?] . tail]
+           (cond ((fx>= k 10) (reverse acc))
+                 ((or (fx<= n-act 10) (fx< pos 5) chg? (fx>= pos (fx- n-act 3)))
+                  (pick tail (fx1+ pos) (fx1+ k)
+                        (cons (string-join ["s" (number->string idx) ":" (%clip-action-ends h 34)] "") acc)))
+                 (else (pick tail (fx1+ pos) k acc)))))))
+    (def todo
+      (cond ((org-fold-ci-contains? out-l "succ") (car (or (member "DONE" +org-edit-default-done-keywords+) '("DONE"))))
+            ((org-fold-ci-contains? out-l "fail") (car (or (member "FAILED" +org-edit-default-done-keywords+) '("FAILED"))))
+            (else #f)))
+    (def steps-s (string-join act-l ">"))
+    (%emit-orgize-subsection
+      t-disp todo []
+      [["ID" . d.doc-id] ["DATE" . dstr] ["FLOW" . flow] ["STEPS" . steps-s]]
+      "")))
 
+(def (%format-next-state-desc (nxt-sec : :t) (dstr : :string) (idf-ht : :t) (phrases : :list)) => :string
+  (if (not (ics-org-fold-section? nxt-sec))
+    ""
+    (using (ns nxt-sec :- ics-org-fold-section)
+      (def nxt-a (%clean-anchor-title ns.anchor dstr 28))
+      (def (score-line ln)
+        (def sc (fx* 400 (length (filter (cut org-fold-ci-contains? ln <>) phrases))))
+        (for-each (lambda (w) (set! sc (fx+ sc (hash-ref idf-ht w 0)))) (epistemic-extract-multilingual-atoms ln))
+        (cons sc ln))
+      (def nap-ord (if (pair? ns.appeared) (map cdr (c4-stable-sort (map score-line ns.appeared) (lambda (a b) (fx> (car a) (car b))))) []))
+      (def nap-s
+        (let take3 ((xs nap-ord) (k 0) (acc []))
+          (if (or (null? xs) (fx>= k 3)) (string-join (reverse acc) " ; ")
+            (take3 (cdr xs) (fx1+ k) (cons (org-fold-clip-str (car xs) 54) acc)))))
+      (if (or (fx> (string-length nxt-a) 0) (fx> (string-length nap-s) 0))
+        (%join-nonempty [(org-fold-clip-str ns.heading 32)
+                         (if (fx> (string-length nxt-a) 0) (string-join ["->" nxt-a] " ") "")
+                         (if (fx> (string-length nap-s) 0) (string-join ["+" nap-s] " ") "")] " ")
+        ""))))
+
+;; Renders an L2 evidence leaf as a native `orgize` subsection + `:PROPERTIES:` drawer + `ast_inventory` Org-table.
 (def (%select-l2-section-body
        (doc : ics-org-fold-document) (sec : ics-org-fold-section)
        (idf-ht : :t) (phrases : :list) (max-bpe : :fixnum)
-       dred-banner: (dred-ban : :string := "") next-sec: (nxt-sec : :t := #f)) => :string
-  (let* ((did (ics-org-fold-document-doc-id doc)) (idx (ics-org-fold-section-sec-idx sec)) (hd (ics-org-fold-section-heading sec))
-         (dstr (ics-org-fold-document-date-str doc)) (anc (ics-org-fold-section-anchor sec)) (nt (ics-org-fold-section-note sec))
-         (blks (org-fold-group-atomic-blocks (ics-org-fold-section-lines sec))) (app (ics-org-fold-section-appeared sec))
-         (out-l (swa.doc-outcome-label (ics-org-fold-document-tags doc)))
-         (anc-s (%clean-anchor-title anc dstr 28))
-         (nxt-a (if (ics-org-fold-section? nxt-sec) (%clean-anchor-title (ics-org-fold-section-anchor nxt-sec) dstr 28) ""))
-         (nxt-nt (if (ics-org-fold-section? nxt-sec) (string-trim (ics-org-fold-section-note nxt-sec)) ""))
-         (nxt-ln (if (ics-org-fold-section? nxt-sec)
-                   (let* ((nap (ics-org-fold-section-appeared nxt-sec)) (nhd (ics-org-fold-section-heading nxt-sec))
-                          (nap-ord (if (pair? nap)
-                                     (map cdr (c4-stable-sort (map (lambda (ln)
-                                                                     (let ((s 0))
-                                                                       (for-each (lambda (ph) (when (org-fold-ci-contains? ln ph) (set! s (fx+ s 400)))) phrases)
-                                                                       (for-each (lambda (w) (set! s (fx+ s (hash-ref idf-ht w 0)))) (epistemic-extract-multilingual-atoms ln))
-                                                                       (cons s ln))) nap) (lambda (a b) (fx> (car a) (car b))))) '()))
-                          (nap-s (if (pair? nap-ord) (let lp ((xs nap-ord) (k 0) (acc '())) (if (or (null? xs) (fx>= k 3)) (string-join (reverse acc) " ; ") (lp (cdr xs) (fx+ k 1) (cons (org-fold-clip-str (car xs) 54) acc)))) "")))
-                     (if (or (fx> (string-length nxt-a) 0) (fx> (string-length nap-s) 0))
-                       (string-append "\nNEXT_STATE: " (org-fold-clip-str nhd 32)
-                                      (if (fx> (string-length nxt-a) 0) (string-append " -> [" nxt-a "]") "")
-                                      (if (fx> (string-length nap-s) 0) (string-append " +" nap-s) "")) "")) ""))
-         (id-h (string-append "[id='" did "#" (number->string idx) "' | " (org-fold-clip-str hd 32) (if (fx> (string-length anc-s) 0) (string-append " | " anc-s) "") (if (fx> (string-length out-l) 0) (string-append " | " out-l) "") "]" dred-ban))
-         (id-c (let-values (((mh _r _f) (epistemic-truncate-to-calibrated-bpe id-h (max 32 (fxquotient (fx* max-bpe 24) 100))))) mh))
-         (fail-tr? (string=? out-l "OUTCOME:failure"))
-         (obs-raw (string-append (if (fx> (string-length nt) 0) (string-append (if fail-tr? "\nFAILED_ATTEMPT_NOTE: " "\nNOTE: ") (org-fold-clip-str nt 190)) "")
-                                 (if (and (not fail-tr?) (fx> (string-length nxt-nt) 0) (not (string=? nxt-nt nt)))
-                                   (string-append "\nNEXT_OBS: " (org-fold-clip-str nxt-nt 160)) "")))
-         (obs-b (if (fx> (string-length obs-raw) 0) (min 64 (max 26 (fxquotient (fx* max-bpe 26) 100))) 0))
-         (obs-c (if (fx> obs-b 0) (let-values (((oc _r _f) (epistemic-truncate-to-calibrated-bpe obs-raw obs-b))) oc) ""))
-         (meta-c (string-append id-c obs-c))
-         (meta-b (epistemic-estimate-calibrated-bpe-tokens meta-c))
-         (rem-b  (fx- max-bpe (fx+ meta-b 4)))
-         (aria-b (cond ((fx>= rem-b 88) (min 210 (fxquotient (fx* rem-b 55) 100))) ((fx>= rem-b 52) (min 52 (fx- rem-b 10))) (else 0)))
-         (aria-txt (if (and (fx>= aria-b 24) (pair? (ics-org-fold-section-lines sec)))
-                     (let ((inv (ics-extract-structural-ast-inventory (ics-org-fold-section-lines sec))))
-                       (if (pair? inv) (ics-render-structural-ast-inventory inv max-bpe: aria-b idf-ht: idf-ht phrases: phrases compact-high-signal?: (fx< rem-b 88)) "")) ""))
-         (nxt-b  (if (fx> (string-length nxt-ln) 0) (min 38 (max 0 (fx- (fx- rem-b (epistemic-estimate-calibrated-bpe-tokens aria-txt)) 18))) 0))
-         (nxt-c  (if (fx>= nxt-b 16) (let-values (((nc _r _f) (epistemic-truncate-to-calibrated-bpe nxt-ln nxt-b))) nc) ""))
-         (hdr   (string-append meta-c (if (fx> (string-length aria-txt) 0) (string-append "\n" aria-txt) "") nxt-c))
-        (full-raw (string-append hdr (if (pair? app) (string-append "\n+DIFF: " (string-join app " ; ")) "") (if (pair? blks) (string-append "\n" (string-join blks "\n")) ""))))
-    (if (fx<= (epistemic-estimate-calibrated-bpe-tokens full-raw) max-bpe) full-raw
+       dred-banner: (dred-ban : :string := "") next-sec: (nxt-sec : :t := #f)
+       suppress-fail-note?: (sup-fn? : :boolean := #f)) => :string
+  (using ((d doc :- ics-org-fold-document) (s sec :- ics-org-fold-section))
+    (def sk      (org-fold-sec-key d.doc-id s.sec-idx))
+    (def blks    (org-fold-group-atomic-blocks s.lines))
+    (def out-l   (swa.doc-outcome-label d.tags))
+    (def fail-tr? (string=? out-l "OUTCOME:failure"))
+    (def anc-s   (%clean-anchor-title s.anchor d.date-str 28))
+    (def todo #f)
+    (def tags
+      (cond ((string=? out-l "OUTCOME:success") '("outcome_success"))
+            (fail-tr? '("outcome_failure"))
+            (else [])))
+    (def nxt-nt (if (ics-org-fold-section? nxt-sec) (string-trim (ics-org-fold-section-note nxt-sec)) ""))
+    (def note-v (if (and (fx> (string-length s.note) 0) (not (and fail-tr? sup-fn?))) (org-fold-clip-str s.note 190) ""))
+    (def next-obs-v (if (and (not (and fail-tr? sup-fn?)) (fx> (string-length nxt-nt) 0) (not (string=? nxt-nt s.note))) (org-fold-clip-str nxt-nt 160) ""))
+    (def nxt-val (%format-next-state-desc nxt-sec d.date-str idf-ht phrases))
+    (def leaf-title (%join-nonempty [(org-fold-clip-str s.heading 36) (string-trim dred-ban)] " "))
+    (def nxt-clip (org-fold-clip-str nxt-val 96))
+    (def base-props [["ID" . sk] ["ANCHOR" . anc-s]])
+    (def base-hdr (%emit-orgize-subsection leaf-title todo tags base-props ""))
+    (def meta-cap (min (fxmax 72 (fxquotient (fx* max-bpe 46) 100)) (fx- max-bpe 24)))
+    (def note-clip (org-fold-clip-str note-v 150))
+    (def nobs-clip (org-fold-clip-str next-obs-v 140))
+    (def opt-props
+      (append (if (fx> (string-length nxt-clip) 0) [["NEXT_STATE" . nxt-clip]] [])
+              (if (fx> (string-length note-clip) 0) [["NOTE" . note-clip]] [])
+              (if (fx> (string-length nobs-clip) 0) [["NEXT_OBS" . nobs-clip]] [])))
+    (def meta-c
+      (let admit ((rem opt-props) (acc base-props) (best base-hdr))
+        (match rem
+          ([] best)
+          ([pr . tail]
+           (let* ((cand-p (append acc [pr]))
+                  (cand-s (%emit-orgize-subsection leaf-title todo tags cand-p "")))
+             (if (fx<= (epistemic-estimate-calibrated-bpe-tokens cand-s) meta-cap)
+               (admit tail cand-p cand-s)
+               (admit tail acc best)))))))
+    (def rem-b    (fx- max-bpe (fx+ (epistemic-estimate-calibrated-bpe-tokens meta-c) 4)))
+    (def aria-b   (cond ((fx>= rem-b 88) (min 220 (fxquotient (fx* rem-b 56) 100)))
+                        ((fx>= rem-b 52) (min 56 (fx- rem-b 10)))
+                        (else 0)))
+    (def aria-txt
+      (if (and (fx>= aria-b 24) (pair? s.lines))
+        (let (inv (ics-extract-structural-ast-inventory s.lines))
+          (if (pair? inv)
+            (ics-render-structural-ast-inventory inv max-bpe: aria-b idf-ht: idf-ht phrases: phrases compact-high-signal?: (fx< rem-b 88))
+            ""))
+        ""))
+    (def hdr (%join-nonempty [meta-c aria-txt]))
+    (def diff-full (if (pair? s.appeared) (string-join ["+DIFF:" (string-join s.appeared " ; ")] " ") ""))
+    (def full-raw (%join-nonempty [hdr diff-full (if (pair? blks) (string-join blks "\n") "")]))
+    (if (fx<= (epistemic-estimate-calibrated-bpe-tokens full-raw) max-bpe)
+      full-raw
       (let* ((vec (list->vector blks)) (n (vector-length vec)) (sc (make-vector n 0)) (keep (make-vector n #f)))
-        (do ((i 0 (fx+ i 1))) ((fx>= i n))
-          (let ((blk (vector-ref vec i)) (s 0) (seen (make-hash-table)))
-            (for-each (lambda (ph) (when (org-fold-ci-contains? blk ph) (set! s (fx+ s 120)))) phrases)
-            (for-each (lambda (w) (when (and (hash-key? idf-ht w) (not (hash-key? seen w))) (hash-put! seen w #t) (set! s (fx+ s (hash-ref idf-ht w 16))))) (epistemic-extract-multilingual-atoms blk))
-            (vector-set! sc i s)))
-        (let* ((ord (c4-stable-sort (let lp ((i 0) (acc '())) (if (fx>= i n) acc (lp (fx+ i 1) (cons (cons i (vector-ref sc i)) acc)))) (lambda (a b) (fx> (cdr a) (cdr b)))))
-               (used (epistemic-estimate-calibrated-bpe-tokens hdr))
-               (app-txt (if (pair? app)
-                          (let ((s-app (map cdr (c4-stable-sort
-                                                  (map (lambda (ln)
-                                                         (let* ((l0 (string-trim ln))
-                                                                (s (if (and (org-fold-ci-contains? aria-txt "  status (") (org-fold-ci-contains? l0 "statictext '")
-                                                                            (fx>= (string-length l0) 14) (org-fold-ci-contains? aria-txt (substring l0 12 (min (fx- (string-length l0) 1) 48)))) 900 0)))
-                                                           (for-each (lambda (w) (set! s (fx+ s (hash-ref idf-ht w 0)))) (epistemic-extract-multilingual-atoms ln)) (cons s ln))) app)
-                                                  (lambda (a b) (fx> (car a) (car b)))))))
-                            (let-values (((at _rb ab) (epistemic-truncate-to-calibrated-bpe (string-join s-app " ; ") (max 32 (fxquotient (fx* max-bpe 30) 100)))))
-                              (set! used (fx+ used ab)) at)) "")))
-          (for-each (lambda (pr)
-                      (when (fx< used max-bpe)
-                        (let* ((i (car pr)) (lo (max 0 (fx- i 1))) (hi (min (fx- n 1) (fx+ i 1))))
-                          (for-each (lambda (j) (when (and (not (vector-ref keep j)) (fx< used max-bpe))
-                                                  (let ((lb (max 2 (epistemic-estimate-calibrated-bpe-tokens (vector-ref vec j)))))
-                                                    (when (fx<= (fx+ used lb) max-bpe) (vector-set! keep j #t) (set! used (fx+ used lb))))))
-                                    (cons i (filter (lambda (x) (not (fx= x i))) (let rng ((k lo) (a '())) (if (fx> k hi) (reverse a) (rng (fx+ k 1) (cons k a)))))))))) ord)
-          (let ((chosen '()))
-            (do ((i 0 (fx+ i 1))) ((fx>= i n)) (when (vector-ref keep i) (set! chosen (cons (vector-ref vec i) chosen))))
-            (when (and (null? chosen) (pair? ord) (fx> n 0))
-              (let-values (((cl _rb _fb) (epistemic-truncate-to-calibrated-bpe (vector-ref vec (car (car ord))) (max 24 (fx- max-bpe used)))))
-                (set! chosen (list cl))))
-            (let ((assembled (string-append hdr (if (fx> (string-length app-txt) 0) (string-append "\n+DIFF: " app-txt) "")
-                                            (if (pair? chosen) (string-append "\n" (string-join (reverse chosen) "\n")) ""))))
-              (let-values (((clipped _rb _fb) (epistemic-truncate-to-calibrated-bpe assembled max-bpe))) clipped))))))))
+        (do ((i 0 (fx1+ i))) ((fx>= i n))
+          (let* ((blk  (vector-ref vec i))
+                 (seen (make-hash-table))
+                 (bsc  (fx* 120 (length (filter (cut org-fold-ci-contains? blk <>) phrases)))))
+            (for-each (lambda (w) (when (and (hash-key? idf-ht w) (not (hash-key? seen w)))
+                                    (hash-put! seen w #t) (set! bsc (fx+ bsc (hash-ref idf-ht w 16)))))
+                      (epistemic-extract-multilingual-atoms blk))
+            (vector-set! sc i bsc)))
+        (let ()
+          (def ord
+            (c4-stable-sort
+              (let collect ((i 0) (acc [])) (if (fx>= i n) acc (collect (fx1+ i) (cons (cons i (vector-ref sc i)) acc))))
+              (lambda (a b) (fx> (cdr a) (cdr b)))))
+          (def used (epistemic-estimate-calibrated-bpe-tokens hdr))
+          (def (rank-diff-line ln)
+            (def l0 (string-trim ln))
+            (def st-b
+              (if (and (org-fold-ci-contains? aria-txt "| status |")
+                       (org-fold-ci-contains? l0 "statictext '")
+                       (fx>= (string-length l0) 14)
+                       (org-fold-ci-contains? aria-txt (substring l0 12 (min (fx1- (string-length l0)) 48))))
+                12000 0))
+            (def score (apply + st-b (map (lambda (w) (hash-ref idf-ht w 0)) (epistemic-extract-multilingual-atoms ln))))
+            (cons score ln))
+          (def app-txt
+            (if (pair? s.appeared)
+              (let (s-app (map cdr (c4-stable-sort (map rank-diff-line s.appeared) (lambda (a b) (fx> (car a) (car b))))))
+                (let-values (((at _rb ab) (epistemic-truncate-to-calibrated-bpe
+                                            (string-join s-app " ; ")
+                                            (fxmax 32 (fxquotient (fx* max-bpe 30) 100)))))
+                  (set! used (fx+ used ab)) at))
+              ""))
+          (def chosen [])
+          (for-each
+            (lambda (pr)
+              (when (fx< used max-bpe)
+                (let* ((i    (car pr))
+                       (lo   (fxmax 0 (fx1- i)))
+                       (hi   (min (fx1- n) (fx1+ i)))
+                       (nbrs (let rng ((k lo) (a [])) (if (fx> k hi) (reverse a) (rng (fx1+ k) (cons k a))))))
+                  (for-each
+                    (lambda (j)
+                      (when (and (not (vector-ref keep j)) (fx< used max-bpe))
+                        (let (lb (fxmax 2 (epistemic-estimate-calibrated-bpe-tokens (vector-ref vec j))))
+                          (when (fx<= (fx+ used lb) max-bpe)
+                            (vector-set! keep j #t) (set! used (fx+ used lb))))))
+                    (cons i (filter (lambda (x) (not (fx= x i))) nbrs))))))
+            ord)
+          (do ((i 0 (fx1+ i))) ((fx>= i n)) (when (vector-ref keep i) (set! chosen (cons (vector-ref vec i) chosen))))
+          (when (and (null? chosen) (pair? ord) (fx> n 0))
+            (let-values (((cl _rb _fb) (epistemic-truncate-to-calibrated-bpe (vector-ref vec (caar ord)) (fxmax 24 (fx- max-bpe used)))))
+              (set! chosen [cl])))
+          (let ((assembled
+                 (%join-nonempty [hdr
+                                  (if (fx> (string-length app-txt) 0) (string-join ["+DIFF:" app-txt] " ") "")
+                                  (if (pair? chosen) (string-join (reverse chosen) "\n") "")])))
+            (let-values (((clipped _rb _fb) (epistemic-truncate-to-calibrated-bpe assembled max-bpe))) clipped)))))))
 
 (def (%phrase-observed-in-store? (st : ics-unified-org-fold-store) (p : :string)) => :boolean
-  (or (let lp-t ((ds (ics-unified-org-fold-store-documents st))) (and (pair? ds) (or (org-fold-ci-contains? (ics-org-fold-document-title (car ds)) p) (lp-t (cdr ds)))))
-      (let* ((dfht (ics-unified-org-fold-store-df-table st)) (inv-ht (ics-unified-org-fold-store-inv-sec-by-atom st))
-             (sht (ics-unified-org-fold-store-section-by-key st)) (dht (ics-unified-org-fold-store-doc-by-id st))
-             (as (epistemic-extract-multilingual-atoms p)))
-        (and (pair? as) (let lp0 ((xs as)) (or (null? xs) (and (fx> (hash-ref dfht (car xs) 0) 0) (lp0 (cdr xs)))))
-             (let* ((sp (c4-stable-sort as (lambda (a b) (fx< (hash-ref dfht a 99999999) (hash-ref dfht b 99999999)))))
-                    (osets (map (lambda (a) (let ((h (make-hash-table))) (for-each (lambda (sk) (hash-put! h sk #t)) (hash-ref inv-ht a '())) h)) (cdr sp)))
-                    (cands (filter (lambda (sk) (let lm ((hs osets)) (or (null? hs) (and (hash-key? (car hs) sk) (lm (cdr hs)))))) (hash-ref inv-ht (car sp) '()))))
-               (let lp ((xs cands) (k 0))
-                 (cond ((null? xs) #f) ((fx>= k 2000) #t)
-                       (else (let* ((s (hash-ref sht (car xs) #f)) (d (and s (hash-ref dht (ics-org-fold-section-doc-id s) #f))))
-                               (or (and s d (org-fold-ci-contains? (org-fold-section-searchable-blob d s) p)) (lp (cdr xs) (fx+ k 1))))))))))))
+  (using (store st :- ics-unified-org-fold-store)
+    (or (ormap (lambda (d) (org-fold-ci-contains? (ics-org-fold-document-title d) p)) store.documents)
+        (let (as (epistemic-extract-multilingual-atoms p))
+          (and (pair? as)
+               (andmap (lambda (a) (fx> (hash-ref store.df-table a 0) 0)) as)
+               (let* ((sp (c4-stable-sort as (lambda (a b) (fx< (hash-ref store.df-table a 99999999)
+                                                                (hash-ref store.df-table b 99999999)))))
+                      (osets (map (lambda (a)
+                                    (def h (make-hash-table))
+                                    (for-each (lambda (sk) (hash-put! h sk #t)) (hash-ref store.inv-sec-by-atom a []))
+                                    h)
+                                  (cdr sp)))
+                      (cands (filter (lambda (sk) (andmap (cut hash-key? <> sk) osets))
+                                     (hash-ref store.inv-sec-by-atom (car sp) []))))
+                 (let scan ((xs cands) (k 0))
+                   (cond ((null? xs) #f)
+                         ((fx>= k 2000) #t)
+                         (else
+                          (or (alet* ((s (hash-ref store.section-by-key (car xs) #f))
+                                      (d (hash-ref store.doc-by-id (ics-org-fold-section-doc-id s) #f)))
+                                (org-fold-ci-contains? (org-fold-section-searchable-blob d s) p))
+                              (scan (cdr xs) (fx1+ k))))))))))))
 
+;; Queries Unified Org-Fold memory and projects a prefix-conserving native Org document.
 (def (ics-unified-org-fold-query
        (st : ics-unified-org-fold-store) (question : :string)
        ctx-budget: (budget : :integer := 3200) top-docs: (top-d : :fixnum := 4) top-secs: (top-s : :fixnum := 6)
        l0-cap-bpe: (l0-cap : :fixnum := 620) stratum2-cap-bpe: (s2-cap : :fixnum := 1350)
        swa-tail-cap-bpe: (swa-cap : :t := #f) dred-ctx-opt: (dred-ctx : :t := #f)
-       ontology-spec-opt: (ont-opt : :t := #f) scrub-secrets: (secrets : :list := '()))
-  (let* ((eff-bud (max 1400 (min (:- budget :fixnum) 8000)))
-         (ont-txt (render-ascent-ontology-spec-babel-block
-                    (if (ascent-ontology-spec? ont-opt) ont-opt (make-base-ascent-ontology-spec))
-                    block-name: "active_ascent_dusa_ontology" compact?: #t))
-         (ont-bpe (fx+ 42 (epistemic-estimate-calibrated-bpe-tokens ont-txt)))
-         (eff-l0  (max 160 (min l0-cap (max 180 (fx- eff-bud (fx+ s2-cap ont-bpe 200))))))
-         (eff-s2  (max s2-cap (fx- eff-bud (fx+ eff-l0 ont-bpe 240))))
-         (dht  (ics-unified-org-fold-store-doc-by-id st))
-         (sht  (ics-unified-org-fold-store-section-by-key st))
-         (dfht (ics-unified-org-fold-store-df-table st)))
+       ontology-spec-opt: (ont-opt : :t := #f) scrub-secrets: (secrets : :list := []))
+  (using (store st :- ics-unified-org-fold-store)
+    (def eff-bud (fxmax 1400 (min (:- budget :fixnum) 8000)))
+    (def ont-txt
+      (render-ascent-ontology-spec-babel-block
+        (if (ascent-ontology-spec? ont-opt) ont-opt (make-base-ascent-ontology-spec))
+        block-name: "active_ascent_dusa_ontology" compact?: #t))
+    (def ont-bpe (fx+ 42 (epistemic-estimate-calibrated-bpe-tokens ont-txt)))
+    (def eff-l0  (fxmax 160 (min l0-cap (fxmax 180 (fx- eff-bud (fx+ s2-cap ont-bpe 200))))))
+    (def dht  store.doc-by-id)
+    (def sht  store.section-by-key)
+    (def dfht store.df-table)
     (let-values (((ranked-docs ranked-secs idf-ht phrases ancs lin-rec)
-                  (org-fold-route-with-lineage st question top-docs: top-d top-secs: top-s expand-1hop?: #t)))
-      (let-values (((l0-secs _l0-cov l0-used) (%build-l0-corpus-directory st eff-l0)))
-        (let* ((ret-dids (map car ranked-docs))
-               (chron-docs
-                (c4-stable-sort
-                  (filter ics-org-fold-document? (map (lambda (did) (hash-ref dht did #f)) ret-dids))
-                  (lambda (a b)
-                    (let ((ta (ics-org-fold-document-timestamp a)) (tb (ics-org-fold-document-timestamp b)))
-                      (if (= ta tb) (string<? (ics-org-fold-document-doc-id a) (ics-org-fold-document-doc-id b)) (< ta tb))))))
-               (cw-phs  (filter (lambda (p) (and (fx>= (string-length p) 4) (not (org-fold-ci-contains? p "{")))) phrases))
-               (ph-obs  (filter (lambda (p) (%phrase-observed-in-store? st p)) cw-phs))
-               (cw-reqs (append cw-phs
-                                (filter (lambda (a) (not (let hp? ((i 0)) (and (fx< i (string-length a)) (let ((c (string-ref a i))) (or (char=? c #\{) (char=? c #\}) (char=? c #\_) (hp? (fx+ i 1)))))))) ancs)))
-               (cw-obs  (append ph-obs (filter (lambda (a) (fx> (hash-ref dfht a 0) 0)) ancs)))
-               (cw-rec  (epistemic-verify-closed-world-premise
-                          '("unified_org_fold") cw-reqs
-                          (if (fx> (hash-length dfht) 0) '("unified_org_fold") '())
-                          cw-obs))
-               (swa-mode? (and (fixnum? swa-cap) (fx> swa-cap 0)))
-               (scored-ds
-                (filter (lambda (t) (and (car t) (cadr t)))
-                        (map (lambda (pr)
-                               (let* ((sec (hash-ref sht (car pr) #f))
-                                      (doc (and sec (hash-ref dht (ics-org-fold-section-doc-id sec) #f))))
-                                 (list doc sec (max 1 (cdr pr)))))
-                             ranked-secs)))
-               (cw-rows (append
-                          (if (and (eq? (closed-world-premise-receipt-verdict cw-rec) 'premise-refuted)
-                                   (pair? (closed-world-premise-receipt-missing-witnesses cw-rec)))
-                            (list (list "WHY_NOT_NONMEMBERSHIP" "unified_org_fold" "REFUTED_FALSE_PREMISE"
-                                        (string-append "ABSENT_FROM_MEMORY (never observed): "
-                                                       (string-join (closed-world-premise-receipt-missing-witnesses cw-rec) ", ")))) '())
-                          (ics-evaluate-ascent-closed-ast-audit scored-ds question phrases max-scopes: 3 sec-by-key: sht)))
-               (cw-secs (if (pair? cw-rows)
-                          (list (make-ics-star-causal-section-input "closed_world_premise_audit" "CLOSED-WORLD PREMISE VERIFICATION"
-                                  (string-trim (format-org-table (make-org-table-spec headers: '("proof_kind" "scope" "verdict" "absent_or_adjacent_fact") rows: cw-rows results-for: "closed_ast_whynot")))
-                                  900 '())) '()))
-               (chron-secs (map (lambda (t) (cons (car t) (cadr t))) scored-ds))
-               (d-s1   (if (and (pair? dred-ctx) (string? (car dred-ctx))) (string-trim (car dred-ctx)) ""))
-               (d-s2   (cond ((and (pair? dred-ctx) (string? (cdr dred-ctx))) (string-trim (cdr dred-ctx)))
-                             ((string? dred-ctx) (string-trim dred-ctx))
-                             (else "")))
-               (d-s2-b (if (fx> (string-length d-s2) 0) (min 150 (epistemic-estimate-calibrated-bpe-tokens d-s2)) 0))
-               (cw-b   (if (pair? cw-secs) 48 0))
-               (got-rec  (ics-consolidate-counterfactual-gotchas st question ranked-secs idf-ht max-witnesses: 2))
-               (got-txt  (ics-render-counterfactual-gotcha-section
-                           (ics-gotcha-consolidation-receipt-admitted-contrasts got-rec)
-                           max-bpe: (if swa-mode? 190 240)))
-               (got-b    (if (fx> (string-length got-txt) 0) (fx+ 42 (epistemic-estimate-calibrated-bpe-tokens got-txt)) 0))
-               (got-secs (if (fx> (string-length got-txt) 0)
-                           (list (make-ics-star-causal-section-input
-                                   "counterfactual_gotcha_rules" "COUNTERFACTUAL GOTCHA & FAILURE-TO-SUCCESS CONTRASTS" got-txt 35 '())) '()))
-               (var-bud (if swa-mode?
-                          (let* ((samp (map (lambda (t) (string-join (ics-org-fold-section-lines (cadr t)) "\n")) scored-ds))
-                                 (cal-s2 (swa.epistemic-swa-calibrate-bpe-budget swa-cap samp)))
-                            (let-values (((s2c _l1 _l2 _uc) (swa.epistemic-compute-swa-dual-turn-budgets cal-s2)))
-                              (max 460 (fx- (min cal-s2 s2c) (fx+ (fxquotient d-s2-b 2) (fxquotient got-b 2))))))
-                          (max 560 (fx- eff-bud (fx+ l0-used ont-bpe got-b cw-b d-s2-b 290)))))
-               (l1-bud  (if swa-mode? (min 220 (fxquotient (fx* var-bud 28) 100)) (min 620 (fxquotient (fx* var-bud 32) 100))))
-               (l2-bud  (max (if swa-mode? 380 480) (fx- var-bud l1-bud)))
-               (n-docs  (max 1 (length chron-docs)))
-               (rk-map  (let ((h (make-hash-table)))
-                          (let lp ((ds ret-dids) (i 0))
-                            (unless (null? ds) (hash-put! h (car ds) i) (lp (cdr ds) (fx+ i 1))))
-                          h))
-               (l1-secs
-                (let ((blocks '()) (base-l1 (max (if swa-mode? 40 66) (fxquotient l1-bud n-docs))))
-                  (for-each (lambda (d)
-                              (let* ((rk (hash-ref rk-map (ics-org-fold-document-doc-id d) n-docs))
-                                     (dl1 (if (fx< rk 3) (max 128 (fxquotient (fx* base-l1 5) 4)) (max 76 base-l1)))
-                                     (raw-ot (if (fx< rk 2) (%render-doc-l1-outline d idf-ht phrases) (%render-doc-l1-outline d))))
-                                (let-values (((ot _rb _fb) (epistemic-truncate-to-calibrated-bpe raw-ot dl1)))
-                                  (set! blocks (cons ot blocks))))) chron-docs)
-                  (if (pair? blocks)
-                    (list (make-ics-star-causal-section-input
-                            "l1_matched_outlines" "L1 STRUCTURAL OUTLINES (CHRONOLOGICAL, GQL UNFOLDABLE)"
-                            (string-join (reverse blocks) "\n---\n") 50 '())) '())))
-               (rendered-sk-ht
-                (let ((h (make-hash-table)))
-                  (for-each (lambda (t) (hash-put! h (org-fold-sec-key (ics-org-fold-document-doc-id (car t))
-                                                                       (ics-org-fold-section-sec-idx (cadr t))) #t)) scored-ds) h))
-               (lin-hdr (if (lin.ics-reasoning-lineage-receipt? lin-rec)
-                          (lin.render-lineage-evidence-header lin-rec rendered-sk-ht: rendered-sk-ht) ""))
-               (lin-bpe (if (fx> (string-length lin-hdr) 0) (epistemic-estimate-calibrated-bpe-tokens lin-hdr) 0))
-               (l2-eff  (max (if swa-mode? 360 440) (fx- l2-bud (fx+ lin-bpe (fx* 8 (max 1 (length scored-ds)))))))
-               (l2-secs
-                (let* ((n-sd   (max 1 (length scored-ds)))
-                       (fl-tgt (max 110 (min 180 (fxquotient l2-eff (fx* 2 n-sd)))))
-                       (max-sc (let lp ((xs scored-ds) (m 1)) (if (null? xs) m (lp (cdr xs) (max m (caddr (car xs)))))))
-                       (lin-wts (let lp ((xs scored-ds) (rk 0) (acc '()))
-                                  (if (null? xs) (reverse acc)
-                                    (let* ((s  (max 1 (fxquotient (fx* 1000 (caddr (car xs))) max-sc)))
-                                           (wt (if (fx= rk 0) (fxquotient (fx* s 5) 4) s)))
-                                      (lp (cdr xs) (fx+ rk 1) (cons wt acc)))))))
-                  (let-values (((allocs _wf-fl _wf-tot) (math.waterfill-allocate-budget l2-eff lin-wts floor-target: fl-tgt)))
-                    (let* ((rendered
-                            (map (lambda (t share)
-                                   (let* ((doc (car t)) (sec (cadr t)) (did (ics-org-fold-document-doc-id doc))
-                                          (idx (ics-org-fold-section-sec-idx sec)) (sk (org-fold-sec-key did idx))
-                                          (nxt (hash-ref sht (org-fold-sec-key did (fx+ idx 1)) #f))
-                                          (ban (lin.format-l2-dred-status-banner sk lin-rec rendered-sk-ht: rendered-sk-ht)))
-                                     (list doc sec (%select-l2-section-body doc sec idf-ht phrases (max 110 share) dred-banner: ban next-sec: nxt))))
-                                 scored-ds allocs))
-                           (chron-rendered
-                            (c4-stable-sort rendered
-                              (lambda (a b)
-                                (let ((ta (ics-org-fold-document-timestamp (car a))) (tb (ics-org-fold-document-timestamp (car b))))
-                                  (if (= ta tb) (fx< (ics-org-fold-section-sec-idx (cadr a)) (ics-org-fold-section-sec-idx (cadr b))) (< ta tb)))))))
-                      (if (pair? chron-rendered)
-                        (let ((l2-body (if (fx> (string-length lin-hdr) 0)
-                                         (string-append lin-hdr "\n---\n" (string-join (map caddr chron-rendered) "\n---\n"))
-                                         (string-join (map caddr chron-rendered) "\n---\n"))))
-                          (list (make-ics-star-causal-section-input
-                                  "l2_matched_evidence" "L2 LOSSLESS EVIDENCE LEAVES (CHRONOLOGICAL + CAUSAL LINEAGE)" l2-body 200 '()))) '())))))
-               (ont-sec   (list (make-ics-star-causal-section-input "stratum1_ascent_dusa_ontology" "ASCENT & DUSA FINITE-CHOICE ONTOLOGY" ont-txt 12 '())))
-               (s1-secs   (append l0-secs ont-sec (if (fx> (string-length d-s1) 0) (list (make-ics-star-causal-section-input "stratum1_three_plane_ledger" "THREE-PLANE EPISTEMIC STATE LEDGER" d-s1 15 '())) '())))
-               (dred-secs (if (fx> (string-length d-s2) 0) (list (make-ics-star-causal-section-input "dred_epistemic_overlay" "SYMBOLIC PROOF-AST CERTIFICATES (AUTHORITATIVE CURRENT STATE)" d-s2 20 '())) '()))
-               (anc-body  (string-append "UNIFIED_ORG_FOLD: entries=" (number->string (length (ics-unified-org-fold-store-documents st)))
-                                         " sections=" (number->string (ics-unified-org-fold-store-total-sections st))
-                                         "\nLossless 3-Level Org-Fold Memory (L0 Directory -> L1 Outlines -> L2 Exact Leaves). "
-                                         "Stratum-0/1 is query-invariant for EMUU-KV prefix reuse; to unfold any id/doc_id emit a #+BEGIN_SRC gql block: MATCH (n:Entity {id: '<id>'}) RETURN n;"))
-               (raw-org   (ics-project-star-causal-org-context "anchor_unified_org_fold_memory" "KONTINUUM UNIFIED LOSSLESS ORG-FOLD ANCHOR" anc-body (append l1-secs dred-secs cw-secs got-secs l2-secs)
-                            canonical-prefix-levels: (if (pair? s1-secs) (list (cons 1 s1-secs)) '()) tenant-domain: "kontinuum-unified-org-fold" verify-track: "measure-conserving-splice"))
-               (scrubbed  (if (pair? secrets) (ics-symbolic-dred-redact-secrets raw-org secrets) raw-org)))
-          (let-values (((trunc raw-t fin-t) (epistemic-truncate-to-calibrated-bpe scrubbed eff-bud)))
-            (values trunc ret-dids
-                    (list (cons 'context-tokens raw-t) (cons 'truncated-tokens fin-t) (cons 'l0-prefix-tokens l0-used)
-                          (cons 'matched-docs (length chron-docs)) (cons 'matched-sections (length chron-secs)) (cons 'oopp-comp-1-count 0)
-                          (cons 'lineage-dag-valid? (and (lin.ics-reasoning-lineage-receipt? lin-rec) (lin.ics-reasoning-lineage-receipt-lineage-dag-valid? lin-rec)))
-                          (cons 'evidence-seal (if (lin.ics-reasoning-lineage-receipt? lin-rec) (lin.ics-reasoning-lineage-receipt-evidence-seal lin-rec) ""))
-                          (cons 'unified-org-fold? #t)))))))))
+                  (org-fold-route-with-lineage st question top-docs: top-d top-secs: top-s expand-1hop?: #t))
+                 ((l0-secs _l0-cov l0-used) (%build-l0-corpus-directory st eff-l0)))
+      (def ret-dids (map car ranked-docs))
+      (def chron-docs
+        (c4-stable-sort (filter ics-org-fold-document? (map (lambda (did) (hash-ref dht did #f)) ret-dids)) %doc-chron-less?))
+      (def cw-phs (filter (lambda (p) (and (fx>= (string-length p) 4) (not (org-fold-ci-contains? p "{")))) phrases))
+      (def cw-reqs
+        (append cw-phs
+                (filter (lambda (a) (not (ormap (cut org-fold-ci-contains? a <>) '("{" "}" "_")))) ancs)))
+      (def cw-obs
+        (append (filter (cut %phrase-observed-in-store? st <>) cw-phs)
+                (filter (lambda (a) (fx> (hash-ref dfht a 0) 0)) ancs)))
+      (def cw-rec
+        (epistemic-verify-closed-world-premise
+          '("unified_org_fold") cw-reqs (if (fx> (hash-length dfht) 0) '("unified_org_fold") []) cw-obs))
+      (def swa-mode? (and (fixnum? swa-cap) (fx> swa-cap 0)))
+      (def scored-ds
+        (filter pair?
+          (map (lambda (pr)
+                 (alet* ((sec (hash-ref sht (car pr) #f))
+                         (doc (hash-ref dht (ics-org-fold-section-doc-id sec) #f)))
+                   [doc sec (fxmax 1 (cdr pr))]))
+               ranked-secs)))
+      (def cw-rows
+        (append
+          (if (and (eq? (closed-world-premise-receipt-verdict cw-rec) 'premise-refuted)
+                   (pair? (closed-world-premise-receipt-missing-witnesses cw-rec)))
+            [["WHY_NOT_NONMEMBERSHIP" "unified_org_fold" "ABSENT_FROM_MEMORY"
+              (string-join ["not_observed={" (string-join (closed-world-premise-receipt-missing-witnesses cw-rec) ", ") "}"] "")]]
+            [])
+          (ics-evaluate-ascent-closed-ast-audit scored-ds question phrases max-scopes: 3 sec-by-key: sht idf-ht: idf-ht)))
+      (def cw-secs
+        (if (pair? cw-rows)
+          [(make-ics-star-causal-section-input
+             "closed_world_premise_audit" "CLOSED-WORLD PREMISE VERIFICATION"
+             (string-trim (format-org-table (make-org-table-spec
+                                              headers: '("proof_kind" "scope" "verdict" "witnessed_ast")
+                                              rows: cw-rows results-for: "closed_ast_whynot")))
+             900 [])]
+          []))
+      (def d-s1 (if (and (pair? dred-ctx) (string? (car dred-ctx))) (string-trim (car dred-ctx)) ""))
+      (def d-s2 (cond ((and (pair? dred-ctx) (string? (cdr dred-ctx))) (string-trim (cdr dred-ctx)))
+                      ((string? dred-ctx) (string-trim dred-ctx))
+                      (else "")))
+      (def d-s2-b (if (fx> (string-length d-s2) 0) (min 150 (epistemic-estimate-calibrated-bpe-tokens d-s2)) 0))
+      (def cw-b   (if (pair? cw-secs) (fx+ 42 (epistemic-estimate-calibrated-bpe-tokens (ics-star-causal-section-input-body (car cw-secs)))) 0))
+      ;; Law CG-3: closed-world refutation subsumes counterfactual gotcha rules.
+      (def cw-ref?
+        (ormap (lambda (r)
+                 (let (v (caddr r))
+                   (or (org-fold-ci-contains? v "ABSENT_FROM_MEMORY")
+                       (org-fold-ci-contains? v "ZERO_ELEMENTS_BETWEEN")
+                       (org-fold-ci-contains? v "ONLY_1_FIELD_HERE"))))
+               cw-rows))
+      (def got-rec (if cw-ref? (make-ics-gotcha-consolidation-receipt [] 0 0 0)
+                     (ics-consolidate-counterfactual-gotchas st question ranked-secs idf-ht max-witnesses: 2)))
+      (def got-txt (ics-render-counterfactual-gotcha-section
+                     (ics-gotcha-consolidation-receipt-admitted-contrasts got-rec)
+                     max-bpe: (if swa-mode? 190 260)))
+      (def got-b   (if (fx> (string-length got-txt) 0) (fx+ 42 (epistemic-estimate-calibrated-bpe-tokens got-txt)) 0))
+      (def got-secs
+        (if (fx> (string-length got-txt) 0)
+          [(make-ics-star-causal-section-input "counterfactual_gotcha_rules" "COUNTERFACTUAL GOTCHA & FAILURE-TO-SUCCESS CONTRASTS" got-txt 35 [])]
+          []))
+      (def var-bud
+        (if swa-mode?
+          (let* ((samp (map (lambda (t) (string-join (ics-org-fold-section-lines (cadr t)) "\n")) scored-ds))
+                 (cal-s2 (swa.epistemic-swa-calibrate-bpe-budget swa-cap samp)))
+            (let-values (((s2c _l1 _l2 _uc) (swa.epistemic-compute-swa-dual-turn-budgets cal-s2)))
+              (fxmax 460 (fx- (min cal-s2 s2c) (fx+ (fxquotient d-s2-b 2) (fxquotient got-b 2))))))
+          (fxmax 560 (fx- eff-bud (fx+ l0-used ont-bpe got-b cw-b d-s2-b 290)))))
+      (def l1-bud (if swa-mode? (min 220 (fxquotient (fx* var-bud 28) 100)) (min 620 (fxquotient (fx* var-bud 32) 100))))
+      (def l2-bud (fxmax (if swa-mode? 380 480) (fx- var-bud l1-bud)))
+      (def n-docs (fxmax 1 (length chron-docs)))
+      (def rk-map (make-hash-table))
+      (def rendered-sk-ht (make-hash-table))
+      (def veto-ok-ht (make-hash-table))
+      (let idx-r ((ds ret-dids) (i 0)) (unless (null? ds) (hash-put! rk-map (car ds) i) (idx-r (cdr ds) (fx1+ i))))
+      (for-each (lambda (t) (hash-put! rendered-sk-ht (org-fold-sec-key (ics-org-fold-document-doc-id (car t))
+                                                                        (ics-org-fold-section-sec-idx (cadr t))) #t)) scored-ds)
+      (for-each (lambda (w)
+                  (when (fx> (string-length (ics-gotcha-contrast-witness-pass-doc-id w)) 0)
+                    (hash-put! veto-ok-ht (ics-gotcha-contrast-witness-fail-sec-key w) #t)))
+                (ics-gotcha-consolidation-receipt-admitted-contrasts got-rec))
+      (let ()
+        (def base-l1 (fxmax (if swa-mode? 44 72) (fxquotient l1-bud n-docs)))
+        (def l1-blocks
+          (map (lambda (d)
+                 (def rk (hash-ref rk-map (ics-org-fold-document-doc-id d) n-docs))
+                 (def dl1 (if (fx< rk 3) (fxmax 176 (fxquotient (fx* base-l1 5) 4)) (fxmax 84 base-l1)))
+                 (def raw (if (fx< rk 2) (%render-doc-l1-outline d idf-ht phrases) (%render-doc-l1-outline d)))
+                 (let-values (((ot _rb _fb) (epistemic-truncate-to-calibrated-bpe raw dl1))) ot))
+               chron-docs))
+        (def l1-secs
+          (if (pair? l1-blocks)
+            [(make-ics-star-causal-section-input
+               "l1_matched_outlines" "L1 STRUCTURAL OUTLINES (CHRONOLOGICAL, GQL UNFOLDABLE)"
+               (string-join l1-blocks "\n\n") 50 [])]
+            []))
+        (def lin-hdr (if (lin.ics-reasoning-lineage-receipt? lin-rec)
+                       (lin.render-lineage-evidence-header lin-rec rendered-sk-ht: rendered-sk-ht) ""))
+        (def lin-bpe (if (fx> (string-length lin-hdr) 0) (epistemic-estimate-calibrated-bpe-tokens lin-hdr) 0))
+        (def l2-eff  (fxmax (if swa-mode? 360 440) (fx- l2-bud (fx+ lin-bpe (fx* 8 (fxmax 1 (length scored-ds)))))))
+        (def l2-secs
+          (if (null? scored-ds)
+            []
+            (let* ((n-sd   (fxmax 1 (length scored-ds)))
+                   (fl-tgt (fxmax 110 (min 180 (fxquotient l2-eff (fx* 2 n-sd)))))
+                   (max-sc (apply fxmax 1 (map caddr scored-ds)))
+                   (lin-wts
+                    (let mk-w ((xs scored-ds) (rk 0) (acc []))
+                      (if (null? xs) (reverse acc)
+                        (let* ((s  (fxmax 1 (fxquotient (fx* 1000 (caddr (car xs))) max-sc)))
+                               (wt (if (fx= rk 0) (fxquotient (fx* s 5) 4) s)))
+                          (mk-w (cdr xs) (fx1+ rk) (cons wt acc)))))))
+              (let-values (((allocs _wf-fl _wf-tot) (math.waterfill-allocate-budget l2-eff lin-wts floor-target: fl-tgt)))
+                (def rendered
+                  (map (lambda (t share)
+                         (with ([doc sec _] t)
+                           (def did (ics-org-fold-document-doc-id doc))
+                           (def idx (ics-org-fold-section-sec-idx sec))
+                           (def sk  (org-fold-sec-key did idx))
+                           (def nxt (hash-ref sht (org-fold-sec-key did (fx1+ idx)) #f))
+                           (def ban (lin.format-l2-dred-status-banner sk lin-rec rendered-sk-ht: rendered-sk-ht))
+                           [doc sec (%select-l2-section-body doc sec idf-ht phrases (fxmax 110 share)
+                                      dred-banner: ban next-sec: nxt suppress-fail-note?: (hash-key? veto-ok-ht sk))]))
+                       scored-ds allocs))
+                (def chron-rendered
+                  (c4-stable-sort rendered
+                    (lambda (a b)
+                      (def ta (ics-org-fold-document-timestamp (car a)))
+                      (def tb (ics-org-fold-document-timestamp (car b)))
+                      (if (= ta tb) (fx< (ics-org-fold-section-sec-idx (cadr a)) (ics-org-fold-section-sec-idx (cadr b))) (< ta tb)))))
+                [(make-ics-star-causal-section-input
+                   "l2_matched_evidence" "L2 LOSSLESS EVIDENCE LEAVES (CHRONOLOGICAL + CAUSAL LINEAGE)"
+                   (%join-nonempty [lin-hdr (string-join (map caddr chron-rendered) "\n\n")] "\n\n") 200 [])]))))
+        (def ont-sec  [(make-ics-star-causal-section-input "stratum1_ascent_dusa_ontology" "ASCENT & DUSA FINITE-CHOICE ONTOLOGY" ont-txt 12 [])])
+        (def s1-secs  (append l0-secs ont-sec
+                              (if (fx> (string-length d-s1) 0)
+                                [(make-ics-star-causal-section-input "stratum1_three_plane_ledger" "THREE-PLANE EPISTEMIC STATE LEDGER" d-s1 15 [])] [])))
+        (def dred-secs
+          (if (fx> (string-length d-s2) 0)
+            [(make-ics-star-causal-section-input "dred_epistemic_overlay" "SYMBOLIC PROOF-AST CERTIFICATES (AUTHORITATIVE CURRENT STATE)" d-s2 20 [])] []))
+        (def anc-body
+          (%join-nonempty
+            [(string-join ["UNIFIED_ORG_FOLD: entries=" (number->string (length store.documents))
+                           " sections=" (number->string store.total-sections)] "")
+             "Lossless 3-Level Org-Fold Memory (L0 Directory -> L1 Outlines -> L2 Exact Leaves). Stratum-0/1 is query-invariant for EMUU-KV prefix reuse; to unfold any id/doc_id emit a #+BEGIN_SRC gql block: MATCH (n:Entity {id: '<id>'}) RETURN n;"]))
+        (def raw-org
+          (ics-project-star-causal-org-context
+            "anchor_unified_org_fold_memory" "KONTINUUM UNIFIED LOSSLESS ORG-FOLD ANCHOR" anc-body
+            (append l1-secs dred-secs cw-secs got-secs l2-secs)
+            canonical-prefix-levels: (if (pair? s1-secs) [(cons 1 s1-secs)] [])
+            tenant-domain: "kontinuum-unified-org-fold" verify-track: "measure-conserving-splice"))
+        (def scrubbed (if (pair? secrets) (ics-symbolic-dred-redact-secrets raw-org secrets) raw-org))
+        (let-values (((trunc raw-t fin-t) (epistemic-truncate-to-calibrated-bpe scrubbed eff-bud)))
+          (values trunc ret-dids
+                  [(cons 'context-tokens raw-t) (cons 'truncated-tokens fin-t) (cons 'l0-prefix-tokens l0-used)
+                   (cons 'matched-docs (length chron-docs)) (cons 'matched-sections (length scored-ds)) (cons 'oopp-comp-1-count 0)
+                   (cons 'lineage-dag-valid? (and (lin.ics-reasoning-lineage-receipt? lin-rec) (lin.ics-reasoning-lineage-receipt-lineage-dag-valid? lin-rec)))
+                   (cons 'evidence-seal (if (lin.ics-reasoning-lineage-receipt? lin-rec) (lin.ics-reasoning-lineage-receipt-evidence-seal lin-rec) ""))
+                   (cons 'unified-org-fold? #t)]))))))
 
+;; Exports all L1 outlines and L2 sections as canonical GQL-unfoldable records.
 (def (ics-unified-org-fold-store->unfold-records
-       (st : ics-unified-org-fold-store) tenant: (default-tenant : :string := "tenant_primary") extra-records: (extras : :list := '()))
-  (let ((rows '()) (edges '()) (dht (ics-unified-org-fold-store-doc-by-id st)) (sht (ics-unified-org-fold-store-section-by-key st)))
+       (st : ics-unified-org-fold-store) tenant: (default-tenant : :string := "tenant_primary")
+       extra-records: (extras : :list := []))
+  (using (store st :- ics-unified-org-fold-store)
+    (def rows [])
+    (def edges [])
     (for-each
       (lambda (did)
-        (let ((doc (hash-ref dht did #f)))
-          (when (ics-org-fold-document? doc)
-            (let ((ten (if (fx> (string-length (ics-org-fold-document-tenant doc)) 0) (ics-org-fold-document-tenant doc) default-tenant)))
-              (set! rows (cons (list "L1_OUTLINE" did (%render-doc-l1-outline doc) (ics-org-fold-document-domain doc) ten did) rows))
-              (for-each
-                (lambda (sec)
-                  (let* ((idx (ics-org-fold-section-sec-idx sec)) (sk (org-fold-sec-key did idx))
-                         (nxt1 (hash-ref sht (org-fold-sec-key did (fx+ idx 1)) #f))
-                         (nxt2 (hash-ref sht (org-fold-sec-key did (fx+ idx 2)) #f))
-                         (papp (append (if (ics-org-fold-section? nxt1) (ics-org-fold-section-appeared nxt1) '())
-                                       (if (ics-org-fold-section? nxt2) (ics-org-fold-section-appeared nxt2) '())))
-                         (val (string-append "heading=" (ics-org-fold-section-heading sec)
-                                (if (fx> (string-length (ics-org-fold-section-anchor sec)) 0) (string-append " anchor=" (ics-org-fold-section-anchor sec)) "")
-                                (if (fx> (string-length (ics-org-fold-section-note sec)) 0) (string-append " note=" (ics-org-fold-section-note sec)) "")
-                                (if (pair? (ics-org-fold-section-appeared sec)) (string-append "\nAPPEARED:\n" (string-join (ics-org-fold-section-appeared sec) "\n")) "")
-                                (if (pair? papp) (string-append "\nNEXT_STEP_APPEARED:\n" (string-join papp "\n")) "")
-                                (if (pair? (ics-org-fold-section-lines sec)) (string-append "\nFULL_L2_CONTENT:\n" (string-join (ics-org-fold-section-lines sec) "\n")) ""))))
-                    (set! rows (cons (list "L2_SECTION" sk val (ics-org-fold-document-domain doc) ten did) rows))
-                    (set! edges (cons (cons sk did) edges))
-                    (when (fx> idx 0) (set! edges (cons (cons sk (org-fold-sec-key did (fx- idx 1))) edges)))))
-                (ics-org-fold-document-sections doc))))))
-      (c4-stable-sort (hash-keys dht) string<?))
-    (values (append (reverse rows) extras) '() (reverse edges))))
+        (alet (doc (hash-ref store.doc-by-id did #f))
+          (using (d doc :- ics-org-fold-document)
+            (def ten (if (fx> (string-length d.tenant) 0) d.tenant default-tenant))
+            (set! rows (cons ["L1_OUTLINE" did (%render-doc-l1-outline doc) d.domain ten did] rows))
+            (for-each
+              (lambda (sec)
+                (using (s sec :- ics-org-fold-section)
+                  (def sk (org-fold-sec-key did s.sec-idx))
+                  (def nxt1 (hash-ref store.section-by-key (org-fold-sec-key did (fx1+ s.sec-idx)) #f))
+                  (def nxt2 (hash-ref store.section-by-key (org-fold-sec-key did (fx+ s.sec-idx 2)) #f))
+                  (def papp (append (if (ics-org-fold-section? nxt1) (ics-org-fold-section-appeared nxt1) [])
+                                    (if (ics-org-fold-section? nxt2) (ics-org-fold-section-appeared nxt2) [])))
+                  (def val
+                    (%emit-orgize-subsection
+                      s.heading #f []
+                      [["ID" . sk] ["ANCHOR" . s.anchor] ["NOTE" . s.note]]
+                      (%join-nonempty
+                        [(if (pair? s.appeared) (%join-nonempty (cons "APPEARED:" s.appeared)) "")
+                         (if (pair? papp) (%join-nonempty (cons "NEXT_STEP_APPEARED:" papp)) "")
+                         (if (pair? s.lines) (%join-nonempty (cons "FULL_L2_CONTENT:" s.lines)) "")])))
+                  (set! rows (cons ["L2_SECTION" sk val d.domain ten did] rows))
+                  (set! edges (cons (cons sk did) edges))
+                  (when (fx> s.sec-idx 0)
+                    (set! edges (cons (cons sk (org-fold-sec-key did (fx1- s.sec-idx))) edges)))))
+              d.sections))))
+      (c4-stable-sort (hash-keys store.doc-by-id) string<?))
+    (values (append (reverse rows) extras) [] (reverse edges))))

@@ -28,7 +28,9 @@
         (only-in :orgize/languages/org/modules/org-edit/func
                  make-org-section-spec
                  org-edit-append-section
-                 org-apply-edits)
+                 org-apply-edits
+                 +org-edit-default-todo-keywords+
+                 +org-edit-default-done-keywords+)
         (only-in :tao3k/agentic-ai-lab/modules/ai-agentic-context/org-contract/epistemic-memory-templates
                  EpistemicMemoryTemplateCatalog.
                  epistemic-memory-seed-template-org
@@ -159,17 +161,21 @@
                                 (cond ((null? cs) (reverse acc))
                                       ((char=? (car cs) #\return) (lp (cdr cs) acc))
                                       (else (lp (cdr cs) (cons (car cs) acc)))))))
-         (lines (string-split no-cr #\newline)))
+         (lines (string-split no-cr #\newline))
+         (saw-subhead? #f))
     (string-join
       (map (lambda (ln)
              (let* ((n  (string-length ln))
                     (t  (string-trim ln))
+                    (_sh (when (and (fx>= n 3) (char=? (string-ref ln 0) #\*) (char=? (string-ref ln 1) #\*))
+                           (set! saw-subhead? #t)))
                     (l1 (cond
                           ((and (fx>= n 2)
                                 (char=? (string-ref ln 0) #\*)
                                 (char=? (string-ref ln 1) #\space))
+                           (set! saw-subhead? #t)
                            (string-append "** " (substring ln 2 n)))
-                          ((string-ci=? t ":properties:")
+                          ((and (not saw-subhead?) (string-ci=? t ":properties:"))
                            "  :RAW_PROPERTIES:")
                           (else ln)))
                     (l2 (%promote-bare-urls-to-org-links l1))
@@ -227,15 +233,15 @@
       (let* ((marker "__ORGIZE_UTF8_BODY_SLOT__")
              (shell  (make-org-section-spec lvl ttl properties: props body: marker))
              (s      (org-apply-edits "" (list (org-edit-append-section shell))
-                                      todo-keywords: '("ACTIVE" "HYPOTHESIS" "TODO")
-                                      done-keywords: '("SUPERSEDED" "RETRACTED" "UNCERTAIN" "DONE")))
+                                      todo-keywords: (append '("ACTIVE" "HYPOTHESIS") +org-edit-default-todo-keywords+)
+                                      done-keywords: (append '("SUPERSEDED" "RETRACTED" "UNCERTAIN") +org-edit-default-done-keywords+)))
              (txt    (if (string? s) s (.ref s 'output))))
         (%replace-once-sc txt marker body)))
     (lambda ()
       (let* ((sp (make-org-section-spec lvl ttl properties: props body: body))
              (s  (org-apply-edits "" (list (org-edit-append-section sp))
-                                  todo-keywords: '("ACTIVE" "HYPOTHESIS" "TODO")
-                                  done-keywords: '("SUPERSEDED" "RETRACTED" "UNCERTAIN" "DONE"))))
+                                  todo-keywords: (append '("ACTIVE" "HYPOTHESIS") +org-edit-default-todo-keywords+)
+                                  done-keywords: (append '("SUPERSEDED" "RETRACTED" "UNCERTAIN") +org-edit-default-done-keywords+))))
         (if (string? s) s (.ref s 'output))))))
 
 (def (%apply-org-section-appends (base-org : :string) (spec-rows : :list)) => :string
@@ -258,8 +264,8 @@
         (lambda ()
           (let* ((ops (map org-edit-append-section specs))
                  (upd (org-apply-edits base-org ops
-                                       todo-keywords: '("ACTIVE" "HYPOTHESIS" "TODO")
-                                       done-keywords: '("SUPERSEDED" "RETRACTED" "UNCERTAIN" "DONE"))))
+                                       todo-keywords: (append '("ACTIVE" "HYPOTHESIS") +org-edit-default-todo-keywords+)
+                                       done-keywords: (append '("SUPERSEDED" "RETRACTED" "UNCERTAIN") +org-edit-default-done-keywords+))))
             (if (string? upd) upd (.ref upd 'output))))))))
 
 (def (%build-query-tail-section-spec (question : :string) (instr : :string))
