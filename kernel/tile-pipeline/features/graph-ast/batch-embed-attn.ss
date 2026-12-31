@@ -444,128 +444,18 @@
             (set! (ref kv_k (+ (+ kv_base i) half_r)) (call half (+ (* x0 sn) (* x1 c)))))
           (for (decl uint d (+ R tid)) (< d D) (+= d tgs)
             (set! (ref kv_k (+ kv_base d)) (call half (ref tmp d)))))))
-    (kernel mg_gqa_attn_b (((device const float *) Q (buffer 0))
-  ((device const half *) kv_k (buffer 1))
-  ((device const half *) kv_v (buffer 2))
-  ((device float *) out (buffer 3))
-  ((constant MgAttnParams &) p (buffer 4))
-  ((device const MgEmmuKvPlan *) tm (buffer 5))
-  (uint2 tgid threadgroup_position_in_grid)
-  (uint sg simdgroup_index_in_threadgroup)
-  (uint lane thread_index_in_simdgroup))
-      (decl uint hq (field tgid x))
-      (decl uint b (field tgid y))
-      (if (>= hq (field p n_q)) ((return)))
-      (decl uint D (field p head_dim))
-      (decl uint n_reg (shr D (int 5)))
-      (decl uint hkv (/ hq (/ (field p n_q) (field p n_kv))))
-      (decl uint q_stride (* (?: (field p gated_q) (* (u 2) (field p n_q)) (field p n_q)) D))
-      (decl (device const float *) qh (+ (+ Q (* b q_stride)) (* (?: (field p gated_q) (* (u 2) hq) hq) D)))
-      (decl (device const float *) gh (?: (field p gated_q) (+ qh D) qh))
-      (array-decl float q_reg 16)
-      (array-decl float acc 16)
-      (for (decl uint k (int 0)) (< k n_reg) (++ k)
-        (set! (ref q_reg k) (ref qh (+ (* k (u 32)) lane)))
-        (set! (ref acc k) (f 0.0)))
-      (decl uint pos0 (- (field p t_end) (u 1)))
-      (decl uint is_tree (ptr-field tm is_tree))
-      (decl bool cb_mode (== is_tree (u 2)))
-      (decl uint cb_p (ptr-field tm spine_pos0))
-      (decl uint cb_s (ptr-field tm reserved))
-      (decl uint cb_d (ref (ptr-field tm depth) b))
-      (decl uint eff_end
-        (?: cb_mode
-            (+ (+ cb_p cb_d) (u 1))
-            (?: (!= is_tree (u 0)) (+ (+ pos0 cb_d) (u 1)) (+ (field p t_end) b))))
-      (decl uint swa_w (?: (> (field p t_start) (u 0)) (field p t_start) (field p kv_cap)))
-      (decl
-        uint
-        t_start
-        (?:
-          (and (> swa_w (u 0)) (> eff_end swa_w))
-          (- eff_end swa_w)
-          (u 0)))
-      (decl uint t_lim
-        (?: cb_mode
-            (+ (+ cb_p cb_d) (u 1))
-            (?: (!= is_tree (u 0)) (+ pos0 (ptr-field tm n_nodes)) (+ (field p t_end) b))))
-      (decl uint t_loop_start
-        (?: cb_mode t_start (?: (!= is_tree (u 0)) (call min t_start pos0) t_start)))
-      (decl ulong bmask (?: (== is_tree (u 1)) (ref (ptr-field tm ancestor_mask) b) (ul 0)))
-      (decl float m_sg (neg (f 1e+30)))
-      (decl float l_sg (f 0.0))
-      (for (decl uint t (+ t_loop_start sg)) (< t t_lim) (+= t (u 4))
-        (if (and (== is_tree (u 1)) (>= t pos0))
-          ((decl uint j (- t pos0)) (if (== (bit-and (shr bmask j) (ul 1)) (ul 0)) ((continue)))))
-        (decl uint phys_t (?: (and cb_mode (>= t cb_p)) (+ (+ cb_p (* b cb_s)) (- t cb_p)) t))
-        (decl uint slot (?: (> (field p kv_cap) (u 0)) (% phys_t (field p kv_cap)) phys_t))
-        (decl
-          ulong
-          base
-          (* (+ (* (call ulong slot) (call ulong (field p n_kv))) (call ulong hkv)) (call ulong D)))
-        (decl float dot_v (f 0.0))
-        (for (decl uint k (int 0)) (< k n_reg) (++ k)
-          (+= dot_v (* (ref q_reg k) (call float (ref kv_k (+ (+ base (* k (u 32))) lane))))))
-        (decl float score (* (call simd_sum dot_v) (field p scale)))
-        (decl float m_new (call max m_sg score))
-        (decl float alpha (call exp (- m_sg m_new)))
-        (decl float beta (call exp (- score m_new)))
-        (for (decl uint k (int 0)) (< k n_reg) (++ k)
-          (set!
-            (ref acc k)
-            (+ (* (ref acc k) alpha) (* beta (call float (ref kv_v (+ (+ base (* k (u 32))) lane)))))))
-        (set! l_sg (+ (* l_sg alpha) beta))
-        (set! m_sg m_new))
-      (tg-array float sh_m 4)
-      (tg-array float sh_l 4)
-      (tg-array float sh_o 1024)
-      (if (== lane (u 0)) ((set! (ref sh_m sg) m_sg) (set! (ref sh_l sg) l_sg)))
-      (decl float m_tot (neg (f 1e+30)))
-      (tg-barrier)
-      (set!
-        m_tot
-        (call
-          max
-          (call max (ref sh_m (int 0)) (ref sh_m (int 1)))
-          (call max (ref sh_m (int 2)) (ref sh_m (int 3)))))
-      (decl float w0 (?: (> (ref sh_l (int 0)) (f 0.0)) (call exp (- (ref sh_m (int 0)) m_tot)) (f 0.0)))
-      (decl float w1 (?: (> (ref sh_l (int 1)) (f 0.0)) (call exp (- (ref sh_m (int 1)) m_tot)) (f 0.0)))
-      (decl float w2 (?: (> (ref sh_l (int 2)) (f 0.0)) (call exp (- (ref sh_m (int 2)) m_tot)) (f 0.0)))
-      (decl float w3 (?: (> (ref sh_l (int 3)) (f 0.0)) (call exp (- (ref sh_m (int 3)) m_tot)) (f 0.0)))
-      (decl
-        float
-        inv_l
-        (/
-          (f 1.0)
-          (call
-            max
-            (+
-              (+ (+ (* w0 (ref sh_l (int 0))) (* w1 (ref sh_l (int 1)))) (* w2 (ref sh_l (int 2))))
-              (* w3 (ref sh_l (int 3))))
-            (f 1e-30))))
-      (decl (device float *) oh (+ out (* (+ (* b (field p n_q)) hq) D)))
-      (for (decl uint chunk (u 0)) (< chunk n_reg) (+= chunk (u 8))
-        (decl uint kend (call min n_reg (+ chunk (u 8))))
-        (for (decl uint k chunk) (< k kend) (++ k)
-          (set! (ref sh_o (+ (+ (* sg (u 256)) (* (- k chunk) (u 32))) lane)) (ref acc k)))
-        (tg-barrier)
-        (if (== sg (u 0))
-          ((for (decl uint k chunk) (< k kend) (++ k)
-  (decl uint ld (+ (* (- k chunk) (u 32)) lane))
-  (decl uint d (+ (* k (u 32)) lane))
-  (decl
-    float
-    v
-    (*
-      (+
-        (+
-          (+ (* w0 (ref sh_o (+ (* (int 0) (u 256)) ld))) (* w1 (ref sh_o (+ (* (int 1) (u 256)) ld))))
-          (* w2 (ref sh_o (+ (* (int 2) (u 256)) ld))))
-        (* w3 (ref sh_o (+ (* (int 3) (u 256)) ld))))
-      inv_l))
-  (set! (ref oh d) (?: (field p gated_q) (* v (call mg_sig (ref gh d))) v)))
-            ))
-        (if (< kend n_reg) ((tg-barrier)))))
+    )
+  `((kernel mg_gqa_attn_b (((device const float *) Q (buffer 0))
+      ((device const half *) kv_k (buffer 1))
+      ((device const half *) kv_v (buffer 2))
+      ((device float *) out (buffer 3))
+      ((constant MgAttnParams &) p (buffer 4))
+      ((device const MgEmmuKvPlan *) tm (buffer 5))
+      (uint2 tgid threadgroup_position_in_grid)
+      (uint sg simdgroup_index_in_threadgroup)
+      (uint lane thread_index_in_simdgroup))
+      ,@(emit-mg-gqa-attn-b-body)))
+  '(
     (kernel mg_kv_compact_tree (((device half *) kv_k (buffer 0))
   ((device half *) kv_v (buffer 1))
   ((device const MgEmmuKvPlan *) tm (buffer 2))

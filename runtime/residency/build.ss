@@ -388,6 +388,7 @@
               (extra-inputs: ("runtime/residency/features/idwr-context-folding/specs/ics-kv-memory-default.json")))
         "features/idwr-context-folding/ics-inverted-index"
         "features/idwr-context-folding/ics-multiturn-memory"
+        "features/idwr-context-folding/context-folding-index"
         "features/idwr-context-folding/context-folding"
         "features/idwr-context-folding/objects"
         "features/idwr-context-folding/interface"
@@ -409,6 +410,7 @@
         "features/idwr-nodecode-collapse/nodecode-collapse"
         "features/idwr-nodecode-collapse/objects"
         "features/idwr-nodecode-collapse/interface"
+        "epistemic-emmu-kv-slab-verify"
         "epistemic-emmu-kv-slab-codec"
         "features/idwr-span-stream/types"
         "features/idwr-span-stream/weight-wiring-scheduler"
@@ -416,6 +418,7 @@
         "features/idwr-span-stream/structural-kv-trigger"
         "features/idwr-span-stream/org-layer-slab-actuator"
         "features/idwr-span-stream/span-stream-state"
+        "features/idwr-span-stream/span-stream-actuator"
         "features/idwr-span-stream/span-stream"
         "features/idwr-span-stream/objects"
         "features/idwr-span-stream/interface"

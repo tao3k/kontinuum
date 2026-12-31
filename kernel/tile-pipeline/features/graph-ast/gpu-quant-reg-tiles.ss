@@ -231,8 +231,30 @@
 ;; ---------------------------------------------------------------------------
 ;; 2. Fused Narrow FP32 Dual-Linear + Concat (`mg_qmm_f32_dual_concat_b`)
 ;;    Fuses GDN `in_proj_b (N0=32)` + `in_proj_a (N1=32)` + `PAIR_CONCAT` into
-;;    ONE single `float4`-coalesced dispatch (`16` TGs x `ceil(B/4)`), 0-ULP exact!
+;;    ONE single `float4`-coalesced dispatch (`16` TGs x `ceil(B/4)`), hoisted
+;;    `bm in {1, 4, 2, 3}` (Firewall Law #21: `1.71x–2.86x`, `0-ULP` exact!).
 ;; ---------------------------------------------------------------------------
+
+(def (%emit-hoisted-f32-dot4 L n-rows)
+  (let ((ms (%iota n-rows)))
+    `(,@(map (lambda (m)
+               `(decl ,(.call L .gptr-ro 'float) ,(%sym "x" m)
+                  (+ X (* (call ulong (+ b0 (u ,m))) (call ulong K)))))
+             ms)
+      ,@(map (lambda (m) `(decl float ,(%sym "a" m) (f 0.0))) ms)
+      (for (decl uint k (* lane (u 4))) (< k K) (+= k (u 128))
+        (decl float4 wv ,(.call L .ld-ro 'float4 '(+ wr k)))
+        ,@(map (lambda (m)
+                 `(+= ,(%sym "a" m)
+                      ,(.call L .dot 'wv (.call L .ld-ro 'float4 `(+ ,(%sym "x" m) k)))))
+               ms))
+      ,@(apply append
+          (map (lambda (m)
+                 `((decl float ,(%sym "s" m) ,(.call L .warp-sum (%sym "a" m)))
+                   (if (== lane (u 0))
+                     ((set! (ref Y (+ (* (call ulong (+ b0 (u ,m))) (call ulong tot)) (call ulong r)))
+                            ,(%sym "s" m))))))
+               ms)))))
 
 (.def (F32DualConcatLinearOp. self [TileOpBase.])
   op-family: 'f32-dual-concat-linear
@@ -265,21 +287,10 @@
             (?: (< r N0)
                 (+ W0 (* (call ulong r) (call ulong K)))
                 (+ W1 (* (call ulong (- r N0)) (call ulong K)))))
-          (decl ,(.call L .gptr-ro 'float) x0 (+ X (* (call ulong b0) (call ulong K))))
-          (decl ,(.call L .gptr-ro 'float) x1 (+ X (* (call ulong (call min (+ b0 (u 1)) (- B (u 1)))) (call ulong K))))
-          (decl ,(.call L .gptr-ro 'float) x2 (+ X (* (call ulong (call min (+ b0 (u 2)) (- B (u 1)))) (call ulong K))))
-          (decl ,(.call L .gptr-ro 'float) x3 (+ X (* (call ulong (call min (+ b0 (u 3)) (- B (u 1)))) (call ulong K))))
-          (decl float a0 (f 0.0)) (decl float a1 (f 0.0)) (decl float a2 (f 0.0)) (decl float a3 (f 0.0))
-          (for (decl uint k (* lane (u 4))) (< k K) (+= k (u 128))
-            (decl float4 wv ,(.call L .ld-ro 'float4 '(+ wr k)))
-            (+= a0 ,(.call L .dot 'wv (.call L .ld-ro 'float4 '(+ x0 k))))
-            (if (> bm (u 1)) ((+= a1 ,(.call L .dot 'wv (.call L .ld-ro 'float4 '(+ x1 k))))))
-            (if (> bm (u 2)) ((+= a2 ,(.call L .dot 'wv (.call L .ld-ro 'float4 '(+ x2 k))))))
-            (if (> bm (u 3)) ((+= a3 ,(.call L .dot 'wv (.call L .ld-ro 'float4 '(+ x3 k)))))))
-          ,@(map (lambda (m)
-                   (let ((acc (%sym "a" m)))
-                     `(if (> bm (u ,m))
-                        ((decl float sv ,(.call L .warp-sum acc))
-                         (if (== lane (u 0))
-                           ((set! (ref Y (+ (* (call ulong (+ b0 (u ,m))) (call ulong tot)) (call ulong r))) sv)))))))
-                 '(0 1 2 3))))))
+          (if (== bm (u 1))
+            ,(%emit-hoisted-f32-dot4 L 1)
+            ((if (== bm (u 4))
+               ,(%emit-hoisted-f32-dot4 L 4)
+               ((if (== bm (u 2))
+                  ,(%emit-hoisted-f32-dot4 L 2)
+                  ,(%emit-hoisted-f32-dot4 L 3))))))))))

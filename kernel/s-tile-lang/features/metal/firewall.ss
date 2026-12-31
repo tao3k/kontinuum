@@ -139,7 +139,11 @@
     (dflash-frspec-q4-q8-bd16-zero-bar-l1-thrash
      . ((scope . dflash-frspec-blk-q4-q8)
         (severity . block)
-        (reason . "Removing sA[512] threadgroup staging in mg_dflash_frspec_blk_{q4_0,q8_0}_b at Bd > 8 (Bd=16) causes 8 warps x 16 rows of unshared float4 L1 misses and register pressure, regressing +59.94% (Q4_0) and +21.26% (Q8_0) on Apple Silicon; use zero-barrier direct float4 strictly for Bd <= 8 (-20.5% to -26.7% at Bd=4) and preserve sA[512] broadcast for Bd > 8")))))
+        (reason . "Removing sA[512] threadgroup staging in mg_dflash_frspec_blk_{q4_0,q8_0}_b at Bd > 8 (Bd=16) causes 8 warps x 16 rows of unshared float4 L1 misses and register pressure, regressing +59.94% (Q4_0) and +21.26% (Q8_0) on Apple Silicon; use zero-barrier direct float4 strictly for Bd <= 8 (-20.5% to -26.7% at Bd=4) and preserve sA[512] broadcast for Bd > 8")))
+    (multi-branch-quant-dequant-8row-reg-cliff
+     . ((scope . moe-ind-hot-reg-quant)
+        (severity . block)
+        (reason . "Cloning an 8-accumulator quantized dequant loop (e.g. mg_moe_down_ind_hot_reg_q8_0 / q4_k) into 2-way or 3-way cnt branches inside one Metal PSO inflates function-wide register pressure and I-cache footprint, regressing cnt=8 by +10.39% (2-way) to +26.77% (3-way) on Apple Silicon despite winning at cnt=2; restrict in-kernel batch/count loop hoisting to lightweight <= 4-accumulator FP32 dot loops (where it wins 1.71x-2.86x across B=1..8) or dispatch separate specialized PSOs")))))
 
 (def (resolve-metal-knowledge-ledger (physics MetalAppleSiliconPhysics.))
   +metal-knowledge-ledger+)
