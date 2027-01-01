@@ -63,6 +63,7 @@
         "forward-row-scratch"
         "forward-kernels"
         "ssm-cot-clean-checkpoint"
+        "model-formats-common"
         "model-formats"
         "metal-resident-moe-pack"
         "metal-resident-superblocks"

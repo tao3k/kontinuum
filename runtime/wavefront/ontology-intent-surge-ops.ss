@@ -250,8 +250,8 @@
       (def t2-gs   (pre-wired-transient-staging-gu-stride stg))
       (def t2-ds   (pre-wired-transient-staging-dn-stride stg))
       (def t2-us   (if (and sp? (pre-wired-split-up-staging? sup)) (pre-wired-split-up-staging-up-stride (:- sup pre-wired-split-up-staging)) 0))
+      (def t2-items '())
       (def nvme-ps '())
-      (def blitted 0)
       (for-each
         (lambda (mp)
           (def eid  (:- (car mp) :fixnum))
@@ -260,12 +260,15 @@
           (if (and (fx>= t2s 0) (fx< t2s sc) (or (not sp?) (fx>= t2-up 0))
                    (ewm.srm-t2-to-surge-blit-admissible?
                      (lumi-nocache-slab-closed? ls) (not (fx= (u8vector-ref rinf t2s) 0))
-                     scap t2s sc (s32vector-ref rlayer t2s) l (s32vector-ref reid t2s) eid (s32vector-ref rep t2s) comp-ep)
-                   (lumi-nocache-slab-blit-t2-to-surge!
-                     ls l eid slot owner-tag t2-gu t2-up t2-dn t2s t2-gs t2-us t2-ds ufn bfn))
-            (set! blitted (fx1+ blitted))
+                     scap t2s sc (s32vector-ref rlayer t2s) l (s32vector-ref reid t2s) eid (s32vector-ref rep t2s) comp-ep))
+            (set! t2-items (cons (vector eid slot t2s) t2-items))
             (set! nvme-ps (cons mp nvme-ps))))
         plans)
+      (def blitted
+        (if (pair? t2-items)
+          (lumi-nocache-slab-blit-t2-batch-to-surge!
+            ls l (reverse t2-items) owner-tag t2-gu t2-up t2-dn t2-gs t2-us t2-ds ufn bfn)
+          0))
       (fx+ blitted
            (if (pair? nvme-ps)
              (lumi-nocache-slab-load-surge-plans!

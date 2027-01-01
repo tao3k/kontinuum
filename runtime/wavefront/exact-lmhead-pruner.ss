@@ -214,7 +214,8 @@
                                `((0 ,(%h-w w0)) (1 ,(%h-dev b-plane)) (2 ,(%h-dev b-dplane)) (3 ,(%h-dev b-rnorm)))
                                `((4 ,V) (5 ,H)))
                   (let ((tk (gpu-prog-submit-tape! prog tape 1)))
-                    (gpu-prog-wait-ticket! prog tk))
+                    (gpu-prog-wait-ticket! prog tk)
+                    (gpu-prog-release-tickets! prog))
                   (let ((prn (make-exact-lmhead-pruner
                                prog idx dt-sym w0 h-in out-tok out-val V H softcap-u32
                                b-plane b-dplane b-rnorm b-wmean b-mdot b-ub b-seeds b-gamma b-btok b-hnorm
@@ -415,7 +416,7 @@
                     (wrc (gpu-prog-wait-ticket! prog tk0)))
                (if (and (fx= wrc 0) (fx>= tk1 0))
                  tk1
-                 (begin (when (fx>= tk1 0) (gpu-prog-wait-ticket! prog tk1)) -1))))))
+                 (begin (when (fx>= tk1 0) (gpu-prog-wait-ticket! prog tk1)) (gpu-prog-release-tickets! prog) -1))))))
         (let ((tk0 (graph-tape-submit-range! tenc op-start op-end B pos0 0 akb)))
           (if (fx< tk0 0)
             -1
@@ -423,7 +424,7 @@
                    (wrc (gpu-prog-wait-ticket! prog tk0)))
               (if (and (fx= wrc 0) (fx>= tk1 0))
                 tk1
-                (begin (when (fx>= tk1 0) (gpu-prog-wait-ticket! prog tk1)) -1))))))
+                (begin (when (fx>= tk1 0) (gpu-prog-wait-ticket! prog tk1)) (gpu-prog-release-tickets! prog) -1))))))
       (begin
         (when (fx= op-start 0)
           (graph-tape-run-pre-submit! tenc 0 nops B pos0 #t akb))
@@ -454,8 +455,10 @@
 (def (exact-lmhead-pruner-run! (pruner : exact-lmhead-pruner) (B : :fixnum)
                                (temp 0.0) (g-seed 0) (softcap-override #f)
                                (margin-slack 0.0) (exact-only? #t))
-  (let ((tk (exact-lmhead-pruner-submit! pruner B temp g-seed softcap-override margin-slack exact-only?)))
-    (gpu-prog-wait-ticket! (exact-lmhead-pruner-prog pruner) tk)
+  (let* ((prog (exact-lmhead-pruner-prog pruner))
+         (tk   (exact-lmhead-pruner-submit! pruner B temp g-seed softcap-override margin-slack exact-only?)))
+    (when (fx>= tk 0) (gpu-prog-wait-ticket! prog tk))
+    (gpu-prog-release-tickets! prog)
     tk))
 
 (def (exact-lmhead-pruner-read-margins! (pruner : exact-lmhead-pruner) (B : :fixnum := 1))

@@ -34,6 +34,7 @@
   lumi-nocache-slab-unload-surge!
   lumi-nocache-slab-load-surge-plans!
   lumi-nocache-slab-blit-t2-to-surge!
+  lumi-nocache-slab-blit-t2-batch-to-surge!
   lumi-nocache-slab-evict-q2-eid!
   lumi-nocache-slab-pack-concurrent-requant-batch!
   lumi-nocache-slab-requant-buf-to-q2-surge!

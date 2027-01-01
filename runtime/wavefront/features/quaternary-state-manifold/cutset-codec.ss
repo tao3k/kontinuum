@@ -11,9 +11,11 @@
 ;;; Pure Scheme over `device-program.ss` (`gpu-prog-read-u8!` / `gpu-prog-write-u8!`):
 ;;; ZERO new C11 primitives, ZERO direct C/FFI, `< 350 LOC`.
 
-(import (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
+(import :std/sync/concurrent
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  u8-ref-u16-le u8-ref-u32-le u8-ref-u64-le
-                 u8-put-u16-le! u8-put-u32-le! u8-put-u64-le!)
+                 u8-put-u16-le! u8-put-u32-le! u8-put-u64-le!
+                 pack-gpu-blit-copy-256b!)
         (only-in :tao3k/kontinuum/std/ops/hash-ops
                  fnv64-u8vector-range fnv64-u8vector-striped4)
         "../../device-program.ss"
@@ -32,13 +34,119 @@
   gpu-prog-serialize-quaternary-cutset
   gpu-cutset-pack-cadence-slab
   gpu-cutset-parse-slab-header
-  gpu-cutset-reassemble-and-restore!)
+  gpu-cutset-reassemble-and-restore!
+  gpu-cutset-release-stage-bank!)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
 (def +kgs4-cutset-magic+        #x3453474B) ; 'KGS4'
 (def +kgs4-cutset-hdr-bytes+    64)
 (def +kgs4-default-slab-cap+    7864320)    ; 7.5 MiB (fits strictly inside Bucket-3)
+(def +kgs4-max-stage-chunk+     33554432)   ; 32 MiB bounded 1-CB private-KV staging window
+
+;; Zero-ABI-break identity-keyed grow-only persistent staging bank per `prog`:
+;; `#(stage-bid stage-cap cbuf-u8 tape-u8)` eliminates per-call Metal buffer alloc/free
+;; and multi-MiB Gambit still-object GC pauses during cut-set capture & restore.
+(def +cutset-stage-banks+ (make-concurrent-table 16 eq? eq?-hash))
+
+(def (%cutset-get-stage-bank! prog)
+  (or (concurrent-table-ref +cutset-stage-banks+ prog #f)
+      (let ((bnk (vector -1 0 (make-u8vector 64 0) (make-u8vector (fx* 32 +dev-disp-bytes+) 0))))
+        (concurrent-table-set! +cutset-stage-banks+ prog bnk)
+        bnk)))
+
+(def (%cutset-ensure-stage! prog (need-bytes : :fixnum))
+  (let* ((bnk (:- (%cutset-get-stage-bank! prog) :vector))
+         (nb  (fxmax 64 need-bytes))
+         (bid (:- (vector-ref bnk 0) :fixnum))
+         (cap (:- (vector-ref bnk 1) :fixnum))
+         (cb  (:- (vector-ref bnk 2) :u8vector)))
+    (when (or (fx< bid 0) (fx< cap nb))
+      (let ((nbid (gpu-prog-alloc-raw-buf! prog nb 0)))
+        (when (fx< nbid 0) (error "cutset-codec: failed to allocate Shared staging buffer" nb))
+        (when (fx>= bid 0) (gpu-prog-free-buf! prog bid))
+        (vector-set! bnk 0 nbid)
+        (vector-set! bnk 1 nb)
+        (set! bid nbid)))
+    (when (fx< (u8vector-length cb) nb)
+      (let ((ncb (make-u8vector nb 0)))
+        (vector-set! bnk 2 ncb)
+        (set! cb ncb)))
+    (values bid cb)))
+
+(def (%cutset-ensure-tape! prog (nd : :fixnum)) => :u8vector
+  (let* ((bnk  (:- (%cutset-get-stage-bank! prog) :vector))
+         (need (fx* (fxmax 1 nd) +dev-disp-bytes+))
+         (cur  (:- (vector-ref bnk 3) :u8vector)))
+    (if (fx>= (u8vector-length cur) need)
+      cur
+      (let ((nt (make-u8vector (fxmax need (fx* 2 (u8vector-length cur))) 0)))
+        (vector-set! bnk 3 nt)
+        nt))))
+
+(def (gpu-cutset-release-stage-bank! prog) => :void
+  (let ((bnk (concurrent-table-ref +cutset-stage-banks+ prog #f)))
+    (when (vector? bnk)
+      (let ((bid (:- (vector-ref bnk 0) :fixnum)))
+        (when (fx>= bid 0)
+          (gpu-prog-free-buf! prog bid)
+          (vector-set! bnk 0 -1)
+          (vector-set! bnk 1 0)))
+      (concurrent-table-delete! +cutset-stage-banks+ prog)))
+  (void))
+
+;; Submit all `(src-b src-off dst-b dst-off sz)` hardware DMA blits for a Private-KV
+;; cut-set chunk in ONE Metal 3 `MTLBlitCommandEncoder` CommandBuffer (`N_priv CB -> 1 CB`,
+;; `1` sync + `gpu-prog-release-tickets!`), fail-closed to sequential `gpu-prog-copy-buf!`.
+(def (%cutset-submit-1cb-blits! prog (ops : :list)) => :void
+  (let ((nd (length ops)))
+    (when (fx> nd 0)
+      (let ((fits32?
+              (and (gpu-program? prog)
+                   (let lp ((xs ops))
+                     (or (null? xs)
+                         (let* ((o (car xs)) (so (vector-ref o 1)) (doff (vector-ref o 3)) (sz (vector-ref o 4)))
+                           (and (>= so 0) (< so 4294967296) (>= doff 0) (< doff 4294967296)
+                                (> sz 0) (< sz 4294967296) (lp (cdr xs)))))))))
+        (if (not fits32?)
+          (for-each
+            (lambda (o)
+              (gpu-prog-copy-buf! prog (vector-ref o 0) (vector-ref o 1)
+                                  prog (vector-ref o 2) (vector-ref o 3) (vector-ref o 4)))
+            ops)
+          (let ((tape (%cutset-ensure-tape! prog nd)))
+            (let lp ((xs ops) (ci 0))
+              (when (pair? xs)
+                (let ((o (car xs)))
+                  (pack-gpu-blit-copy-256b!
+                    tape ci (vector-ref o 0) (vector-ref o 2)
+                    (vector-ref o 4) (vector-ref o 1) (vector-ref o 3)))
+                (lp (cdr xs) (fx+ ci 1))))
+            (let ((tk (gpu-prog-submit-tape! prog tape nd 0)))
+              (if (fx< tk 0)
+                (for-each
+                  (lambda (o)
+                    (gpu-prog-copy-buf! prog (vector-ref o 0) (vector-ref o 1)
+                                        prog (vector-ref o 2) (vector-ref o 3) (vector-ref o 4)))
+                  ops)
+                (begin
+                  (gpu-prog-wait-ticket! prog tk)
+                  (gpu-prog-release-tickets! prog)))))))))
+  (void))
+
+;; Partition Private segments (`#(bh sz raw-off)`) into bounded `<= +kgs4-max-stage-chunk+`
+;; 1-CB batches, returning `(values batches-list max-batch-bytes)`.
+(def (%cutset-chunk-priv-segs (priv-segs : :list))
+  (let lp ((xs priv-segs) (cur '()) (cur-b 0) (batches '()) (max-b 0))
+    (if (null? xs)
+      (if (null? cur)
+        (values (reverse batches) max-b)
+        (values (reverse (cons (cons (reverse cur) cur-b) batches)) (fxmax max-b cur-b)))
+      (let* ((it (car xs))
+             (sz (:- (vector-ref it 1) :fixnum)))
+        (if (and (pair? cur) (fx> (fx+ cur-b sz) +kgs4-max-stage-chunk+))
+          (lp xs '() 0 (cons (cons (reverse cur) cur-b) batches) (fxmax max-b cur-b))
+          (lp (cdr xs) (cons it cur) (fx+ cur-b sz) batches max-b))))))
 
 (defstruct gpu-cutset-slab-header
   ((magic             : :integer)
@@ -247,28 +355,55 @@
               (u8-put-u32-le! raw (fx+ o 8)  (vector-ref s 2))
               (lp (cdr xs) (fx+ i 1))))))
       (let* ((bkinds (gpu-program-buf-kinds prog))
-             (tmp-sz (let lp ((xs segs) (mx 0))
-                       (if (null? xs) mx (lp (cdr xs) (fxmax mx (:- (vector-ref (car xs) 2) :fixnum))))))
-             (priv?  (let lp ((xs segs))
-                       (and (pair? xs)
-                            (or (fx= (vector-ref bkinds (:- (vector-ref (car xs) 0) :fixnum)) 2)
-                                (lp (cdr xs))))))
-             (stage-b (if (and priv? (fx> tmp-sz 0)) (gpu-prog-alloc-raw-buf! prog (fxmax 64 tmp-sz) 0) -1))
-             (scratch (make-u8vector (fxmax 64 tmp-sz) 0)))
-        (unwind-protect
-          (let lp ((xs segs) (dst-off meta-len))
-            (when (pair? xs)
-              (let* ((s  (car xs))
-                     (bh (:- (vector-ref s 0) :fixnum))
-                     (sz (:- (vector-ref s 2) :fixnum)))
-                (if (and (fx>= stage-b 0) (fx= (vector-ref bkinds bh) 2))
-                  (begin
-                    (gpu-prog-copy-buf! prog bh 0 prog stage-b 0 sz)
-                    (gpu-prog-read-u8! prog stage-b 0 scratch sz))
-                  (gpu-prog-read-u8! prog bh 0 scratch sz))
-                (subu8vector-move! scratch 0 sz raw dst-off)
-                (lp (cdr xs) (fx+ dst-off sz)))))
-          (when (fx>= stage-b 0) (gpu-prog-free-buf! prog stage-b))))
+             (priv-rev '())
+             (shared-max 0))
+        ;; Pass 1: Read Shared buffers directly; collect Private buffers (`kind == 2`) for 1-CB blit.
+        (let lp ((xs segs) (dst-off meta-len))
+          (when (pair? xs)
+            (let* ((s  (car xs))
+                   (bh (:- (vector-ref s 0) :fixnum))
+                   (sz (:- (vector-ref s 2) :fixnum)))
+              (if (fx= (vector-ref bkinds bh) 2)
+                (set! priv-rev (cons (vector bh sz dst-off) priv-rev))
+                (set! shared-max (fxmax shared-max sz)))
+              (lp (cdr xs) (fx+ dst-off sz)))))
+        (when (fx> shared-max 0)
+          (let ((scratch (make-u8vector (fxmax 64 shared-max) 0)))
+            (let lp ((xs segs) (dst-off meta-len))
+              (when (pair? xs)
+                (let* ((s  (car xs))
+                       (bh (:- (vector-ref s 0) :fixnum))
+                       (sz (:- (vector-ref s 2) :fixnum)))
+                  (unless (fx= (vector-ref bkinds bh) 2)
+                    (gpu-prog-read-u8! prog bh 0 scratch sz)
+                    (subu8vector-move! scratch 0 sz raw dst-off))
+                  (lp (cdr xs) (fx+ dst-off sz)))))))
+        ;; Pass 2: Batch ALL Private KV segments into 1 CB per bounded staging chunk (`N_priv CB -> 1 CB`)!
+        (when (pair? priv-rev)
+          (let-values (((batches max-cb) (%cutset-chunk-priv-segs (reverse priv-rev))))
+            (let-values (((stage-b cbuf) (%cutset-ensure-stage! prog max-cb)))
+              (for-each
+                (lambda (batch)
+                  (let ((items (car batch))
+                        (tot-b (:- (cdr batch) :fixnum)))
+                    (let lp ((xs items) (soff 0) (ops '()))
+                      (if (null? xs)
+                        (begin
+                          (%cutset-submit-1cb-blits! prog (reverse ops))
+                          (gpu-prog-read-u8! prog stage-b 0 cbuf tot-b)
+                          (let cp ((ys items) (o 0))
+                            (when (pair? ys)
+                              (let* ((it   (car ys))
+                                     (sz   (:- (vector-ref it 1) :fixnum))
+                                     (doff (:- (vector-ref it 2) :fixnum)))
+                                (subu8vector-move! cbuf o (fx+ o sz) raw doff)
+                                (cp (cdr ys) (fx+ o sz))))))
+                        (let* ((it (car xs))
+                               (bh (:- (vector-ref it 0) :fixnum))
+                               (sz (:- (vector-ref it 1) :fixnum)))
+                          (lp (cdr xs) (fx+ soff sz)
+                              (cons (vector bh 0 stage-b soff sz) ops)))))))
+                batches)))))
       (let* ((eff-max (fxmin (fxmax 4096 max-slab)
                              (fx- +kgs4-bucket3-max-payload+ +kgs4-cutset-hdr-bytes+)))
              (nslabs  (fxmax 1 (fxquotient (fx+ raw-len (fx- eff-max 1)) eff-max)))
@@ -358,43 +493,71 @@
                    (spine (gpu-cutset-compute-merkle-spine fnvs)))
               (if (not (= spine (gpu-cutset-slab-header-merkle-spine-lo h0)))
                 (make-gpu-cutset-restore-report #f 'merkle-spine-mismatch 0 0 0 -1 0 0 spine)
-                (let ((raw (make-u8vector tot-raw 0)) (off 0))
-                  (do ((i 0 (fx+ i 1))) ((fx>= i n))
-                    (let* ((su8  (:- (vector-ref slabs-vec i) :u8vector))
-                           (plen (fx- (u8vector-length su8) +kgs4-cutset-hdr-bytes+)))
-                      (subu8vector-move! su8 +kgs4-cutset-hdr-bytes+ (u8vector-length su8) raw off)
-                      (set! off (fx+ off plen))))
-                  (let* ((nseg (u8-ref-u32-le raw 0))
-                         (nlkv (u8-ref-u32-le raw 4))
-                         (comp? (not (fx= (u8-ref-u32-le raw 8) 0)))
-                         (cpos (u8-ref-u32-le raw 12))
+                ;; Zero-copy fast path for single-slab cutsets (`n == 1`): avoids allocating
+                ;; a multi-MiB `raw` duplicate and eliminates Gambit GC stop-the-world stalls!
+                (let* ((raw-base (if (fx= n 1) +kgs4-cutset-hdr-bytes+ 0))
+                       (raw      (if (fx= n 1)
+                                   (:- (vector-ref slabs-vec 0) :u8vector)
+                                   (let ((r (make-u8vector tot-raw 0)) (off 0))
+                                     (do ((i 0 (fx+ i 1))) ((fx>= i n) r)
+                                       (let* ((su8  (:- (vector-ref slabs-vec i) :u8vector))
+                                              (plen (fx- (u8vector-length su8) +kgs4-cutset-hdr-bytes+)))
+                                         (subu8vector-move! su8 +kgs4-cutset-hdr-bytes+ (u8vector-length su8) r off)
+                                         (set! off (fx+ off plen))))))))
+                  (let* ((nseg (u8-ref-u32-le raw raw-base))
+                         (nlkv (u8-ref-u32-le raw (fx+ raw-base 4)))
+                         (comp? (not (fx= (u8-ref-u32-le raw (fx+ raw-base 8)) 0)))
+                         (cpos (u8-ref-u32-le raw (fx+ raw-base 12)))
                          (lkv  (make-u32vector nlkv 0))
-                         (tab-off (fx+ 16 (fx* nlkv 4)))
+                         (tab-off (fx+ raw-base (fx+ 16 (fx* nlkv 4))))
                          (data-off (fx+ tab-off (fx* nseg 12)))
                          (cur-off data-off)
                          (restored-b 0))
                     (do ((i 0 (fx+ i 1))) ((fx>= i nlkv))
-                      (u32vector-set! lkv i (u8-ref-u32-le raw (fx+ 16 (fx* i 4)))))
-                    (let* ((bkinds (gpu-program-buf-kinds prog))
-                           (mx-sz  (let lp ((i 0) (m 0))
-                                     (if (fx>= i nseg) m
-                                       (lp (fx+ i 1) (fxmax m (u8-ref-u32-le raw (fx+ tab-off (fx+ (fx* i 12) 8))))))))
-                           (stage-b (if (fx> mx-sz 0) (gpu-prog-alloc-raw-buf! prog (fxmax 64 mx-sz) 0) -1))
-                           (scratch (make-u8vector (fxmax 64 mx-sz) 0)))
-                      (unwind-protect
-                        (do ((i 0 (fx+ i 1))) ((fx>= i nseg))
-                          (let* ((to (fx+ tab-off (fx* i 12)))
-                                 (bh (u8-ref-u32-le raw to))
-                                 (sz (u8-ref-u32-le raw (fx+ to 8))))
-                            (subu8vector-move! raw cur-off (fx+ cur-off sz) scratch 0)
-                            (if (and (fx>= stage-b 0) (fx= (vector-ref bkinds bh) 2))
-                              (begin
-                                (gpu-prog-write-u8! prog stage-b 0 scratch sz)
-                                (gpu-prog-copy-buf! prog stage-b 0 prog bh 0 sz))
-                              (gpu-prog-write-u8! prog bh 0 scratch sz))
-                            (set! cur-off (fx+ cur-off sz))
-                            (set! restored-b (fx+ restored-b sz))))
-                        (when (fx>= stage-b 0) (gpu-prog-free-buf! prog stage-b))))
+                      (u32vector-set! lkv i (u8-ref-u32-le raw (fx+ raw-base (fx+ 16 (fx* i 4))))))
+                    (let* ((bkinds     (gpu-program-buf-kinds prog))
+                           (priv-rev   '())
+                           (shared-max 0))
+                      (do ((i 0 (fx+ i 1))) ((fx>= i nseg))
+                        (let* ((to (fx+ tab-off (fx* i 12)))
+                               (bh (u8-ref-u32-le raw to))
+                               (sz (u8-ref-u32-le raw (fx+ to 8))))
+                          (if (fx= (vector-ref bkinds bh) 2)
+                            (set! priv-rev (cons (vector bh sz cur-off) priv-rev))
+                            (set! shared-max (fxmax shared-max sz)))
+                          (set! cur-off (fx+ cur-off sz))
+                          (set! restored-b (fx+ restored-b sz))))
+                      (when (fx> shared-max 0)
+                        (let ((scratch (make-u8vector (fxmax 64 shared-max) 0))
+                              (roff    data-off))
+                          (do ((i 0 (fx+ i 1))) ((fx>= i nseg))
+                            (let* ((to (fx+ tab-off (fx* i 12)))
+                                   (bh (u8-ref-u32-le raw to))
+                                   (sz (u8-ref-u32-le raw (fx+ to 8))))
+                              (unless (fx= (vector-ref bkinds bh) 2)
+                                (subu8vector-move! raw roff (fx+ roff sz) scratch 0)
+                                (gpu-prog-write-u8! prog bh 0 scratch sz))
+                              (set! roff (fx+ roff sz))))))
+                      (when (pair? priv-rev)
+                        (let-values (((batches max-cb) (%cutset-chunk-priv-segs (reverse priv-rev))))
+                          (let-values (((stage-b cbuf) (%cutset-ensure-stage! prog max-cb)))
+                            (for-each
+                              (lambda (batch)
+                                (let ((items (car batch))
+                                      (tot-b (:- (cdr batch) :fixnum)))
+                                  (let lp ((xs items) (soff 0) (ops '()))
+                                    (if (null? xs)
+                                      (begin
+                                        (gpu-prog-write-u8! prog stage-b 0 cbuf tot-b)
+                                        (%cutset-submit-1cb-blits! prog (reverse ops)))
+                                      (let* ((it   (car xs))
+                                             (bh   (:- (vector-ref it 0) :fixnum))
+                                             (sz   (:- (vector-ref it 1) :fixnum))
+                                             (roff (:- (vector-ref it 2) :fixnum)))
+                                        (subu8vector-move! raw roff (fx+ roff sz) cbuf soff)
+                                        (lp (cdr xs) (fx+ soff sz)
+                                            (cons (vector stage-b soff bh 0 sz) ops)))))))
+                              batches)))))
                     (gpu-prog-restore-oopp-cursors! prog cpos lkv comp?)
                     (make-gpu-cutset-restore-report
                       #t 'restored cpos

@@ -415,16 +415,22 @@
                            ((not valid?)
                             (when (fx> lo op-start)
                               (gpu-prog-copy-buf! prog t.save-x-buf (fx* (:- (lay-idx-fn (vector-ref lvec s)) :fixnum) xbytes) prog t.b-x 0 xbytes))
-                            (let ((etk (run-exact-subrange! lo op-end (if lm? 1 0))))
-                              (if (or (fx< etk 0) (not (fx= (gpu-prog-wait-ticket! prog etk) 0))) #f (hlp '() hits-n nm #t))))
+                            (let* ((etk (run-exact-subrange! lo op-end (if lm? 1 0)))
+                                   (wrc (if (fx>= etk 0) (gpu-prog-wait-ticket! prog etk) -1)))
+                              (gpu-prog-release-tickets! prog)
+                              (if (not (fx= wrc 0)) #f (hlp '() hits-n nm #t))))
                            ((fx>= nm max-mm)
                             (let-values (((nroi2 ncd2) (ect-moe-mode-b-token-roi-step t.roi-score m hits-n nm (fx- m mk))))
                               (set! t.roi-score nroi2) (when (fx> ncd2 0) (set! t.cooldown-left ncd2)))
-                            (let ((etk (run-exact-subrange! m-lo op-end (if lm? 1 0))))
-                              (if (or (fx< etk 0) (not (fx= (gpu-prog-wait-ticket! prog etk) 0))) #f (hlp '() hits-n nm #t))))
+                            (let* ((etk (run-exact-subrange! m-lo op-end (if lm? 1 0)))
+                                   (wrc (if (fx>= etk 0) (gpu-prog-wait-ticket! prog etk) -1)))
+                              (gpu-prog-release-tickets! prog)
+                              (if (not (fx= wrc 0)) #f (hlp '() hits-n nm #t))))
                            (else
-                            (let ((etk (run-exact-subrange! m-lo m-hi (if (and (fx= m-hi hi) hlm?) 1 0))))
-                              (if (or (fx< etk 0) (not (fx= (gpu-prog-wait-ticket! prog etk) 0))) #f
+                            (let* ((etk (run-exact-subrange! m-lo m-hi (if (and (fx= m-hi hi) hlm?) 1 0)))
+                                   (wrc (if (fx>= etk 0) (gpu-prog-wait-ticket! prog etk) -1)))
+                              (gpu-prog-release-tickets! prog)
+                              (if (not (fx= wrc 0)) #f
                                 (begin
                                   (let ((bhk (current-fused-ind-miss-promote-hook)))
                                     (when (and surge-1cb? (procedure? bhk) (fx>= miss-li 0)) (bhk miss-li B)))
@@ -434,8 +440,10 @@
                        (begin
                          (when (fx> lo op-start)
                            (gpu-prog-copy-buf! prog t.save-x-buf (fx* (:- (lay-idx-fn (vector-ref lvec s)) :fixnum) xbytes) prog t.b-x 0 xbytes))
-                         (let ((etk (run-exact-subrange! lo op-end (if lm? 1 0))))
-                           (if (or (fx< etk 0) (not (fx= (gpu-prog-wait-ticket! prog etk) 0))) #f (hlp '() hits-n nm #t))))))))))))))))
+                         (let* ((etk (run-exact-subrange! lo op-end (if lm? 1 0)))
+                                (wrc (if (fx>= etk 0) (gpu-prog-wait-ticket! prog etk) -1)))
+                           (gpu-prog-release-tickets! prog)
+                           (if (not (fx= wrc 0)) #f (hlp '() hits-n nm #t))))))))))))))))
 
 (def (expert-slab-ind-try-submit-b1! tbl prog enc pool hrst all-lays lvec op-start op-end pos0 lm? akb . rest)
   (apply expert-slab-ind-try-submit! tbl prog enc pool hrst all-lays lvec 1 op-start op-end pos0 lm? akb rest))

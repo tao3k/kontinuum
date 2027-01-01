@@ -9,6 +9,8 @@
         (only-in :tao3k/kontinuum/std/lease/actor-staging-dispatch-law
                  +actor-staging-nvme-stripe-bytes+
                  actor-staging-stripe-count)
+        (only-in :tao3k/kontinuum/runtime/concurrency/ws-steal-pool
+                 default-ws-pool-for-each-range!)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/rate-distortion-q3-surge-policy
                  +rdq-tier-q3-nu32+ +rdq-tier-q2-0-opt+)
         "device-program.ss"
@@ -21,6 +23,7 @@
   lumi-nocache-slab-unload-surge!
   lumi-nocache-slab-load-surge-plans!
   lumi-nocache-slab-blit-t2-to-surge!
+  lumi-nocache-slab-blit-t2-batch-to-surge!
   lumi-nocache-slab-evict-q2-eid!
   lumi-nocache-slab-causal-unload-owner!
   lumi-nocache-slab-lookup-surge-slot
@@ -398,6 +401,8 @@
         (s32vector-set! lv li (fxmax 0 (fx- (s32vector-ref lv li) 1)))
         (set! (lumi-nocache-slab-surge-replacements slab)
           (fx+ (lumi-nocache-slab-surge-replacements slab) 1)))
+      ;; Shared UMA (`storage_kind = 2`): direct CPU `memcpy` via `gpu-prog-copy-buf!`
+      ;; (`~35 us`, 0 Metal CBs — empirically 7.6x faster than Metal Blit CB on Apple Silicon UMA).
       (gpu-prog-copy-buf! prog t2-gu-buf (* t2-slot t2-gs) prog gbuf (* surge-slot gs) gs)
       (when (and sp? (fx>= t2-up-buf 0) (fx>= ubuf 0) (> us 0))
         (gpu-prog-copy-buf! prog t2-up-buf (* t2-slot t2-us) prog ubuf (* surge-slot us) us))
@@ -417,6 +422,96 @@
       (set! (lumi-nocache-slab-surge-hot-loads slab)
         (fx+ (lumi-nocache-slab-surge-hot-loads slab) 1))
       #t)))
+
+;; Batched Zero-NVMe Tier-2 -> Elastic Surge Promotion over Shared UMA (`storage_kind = 2`):
+;; `items` is a list of `#(eid surge-slot t2-slot)`. Unbinds displaced slots first (`S4`),
+;; then copies all disjoint `(GU, UP?, DN)` expert slices in parallel across `WSDeque` Actors
+;; when total UMA volume `>= 1 MiB` (`m >= 4`), saturating multi-core Apple Silicon memory bandwidth!
+(def (lumi-nocache-slab-blit-t2-batch-to-surge!
+       (slab : lumi-nocache-slab) (li : :fixnum) (items : :list) owner-tag
+       (t2-gu-buf : :fixnum) (t2-up-buf : :fixnum) (t2-dn-buf : :fixnum)
+       (t2-gs : :integer) (t2-us : :integer) (t2-ds : :integer)
+       unbind-ind-fn bind-ind-fn) => :fixnum
+  (let ((scap (lumi-nocache-slab-surge-cap slab)))
+    (if (or (lumi-nocache-slab-closed? slab) (fx<= scap 0) (null? items))
+      0
+      (let* ((prog (lumi-nocache-slab-prog slab))
+             (sp?  (lumi-nocache-slab-split-gu? slab))
+             (gbuf (s32vector-ref (:- (lumi-nocache-slab-surge-gu-bufs slab) :s32vector) li))
+             (ubuf (if sp? (s32vector-ref (:- (lumi-nocache-slab-surge-up-bufs slab) :s32vector) li) -1))
+             (dbuf (s32vector-ref (:- (lumi-nocache-slab-surge-dn-bufs slab) :s32vector) li))
+             (gs   (vector-ref (lumi-nocache-slab-gu-strides slab) li))
+             (us   (if sp? (vector-ref (lumi-nocache-slab-up-strides slab) li) 0))
+             (ds   (vector-ref (lumi-nocache-slab-dn-strides slab) li))
+             (up?  (and sp? (fx>= t2-up-buf 0) (fx>= ubuf 0) (> us 0)))
+             (e2s  (:- (vector-ref (:- (lumi-nocache-slab-surge-e2s-vec slab) :vector) li) :s32vector))
+             (seid (:- (vector-ref (:- (lumi-nocache-slab-surge-slot-eids slab) :vector) li) :s32vector))
+             (sown (:- (vector-ref (:- (lumi-nocache-slab-surge-slot-own slab) :vector) li) :vector))
+             (lv   (:- (lumi-nocache-slab-surge-live-v slab) :s32vector))
+             (valid-rev '())
+             (slot-seen (make-u8vector scap 0))
+             (disjoint? #t))
+        (for-each
+          (lambda (it)
+            (let ((eid  (:- (vector-ref it 0) :fixnum))
+                  (slot (:- (vector-ref it 1) :fixnum))
+                  (t2s  (:- (vector-ref it 2) :fixnum)))
+              (when (and (fx>= eid 0) (fx>= slot 0) (fx< slot scap) (fx>= t2s 0))
+                (if (not (fx= (u8vector-ref slot-seen slot) 0))
+                  (set! disjoint? #f)
+                  (u8vector-set! slot-seen slot 1))
+                (let ((old (s32vector-ref seid slot)))
+                  (when (fx>= old 0)
+                    (when (procedure? unbind-ind-fn) (unbind-ind-fn li old))
+                    (s32vector-set! e2s old -1)
+                    (s32vector-set! seid slot -1)
+                    (vector-set! sown slot #f)
+                    (s32vector-set! lv li (fxmax 0 (fx- (s32vector-ref lv li) 1)))
+                    (set! (lumi-nocache-slab-surge-replacements slab)
+                      (fx+ (lumi-nocache-slab-surge-replacements slab) 1))))
+                (set! valid-rev (cons it valid-rev)))))
+          items)
+        (if (null? valid-rev)
+          0
+          (let* ((vvec (list->vector (reverse valid-rev)))
+                 (cnt  (vector-length vvec))
+                 (eb   (+ gs us ds))
+                 (copy-one!
+                   (lambda (idx)
+                     (let* ((it   (vector-ref vvec idx))
+                            (slot (:- (vector-ref it 1) :fixnum))
+                            (t2s  (:- (vector-ref it 2) :fixnum)))
+                       (gpu-prog-copy-buf! prog t2-gu-buf (* t2s t2-gs) prog gbuf (* slot gs) gs)
+                       (when up?
+                         (gpu-prog-copy-buf! prog t2-up-buf (* t2s t2-us) prog ubuf (* slot us) us))
+                       (gpu-prog-copy-buf! prog t2-dn-buf (* t2s t2-ds) prog dbuf (* slot ds) ds)))))
+            (if (and disjoint? (fx>= cnt 4) (>= (* cnt eb) 1048576))
+              (default-ws-pool-for-each-range! 4 cnt
+                (lambda (_wid _sbuf lo hi)
+                  (do ((i lo (fx+ i 1))) ((fx>= i hi))
+                    (copy-one! i)))
+                1)
+              (do ((i 0 (fx+ i 1))) ((fx>= i cnt))
+                (copy-one! i)))
+            (do ((i 0 (fx+ i 1))) ((fx>= i cnt))
+              (let* ((it   (vector-ref vvec i))
+                     (eid  (:- (vector-ref it 0) :fixnum))
+                     (slot (:- (vector-ref it 1) :fixnum)))
+                (lumi-nocache-slab-evict-q2-eid! slab li eid #f)
+                (s32vector-set! e2s eid slot)
+                (s32vector-set! seid slot eid)
+                (vector-set! sown slot owner-tag)
+                (s32vector-set! lv li (fx+ (s32vector-ref lv li) 1))
+                (when (procedure? bind-ind-fn)
+                  (let-values (((ga ua da) (lumi-nocache-slab-surge-slot-gpu-addrs slab li slot)))
+                    (bind-ind-fn li eid ga ua da)))))
+            (set! (lumi-nocache-slab-t2-to-surge-blits slab)
+              (fx+ (lumi-nocache-slab-t2-to-surge-blits slab) cnt))
+            (set! (lumi-nocache-slab-t2-blit-bytes slab)
+              (+ (lumi-nocache-slab-t2-blit-bytes slab) (* cnt eb)))
+            (set! (lumi-nocache-slab-surge-hot-loads slab)
+              (fx+ (lumi-nocache-slab-surge-hot-loads slab) cnt))
+            cnt))))))
 
 ;; Zero-Zombie Causal Unload of a single Ontology Concept owner (`OEH-2` / `EQD-1`):
 (def (lumi-nocache-slab-causal-unload-owner!

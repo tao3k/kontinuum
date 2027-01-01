@@ -53,6 +53,7 @@
   cegar-exit-flush-tail!
   cegar-canonical-flush-before-r1-or-wave!
   cegar-exit-reset!
+  cegar-rebatch-parked-rows-direct!
   cegar-exit-exec-step!
   cegar-exit-stats)
 
@@ -497,6 +498,18 @@
   (set! (cegar-exit-session-tail-samples ctx) 0)
   (void))
 
+;; Zero-roundtrip Shared-UMA direct CEGAR rebatch:
+;; moves live row `bx[0..rby) -> bx[pn*rby..(pn+1)*rby)` (disjoint since `pn >= 1`)
+;; and restores `h-mid[0..pn*rby) -> bx[0..pn*rby)` directly via UMA `memcpy` (`0` GPU CB,
+;; saves `rby` redundant write+read bytes vs legacy roundtrip through `h-mid[pn]`).
+(def (cegar-rebatch-parked-rows-direct! prog (bx-buf : :fixnum) (h-mid-buf : :fixnum)
+                                        (pn : :fixnum) (rby : :fixnum)) => :boolean
+  (when (and (fx> pn 0) (fx> rby 0))
+    (let ((pn-bytes (fx* pn rby)))
+      (gpu-prog-copy-buf! prog bx-buf    0 prog bx-buf pn-bytes rby)
+      (gpu-prog-copy-buf! prog h-mid-buf 0 prog bx-buf 0        pn-bytes)))
+  #t)
+
 ;; Flush any parked certified-exit hidden states through `[exit-op .. norm-op)`
 ;; in ONE single AMX-batched GPU wave (`run_lmhead = 0`) so tail KV & GDN states
 ;; remain 100% bit-exact before any `B > 1` wave, turn boundary, or eviction!
@@ -517,6 +530,7 @@
                      tenc (cegar-exit-session-exit-op ctx) (cegar-exit-session-norm-op ctx)
                      pn bp 0 0))
                (rc (if (>= tk 0) (gpu-prog-wait-ticket! prog tk) -1)))
+          (gpu-prog-release-tickets! prog)
           (gpu-prog-set-pos! prog (fx+ bp pn))
           (set! (cegar-exit-session-pending-n ctx) 0)
           (set! (cegar-exit-session-tail-flushes ctx) (fx+ (cegar-exit-session-tail-flushes ctx) 1))
@@ -557,6 +571,7 @@
               (values -1 1 #f 0.0)
               (let* ((tk  (graph-tape-submit-range! tenc 0 nops 1 cur-p 1 0))
                      (wrc (if (>= tk 0) (gpu-prog-wait-ticket! prog tk) -1)))
+                (gpu-prog-release-tickets! prog)
                 (if (not (fx= wrc 0))
                   (values -1 1 #f 0.0)
                   (begin
@@ -594,6 +609,7 @@
                                        (%cegar-probe-uncapped-pruner! ctx cur-p req-m)
                                        (let* ((tk-lm (graph-tape-submit-range! tenc nm-op nops 1 cur-p 1 0))
                                               (wrc   (if (>= tk-lm 0) (gpu-prog-wait-ticket! prog tk-lm) -1)))
+                                         (gpu-prog-release-tickets! prog)
                                          (if (not (fx= wrc 0))
                                            (values -1 0.0 #f)
                                            (let-values (((ct m) (%cegar-probe-block-margin! ctx)))
@@ -651,10 +667,9 @@
                                    (let ((bn (fx+ pn 1))
                                          (bp (cegar-exit-session-pending-pos0 ctx)))
                                      (%cegar-ensure-moe-tmp! prog bn)
-                                     (gpu-prog-copy-buf! prog (cegar-exit-session-bx-buf ctx) 0
-                                                         prog (cegar-exit-session-h-mid-buf ctx) (fx* pn rby) rby)
-                                     (gpu-prog-copy-buf! prog (cegar-exit-session-h-mid-buf ctx) 0
-                                                         prog (cegar-exit-session-bx-buf ctx) 0 (fx* bn rby))
+                                     (cegar-rebatch-parked-rows-direct!
+                                       prog (cegar-exit-session-bx-buf ctx)
+                                       (cegar-exit-session-h-mid-buf ctx) pn rby)
                                      (%cegar-stage-linear-plan! prog (cegar-exit-session-plan-u8 ctx) bp bn)
                                      (gpu-prog-set-pos! prog bp)
                                      (set! (cegar-exit-session-pending-n ctx) 0)

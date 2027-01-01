@@ -419,8 +419,10 @@
             (when (fx> ext-nd 0)
               (subu8vector-move! (car tail-tape-pair) 0 (fx* ext-nd +dev-disp-bytes+) tbuf (fx* (fx+ sl-nd tb-bar) +dev-disp-bytes+)))
             (gpu-prog-write-u32! prog mf-id 0 (expert-slab-split-ind-table-zero-u32 tbl) 1)
-            (let ((tk (gpu-prog-submit-tape! prog tbuf (fx+ sl-nd tb-bar ext-nd) 0)))
-              (if (or (fx< tk 0) (not (fx= (gpu-prog-wait-ticket! prog tk) 0))) (values -1 slice-ctx ig? cmp?)
+            (let* ((tk  (gpu-prog-submit-tape! prog tbuf (fx+ sl-nd tb-bar ext-nd) 0))
+                   (wrc (if (fx>= tk 0) (gpu-prog-wait-ticket! prog tk) -1)))
+              (gpu-prog-release-tickets! prog)
+              (if (not (fx= wrc 0)) (values -1 slice-ctx ig? cmp?)
                 (let ((mv (expert-slab-split-ind-table-miss-u32 tbl)))
                   (gpu-prog-read-u32! prog mf-id 0 mv 1) (values (u32vector-ref mv 0) slice-ctx ig? cmp?)))))
           (let* ((comp?  (graph-tape-oopp-compacted? enc))
@@ -460,12 +462,12 @@
                     (when (fx> ext-nd 0)
                       (subu8vector-move! (car tail-tape-pair) 0 (fx* ext-nd +dev-disp-bytes+) sub-u (fx* (fx+ base-nd tb-bar) +dev-disp-bytes+)))
                     (gpu-prog-write-u32! prog mf-id 0 (expert-slab-split-ind-table-zero-u32 tbl) 1)
-                    (let ((tk (gpu-prog-submit-tape! prog sub-u tot-d 0)))
-                      (if (fx< tk 0) (values -1 sctx ig-used? cmp?)
-                        (let ((wrc (gpu-prog-wait-ticket! prog tk)))
-                          (if (not (fx= wrc 0)) (values -1 sctx ig-used? cmp?)
-                            (let ((mv (expert-slab-split-ind-table-miss-u32 tbl)))
-                              (gpu-prog-read-u32! prog mf-id 0 mv 1) (values (u32vector-ref mv 0) sctx ig-used? cmp?))))))))))))))))
+                    (let* ((tk  (gpu-prog-submit-tape! prog sub-u tot-d 0))
+                           (wrc (if (fx>= tk 0) (gpu-prog-wait-ticket! prog tk) -1)))
+                      (gpu-prog-release-tickets! prog)
+                      (if (not (fx= wrc 0)) (values -1 sctx ig-used? cmp?)
+                        (let ((mv (expert-slab-split-ind-table-miss-u32 tbl)))
+                          (gpu-prog-read-u32! prog mf-id 0 mv 1) (values (u32vector-ref mv 0) sctx ig-used? cmp?))))))))))))))
 
 (def (expert-slab-split-ind-batch-ready? tbl) => :boolean
   (and (expert-slab-split-ind-table? tbl)
@@ -664,8 +666,10 @@
                       ((fx= mf -2)
                        ;; Aborted BEFORE GPU submission -> safe to decline to exact path!
                        (if (and (fx= lo op-start) (fx= misses-n 0)) #f
-                         (let ((etk (run-exact-subrange! lo op-end (if lm? 1 0))))
-                           (if (or (fx< etk 0) (not (fx= (gpu-prog-wait-ticket! prog etk) 0))) -1 (hlp '() hits-n (fx+ misses-n 1) #t last-res-mk)))))
+                         (let* ((etk (run-exact-subrange! lo op-end (if lm? 1 0)))
+                                (wrc (if (fx>= etk 0) (gpu-prog-wait-ticket! prog etk) -1)))
+                           (gpu-prog-release-tickets! prog)
+                           (if (not (fx= wrc 0)) -1 (hlp '() hits-n (fx+ misses-n 1) #t last-res-mk)))))
                       ((fx= mf 0)
                        (when htpair (vector-set! tb 2 #t))
                        (set! (expert-slab-split-ind-table-superblock-hits t) (fx+ (expert-slab-split-ind-table-superblock-hits t) 1))
@@ -721,8 +725,10 @@
                                  (let ((direct? (and (not ig-used?) (fx= mk e) (not hlm?))))
                                    (unless ig-used?
                                      (gpu-prog-copy-buf! prog sres (fx* miss-li l-str) prog b-res 0 b-rb))
-                                   (let ((etk (run-exact-subrange! m-lo m-hi (if (and (fx= m-hi hi) hlm?) 1 0) direct?)))
-                                     (if (or (fx< etk 0) (not (fx= (gpu-prog-wait-ticket! prog etk) 0)))
+                                   (let* ((etk (run-exact-subrange! m-lo m-hi (if (and (fx= m-hi hi) hlm?) 1 0) direct?))
+                                          (wrc (if (fx>= etk 0) (gpu-prog-wait-ticket! prog etk) -1)))
+                                     (gpu-prog-release-tickets! prog)
+                                     (if (not (fx= wrc 0))
                                        -1
                                        (begin
                                          (cond
@@ -730,8 +736,10 @@
                                             (hlp '() hits-n nm bailed? last-res-mk))
                                            ((split-ind-rate-gated-bailout? nm mk m max-mm)
                                             (set! (expert-slab-split-ind-table-cooldown-left t) (split-ind-bailout-cooldown hits-n))
-                                            (let ((ttk (run-exact-subrange! m-hi op-end (if lm? 1 0))))
-                                              (if (or (fx< ttk 0) (not (fx= (gpu-prog-wait-ticket! prog ttk) 0))) -1 (hlp '() hits-n nm #t last-res-mk))))
+                                            (let* ((ttk (run-exact-subrange! m-hi op-end (if lm? 1 0)))
+                                                   (trc (if (fx>= ttk 0) (gpu-prog-wait-ticket! prog ttk) -1)))
+                                              (gpu-prog-release-tickets! prog)
+                                              (if (not (fx= trc 0)) -1 (hlp '() hits-n nm #t last-res-mk))))
                                            ((and (fx< mk e) (fx< m-hi hi))
                                             (hlp (cons (vector (fx+ mk 1) e m-hi hi hlm? (if (and ig-used? cmp-used?) #f sctx1) #f) (cdr hs)) hits-n nm bailed? last-res-mk))
                                            (else

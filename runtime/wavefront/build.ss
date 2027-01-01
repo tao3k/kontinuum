@@ -187,6 +187,7 @@
         "composable-rewriter-stack"
         "device-wave-actuator-core"
         "device-wave-actuator"
+        "topic-sediment-codec"
         "topic-sediment-store"
         "topic-sediment-premount"
         "topic-expert-lifecycle-ops"

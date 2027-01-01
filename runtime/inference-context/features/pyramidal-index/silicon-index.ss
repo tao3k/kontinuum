@@ -16,7 +16,8 @@
 ;;;     Frequency-Split `PyramidalSuperBlockIndex` and verify exact `0` false skips
 ;;;     on real silicon!
 
-(import (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops pack-gpu-blit-copy-256b!)
+(import :std/sync/concurrent
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops pack-gpu-blit-copy-256b!)
         :tao3k/kontinuum/runtime/wavefront/device-program
         "../../ics-types.ss"
         "../kv-hit-lattice/pyramidal-index.ss"
@@ -40,7 +41,8 @@
   ics-mount-emmu-kv-slab!
   ics-capture-global-emmu-kv-slab!
   ics-mount-global-emmu-kv-slab!
-  ics-free-emmu-kv-slab!)
+  ics-free-emmu-kv-slab!
+  ics-silicon-release-scratch-bank!)
 
 (defstruct ics-gpu-attn-layer-info
   ((op-idx     : :fixnum)
@@ -192,45 +194,93 @@
       n-swa swa-w n-glob n-gdn (fx> n-gdn 0) max-d
       (list->vector (reverse layers)))))
 
+;; Zero-ABI-break identity-keyed grow-only persistent Shared staging buffer &
+;; reusable blit tape bank (`0` per-call Metal alloc/free, `0` leaked tickets).
+;; Bank layout: `#(stage-bid stage-bytes blit-tape-u8)`.
+(def +ics-silicon-scratch-banks+ (make-concurrent-table 16 eq? eq?-hash))
+
+(def (%ics-get-scratch-bank! prog)
+  (let ((cur (concurrent-table-ref +ics-silicon-scratch-banks+ prog #f)))
+    (if (vector? cur)
+      cur
+      (let ((bnk (vector -1 0 (make-u8vector (fx* 16 +dev-disp-bytes+) 0))))
+        (concurrent-table-set! +ics-silicon-scratch-banks+ prog bnk)
+        bnk))))
+
+(def (%ics-ensure-staging-buf! prog (need-bytes : :fixnum)) => :fixnum
+  (let* ((bnk (:- (%ics-get-scratch-bank! prog) :vector))
+         (bid (:- (vector-ref bnk 0) :fixnum))
+         (cap (:- (vector-ref bnk 1) :fixnum)))
+    (if (and (fx>= bid 0) (fx>= cap need-bytes))
+      bid
+      (let* ((new-cap (fxmax need-bytes (fxmax 4096 (fx* cap 2))))
+             (nbid    (gpu-prog-alloc-raw-buf! prog new-cap 0)))
+        (when (fx< nbid 0)
+          (error "ics-silicon-bridge: failed to allocate Shared staging buffer" new-cap))
+        (when (fx>= bid 0)
+          (gpu-prog-free-buf! prog bid))
+        (vector-set! bnk 0 nbid)
+        (vector-set! bnk 1 new-cap)
+        nbid))))
+
+(def (%ics-ensure-blit-tape! prog (nd : :fixnum)) => :u8vector
+  (let* ((bnk  (:- (%ics-get-scratch-bank! prog) :vector))
+         (need (fx* (fxmax 1 nd) +dev-disp-bytes+))
+         (cur  (:- (vector-ref bnk 2) :u8vector)))
+    (if (fx>= (u8vector-length cur) need)
+      cur
+      (let ((nt (make-u8vector (fxmax need (fx* 2 (u8vector-length cur))) 0)))
+        (vector-set! bnk 2 nt)
+        nt))))
+
+(def (ics-silicon-release-scratch-bank! prog) => :void
+  (let ((bnk (concurrent-table-ref +ics-silicon-scratch-banks+ prog #f)))
+    (when (vector? bnk)
+      (let ((bid (:- (vector-ref bnk 0) :fixnum)))
+        (when (fx>= bid 0)
+          (gpu-prog-free-buf! prog bid)
+          (vector-set! bnk 0 -1)
+          (vector-set! bnk 1 0)))
+      (concurrent-table-delete! +ics-silicon-scratch-banks+ prog)))
+  (void))
+
+(def (%ics-blit-to-staging! prog (bid : :fixnum) (off : :fixnum) (stage : :fixnum) (nb : :fixnum)) => :void
+  (if (and (>= off 0) (< off 4294967296) (> nb 0) (< nb 4294967296))
+    (let ((tape (%ics-ensure-blit-tape! prog 1)))
+      (pack-gpu-blit-copy-256b! tape 0 bid stage nb off 0)
+      (let ((tk (gpu-prog-submit-tape! prog tape 1)))
+        (when (fx< tk 0)
+          (error "ics-silicon-bridge: staging blit submit failed" bid off nb tk))
+        (let ((wrc (gpu-prog-wait-ticket! prog tk)))
+          (gpu-prog-release-tickets! prog)
+          (when (fx< wrc 0)
+            (error "ics-silicon-bridge: staging blit wait failed" bid off nb wrc)))))
+    (let ((crc (gpu-prog-copy-buf! prog bid off prog stage 0 nb)))
+      (when (fx< crc 0)
+        (error "ics-silicon-bridge: blit copy from Private buffer failed" bid off nb crc))))
+  (void))
+
 ;; Read `cnt` u32 words from `bid` at byte offset `off`, transparently staging
-;; through a temporary Shared buffer (`storage_kind = 0`) when `bid` is GPU-Private.
+;; through the persistent Shared buffer (`storage_kind = 0`) when `bid` is GPU-Private.
 (def (%read-gpu-u32-safe! prog (bid : :fixnum) (off : :fixnum) (dst : :u32vector) (cnt : :fixnum))
   (let ((rc (gpu-prog-read-u32! prog bid off dst cnt)))
     (when (fx< rc 0)
-      (let* ((nb (fx* cnt 4))
-             (stage (gpu-prog-alloc-raw-buf! prog nb 0)))
-        (when (fx< stage 0)
-          (error "ics-silicon-bridge: failed to allocate Shared staging buffer" nb))
-        (dynamic-wind
-          void
-          (lambda ()
-            (let ((crc (gpu-prog-copy-buf! prog bid off prog stage 0 nb)))
-              (when (fx< crc 0)
-                (error "ics-silicon-bridge: blit copy from Private buffer failed" bid off nb crc)))
-            (let ((rrc (gpu-prog-read-u32! prog stage 0 dst cnt)))
-              (when (fx< rrc 0)
-                (error "ics-silicon-bridge: read from Shared staging buffer failed" rrc))))
-          (lambda ()
-            (gpu-prog-free-buf! prog stage)))))))
+      (let* ((nb    (fx* cnt 4))
+             (stage (%ics-ensure-staging-buf! prog nb)))
+        (%ics-blit-to-staging! prog bid off stage nb)
+        (let ((rrc (gpu-prog-read-u32! prog stage 0 dst cnt)))
+          (when (fx< rrc 0)
+            (error "ics-silicon-bridge: read from Shared staging buffer failed" rrc)))))))
 
 (def (%read-gpu-f32-safe! prog (bid : :fixnum) (off : :fixnum) (dst : :f32vector) (cnt : :fixnum))
   (let ((rc (gpu-prog-read-f32! prog bid off dst cnt)))
     (when (fx< rc 0)
-      (let* ((nb (fx* cnt 4))
-             (stage (gpu-prog-alloc-raw-buf! prog nb 0)))
-        (when (fx< stage 0)
-          (error "ics-silicon-bridge: failed to allocate Shared staging buffer" nb))
-        (dynamic-wind
-          void
-          (lambda ()
-            (let ((crc (gpu-prog-copy-buf! prog bid off prog stage 0 nb)))
-              (when (fx< crc 0)
-                (error "ics-silicon-bridge: blit copy from Private buffer failed" bid off nb crc)))
-            (let ((rrc (gpu-prog-read-f32! prog stage 0 dst cnt)))
-              (when (fx< rrc 0)
-                (error "ics-silicon-bridge: read from Shared staging buffer failed" rrc))))
-          (lambda ()
-            (gpu-prog-free-buf! prog stage)))))))
+      (let* ((nb    (fx* cnt 4))
+             (stage (%ics-ensure-staging-buf! prog nb)))
+        (%ics-blit-to-staging! prog bid off stage nb)
+        (let ((rrc (gpu-prog-read-f32! prog stage 0 dst cnt)))
+          (when (fx< rrc 0)
+            (error "ics-silicon-bridge: read from Shared staging buffer failed" rrc)))))))
 
 ;; Extract live `[n-toks * head-dim]` FP32 Key tensor for one `kv-head` from a
 ;; real Metal GPU buffer (`'f16` token-major `[t][h_kv][d]` or `'f32` head-major `[h_kv][cap][d]`).
@@ -280,21 +330,30 @@
       q-out)))
 
 ;; Extract ALL `G = max(1, h_q / h_kv)` live FP32 Query head vectors sharing
-;; `kv-head` in one model-blind GQA group (zero hardcoded `G`!).
+;; `kv-head` in ONE contiguous GPU transfer (`G` alloc+CB+free -> `0` alloc + `1` CB).
 (def (ics-extract-layer-gqa-queries-f32
        prog
        (layer : ics-gpu-attn-layer-info)
        kv-head: (kv-head 0)) => :list
   (using (l layer :- ics-gpu-attn-layer-info)
-    (let* ((g     (fxmax 1 (fxquotient l.h-q (fxmax 1 l.h-kv))))
-           (q0    (fx* kv-head g)))
+    (let* ((d            l.head-dim)
+           (g            (fxmax 1 (fxquotient l.h-q (fxmax 1 l.h-kv))))
+           (q0           (fxmin (fx- l.h-q 1) (fx* kv-head g)))
+           (q-last       (fxmin (fx- l.h-q 1) (fx+ (fx* kv-head g) (fx- g 1))))
+           (stride-elems (if (fx> l.gated-q 0) (fx* 2 d) d))
+           (span-heads   (fx+ (fx- q-last q0) 1))
+           (span-floats  (fx+ (fx* (fx- span-heads 1) stride-elems) d))
+           (flat         (make-f32vector span-floats 0.0)))
+      (%read-gpu-f32-safe! prog l.q-bid (fx* q0 stride-elems 4) flat span-floats)
       (let loop ((k (fx- g 1)) (acc '()))
         (if (fx< k 0)
           acc
-          (let ((qh (fxmin (fx- l.h-q 1) (fx+ q0 k))))
-            (loop (fx- k 1)
-                  (cons (ics-extract-layer-query-f32 prog layer q-head: qh)
-                        acc))))))))
+          (let* ((qh   (fxmin (fx- l.h-q 1) (fx+ (fx* kv-head g) k)))
+                 (base (fx* (fx- qh q0) stride-elems))
+                 (qv   (make-f32vector d 0.0)))
+            (do ((j 0 (fx+ j 1))) ((fx>= j d))
+              (f32vector-set! qv j (f32vector-ref flat (fx+ base j))))
+            (loop (fx- k 1) (cons qv acc))))))))
 
 ;; Build a live Hybrid Frequency-Split 3-Level Pyramidal Index directly from a
 ;; compiled Metal `gpu-program` layer!
@@ -371,7 +430,7 @@
 (def (%submit-emmu-kv-blit-batch! prog (ops : :list)) => :void
   (let ((nd (length ops)))
     (when (fx> nd 0)
-      (let ((tape (make-u8vector (fx* nd +dev-disp-bytes+) 0)))
+      (let ((tape (%ics-ensure-blit-tape! prog nd)))
         (let lp ((xs ops) (idx 0))
           (when (pair? xs)
             (let ((op (car xs)))
@@ -384,6 +443,7 @@
           (when (fx< tk 0)
             (error "ics-silicon-bridge: 1-CB EMUU-KV slab blit submit failed" tk nd))
           (let ((wrc (gpu-prog-wait-ticket! prog tk)))
+            (gpu-prog-release-tickets! prog)
             (when (fx< wrc 0)
               (error "ics-silicon-bridge: 1-CB EMUU-KV slab blit wait failed" wrc nd)))))))
   (void))
