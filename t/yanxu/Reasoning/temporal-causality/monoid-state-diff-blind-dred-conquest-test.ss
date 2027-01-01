@@ -43,7 +43,7 @@
                        (txt  (if (fx= i 21)
                                "Dell XPS 13 500GB Solid State Drive extra 300 USD option"
                                (string-append "generic servicenow page item_" (number->string i))))
-                       (toks (ics-monoid-extract-identifiers txt min-len: 3))
+                       (toks (ics-monoid-extract-identifiers txt))
                        (bs   (ics-monoid-bitset-from-tokens toks)))
                   (make-ics-monoid-leaf
                     (string-append tid "#" (number->string st)) tid st txt toks bs i))))

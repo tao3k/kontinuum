@@ -36,6 +36,8 @@
   ics-fold-section-babel-bodies-l2
   ics-format-babel-l1-stub
   ics-explicit-org-properties-doc?
+  ics-has-hierarchical-canonical-prefix?
+  ics-prefolded-org-turn-budget
   ics-turn-needs-folding?
   ics-format-omitted-range-stub
   ics-compress-org-babel-gql)
@@ -388,6 +390,16 @@
 (def (ics-has-hierarchical-canonical-prefix? (text : :string)) => :boolean
   (let ((p (str-find-sub text ":EMUU_PREFIX_LEVEL:")))
     (and (fixnum? p) (fx>= p 0))))
+
+;; Effective pass-through ceiling for already client-folded `:EMUU_PREFIX_LEVEL:`
+;; Org-Fold documents: preserves decode headroom (`min(1536, max-seq/5)`) inside
+;; `continue-encoded-cap(max-seq)` while preventing destructive server-side
+;; double-folding when multi-wave `:unfold:` sections push `total-est` slightly
+;; above `focal-budget` (`70%` of `max-seq`).
+(def (ics-prefolded-org-turn-budget (max-seq : :fixnum) (focal-budget : :fixnum)) => :fixnum
+  (let* ((ring-cap (fxmax 64 (fx- max-seq 64)))
+         (decode-reserve (fxmin 1536 (fxquotient max-seq 5))))
+    (fxmax focal-budget (fx- ring-cap decode-reserve))))
 
 ;; Authoritative ICS folding admission (`RED-NEG-SB-67` + `Theorems 118-119`):
 ;;   - Never slice or mutate `assistant` turns into synthetic stubs;

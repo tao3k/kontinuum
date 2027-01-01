@@ -354,4 +354,30 @@
               (check (str-find-sub eff "Folded L1 Range") => #f)
               (check (str-find-sub eff "EMUU-KV") => #f)
               (check (str-find-sub eff "t0-s") => #f)))
+          (finally (slot-emmu-org-gql-close! st)))))
+
+    (test-case "EM-15: Pre-folded Org-Fold prompts with :unfold: waves avoid destructive double-folding inside ring headroom and pin Stratum-2/:unfold: on true overflow"
+      (let* ((st (create-slot-emmu-org-gql-state 64))
+             (l0-body (%repeat-str "| doc_001 | env | DONE | summary row entry |\n" 240))
+             (l2-body (string-append (%repeat-str "L2 evidence payload detail line.\n" 140)
+                                     "CRITICAL_L2_LEAF_MARKER_9911\n"))
+             (unf-body (string-append (%repeat-str "Unfolded trajectory step evidence line.\n" 70)
+                                      "CRITICAL_UNFOLD_WAVE_MARKER_7733\n"))
+             (org-doc (string-append
+                        "* Anchor\n:PROPERTIES:\n:ID: anchor_0\n:EMUU_STRATUM: 0\n:EMUU_PREFIX_LEVEL: 0\n:END:\nContract header.\n\n"
+                        "* FOLDED L0 DIRECTORY\n:PROPERTIES:\n:ID: l0_dir\n:EMUU_STRATUM: 1\n:EMUU_PREFIX_LEVEL: 1\n:END:\n" l0-body "\n"
+                        "* L2 LOSSLESS EVIDENCE LEAVES\n:PROPERTIES:\n:ID: l2_leaves\n:EMUU_STRATUM: 2\n:EMUU_PREFIX_LEVEL: 2\n:END:\n" l2-body "\n"
+                        "* DONE unfold_wave_1 :unfold:\n:PROPERTIES:\n:ID: unfold_w1\n:EMUU_STRATUM: 2\n:END:\n" unf-body "\n"
+                        "* Active Query\n:PROPERTIES:\n:ID: active_q\n:EMUU_STRATUM: 2\n:END:\nWhat is the exact value?\n"))
+             (wire (slot-emmu-encode-turns-wire (list (cons "user" org-doc)))))
+        (try
+          ;; Inside 8192 ring with decode headroom (~6000 est toks > 5734 focal-budget, <= 6592 prefold-budget):
+          ;; must pass verbatim with 0 folded sections and 100% L2 + :unfold: preservation.
+          (let-values (((eff folded mounted) (slot-emmu-org-gql-prepare-turns! st wire 8192)))
+            (check folded => 0)
+            (check (fx>= (str-find-sub eff "CRITICAL_L2_LEAF_MARKER_9911") 0) => #t)
+            (check (fx>= (str-find-sub eff "CRITICAL_UNFOLD_WAVE_MARKER_7733") 0) => #t))
+          ;; Under tighter 4096 ring (genuine overflow -> must fold): Stratum-2 and :unfold: markers remain pinned!
+          (let-values (((eff2 _f2 _m2) (slot-emmu-org-gql-prepare-turns! st wire 4096)))
+            (check (fx>= (str-find-sub eff2 "CRITICAL_UNFOLD_WAVE_MARKER_7733") 0) => #t))
           (finally (slot-emmu-org-gql-close! st)))))))

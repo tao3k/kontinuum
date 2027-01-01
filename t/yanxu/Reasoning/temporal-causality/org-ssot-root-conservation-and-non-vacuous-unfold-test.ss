@@ -243,8 +243,10 @@
         (let-values (((ctx2 dids2 _tel2) (mem-sys-query sys "What is the price of the 500 GB SSD for Dell XPS?" '((ctx-budget . 5200)))))
           (check (and (member "trace_web" dids2) #t) => #t)
           (check (%ci-has? ctx2 "500 GB [add $300.00]") => #t)
-          (check (%ci-has? ctx2 "L1 STRUCTURAL OUTLINES") => #t)
-          (check (%ci-has? ctx2 "id='trace_web'") => #t)
+          (check (or (%ci-has? ctx2 "L1 STRUCTURAL OUTLINES")
+                     (%ci-has? ctx2 "CANONICAL L1 CORPUS OUTLINES")) => #t)
+          (check (or (%ci-has? ctx2 "id='trace_web'")
+                     (%ci-has? ctx2 ":ID: trace_web")) => #t)
           (let ((q-where "#+NAME: unfold_step_1\n#+BEGIN_SRC gql :dialect iso-39075 :eval yes :results drawer\nMATCH (n:Entity) WHERE n.id = 'trace_web#0' RETURN n;\n#+END_SRC\n"))
             (let-values (((upd-ctx urec)
                           (ics-memory-system-unfold-gql

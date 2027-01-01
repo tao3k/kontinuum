@@ -660,7 +660,7 @@
 (def (lme-v2-reader-system-prompt (_domain : :string)) => :string
   (string-append
     (epistemic-memory-reader-template-org)
-    "\n\nBENCHMARK OUTPUT FORMAT: Write at most 4 short grounded verification lines citing the exact evidence from memory, then on the LAST line place ONLY your bare final answer inside \\boxed{...} (a single choice letter, True/False, number, concise exact label/list, or — when a queried premise is genuinely absent/impossible in a closed scope — a concise 1-sentence refutation of the false premise; NEVER box an existing item as if it were a nonexistent second/extra item, NEVER write 'not available in memory' when the closed scope proves impossibility, and NEVER write bare `unknown` inside \\boxed{...})."))
+    "\n\nBENCHMARK OUTPUT FORMAT: Write at most 4 short grounded verification lines citing the exact evidence from memory, then on the LAST line place your final answer inside \\boxed{...} (a single choice letter, True/False, number, concise exact label/list; for advisability, troubleshooting, or error-avoidance questions, state BOTH the direct verdict AND the concrete observed cause or recommended alternative inside \\boxed{...} rather than a bare Yes/No; when a queried premise is genuinely absent/impossible in a closed scope, give a concise 1-sentence refutation of the false premise; NEVER box an existing item as if it were a nonexistent second/extra item, NEVER write 'not available in memory' when the closed scope proves impossibility, and NEVER write bare `unknown` inside \\boxed{...})."))
 
 (def (lme-v2-reader-user-prompt
        (truncated-context : :string)

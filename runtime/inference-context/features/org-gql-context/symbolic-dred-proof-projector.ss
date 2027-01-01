@@ -193,10 +193,12 @@
                                                (pv (hash-ref cur-v e #f)) (me (hash-ref min-ets e 0)))
                                           (cond ((not pv)
                                                  (hash-put! cur-v e v)
-                                                 (when (and (> me 0) (> ts me)) (hash-put! h e (max (hash-ref h e 0) (fx+ (fx* ts 100) 99)))))
+                                                 (when (and (> me 0) (> ts me)) (hash-put! h e (max (hash-ref h e 0) (fx- (fx* ts 100) 1)))))
                                                 ((not (string-ci=? pv v))
                                                  (hash-put! cur-v e v)
-                                                 (hash-put! h e (max (hash-ref h e 0) (fx+ (fx* ts 100) 99)))))))) eff-facts)
+                                                 ;; Implicit INSERT re-statement at session `ts` only fires rules declared at strictly earlier sessions (`ets < ts`),
+                                                 ;; never prematurely firing rules declared in the same session (`ets == ts`) before the mutation event!
+                                                 (hash-put! h e (max (hash-ref h e 0) (fx- (fx* ts 100) 1)))))))) eff-facts)
                           (for-each (lambda (c)
                                       (let ((ts (if (and (pair? (cddr c)) (integer? (cadddr c))) (cadddr c) 1)))
                                         (unless (is-mset? (car c))

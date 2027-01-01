@@ -51,6 +51,7 @@
         "features/org-gql-context/org-temporal-memory-dsl"
         "features/org-gql-context/org-elements-sexpr-search"
         "features/org-gql-context/org-multi-doc-epistemic-corpus"
+        "features/org-gql-context/epistemic-ast-evolution-repair"
         "features/org-gql-context/gql-ast-contract-validator"
         "features/org-gql-context/open-ontology-gql-contract"
         "features/org-gql-context/org-babel-gql-eval"

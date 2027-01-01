@@ -6,7 +6,7 @@
 ;;; General-Purpose Org-Babel ISO GQL `EVAL` Runtime (`Theorems 127-129, 135-137, 149-150`).
 ;;; Paragraph-mutation separated, OpenGQL 1.9.0 CST/AST backed, `#+RESULTS:` native.
 
-(import (only-in :clan/poo/object .def .ref)
+(import (only-in :clan/poo/object .def .ref .slot?)
         (only-in :std/list/list filter)
         (only-in :std/string/misc string-trim)
         (only-in :orgize/languages/org/modules/org-edit/func
@@ -20,6 +20,7 @@
         (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-multilingual-structural-atoms
                  epistemic-normalize-multilingual-key)
         (only-in "./gql-ast-contract-validator.ss"
+                 make-ics-gql-ast-diagnostic
                  ics-gql-deterministic-auto-repair ics-gql-ast-parse-diagnostics)
         (only-in "./org-contract.ss" ics-extract-org-element-sections-from-scanned)
         "./org-babel-graph.ss"
@@ -528,6 +529,25 @@
                           (when (pair? ds)   (set! diags  (append diags ds)))))
                       (ics-org-babel-split-gql-statements body))))
                 (lp (cdr sbs) (fx+ idx 1))))
+            ;; Native escape-free `orgize` OrgQuoteBlock AST extraction (`#+NAME: <id>` + `#+BEGIN_QUOTE ... #+END_QUOTE`)
+            (for-each
+              (lambda (qb)
+                (let* ((qname (or (.ref qb 'name) ""))
+                       (qbody (string-trim (or (.ref qb 'raw-body) ""))))
+                  (cond
+                    ((and (fx>= (string-length (string-trim qname)) 2)
+                          (fx>= (string-length qbody) 4))
+                     (set! n-eval (fx+ n-eval 1))
+                     (set! quotes (append quotes (list (list (%norm-id qname) qbody ts sid)))))
+                    ((fx>= (string-length qbody) 4)
+                     (set! diags
+                       (append diags
+                         (list (make-ics-gql-ast-diagnostic
+                                 "ORG-QUOTE-NAME-MISSING" 'semantic-rejected 'missing-quote-name
+                                 "Native #+BEGIN_QUOTE block requires an immediately preceding '#+NAME: <topic_id>' line."
+                                 (or (.ref qb 'start) 0) 'quote "#+BEGIN_QUOTE"
+                                 '("#+NAME: <topic_id>") qbody))))))))
+              (or (and (.slot? doc 'quote-blocks) (.ref doc 'quote-blocks)) '()))
             (values facts deps rules chgs dels quotes diags n-eval)))))))
 
 ;; ============================================================================

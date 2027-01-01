@@ -133,16 +133,20 @@
                   0)))
       (ect-encode-effort-wire effort-r eb))))
 
-;; Resolve OpenAI / Kontinuum `thinking_mode` (`"exact-lossless"` / `"exact_lossless"` -> `#t`).
+;; Resolve OpenAI / Kontinuum `thinking_mode` (`"exact-lossless"` / `"exact_lossless"` -> `#t`)
+;; OR explicit `"epistemic_short_circuit": false` (disables premature `ThinkTrap` short-circuiting!).
 (def (chat-session-resolve-exact-lossless? req ctk) => :boolean
   (let* ((raw (or (and (hash-table? req) (hash-get req "thinking_mode"))
                   (and (hash-table? req) (hash-get req "thinking-mode"))
                   (and (hash-table? ctk) (hash-get ctk "thinking_mode"))
                   (and (hash-table? ctk) (hash-get ctk "thinking-mode"))))
+         (esc (and (hash-table? req) (hash-key? req "epistemic_short_circuit")
+                   (eq? (hash-get req "epistemic_short_circuit") #f)))
          (s   (cond ((string? raw) (string-downcase raw))
                     ((symbol? raw) (string-downcase (symbol->string raw)))
                     (else ""))))
-    (or (string=? s "exact-lossless")
+    (or esc
+        (string=? s "exact-lossless")
         (string=? s "exact_lossless"))))
 
 (def (chat-session-resolve-thinking-flag gw req ctk (effort-r : :fixnum))

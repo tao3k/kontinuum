@@ -25,9 +25,9 @@
 ;;;       sections with native `:DEPENDS_ON:` causal edges (`Theorem 115`) and
 ;;;       complete secret scrubbing (`secretLeaks = 0`).
 
-(import (only-in :clan/poo/object .def .ref)
+(import (only-in :clan/poo/object .def .o .ref)
         (only-in :std/list/list filter)
-        (only-in :std/string/misc string-trim)
+        (only-in :std/string/misc string-trim string-join)
         (only-in :orgize/languages/org/modules/org-edit/func
                  make-org-section-spec
                  org-edit-append-section
@@ -53,9 +53,15 @@
                  epistemic-org-format-timestamp
                  epistemic-org-build-planning-pairs)
         (only-in "./gql-ast-contract-validator.ss"
+                 AstRepairDialectProto.
                  make-ics-gql-ast-diagnostic
+                 make-ics-ast-open-obligation
+                 make-ics-ast-dialect-check-result
+                 ics-ast-open-obligation-diagnostic
+                 ics-gql-ast-diagnostic-code
                  ics-gql-ast-diagnostic-message
-                 ics-gql-ast-diagnostic-caret-snippet)
+                 ics-gql-ast-diagnostic-caret-snippet
+                 ics-run-ast-evolution-repair-loop!)
         "./org-babel-gql-eval.ss"
         "./epistemic-dred-org-renderer.ss"
         "./org-gql-delta-ast-parser.ss"
@@ -541,63 +547,74 @@
                                 (if (string? raw1) raw1 s0))
                               s0)))
                       (ics-epistemic-ledger-apply-json! st final sid: sid ts: ts))
-                    ;; Org-Babel EVAL path (`Theorems 127-128, 152c`): evaluate `#+BEGIN_SRC gql`
-                    ;; strictly via `parse-gql` AST -> 4-Stratum Ascent DReD, escalating ANY
-                    ;; header or OpenGQL syntax diagnostics to bounded Tier-3 LLM Self-Repair
-                    ;; (`Theorem 76`, ZERO hardcoded string-typo patch tables!).
+                    ;; Org-Babel EVAL path: evaluate via `parse-gql` AST + native `orgize`
+                    ;; quote blocks, escalating any syntax/header diagnostics through
+                    ;; `ics-run-ast-evolution-repair-loop!` (`EpistemicGraphLoop` + Halt Lattice).
                     (let* ((pre-n (fx+ (length (ics-blind-dred-store-base-facts st))
                                        (length (ics-blind-dred-store-changed-entities st))
                                        (length (ics-blind-dred-store-tombstones st))
-                                       (length (ics-blind-dred-store-verbatim-quotes st)))))
-                      (let-values (((_doc0 gql-diags0 n-ev0)
-                                    (ics-blind-dred-eval-babel-document!
-                                      st s0 block-name: (string-append "mem_eval_" sid) sid: sid ts: ts)))
-                        (let ((gql-diags gql-diags0)
-                              (post-n (fx+ (length (ics-blind-dred-store-base-facts st))
-                                           (length (ics-blind-dred-store-changed-entities st))
-                                           (length (ics-blind-dred-store-tombstones st))
-                                           (length (ics-blind-dred-store-verbatim-quotes st)))))
-                          (when (and (fx= n-ev0 0) (%looks-like-unparsed-babel-attempt? s0))
-                            (set! gql-diags
-                              (cons (make-ics-gql-ast-diagnostic
-                                      "ORG-BABEL-HEADER-INVALID" 'parse-rejected 'invalid-header
-                                      "Expected exact Org-Babel block '#+NAME: mem_eval_delta' followed by '#+BEGIN_SRC gql' and '#+END_SRC' containing valid ISO/IEC 39075:2024 GQL DML."
-                                      0 'header (if (fx> (string-length s0) 80) (substring s0 0 80) s0)
-                                      '("#+BEGIN_SRC gql" "#+END_SRC")
-                                      (if (fx> (string-length s0) 120) (substring s0 0 120) s0))
-                                    gql-diags)))
-                          ;; Only fall back to legacy explicit-TODO parser when the Babel block had 0 DML mutations & 0 diagnostics
-                          (when (and (fx= post-n pre-n) (null? gql-diags))
-                            (set! gql-diags (ics-epistemic-ledger-apply-org-gql! st s0 sid: sid ts: ts)))
-                          ;; Bounded 2-round Tier-3 Org-Contract AST Self-Repair (`Theorem 76c`)
-                          (let repair-lp ((round 0) (cur-diags gql-diags) (cur-raw s0))
-                            (when (and (pair? cur-diags) (fx< round 2))
-                              (let* ((diag-prompt
-                                       (string-append
-                                         prompt
-                                         "\nORG-CONTRACT ISO GQL AST REPAIR DIAGNOSTIC (round "
-                                         (number->string (fx+ round 1)) "/2):\n"
-                                         (%format-gql-repair-diagnostics cur-diags)
-                                         "\nRe-emit ONLY the repaired single Org-Babel block with exact header `#+BEGIN_SRC gql` and valid ISO/IEC 39075:2024 GQL DML (bind variable `n`/`s` in every `MATCH`, use `:` in every `{id: '...', value: '...'}`, double interior quotes `''`):\n"
-                                         "Prior output:\n" cur-raw "\nRepaired ORG_BABEL_GQL:\n"))
-                                     (raw1 (llm-fn diag-prompt))
-                                     (s1   (if (string? raw1) raw1 "")))
-                                (ics-blind-dred-store-ingest-llm-calls-set!
-                                  st (fx+ 1 (ics-blind-dred-store-ingest-llm-calls st)))
-                                (when (and (fx> (string-length (string-trim s1)) 0)
-                                           (not (%looks-like-json-reply? s1)))
-                                  (let-values (((_doc1 d1 n-ev1)
-                                                (ics-blind-dred-eval-babel-document!
-                                                  st s1 block-name: (string-append "mem_eval_" sid "_repair_" (number->string round)) sid: sid ts: ts)))
-                                    (let ((next-diags
-                                           (if (and (fx= n-ev1 0) (%looks-like-unparsed-babel-attempt? s1))
-                                             (cons (make-ics-gql-ast-diagnostic
-                                                     "ORG-BABEL-HEADER-INVALID" 'parse-rejected 'invalid-header
-                                                     "Expected exact '#+BEGIN_SRC gql' ... '#+END_SRC' block."
-                                                     0 'header "#+BEGIN_SRC" '("#+BEGIN_SRC gql") "#+BEGIN_SRC gql")
-                                                   d1)
-                                             d1)))
-                                      (repair-lp (fx+ round 1) next-diags s1)))))))))))))
+                                       (length (ics-blind-dred-store-verbatim-quotes st))))
+                           (eval-once
+                            (lambda (txt round)
+                              (let-values (((_doc d0 n0)
+                                            (ics-blind-dred-eval-babel-document!
+                                              st txt
+                                              block-name: (if (fx= round 0)
+                                                            (string-append "mem_eval_" sid)
+                                                            (string-append "mem_eval_" sid "_r" (number->string round)))
+                                              sid: sid ts: ts)))
+                                (let ((ds (if (and (fx= n0 0) (%looks-like-unparsed-babel-attempt? txt))
+                                            (cons (make-ics-gql-ast-diagnostic
+                                                    "ORG-BABEL-HEADER-INVALID" 'parse-rejected 'invalid-header
+                                                    "Expected exact Org-Babel block '#+NAME: mem_eval_delta' followed by '#+BEGIN_SRC gql' and '#+END_SRC' containing valid ISO/IEC 39075:2024 GQL DML."
+                                                    0 'header (if (fx> (string-length txt) 80) (substring txt 0 80) txt)
+                                                    '("#+BEGIN_SRC gql" "#+END_SRC")
+                                                    (if (fx> (string-length txt) 120) (substring txt 0 120) txt))
+                                                  d0)
+                                            d0)))
+                                  (when (and (fx= round 0) (null? ds)
+                                             (fx= pre-n (fx+ (length (ics-blind-dred-store-base-facts st))
+                                                             (length (ics-blind-dred-store-changed-entities st))
+                                                             (length (ics-blind-dred-store-tombstones st))
+                                                             (length (ics-blind-dred-store-verbatim-quotes st)))))
+                                    (set! ds (ics-epistemic-ledger-apply-org-gql! st txt sid: sid ts: ts)))
+                                  ds))))
+                           (ledger-dialect
+                            (.o (:: @ AstRepairDialectProto.)
+                                (dialect-id := 'org-babel-ledger-dml)
+                                (parse-and-check
+                                 := (lambda (_d cur-txt rnd)
+                                      (let* ((ds (eval-once cur-txt rnd))
+                                             (obs (map (lambda (d)
+                                                         (make-ics-ast-open-obligation
+                                                           "ob_ledger_babel" (ics-gql-ast-diagnostic-code d)
+                                                           d cur-txt #f))
+                                                       ds)))
+                                        (make-ics-ast-dialect-check-result
+                                          cur-txt (if (null? obs) (list cur-txt) '())
+                                          obs '() (if (null? obs) 0 (max 1 (string-length cur-txt)))
+                                          cur-txt))))
+                                (det-probe := (lambda (_d cur-txt _obs) (values cur-txt #f '())))
+                                (format-repair-hole
+                                 := (lambda (_d bp cur-txt obs att max-r)
+                                      (string-append
+                                        bp "\nORG-CONTRACT ISO GQL AST REPAIR DIAGNOSTIC (round "
+                                        (number->string (fx+ att 1)) "/" (number->string max-r) "):\n"
+                                        (%format-gql-repair-diagnostics (map ics-ast-open-obligation-diagnostic obs))
+                                        "\nRe-emit ONLY the repaired Org-Babel block (`#+BEGIN_SRC gql` ... `#+END_SRC`) or native `#+NAME: <id>` + `#+BEGIN_QUOTE` block:\n"
+                                        "Prior output:\n" cur-txt "\nRepaired ORG_BABEL_GQL:\n")))
+                                (ingest-llm-reply
+                                 := (lambda (_d cur-txt rep _obs)
+                                      (let ((s1 (string-trim rep)))
+                                        (values (if (and (fx> (string-length s1) 0) (not (%looks-like-json-reply? s1))) s1 cur-txt) "")))))))
+                      (ics-run-ast-evolution-repair-loop!
+                        ledger-dialect s0
+                        base-prompt: prompt
+                        llm-fn: (lambda (rp)
+                                  (ics-blind-dred-store-ingest-llm-calls-set!
+                                    st (fx+ 1 (ics-blind-dred-store-ingest-llm-calls st)))
+                                  (llm-fn rp))
+                        max-rounds: 2)))))
               chunks)))))))
 
 (def (%dedup-latest-rules (rules : :list)) => :list
