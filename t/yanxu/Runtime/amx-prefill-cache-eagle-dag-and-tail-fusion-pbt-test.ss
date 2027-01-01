@@ -186,7 +186,7 @@
   (def st
     (make-expert-slab-coal-ind-state
       n-layers 30 31 1 znl znl znl znl znl znl znl znl znl znl znl znl znl znl znl znl znl
-      -1 -1 'w4 #f 2 32 65536 3 4 znl znl #t (make-u8vector (fx* 768 +dev-disp-bytes+) 0) 768 #t))
+      -1 -1 -1 -1 -1 -1 'w4 #f 2 32 65536 3 4 znl znl #t (make-u8vector (fx* 768 +dev-disp-bytes+) 0) 768 #t))
   (values st enc lvec nops (make-s32vector n-layers 40) (make-s32vector n-layers 41)))
 
 (def (%make-q4-0-weights (rows : :fixnum) (cols : :fixnum) (seed : :fixnum)) => :u8vector

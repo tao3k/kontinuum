@@ -7,8 +7,6 @@
 
 (import (only-in :clan/poo/object .call)
         :tao3k/kontinuum/std/ops/atomic-cell-ops
-        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
-                 pack-gpu-dispatch-256b! pack-gpu-barrier-256b! tape-record-set-concurrent!)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
                  active-graph-pipeline-profile)
         :tao3k/kontinuum/models/mtl-graph/dsl
@@ -21,7 +19,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/shortlist
         (only-in :tao3k/kontinuum/runtime/config/active-snapshot
                  active-headroom-mtp-rollout-cap)
-        :std/sync/atomic)
+        :std/sync/atomic
+        "compiler-hc-mtp-rollout.ss")
 
 (export
   *mtp-concat-order*
@@ -51,186 +50,69 @@
   %mtp-slice-isolated-bind-hook
   %compile-hc-mtp-graph!)
 
-(def (%env-fixnum (name : :string) (fallback : :fixnum)) => :fixnum
-  (let ((s (getenv name #f)))
-    (if (string? s)
-      (let ((n (string->number s)))
-        (if (fixnum? n) (:- n :fixnum) fallback))
-      fallback)))
-
 (def *mtp-concat-order* (make-parameter 0))
-(def *mtp-shortlist-cap* (make-parameter (%env-fixnum "KONTINUUM_MTP_SHORTLIST_CAP" -1)))
-(def *mtp-rollout-cap* (make-parameter (%env-fixnum "KONTINUUM_MTP_ROLLOUT_CAP" 0)))
+(def *mtp-shortlist-cap* (make-parameter (%mtp-env-fixnum "KONTINUUM_MTP_SHORTLIST_CAP" -1)))
+(def *mtp-rollout-cap* (make-parameter (%mtp-env-fixnum "KONTINUUM_MTP_ROLLOUT_CAP" 0)))
 
-;; Pure Lean-bound Above-Shannon Native MTP Optimal Vocabulary Law
-;; (`mtpOptimalShortlistCap` in `AboveShannonMtpVocabAndUnionCapPreservationLaw.lean`):
-;;   - `override-cap >= 0`: explicit caller override (`0` = full exact vocab; `> 0` clamped `[64, V]`).
-;;   - `override-cap < 0` (auto): Over-RAM or `V <= 32768` -> `0` (100% exact recall, zero OOV,
-;;     zero cold shortlist PSO compile spikes); In-RAM large vocab -> `min(V, 32768)`.
-(def (mtp-optimal-shortlist-cap (override-cap : :fixnum)
-                                (vocab-size : :fixnum)
-                                (over-ram? : :boolean)) => :fixnum
-  (let ((v (fxmax 0 vocab-size)))
-    (cond
-      ((fx>= override-cap 0)
-       (if (fx= override-cap 0) 0 (fxmin v (fxmax 64 override-cap))))
-      ((or (fx<= v 32768) over-ram?) 0)
-      (else (fxmin v 32768)))))
+(def (mtp-optimal-shortlist-cap (override-cap : :fixnum) (vocab-size : :fixnum) (over-ram? : :boolean)) => :fixnum
+  (%mtp-optimal-shortlist-cap override-cap vocab-size over-ram?))
 
 (def *mtp-force-compile-on-tight-uma* (make-parameter #f))
 (def *mtp-shared-mmap-min-avail-mib* (make-parameter #f))
 (def +mtp-tight-uma-min-avail-mib+ 4096)
 
-(def (mtp-uma-compile-admissible? (pre-wired? : :boolean)
-                                  (force? : :boolean)
+(def (mtp-uma-compile-admissible? (pre-wired? : :boolean) (force? : :boolean)
                                   (eff-avail-mib : :fixnum)
                                   (min-avail-mib : :fixnum := +mtp-tight-uma-min-avail-mib+)) => :boolean
-  (or (not pre-wired?) force? (fx>= eff-avail-mib min-avail-mib)))
+  (%mtp-uma-compile-admissible? pre-wired? force? eff-avail-mib min-avail-mib))
 
-;; Pure Lean-bound Exact NextN MTP Advance Bonus Condition
-;; (`BeyondBandwidthFrSpecHybridTreeAndWarpCoalescerSafety.lean` Theorem 21):
-;; a synchronous bonus KV sync (`run_lm = 0`) is required IFF a speculative MTP wave
-;; drafted `last-drafted > 0` tokens AND ALL drafts plus the target bonus were accepted
-;; (`n-acc > last-drafted` and `n-acc >= 2`). On every `B = 1` wave (`last-drafted == 0`),
-;; returns `#f`, eliminating both duplicate `(h_P, t_{P+1})` KV writes and `B = 1` stalls!
 (def (mtp-advance-bonus-required? (n-acc : :fixnum) (last-drafted : :fixnum)) => :boolean
-  (and (fx> last-drafted 0) (fx> n-acc last-drafted) (fx>= n-acc 2)))
+  (%mtp-advance-bonus-required? n-acc last-drafted))
 
-;; Pure Lean-bound Exact Multi-Bonus Batched MTP Advance Count (`SMH-3a`):
-;; When `dr > 0` and target accepts `n-acc > dr` (`n-acc >= 2`) along a contiguous linear
-;; chain (`last-slot == n-acc - 1`, e.g. `Streaming-AST` spine-tail extension), sync ALL
-;; `extra = n-acc - dr` remaining accepted positions in ONE batched `cb = extra` CB,
-;; preserving `base-pos' + 1 == main-pos'` for EVERY `n-acc >= 1` (`0` permanent KV desyncs!).
 (def (mtp-advance-bonus-count (n-acc : :fixnum) (last-drafted : :fixnum) (last-slot : :fixnum)) => :fixnum
-  (if (mtp-advance-bonus-required? n-acc last-drafted)
-    (let ((extra (fx- n-acc last-drafted)))
-      (cond
-        ((fx= last-slot (fx- n-acc 1)) extra)
-        ((fx= extra 1) 1)
-        (else 0)))
-    0))
+  (%mtp-advance-bonus-count n-acc last-drafted last-slot))
 
-;; Pure Lean-bound Inductive MTP KV Alignment Invariant
-;; (`Q6kZeroBarrierMultiRowAndBatchedMtpPrefillSafety.lean` Section 3):
-;; MTP `blk.N` KV cache is aligned with `main-g` IFF `main-pos >= 1` and `base-pos + 1 == main-pos`.
 (def (mtp-kv-aligned? (mtp-base-pos : :fixnum) (main-pos : :fixnum)) => :boolean
-  (and (fx>= main-pos 1) (fx= (fx+ mtp-base-pos 1) main-pos)))
+  (%mtp-kv-aligned? mtp-base-pos main-pos))
 
-;; Pure Lean-bound Non-MTP `B = 1` Pre-Sync Admission (`mtp_b1_presync_preserves_kv_alignment`):
-;; Before a non-MTP `B = 1` target wave (`last-drafted == 0`, e.g. Wave 0) overwrites
-;; `main-b-h4[0]`, a single `run_lm = 0` `blk.N` KV step advances `base-pos -> base-pos + 1`
-;; iff `base-pos + 1 == main-pos`, preserving zero-hole inductive alignment into Wave 1+!
 (def (mtp-b1-presync-required? (base-pos : :fixnum) (main-pos : :fixnum)
                                (last-drafted : :fixnum) (max-seq : :fixnum)) => :boolean
-  (and (mtp-kv-aligned? base-pos main-pos)
-       (fx= last-drafted 0)
-       (fx< (fx+ base-pos 2) max-seq)))
+  (%mtp-b1-presync-required? base-pos main-pos last-drafted max-seq))
 
 (def +mtp-batched-chunk-cap+ 64)
 (def +mtp-cooldown-stash-cap+ 128)
 
-;; Pure Lean-bound Zero-CB Cooldown Stash Contiguity (`SMH-4a`, `mtpCooldownStashNextLen`):
-;; advances contiguous stash length during cooldown (`0` GPU CBs) or fails closed to `0`.
-(def (mtp-cooldown-stash-next-len
-       (bp : :fixnum) (mp : :fixnum) (cd-start : :fixnum) (cd-len : :fixnum)
-       (cap : :fixnum := +mtp-cooldown-stash-cap+)) => :fixnum
-  (cond
-    ((fx<= cap 0) 0)
-    ((fx= cd-len 0)
-     (if (and (fx>= bp 0) (fx= (fx+ bp 1) mp)) 1 0))
-    ((and (fx= cd-start bp)
-          (fx= (fx+ (fx+ bp cd-len) 1) mp)
-          (fx< cd-len cap))
-     (fx+ cd-len 1))
-    (else 0)))
+(def (mtp-cooldown-stash-next-len (bp : :fixnum) (mp : :fixnum) (cd-start : :fixnum) (cd-len : :fixnum)
+                                  (cap : :fixnum := +mtp-cooldown-stash-cap+)) => :fixnum
+  (%mtp-cooldown-stash-next-len bp mp cd-start cd-len cap))
 
-;; Pure Lean-bound Batched Canary Catchup Admissibility (`SMH-4a`, `mtpCooldownCatchupAdmissible`):
-;; admits one batched `blk.N` catchup CB (`run_lm = 0`) when cooldown expires with contiguous stash.
-(def (mtp-cooldown-catchup-admissible?
-       (bp : :fixnum) (mp : :fixnum) (cd-start : :fixnum) (cd-len : :fixnum)
-       (max-seq : :fixnum)) => :boolean
-  (and (fx>= bp 0)
-       (fx>= cd-len 1)
-       (fx= cd-start bp)
-       (fx= (fx+ (fx+ bp cd-len) 1) mp)
-       (fx< mp max-seq)))
+(def (mtp-cooldown-catchup-admissible? (bp : :fixnum) (mp : :fixnum) (cd-start : :fixnum) (cd-len : :fixnum)
+                                       (max-seq : :fixnum)) => :boolean
+  (%mtp-cooldown-catchup-admissible? bp mp cd-start cd-len max-seq))
 
-;; Pure Lean-bound Cooldown-Boundary Pre-Sync Action (`SMH-4a-fix`, `mtpSyncB1PreAction`):
-;; when a contiguous cooldown stash is already pending (`cd-len >= 1`, e.g. final cooldown
-;; wave after `skip-rem: 1 -> 0`), extends the stash instead of wiping it!
-(def (mtp-sync-b1-pre-action
-       (bp : :fixnum) (mp : :fixnum) (dr : :fixnum)
-       (cd-start : :fixnum) (cd-len : :fixnum)
-       (cap : :fixnum := +mtp-cooldown-stash-cap+)) => :symbol
-  (cond
-    ((fx>= cd-len 1)
-     (if (and (fx= dr 0)
-              (fx> (mtp-cooldown-stash-next-len bp mp cd-start cd-len cap) 0))
-       'append-stash
-       'clear-desync))
-    ((and (fx= dr 0) (mtp-kv-aligned? bp mp))
-     'sync-aligned)
-    (else 'clear-desync)))
+(def (mtp-sync-b1-pre-action (bp : :fixnum) (mp : :fixnum) (dr : :fixnum)
+                             (cd-start : :fixnum) (cd-len : :fixnum)
+                             (cap : :fixnum := +mtp-cooldown-stash-cap+)) => :symbol
+  (%mtp-sync-b1-pre-action bp mp dr cd-start cd-len cap))
 
-;; Pure Lean-bound Batched Single-CB Prompt KV Sync Count (`chunkCap = 64`).
-;; Pure Lean-bound cooldown-safe open-span boundary rewind transition
-;; (`mtpCooldownRewindNextState` in `OverramShortlistSpineBoundedKlAndKvRegimeRecalLaw.lean`):
-;; NEVER advances `base-pos` past computed `blk.N` KV; preserves valid contiguous stash prefixes.
-(def (mtp-cooldown-rewind-next-state
-       (bp : :fixnum)
-       (target-bp : :fixnum)
-       (cd-st : :fixnum)
-       (cd-ln : :fixnum))
-  (cond
-    ((fx<= target-bp bp)
-     (values target-bp 0))
-    ((and (fx> cd-ln 0) (fx= cd-st bp) (fx<= target-bp (fx+ bp cd-ln)))
-     (values bp (fx- target-bp bp)))
-    (else
-     (values bp 0))))
+(def (mtp-cooldown-rewind-next-state (bp : :fixnum) (target-bp : :fixnum)
+                                     (cd-st : :fixnum) (cd-ln : :fixnum))
+  (%mtp-cooldown-rewind-next-state bp target-bp cd-st cd-ln))
 
 (def (mtp-batched-cb-count (slen : :fixnum)) => :fixnum
-  (if (fx<= slen 0) 0 (fxquotient (fx+ slen (fx- +mtp-batched-chunk-cap+ 1)) +mtp-batched-chunk-cap+)))
+  (%mtp-batched-cb-count slen +mtp-batched-chunk-cap+))
 
-;; Pure decoupled sidecar MTP path resolution (`decoupled_sidecar_mtp_mmap_and_quant_sound`):
-;; given `dir/Model.gguf`, returns `dir/mtp-Model.gguf` (model-blind, zero hardcodes).
 (def (resolve-decoupled-mtp-sidecar-path (primary-path : :string))
-  (let ((len (string-length primary-path)))
-    (if (fx< len 5)
-      #f
-      (let* ((slash (let lp ((i (fx- len 1)))
-                      (cond ((fx< i 0) -1)
-                            ((char=? (string-ref primary-path i) #\/) i)
-                            (else (lp (fx- i 1))))))
-             (dir   (if (fx>= slash 0) (substring primary-path 0 (fx+ slash 1)) ""))
-             (base  (if (fx>= slash 0) (substring primary-path (fx+ slash 1) len) primary-path))
-             (blen  (string-length base)))
-        (if (and (fx>= blen 5)
-                 (string=? (substring base (fx- blen 5) blen) ".gguf")
-                 (not (and (fx>= blen 4) (string=? (substring base 0 4) "mtp-"))))
-          (string-append dir "mtp-" base)
-          #f)))))
+  (%mtp-resolve-decoupled-sidecar-path primary-path))
 
-;; 1-to-1 with Lean `resolveMtpSourceKind`: 2=embedded, 1=independent sidecar, 0=none.
 (def (resolve-mtp-source-kind (main-has-nextn? : :boolean) (sidecar-exists? : :boolean)) => :fixnum
-  (cond (main-has-nextn? 2) (sidecar-exists? 1) (else 0)))
+  (%mtp-resolve-source-kind main-has-nextn? sidecar-exists?))
 
-(def *mtp-draft-topk* (make-parameter (%env-fixnum "KONTINUUM_MTP_DRAFT_TOPK" -1)))
+(def *mtp-draft-topk* (make-parameter (%mtp-env-fixnum "KONTINUUM_MTP_DRAFT_TOPK" -1)))
 (def *mtp-prompt-kv-enabled* (make-parameter #t))
 
-;; Pure Lean-bound Over-RAM Native MTP Draft Top-K Law
-;; (`mtpOptimalDraftTopk` in `Q6kZeroBarrierMultiRowAndBatchedMtpPrefillSafety.lean`):
-;;   - `override-k >= 0`: explicit caller override (`0` = full `top-k`; `> 0` clamped `[1, top-k]`).
-;;   - `override-k < 0` (auto): on Over-RAM with `top-k >= 8`, draft with `K = 4` (halving
-;;     `blk.N` MoE draft traffic `-4.0 ms/wave` while remaining 100% mathematically lossless
-;;     because `main-g` always verifies with exact `top-k`); otherwise `0` (full exact `top-k`).
-(def (mtp-optimal-draft-topk (override-k : :fixnum)
-                             (top-k : :fixnum)
-                             (_over-ram? : :boolean)) => :fixnum
-  (let ((tk (fxmax 1 top-k)))
-    (if (fx>= override-k 0)
-      (if (fx= override-k 0) 0 (fxmin tk override-k))
-      0)))
+(def (mtp-optimal-draft-topk (override-k : :fixnum) (top-k : :fixnum) (over-ram? : :boolean)) => :fixnum
+  (%mtp-optimal-draft-topk override-k top-k over-ram?))
 
 ;; -------------------------------------------------------------------------
 ;; Composable HC Pre-Block & Decoupled MTP Subgraph Emitter
@@ -387,14 +269,13 @@
                  (out1-s32 (make-s32vector 1 -1))
                  (draft8-u32 (make-u32vector 8 0))
                  (pso-bridge (gpu-prog-resolve-pso! mg 1 "mg_mtp_step_bridge_b" -1 0 0 0 0))
-                 (fused-tape (make-u8vector (* 256 +dev-disp-bytes+) 0))
-                 (fused-cap  256)
                  (sl-cfg (*mtp-shortlist-cap*))
                  (sl-cap (mtp-optimal-shortlist-cap sl-cfg vocab-size over-ram?))
                  (sl-buf (if (> sl-cap 0) (gpu-prog-alloc-raw-buf! mg (* sl-cap 4) 0) -1))
                  (sl-st  (if (> sl-cap 0) (make-emmu-kv-shortlist vocab-size max-seq-len sl-cap) #f))
                  (mg-nops (gpu-prog-op-count mg))
                  (mg-tenc (make-metal-tape-encoder mg DispatchPolicy.))
+                 (_sf-bk  (mtp-install-superstage-fusion! mg-tenc))
                  (sl-ready-box (make-atomic-box #f))
                  (sync-sl!
                    (lambda (extra-toks)
@@ -465,8 +346,8 @@
                         ;; Seed step 0 from main program's last accepted hidden state `b-h4[lslot]`
                         (mg-copy-buf! main-g main-b-h4 (* lslot CH-bytes) mg b-h4-in 0 CH-bytes)
                         (if (and (fx>= cap 2) (fx<= cap 8) (fx>= pso-bridge 0))
-                          ;; Single-CB Fused Multi-Step MTP Drafting (`0` inter-step host syncs,
-                          ;; `0` CPU `mg-copy-buf!` round-trips -> `9.5 ms -> 7.03 ms`!)
+                          ;; Single-CB Superstage-Fused Cached Multi-Step MTP Drafting:
+                          ;; `0` inter-step host syncs, `0` per-wave tape copies, `O(cap)` pos0 patches!
                           (begin
                             (s32vector-set! tok1-s32 0 cur-tok)
                             (let ((rc0 (gpu-prog-begin-wave! mg tok1-s32 1 0 #f)))
@@ -476,58 +357,33 @@
                                        (h-dout (bitwise-ior +dev-buf-device+ b-draft-out))
                                        (h-rtk  (bitwise-ior +dev-buf-device+ (%active-toks-buf mg)))
                                        (h-h4   (bitwise-ior +dev-buf-device+ b-h4))
-                                       (h-h4in (bitwise-ior +dev-buf-device+ b-h4-in))
-                                       (cur    0))
-                                  (do ((i 0 (fx+ i 1))) ((fx>= i cap))
-                                    (let-values (((tu8 nd _sr conc?)
-                                                  (graph-tape-compile-or-patch-concurrent-range!
-                                                    mg-tenc 0 mg-nops 1 (fx+ base-p i) #t dakb)))
-                                      (let* ((extra (if conc? (if (fx< (fx+ i 1) cap) 3 2) 1))
-                                             (need  (fx+ cur (fx+ nd extra))))
-                                        (when (fx> need fused-cap)
-                                          (let* ((nc (fxmax need (fx* fused-cap 2)))
-                                                 (nt (make-u8vector (fx* nc +dev-disp-bytes+) 0)))
-                                            (subu8vector-move! fused-tape 0 (fx* cur +dev-disp-bytes+) nt 0)
-                                            (set! fused-tape nt)
-                                            (set! fused-cap nc)))
-                                        (when (fx> nd 0)
-                                          (subu8vector-move! tu8 0 (fx* nd +dev-disp-bytes+) fused-tape (fx* cur +dev-disp-bytes+))
-                                          (set! cur (fx+ cur nd)))
-                                        (when conc?
-                                          (pack-gpu-barrier-256b! fused-tape cur)
-                                          (set! cur (fx+ cur 1)))
-                                        (pack-gpu-dispatch-256b!
-                                          fused-tape cur +dev-disp-tg+ pso-bridge 1 1 1 256 1 1
-                                          (list (list 0 h-out) (list 1 h-dout) (list 2 h-rtk)
-                                                (list 3 h-h4) (list 4 h-h4in))
-                                          (list (list 5 i) (list 6 (if (fx< (fx+ i 1) cap) 1 0)) (list 7 CH)))
-                                        (when conc? (tape-record-set-concurrent! fused-tape cur #t))
-                                        (set! cur (fx+ cur 1))
-                                        (when (and conc? (fx< (fx+ i 1) cap))
-                                          (pack-gpu-barrier-256b! fused-tape cur)
-                                          (set! cur (fx+ cur 1))))))
-                                  (let* ((tkt (gpu-prog-submit-tape! mg fused-tape cur 0))
-                                         (rc1 (if (fx>= tkt 0) (gpu-prog-wait-ticket! mg tkt) -1))
-                                         (_rl (gpu-prog-release-tickets! mg))
-                                         (rc2 (if (fx= rc1 0) (gpu-prog-end-wave! mg 1 1 0 out1-s32 st4) -1))
-                                         (ok? (and (fx= rc2 0) (fx= (u32vector-ref st4 0) 0))))
-                                    (if (not ok?)
-                                      '()
-                                      (begin
-                                        (gpu-prog-read-u32! mg b-draft-out 0 draft8-u32 cap)
-                                        (let lp-r ((i 0) (acc '()))
-                                          (if (fx>= i cap)
-                                            (begin
-                                              (when (fx> i 0) (gpu-prog-mark-mtp-warm! main-g #t))
-                                              (atomic-box-set! last-drafted-box i)
-                                              (reverse acc))
-                                            (let ((nxt (:- (u32vector-ref draft8-u32 i) :fixnum)))
-                                              (if (and (pair? eos-ids) (memv nxt eos-ids))
-                                                (begin
-                                                  (gpu-prog-mark-mtp-warm! main-g #t)
-                                                  (atomic-box-set! last-drafted-box (fx+ i 1))
-                                                  (reverse (cons nxt acc)))
-                                                (lp-r (fx+ i 1) (cons nxt acc)))))))))))))
+                                       (h-h4in (bitwise-ior +dev-buf-device+ b-h4-in)))
+                                  (let-values (((ftape cur _conc? _hit?)
+                                                (mtp-rollout-compile-or-patch!
+                                                  mg-tenc mg-nops cap base-p dakb pso-bridge
+                                                  h-out h-dout h-rtk h-h4 h-h4in CH)))
+                                    (let* ((tkt (gpu-prog-submit-tape! mg ftape cur 0))
+                                           (rc1 (if (fx>= tkt 0) (gpu-prog-wait-ticket! mg tkt) -1))
+                                           (_rl (gpu-prog-release-tickets! mg))
+                                           (rc2 (if (fx= rc1 0) (gpu-prog-end-wave! mg 1 1 0 out1-s32 st4) -1))
+                                           (ok? (and (fx= rc2 0) (fx= (u32vector-ref st4 0) 0))))
+                                      (if (not ok?)
+                                        '()
+                                        (begin
+                                          (gpu-prog-read-u32! mg b-draft-out 0 draft8-u32 cap)
+                                          (let lp-r ((i 0) (acc '()))
+                                            (if (fx>= i cap)
+                                              (begin
+                                                (when (fx> i 0) (gpu-prog-mark-mtp-warm! main-g #t))
+                                                (atomic-box-set! last-drafted-box i)
+                                                (reverse acc))
+                                              (let ((nxt (:- (u32vector-ref draft8-u32 i) :fixnum)))
+                                                (if (and (pair? eos-ids) (memv nxt eos-ids))
+                                                  (begin
+                                                    (gpu-prog-mark-mtp-warm! main-g #t)
+                                                    (atomic-box-set! last-drafted-box (fx+ i 1))
+                                                    (reverse (cons nxt acc)))
+                                                  (lp-r (fx+ i 1) (cons nxt acc))))))))))))))
                           (let lp ((i 0) (tk cur-tok) (acc '()))
                             (if (>= i cap)
                               (begin
@@ -621,6 +477,7 @@
                     (sync-sl! (car rest)))))
               ;; 3. close-fn (owns & closes independent sidecar `mtp-store` when `own-store? = #t`)
               (lambda ()
+                (mtp-rollout-cache-clear! mg-tenc)
                 (gpu-prog-close! mg)
                 (when own-store? (gguf-mmap-store-close! store)))
               ;; 4. seed-tok-fn: (decode-tok-fn) -> build model-blind frequency-ranked CJK+ASCII+byte+EOS static-core ONCE!

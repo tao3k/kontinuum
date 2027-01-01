@@ -27,6 +27,7 @@
         "graph-dispatch-encoder.ss")
 
 (export
+  mimo-submit-fused-compute-and-blits!
   mimo-try-pure-attn-joint-tree-prefill!
   mimo-try-gdn-reverse-bulk-suffix-prefill!
   mimo-seed-bulk-prefill-lanes!)
@@ -54,58 +55,107 @@
               (lp (fx+ i 1) (cons (vector kv-k kv-v rbyt kcap) acc)))
             (lp (fx+ i 1) acc)))))))
 
+(def (%count-kv-gdn-blit-recs (kv-layers : :list) (kv-copies : :list) (gdn-saves : :list)) => :fixnum
+  (let ((kv-recs
+          (if (null? kv-copies)
+            0
+            (let lp ((ls kv-layers) (n 0))
+              (if (null? ls) n
+                (let* ((lv    (car ls))
+                       (same? (fx= (vector-ref lv 0) (vector-ref lv 1))))
+                  (lp (cdr ls) (fx+ n (fx* (length kv-copies) (if same? 1 2))))))))))
+    (fx+ kv-recs (length gdn-saves))))
+
+(def (%pack-kv-gdn-blits! (tape : :u8vector) (idx0 : :fixnum)
+                          (kv-layers : :list) (kv-copies : :list) (gdn-saves : :list)) => :fixnum
+  (let ((idx idx0))
+    (for-each
+      (lambda (gs)
+        (let ((lh       (vector-ref gs 0))
+              (bh       (vector-ref gs 1))
+              (esz      (vector-ref gs 2))
+              (b        (vector-ref gs 3))
+              (to-bank? (vector-ref gs 4)))
+          (if to-bank?
+            (pack-gpu-blit-copy-256b! tape idx lh bh esz 0 (* b esz))
+            (pack-gpu-blit-copy-256b! tape idx bh lh esz (* b esz) 0))
+          (set! idx (fx+ idx 1))))
+      gdn-saves)
+    (for-each
+      (lambda (cp)
+        (let ((spos (vector-ref cp 0))
+              (dpos (vector-ref cp 1))
+              (slen (vector-ref cp 2)))
+          (for-each
+            (lambda (lv)
+              (let* ((kv-k (vector-ref lv 0))
+                     (kv-v (vector-ref lv 1))
+                     (rbyt (vector-ref lv 2))
+                     (blen (* slen rbyt))
+                     (soff (* spos rbyt))
+                     (doff (* dpos rbyt)))
+                (pack-gpu-blit-copy-256b! tape idx kv-k kv-k blen soff doff)
+                (set! idx (fx+ idx 1))
+                (unless (fx= kv-k kv-v)
+                  (pack-gpu-blit-copy-256b! tape idx kv-v kv-v blen soff doff)
+                  (set! idx (fx+ idx 1)))))
+            kv-layers)))
+      kv-copies)
+    idx))
+
 ;; Submit ONE zero-CPU async blit tape scattering `(src-pos dst-pos slen)` across
-;; all attention KV layers (and optional GDN save entries `#(lh bh esz lane-b)`).
+;; all attention KV layers (and optional GDN save/restore entries `#(lh bh esz lane-b to-bank?)`).
 (def (%submit-kv-gdn-blit-tape! prog kv-layers kv-copies gdn-saves) => :boolean
-  (let* ((kv-recs
-           (let lp ((ls kv-layers) (n 0))
-             (if (null? ls) n
-               (let* ((lv (car ls))
-                      (same? (fx= (vector-ref lv 0) (vector-ref lv 1))))
-                 (lp (cdr ls) (fx+ n (fx* (length kv-copies) (if same? 1 2))))))))
-         (tot (fx+ kv-recs (length gdn-saves))))
+  (let ((tot (%count-kv-gdn-blit-recs kv-layers kv-copies gdn-saves)))
     (if (fx<= tot 0)
       #t
-      (let ((tape (make-u8vector (fx* tot +gpu-disp-bytes+) 0))
-            (idx  0))
-        (for-each
-          (lambda (gs)
-            (let ((lh  (vector-ref gs 0))
-                  (bh  (vector-ref gs 1))
-                  (esz (vector-ref gs 2))
-                  (b   (vector-ref gs 3))
-                  (to-bank? (vector-ref gs 4)))
-              (if to-bank?
-                (pack-gpu-blit-copy-256b! tape idx lh bh esz 0 (* b esz))
-                (pack-gpu-blit-copy-256b! tape idx bh lh esz (* b esz) 0))
-              (set! idx (fx+ idx 1))))
-          gdn-saves)
-        (for-each
-          (lambda (cp)
-            (let ((spos (vector-ref cp 0))
-                  (dpos (vector-ref cp 1))
-                  (slen (vector-ref cp 2)))
-              (for-each
-                (lambda (lv)
-                  (let* ((kv-k (vector-ref lv 0))
-                         (kv-v (vector-ref lv 1))
-                         (rbyt (vector-ref lv 2))
-                         (blen (* slen rbyt))
-                         (soff (* spos rbyt))
-                         (doff (* dpos rbyt)))
-                    (pack-gpu-blit-copy-256b! tape idx kv-k kv-k blen soff doff)
-                    (set! idx (fx+ idx 1))
-                    (unless (fx= kv-k kv-v)
-                      (pack-gpu-blit-copy-256b! tape idx kv-v kv-v blen soff doff)
-                      (set! idx (fx+ idx 1)))))
-                kv-layers)))
-          kv-copies)
-        (let ((tk (gpu-prog-submit-tape! prog tape idx 0)))
-          (if (fx< tk 0)
-            #f
-            (let ((rc (gpu-prog-wait-ticket! prog tk)))
-              (gpu-prog-release-tickets! prog)
-              (fx= rc 0))))))))
+      (let* ((tape (make-u8vector (fx* tot +gpu-disp-bytes+) 0))
+             (idx  (%pack-kv-gdn-blits! tape 0 kv-layers kv-copies gdn-saves))
+             (tk   (gpu-prog-submit-tape! prog tape idx 0)))
+        (if (fx< tk 0)
+          #f
+          (let ((rc (gpu-prog-wait-ticket! prog tk)))
+            (gpu-prog-release-tickets! prog)
+            (fx= rc 0)))))))
+
+;; Single-CB zero-bubble fusion of `[pre-blits] + [compute range] + [post-blits]`:
+;; collapses `2 -> 1` CB on Pure-Attn joint tree and `3*K - 1 -> K` CBs on Hybrid-GDN
+;; bulk suffix prefill, leveraging Metal's sequential Blit/Compute encoder transitions
+;; inside one `MTLCommandBuffer`. Strictly fail-closed when a range-submit hook is installed.
+(def (mimo-submit-fused-compute-and-blits!
+       prog (tenc : graph-tape-encoder) (op-start : :fixnum) (op-end : :fixnum)
+       (B : :fixnum) (pos0 : :fixnum) (run-lm : :fixnum)
+       (pre-gdn : :list) (kv-layers : :list) (kv-copies : :list) (post-gdn : :list)) => :boolean
+  (let ((lm? (not (fx= run-lm 0))))
+    (if (graph-tape-has-range-submit-hook? tenc)
+      (and (%submit-kv-gdn-blit-tape! prog '() '() pre-gdn)
+           (let* ((tk (graph-tape-submit-range! tenc op-start op-end B pos0 run-lm 0))
+                  (r1 (if (fx>= tk 0) (gpu-prog-wait-ticket! prog tk) -1)))
+             (gpu-prog-release-tickets! prog)
+             (and (fx= r1 0)
+                  (%submit-kv-gdn-blit-tape! prog kv-layers kv-copies post-gdn))))
+      (begin
+        (graph-tape-run-pre-submit! tenc op-start op-end B pos0 lm? 0)
+        (let-values (((ctape cnd save-r _conc?)
+                      (graph-tape-compile-or-patch-concurrent-range! tenc op-start op-end B pos0 lm? 0)))
+          (let* ((n-pre  (length pre-gdn))
+                 (n-post (%count-kv-gdn-blit-recs kv-layers kv-copies post-gdn))
+                 (tot    (fx+ n-pre (fx+ cnd n-post)))
+                 (mr     (if (and (not (fx= save-r 0)) (fx= op-end (graph-tape-encoder-n-ops tenc))) 1 0)))
+            (let-values (((sub-tape sub-nd)
+                          (if (and (fx= n-pre 0) (fx= n-post 0))
+                            (values ctape cnd)
+                            (let* ((fused (make-u8vector (fx* tot +gpu-disp-bytes+) 0))
+                                   (c0    (%pack-kv-gdn-blits! fused 0 '() '() pre-gdn)))
+                              (when (fx> cnd 0)
+                                (subu8vector-move! ctape 0 (fx* cnd +gpu-disp-bytes+)
+                                                   fused (fx* c0 +gpu-disp-bytes+)))
+                              (%pack-kv-gdn-blits! fused (fx+ c0 cnd) kv-layers kv-copies post-gdn)
+                              (values fused tot)))))
+              (let* ((tk (gpu-prog-submit-tape! prog sub-tape sub-nd mr))
+                     (r1 (if (fx>= tk 0) (gpu-prog-wait-ticket! prog tk) -1)))
+                (gpu-prog-release-tickets! prog)
+                (fx= r1 0)))))))))
 
 ;; Pure-Attention / Sparse-MoE `ND-9c`: Pack `lcp-toks` (`>= 1` shared root tokens)
 ;; plus `K` private suffix token lists into ONE `is_tree = 1` wave, emit every lane's
@@ -175,34 +225,33 @@
             #f
             (begin
               (gpu-prog-ensure-batch-capacity! prog b-tot)
-              (let ((rc (parameterize ((current-fused-prefill-spine-row min-sp)
-                                       (current-nd3-spine-mask smask))
-                          (let* ((r0 (gpu-prog-begin-wave!
-                                       prog (emmu-kv-tree-state-eff-tokens st)
-                                       b-tot 0 (emmu-kv-tree-state-plan-u8 st)))
-                                 (tk (if (fx= r0 0) (graph-tape-submit-range! tenc 0 nops b-tot P0 1 0) -1))
-                                 (r1 (if (fx>= tk 0) (gpu-prog-wait-ticket! prog tk) -1)))
-                            (gpu-prog-release-tickets! prog)
-                            (if (fx= r1 0) (gpu-prog-end-wave! prog b-tot 1 0 out-v meta4) -1)))))
+              ;; Disjoint reverse-order KV blit scatter for lanes `b = K-1 .. 1` (`lane 0` in-place!)
+              ;; fused directly behind the joint-tree compute tape in ONE Metal Command Buffer (`2 -> 1` CB!).
+              (let* ((kv-lays (%scan-attn-kv-layers prog))
+                     (copies  (let lp ((b (fx- K 1)) (acc '()))
+                                (if (fx<= b 0)
+                                  (reverse acc)
+                                  (lp (fx- b 1)
+                                      (cons (vector (fx+ p-eff (u32vector-ref offs b))
+                                                    (fx+ p-eff (fx* b S))
+                                                    (u32vector-ref slenv b))
+                                            acc)))))
+                     (rc (parameterize ((current-fused-prefill-spine-row min-sp)
+                                        (current-nd3-spine-mask smask))
+                           (let* ((r0  (gpu-prog-begin-wave!
+                                         prog (emmu-kv-tree-state-eff-tokens st)
+                                         b-tot 0 (emmu-kv-tree-state-plan-u8 st)))
+                                  (ok? (and (fx= r0 0)
+                                            (mimo-submit-fused-compute-and-blits!
+                                              prog tenc 0 nops b-tot P0 1 '() kv-lays copies '()))))
+                             (if ok? (gpu-prog-end-wave! prog b-tot 1 0 out-v meta4) -1)))))
                 (if (or (not (fx= rc 0)) (fx> (u32vector-ref meta4 0) 0))
                   #f
-                  ;; Disjoint reverse-order KV blit scatter for lanes `b = K-1 .. 1` (`lane 0` in-place!)
-                  (let* ((kv-lays (%scan-attn-kv-layers prog))
-                         (copies  (let lp ((b (fx- K 1)) (acc '()))
-                                    (if (fx<= b 0)
-                                      (reverse acc)
-                                      (lp (fx- b 1)
-                                          (cons (vector (fx+ p-eff (u32vector-ref offs b))
-                                                        (fx+ p-eff (fx* b S))
-                                                        (u32vector-ref slenv b))
-                                                acc))))))
-                    (if (not (%submit-kv-gdn-blit-tape! prog kv-lays copies '()))
-                      #f
-                      (let ((tok0 (make-s32vector K -1)))
-                        (do ((b 0 (fx+ b 1))) ((fx>= b K))
-                          (s32vector-set! tok0 b (s32vector-ref out-v (s32vector-ref spines b))))
-                        (gpu-prog-set-pos! prog p-eff)
-                        (vector p-eff (vector tok0 slenv 1 (flmax 0.001 (fl- (%now-ms) t0))))))))))))))))
+                  (let ((tok0 (make-s32vector K -1)))
+                    (do ((b 0 (fx+ b 1))) ((fx>= b K))
+                      (s32vector-set! tok0 b (s32vector-ref out-v (s32vector-ref spines b))))
+                    (gpu-prog-set-pos! prog p-eff)
+                    (vector p-eff (vector tok0 slenv 1 (flmax 0.001 (fl- (%now-ms) t0))))))))))))))
 
 ;; Hybrid-GDN `ND-9c`: Reverse-order (`b = K-1 .. 0`) bulk linear suffix prefill
 ;; BEFORE installing the MIMO GDN bank rewriter (`lane 0` lands in-place with 0 KV blit!).
@@ -231,36 +280,30 @@
         (let lp ((b (fx- K 1)))
           (if (fx< b 0)
             (vector tok0 slenv K (flmax 0.001 (fl- (%now-ms) t0)))
-            (let* ((sv    (:- (vector-ref rvecs b) :s32vector))
-                   (slen  (s32vector-length sv))
-                   (out-v (make-s32vector slen -1))
-                   ;; Restore frozen prefix GDN from `gdn-bank[b]` for `b < K - 1` (`b = K - 1` already frozen!)
-                   (rest-ok?
-                     (if (fx= b (fx- K 1))
-                       #t
-                       (%submit-kv-gdn-blit-tape!
-                         prog '() '()
-                         (map (lambda (e) (vector (vector-ref e 0) (vector-ref e 1) (vector-ref e 2) b #f))
-                              g-ents)))))
-              (if (not rest-ok?)
+            (let* ((sv      (:- (vector-ref rvecs b) :s32vector))
+                   (slen    (s32vector-length sv))
+                   (out-v   (make-s32vector slen -1))
+                   ;; Fuse `[optional restore(b) GDN] + [prefill compute(b)] + [save(b) GDN + scatter KV(b)]`
+                   ;; into ONE single Metal CB per lane (`3*K - 1 -> K` CBs & host GPU drains!).
+                   (pre-gdn (if (fx= b (fx- K 1))
+                              '()
+                              (map (lambda (e) (vector (vector-ref e 0) (vector-ref e 1) (vector-ref e 2) b #f))
+                                   g-ents)))
+                   (saves   (map (lambda (e) (vector (vector-ref e 0) (vector-ref e 1) (vector-ref e 2) b #t))
+                                 g-ents))
+                   (kvc     (if (fx> b 0) (list (vector P (fx+ P (fx* b S)) slen)) '()))
+                   (rc      (parameterize ((current-fused-prefill-spine-row (fx- slen 1)))
+                              (let* ((r0  (gpu-prog-begin-wave! prog sv slen 0 #f))
+                                     (ok? (and (fx= r0 0)
+                                               (mimo-submit-fused-compute-and-blits!
+                                                 prog tenc 0 nops slen P 1 pre-gdn kv-lays kvc saves))))
+                                (if ok? (gpu-prog-end-wave! prog slen 1 0 out-v meta4) -1)))))
+              (if (or (not (fx= rc 0)) (fx> (u32vector-ref meta4 0) 0))
                 #f
-                (let ((rc (parameterize ((current-fused-prefill-spine-row (fx- slen 1)))
-                            (let* ((r0 (gpu-prog-begin-wave! prog sv slen 0 #f))
-                                   (tk (if (fx= r0 0) (graph-tape-submit-range! tenc 0 nops slen P 1 0) -1))
-                                   (r1 (if (fx>= tk 0) (gpu-prog-wait-ticket! prog tk) -1)))
-                              (gpu-prog-release-tickets! prog)
-                              (if (fx= r1 0) (gpu-prog-end-wave! prog slen 1 0 out-v meta4) -1)))))
-                  (if (or (not (fx= rc 0)) (fx> (u32vector-ref meta4 0) 0))
-                    #f
-                    (let* ((saves (map (lambda (e) (vector (vector-ref e 0) (vector-ref e 1) (vector-ref e 2) b #t))
-                                       g-ents))
-                           (kvc   (if (fx> b 0) (list (vector P (fx+ P (fx* b S)) slen)) '())))
-                      (if (not (%submit-kv-gdn-blit-tape! prog kv-lays kvc saves))
-                        #f
-                        (begin
-                          (u32vector-set! slenv b slen)
-                          (s32vector-set! tok0 b (s32vector-ref out-v (fx- slen 1)))
-                          (lp (fx- b 1)))))))))))))))
+                (begin
+                  (u32vector-set! slenv b slen)
+                  (s32vector-set! tok0 b (s32vector-ref out-v (fx- slen 1)))
+                  (lp (fx- b 1)))))))))))
 
 ;; Apply pre-computed bulk suffix prefill `#(tok0-s32 slenv-u32 waves ms)` to
 ;; `cb_mode` lane state vectors and return `(values init-w init-dec-w init-gen init-dec-ms)`.

@@ -26,7 +26,9 @@
         graph-tape-set-oopp-moe-hook! graph-tape-clear-oopp-moe-hook! graph-tape-oopp-moe-hook graph-tape-append-raw-tape!
         graph-tape-set-moe-rho-buf! graph-tape-clear-moe-rho-buf! graph-tape-set-moe-verify-count! graph-tape-clear-moe-verify-count! graph-tape-reset-wave-cursor!
         graph-tape-set-oopp-kv-hooks! graph-tape-oopp-compacted? graph-tape-patch-oopp-kv-pos! graph-tape-begin-oopp-wave! graph-tape-emit-oopp-tg! graph-tape-encode-oopp-op! graph-tape-encode-oopp-range! graph-tape-encode-oopp-rmsnorm-override! graph-tape-oopp-record-conservative-range! graph-tape-submit-oopp-wave!
-        graph-tape-encode-range! graph-tape-compile-or-patch-range! graph-tape-compile-or-patch-concurrent-range!
+        graph-tape-encode-range! graph-tape-compile-or-patch-range!
+        graph-tape-compile-or-patch-concurrent-range!
+        graph-tape-compile-or-patch-concurrent-range-with-patches!
         graph-tape-submit-range-raw! graph-tape-submit-range!
         save-recur-compute-copy-admissible?
         graph-tape-dag-lookup graph-tape-compile-stitched-concurrent-tape!
@@ -267,7 +269,7 @@
     (values tape nd save-r)))
 
 ;; O(1)-cached Concurrent-DAG range compiler for stitched 1-CB callers (`exact-lmhead-pruner`,
-;; `compiler-hc-mtp`, etc.). Returns `(values submit-tape submit-nd save-r concurrent?)`.
+;; `compiler-hc-mtp`, `mimo-bulk-suffix-prefill`, etc.). Returns `(values submit-tape submit-nd save-r concurrent?)`.
 (def (graph-tape-compile-or-patch-concurrent-range!
        (enc : graph-tape-encoder) (op-start : :fixnum) (op-end : :fixnum)
        (B : :fixnum) (pos0 : :fixnum) (run-lm? : :boolean) (akb : :fixnum))
@@ -276,6 +278,29 @@
     (let-values (((sub-tape sub-nd)
                   (graph-tape-resolve-concurrent-tape! enc raw-tape raw-nd tpl pos0 B)))
       (values sub-tape sub-nd save-r (not (eq? sub-tape raw-tape))))))
+
+;; Same as `graph-tape-compile-or-patch-concurrent-range!`, also returning exact
+;; `pos0` & `pos0+1` byte-offset patch vectors (`u32vector`) of the returned tape
+;; so multi-step callers (`compiler-hc-mtp-rollout`) can cache & `O(cap)`-patch!
+(def (graph-tape-compile-or-patch-concurrent-range-with-patches!
+       (enc : graph-tape-encoder) (op-start : :fixnum) (op-end : :fixnum)
+       (B : :fixnum) (pos0 : :fixnum) (run-lm? : :boolean) (akb : :fixnum))
+  (let-values (((raw-tape raw-nd save-r tpl)
+                (%compile-or-patch-range-with-tpl! enc op-start op-end B pos0 run-lm? akb)))
+    (let-values (((sub-tape sub-nd)
+                  (graph-tape-resolve-concurrent-tape! enc raw-tape raw-nd tpl pos0 B)))
+      (let* ((conc?   (not (eq? sub-tape raw-tape)))
+             (eff-tpl (if conc?
+                        (let ((h (graph-tape-conc-tpl-lookup raw-tape)))
+                          (if (compiled-tape-template? h) h tpl))
+                        tpl))
+             (p0v     (if (compiled-tape-template? eff-tpl)
+                        (compiled-tape-template-pos0-offs (:- eff-tpl compiled-tape-template))
+                        (make-u32vector 0)))
+             (p1v     (if (compiled-tape-template? eff-tpl)
+                        (compiled-tape-template-pos0p1-offs (:- eff-tpl compiled-tape-template))
+                        (make-u32vector 0))))
+        (values sub-tape sub-nd p0v p1v save-r conc?)))))
 
 (def (graph-tape-submit-range-raw! (enc : graph-tape-encoder) (op-start : :fixnum) (op-end : :fixnum) (B : :fixnum) (pos0 : :fixnum) (run-lmhead : :fixnum) (akb : :fixnum))
   (let-values (((raw-tape raw-nd save-r tpl)

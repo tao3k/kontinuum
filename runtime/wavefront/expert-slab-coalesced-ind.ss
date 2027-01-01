@@ -9,16 +9,8 @@
 ;;;
 ;;; Strictly pure Gerbil Scheme: ZERO C/FFI, ZERO model hardcodes, ZERO raw mutexes.
 
-(import :std/sync/concurrent
-        (only-in :clan/poo/object/state object-state-revision)
-        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops pack-gpu-dispatch-256b!)
-        (only-in :tao3k/kontinuum/std/algorithms/concurrent-tape-dag
-                 make-dag-access make-dag-node dag-extract-conservative-node
-                 dag-compile-segmented-concurrent-tape! dag-concurrent-profitable?)
-        (only-in :tao3k/kontinuum/runtime/concurrency/ws-steal-pool
-                 default-ws-pool-for-each-range!)
+(import (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops pack-gpu-dispatch-256b!)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy
-                 wavefront-inram-concurrent-dag-enabled?
                  wavefront-coal-hot-pk-w4-admissible?
                  wavefront-coal-hot-pk-w4-bk128-admissible?
                  wavefront-coal-hot-pk-w8-bk128-bn32-admissible?
@@ -30,8 +22,8 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/tri-tier-pyramid-policy
                  ttp-q3q2-kmajor-mma-admissible?)
         "device-program.ss"
-        "unified-wave-compiler.ss"
-        "graph-dispatch-encoder.ss")
+        "graph-dispatch-encoder.ss"
+        "expert-slab-coalesced-ind-pf-cache.ss")
 
 (export
   (struct-out expert-slab-coal-ind-state)
@@ -43,6 +35,7 @@
   expert-slab-coal-ind-admissible?
   expert-slab-coal-ind-pack-layer!
   expert-slab-coal-ind-pf-cache-stats
+  expert-slab-coal-ind-clone-pf-cache-slot!
   expert-slab-coal-ind-compile-pf-template!
   expert-slab-prefill-amx-ind-try-submit!)
 
@@ -292,49 +285,24 @@
             (when (fx>= ym 0) (gpu-prog-free-buf! prog ym))
             #f))))))
 
-(def +coal-pf-cache+ (make-concurrent-table 16 eq? eq?-hash))
-
-;; Per-state side cache box `#(ht enc rev hits misses dag-tapes dag-bars-emit dag-bars-saved)`
-;; preserving `make-expert-slab-coal-ind-state` positional binary ABI 100%.
-(def (%coal-pf-box (s : expert-slab-coal-ind-state)) => :vector
-  (let ((cur (concurrent-table-ref +coal-pf-cache+ s #f)))
-    (if (vector? cur)
-      (:- cur :vector)
-      (let ((b (vector (make-hash-table) #f -1 0 0 0 0 0)))
-        (concurrent-table-set! +coal-pf-cache+ s b)
-        b))))
-
 (def (expert-slab-coal-ind-pf-cache-stats st) => :list
-  (let ((b (and (expert-slab-coal-ind-state? st) (concurrent-table-ref +coal-pf-cache+ st #f))))
-    (if (vector? b)
-      `((pf-cache-hits . ,(vector-ref b 3))
-        (pf-cache-misses . ,(vector-ref b 4))
-        (pf-dag-tapes . ,(vector-ref b 5))
-        (pf-dag-bars-emit . ,(vector-ref b 6))
-        (pf-dag-bars-saved . ,(vector-ref b 7)))
-      '((pf-cache-hits . 0) (pf-cache-misses . 0)
-        (pf-dag-tapes . 0) (pf-dag-bars-emit . 0) (pf-dag-bars-saved . 0)))))
+  (if (expert-slab-coal-ind-state? st)
+    (%coal-pf-cache-stats-impl st)
+    '((pf-cache-hits . 0) (pf-cache-misses . 0)
+      (pf-dag-tapes . 0) (pf-dag-bars-emit . 0)
+      (pf-dag-bars-saved . 0) (pf-slot-clones . 0))))
 
-(def (%coal-find-seg-tpl (enc : graph-tape-encoder) tu8)
-  (let ((found #f))
-    (hash-for-each
-      (lambda (_k v)
-        (when (and (not found) (compiled-tape-template? v)
-                   (eq? (compiled-tape-template-tape-u8 (:- v compiled-tape-template)) tu8))
-          (set! found v)))
-      (graph-tape-encoder-tape-cache enc))
-    found))
-
-(def (%coal-count-compute-records (tape : :u8vector) (nd : :fixnum)) => :fixnum
-  (let lp ((i 0) (c 0))
-    (if (fx>= i nd)
-      c
-      (let ((k0 (##u8vector-ref tape (fxarithmetic-shift-left i 8))))
-        (lp (fx+ i 1) (if (or (fx= k0 0) (fx= k0 1) (fx= k0 2)) (fx+ c 1) c))))))
+(def (expert-slab-coal-ind-clone-pf-cache-slot!
+       st (tok0 : :fixnum) (tok1 : :fixnum)
+       (plan0 : :fixnum) (plan1 : :fixnum)
+       (oopp0 : :fixnum := -1) (oopp1 : :fixnum := -1)) => :fixnum
+  (if (expert-slab-coal-ind-state? st)
+    (%coal-ind-clone-pf-cache-slot-impl! st tok0 tok1 plan0 plan1 oopp0 oopp1)
+    0))
 
 (def (expert-slab-coal-ind-close! st prog) => :void
   (when (expert-slab-coal-ind-state? st)
-    (concurrent-table-delete! +coal-pf-cache+ st))
+    (%coal-pf-clear! st))
   (when (and (expert-slab-coal-ind-state? st) (expert-slab-coal-ind-state-ready? st))
     (let ((s (:- st expert-slab-coal-ind-state)))
       (set! (expert-slab-coal-ind-state-ready? s) #f)
@@ -574,9 +542,6 @@
 
 ;; Cached SMP Concurrent-DAG Template Compiler + O(L) Position Patcher for
 ;; In-RAM Apple AMX `64x64` MoE Prefill (`B >= 17`).
-;; Eliminates per-chunk cold `O(N^2)` re-assembly & DAG re-compilation across
-;; multi-chunk long prompts while preserving `0-ULP` parity and strict revision
-;; invalidation. Returns `(values sub-u8 sub-nd conc? hit?)`.
 (def (expert-slab-coal-ind-compile-pf-template!
        (s : expert-slab-coal-ind-state) (gbufs : :s32vector) (dbufs : :s32vector)
        (enc : graph-tape-encoder) (lvec : :vector) (B : :fixnum)
@@ -588,173 +553,14 @@
        (lay-b-act-fn : :procedure) (lay-b-ym-fn : :procedure)
        (lay-H-fn : :procedure) (lay-ffe-fn : :procedure) (lay-E-fn : :procedure)
        (lay-K-fn : :procedure) (lay-act-fn : :procedure))
-  (let* ((box   (%coal-pf-box s))
-         (ht    (vector-ref box 0))
-         (rev   (fx+ (object-state-revision (graph-tape-encoder-lib-state enc))
-                     (object-state-revision (graph-tape-encoder-tape-state enc))))
-         (rw    (graph-tape-encoder-op-rewriter enc))
-         (ph    (graph-tape-encoder-post-op-hook enc))
-         (rb-fn (graph-tape-encoder-runtime-bufs-fn enc))
-         (rb    (and rb-fn (rb-fn)))
-         (rb-at (lambda (i) (if (and (vector? rb) (fx> (vector-length rb) i)) (vector-ref rb i) -1)))
-         (ws4   (graph-tape-encoder-ws4 enc))
-         (dag?  (wavefront-inram-concurrent-dag-enabled?))
-         (ckey  (list B op-start op-end lm? akb bkt pln mtmp dag?
-                      (and rw (car rw)) (and ph (car ph)) (graph-tape-rewriter-subtags enc)
-                      (graph-tape-encoder-shortlist-buf-id enc) (graph-tape-encoder-shortlist-len enc)
-                      (graph-tape-encoder-moe-verify-count enc) (graph-tape-encoder-moe-confine-buf-id enc)
-                      (rb-at 0) (rb-at 1) (rb-at 3) (rb-at 8)
-                      (fx= (u32vector-ref ws4 0) 0) (u32vector-ref ws4 1))))
-    (when (or (not (eq? enc (vector-ref box 1))) (not (fx= rev (vector-ref box 2))))
-      (hash-clear! ht)
-      (vector-set! box 1 enc)
-      (vector-set! box 2 rev))
-    (let ((ent (hash-get ht ckey)))
-      (if ent
-        (let ((u (:- (vector-ref ent 0) :u8vector)))
-          (apply-tape-pos-patches! u (vector-ref ent 2) (vector-ref ent 3) pos0)
-          (vector-set! box 3 (fx+ (vector-ref box 3) 1))
-          (values u (:- (vector-ref ent 1) :fixnum) (vector-ref ent 4) #t))
-        (let* ((h-bkt (%h-dev bkt))
-               (h-pln (%h-dev pln))
-               (h-mt  (%h-dev mtmp))
-               (p-bkt (expert-slab-coal-ind-state-pso-bkt s))
-               (p-rdh (expert-slab-coal-ind-state-pso-redh s))
-               (pgv   (expert-slab-coal-ind-state-pso-pf-gu-v s))
-               (pdv   (expert-slab-coal-ind-state-pso-pf-dn-v s))
-               (m     (vector-length lvec))
-               (cur   1)
-               (p0-acc '())
-               (p1-acc '())
-               (ok-tpl? #t)
-               (dnodes (make-vector (fxmax 64 (fx* (fx+ m 2) 24)) #f))
-               (ensure-dn!
-                 (lambda (need)
-                   (when (fx> need (vector-length dnodes))
-                     (let* ((nc (fxmax need (fx* (vector-length dnodes) 2)))
-                            (nv (make-vector nc #f)))
-                       (do ((i 0 (fx+ i 1))) ((fx>= i cur))
-                         (vector-set! nv i (vector-ref dnodes i)))
-                       (set! dnodes nv)))))
-               (append-seg!
-                 (lambda (tu tn)
-                   (when (fx> tn 0)
-                     (let* ((boff (fx* cur +dev-disp-bytes+))
-                            (tape (%pf-ensure-tape! s (fx+ cur tn)))
-                            (snv  (graph-tape-dag-lookup tu)))
-                       (ensure-dn! (fx+ cur tn))
-                       (subu8vector-move! tu 0 (fx* tn +dev-disp-bytes+) tape boff)
-                       (do ((j 0 (fx+ j 1))) ((fx>= j tn))
-                         (vector-set! dnodes (fx+ cur j)
-                           (if (and (vector? snv) (fx< j (vector-length snv)))
-                             (vector-ref snv j)
-                             (dag-extract-conservative-node tu j))))
-                       (when ok-tpl?
-                         (let ((tpl (%coal-find-seg-tpl enc tu)))
-                           (if tpl
-                             (let ((v0 (compiled-tape-template-pos0-offs (:- tpl compiled-tape-template)))
-                                   (v1 (compiled-tape-template-pos0p1-offs (:- tpl compiled-tape-template))))
-                               (do ((j 0 (fx+ j 1))) ((fx>= j (u32vector-length v0)))
-                                 (set! p0-acc (cons (fx+ boff (u32vector-ref v0 j)) p0-acc)))
-                               (do ((j 0 (fx+ j 1))) ((fx>= j (u32vector-length v1)))
-                                 (set! p1-acc (cons (fx+ boff (u32vector-ref v1 j)) p1-acc))))
-                             (set! ok-tpl? #f))))
-                       (set! cur (fx+ cur tn))))))
-               (op-c  op-start)
-               (eb-all-amx #x80000000))
-          (vector-set! box 4 (fx+ (vector-ref box 4) 1))
-          (pack-gpu-dispatch-256b! (%pf-ensure-tape! s 1) 0 +dev-disp-use-weights+ 0 0 0 0 0 0 0 '() '())
-          (vector-set! dnodes 0 (make-dag-node '() '() #t))
-          (do ((idx 0 (fx+ idx 1))) ((fx>= idx m))
-            (let* ((lay  (vector-ref lvec idx))
-                   (li   (:- (lay-idx-fn lay) :fixnum))
-                   (guop (:- (lay-gu-op-fn lay) :fixnum))
-                   (mlo  (:- (lay-merge-lo-fn lay) :fixnum))
-                   (H    (:- (lay-H-fn lay) :fixnum))
-                   (ffe  (:- (lay-ffe-fn lay) :fixnum))
-                   (E    (:- (lay-E-fn lay) :fixnum))
-                   (K    (:- (lay-K-fn lay) :fixnum))
-                   (act  (:- (lay-act-fn lay) :fixnum))
-                   (h-hm (%h-dev (:- (lay-b-hm-fn lay) :fixnum)))
-                   (h-id (%h-dev (:- (lay-b-ids-fn lay) :fixnum)))
-                   (h-tw (%h-dev (:- (lay-b-w-fn lay) :fixnum)))
-                   (h-ma (%h-dev (:- (lay-b-act-fn lay) :fixnum)))
-                   (h-ym (%h-dev (:- (lay-b-ym-fn lay) :fixnum)))
-                   (h-gb (%h-dev (s32vector-ref gbufs li)))
-                   (h-db (%h-dev (s32vector-ref dbufs li))))
-              (when (fx< op-c guop)
-                (let-values (((tu tn _sr) (graph-tape-compile-or-patch-range! enc op-c guop B pos0 #f akb)))
-                  (append-seg! tu tn)))
-              (let ((tape (%pf-ensure-tape! s (fx+ cur 4))))
-                (ensure-dn! (fx+ cur 4))
-                ;; 1. GPU-only bucket sort (`all_amx = #x80000000`, `< 0.05 ms`, 0 CPU sync!)
-                (pack-gpu-dispatch-256b! tape cur +dev-disp-tg+ p-bkt 1 1 1 32 1 1
-                  (list (list 0 h-id) (list 1 h-bkt) (list 7 h-tw) (list 9 h-pln))
-                  (list (list 2 B) (list 3 K) (list 4 E) (list 5 ffe) (list 6 H) (list 8 eb-all-amx)))
-                (vector-set! dnodes cur
-                  (make-dag-node (list (make-dag-access h-id 'all) (make-dag-access h-tw 'all) (make-dag-access h-pln 'all))
-                                 (list (make-dag-access h-bkt 'all)) #f))
-                ;; 2. Hardware Indirect Apple AMX 64x32 FP32-Acc Gate+Up (`bkt + 48`)
-                (pack-gpu-dispatch-256b! tape (fx+ cur 1) +dev-disp-indirect+ (s32vector-ref pgv li) 0 0 0 256 1 1
-                  (list (list 0 h-gb) (list 1 h-hm) (list 2 h-bkt) (list 3 h-ma))
-                  (list (list 4 H) (list 5 ffe) (list 6 K) (list 7 act))
-                  h-bkt 48)
-                (vector-set! dnodes (fx+ cur 1)
-                  (make-dag-node (list (make-dag-access h-hm 'all) (make-dag-access h-bkt 'all))
-                                 (list (make-dag-access h-ma 'all)) #f))
-                ;; 3. Hardware Indirect Apple AMX 64x64 FP32-Acc Down -> half mtmp (`bkt + 36`)
-                (pack-gpu-dispatch-256b! tape (fx+ cur 2) +dev-disp-indirect+ (s32vector-ref pdv li) 0 0 0 256 1 1
-                  (list (list 0 h-db) (list 1 h-ma) (list 2 h-bkt) (list 3 h-mt))
-                  (list (list 4 H) (list 5 ffe) (list 6 K))
-                  h-bkt 36)
-                (vector-set! dnodes (fx+ cur 2)
-                  (make-dag-node (list (make-dag-access h-ma 'all) (make-dag-access h-bkt 'all))
-                                 (list (make-dag-access h-mt 'all)) #f))
-                ;; 4. FP16->FP32 vectorized K-reduction (`mg_moe_down_reduce_h`)
-                (pack-gpu-dispatch-256b! tape (fx+ cur 3) +dev-disp-threads+ p-rdh (%ceil-div H 4) B 1 256 1 1
-                  (list (list 0 h-mt) (list 1 h-tw) (list 2 h-ym))
-                  (list (list 3 H) (list 4 K) (list 5 B)))
-                (vector-set! dnodes (fx+ cur 3)
-                  (make-dag-node (list (make-dag-access h-mt 'all) (make-dag-access h-tw 'all))
-                                 (list (make-dag-access h-ym 'all)) #f))
-                (set! cur (fx+ cur 4))
-                (set! op-c mlo))))
-          (when (fx< op-c op-end)
-            (let-values (((tu tn _sr) (graph-tape-compile-or-patch-range! enc op-c op-end B pos0 lm? akb)))
-              (append-seg! tu tn)))
-          (let* ((raw-u8 (expert-slab-coal-ind-state-pf-tape-u8 s))
-                 (p0v    (list->u32vector (reverse p0-acc)))
-                 (p1v    (list->u32vector (reverse p1-acc)))
-                 (store! (lambda (u nd vp0 vp1 c?)
-                           (let ((uc (make-u8vector (fx* nd +dev-disp-bytes+) 0)))
-                             (subu8vector-move! u 0 (fx* nd +dev-disp-bytes+) uc 0)
-                             (when ok-tpl? (hash-put! ht ckey (vector uc nd vp0 vp1 c?)))
-                             (values uc nd c? #f)))))
-            (if (and dag? (fx> cur 2))
-              (let* ((nv    (make-vector cur #f))
-                     (n-cmp (%coal-count-compute-records raw-u8 cur))
-                     (par   (and (fx>= cur 48)
-                                 (lambda (fn items)
-                                   (let* ((v   (list->vector items))
-                                          (ln  (vector-length v))
-                                          (out (make-vector ln #f)))
-                                     (default-ws-pool-for-each-range! 4 ln
-                                       (lambda (_wid _scratch lo hi)
-                                         (do ((i lo (fx+ i 1))) ((fx>= i hi))
-                                           (vector-set! out i (fn (vector-ref v i))))))
-                                     (vector->list out))))))
-                (do ((k 0 (fx+ k 1))) ((fx>= k cur))
-                  (vector-set! nv k (or (vector-ref dnodes k) (dag-extract-conservative-node raw-u8 k))))
-                (let-values (((du8 dnd dp0 dp1 nbars nsav)
-                              (dag-compile-segmented-concurrent-tape! raw-u8 nv p0v p1v par)))
-                  (if (dag-concurrent-profitable? n-cmp (fxmax 0 (fx- (fxmax 0 (fx- n-cmp 1)) nsav)) 10)
-                    (begin
-                      (vector-set! box 5 (fx+ (vector-ref box 5) 1))
-                      (vector-set! box 6 (fx+ (vector-ref box 6) nbars))
-                      (vector-set! box 7 (fx+ (vector-ref box 7) nsav))
-                      (store! du8 dnd dp0 dp1 #t))
-                    (store! raw-u8 cur p0v p1v #f))))
-              (store! raw-u8 cur p0v p1v #f))))))))
+  (%coal-ind-compile-pf-template-impl!
+    s (expert-slab-coal-ind-state-pso-bkt s) (expert-slab-coal-ind-state-pso-redh s)
+    (expert-slab-coal-ind-state-pso-pf-gu-v s) (expert-slab-coal-ind-state-pso-pf-dn-v s)
+    (lambda (need) (%pf-ensure-tape! s need))
+    (lambda () (expert-slab-coal-ind-state-pf-tape-u8 s))
+    gbufs dbufs enc lvec B op-start op-end pos0 lm? akb bkt pln mtmp
+    lay-idx-fn lay-gu-op-fn lay-merge-lo-fn lay-b-hm-fn lay-b-ids-fn lay-b-w-fn
+    lay-b-act-fn lay-b-ym-fn lay-H-fn lay-ffe-fn lay-E-fn lay-K-fn lay-act-fn))
 
 ;; GPU-Only 1-CB Indirect Apple AMX MoE Prefill (`DHT-17`):
 ;; When `cap >= E` (all experts permanently bound in `e2addr_gu`/`e2addr_dn`) and

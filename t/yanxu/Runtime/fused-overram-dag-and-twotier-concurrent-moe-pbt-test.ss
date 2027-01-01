@@ -141,7 +141,7 @@
       (make-u8vector (fx* 1024 +dev-disp-bytes+) 0) 1024
       (make-hash-table) #f -1
       0 0 0 0 2 8 0 -1 #f #f
-      #f 0 0 0 0 0 (make-s32vector 0 -1) (make-s32vector 0 -1) 0 0 (make-u32vector 2 0) 0 0
+      #f 0 0 0 0 0 (make-s32vector 0 -1) (make-s32vector 0 -1) 0 0 (make-u32vector 2 0) 0 0 0
       0 0 0))
   (values tbl enc lvec nops))
 

@@ -43,6 +43,7 @@
                  pre-wired-expert-slab-driver-inram-strided? pre-wired-expert-slab-driver-gg-batch-cap
                  pre-wired-expert-slab-driver-residency-stratum
                  pre-wired-expert-slab-driver-prewarm-inram-ind-cache!
+                 pre-wired-expert-slab-driver-prewarm-coal-pf-cache!
                  pre-wired-slab-layer pre-wired-slab-layer-router-end
                  pre-wired-slab-layer-moe-gu-op
                  pre-wired-slab-layer-dense-lo pre-wired-slab-layer-dense-hi
@@ -398,6 +399,15 @@
                                 '(#f #t)))
                             '(#f #t)))
                         (inram-shortlist-prewarm-positions (and cs32 #t))))
+                    ;; Prewarm `B >= 17` cached AMX MoE prefill templates + `stage-slot 0 -> 1` clone
+                    ;; so Turn-1 TTFT and streaming slot flips hit warm cache (`< 0.1 ms` vs `~210 ms`).
+                    (let* ((gg-cap-pf (fxmin tok-cap (pre-wired-expert-slab-driver-gg-batch-cap drv)))
+                           (pf-ws     (filter (lambda (w) (fx<= w gg-cap-pf))
+                                              (if fast-warm? '(64) '(64 128 256)))))
+                      (when (pair? pf-ws)
+                        (set! (gpu-program-last-plan-linear? prog) #t)
+                        (set! ncmp (fx+ ncmp (pre-wired-expert-slab-driver-prewarm-coal-pf-cache!
+                                               drv tenc pf-ws pos0: 0)))))
                     (when (and (not fast-warm?) (oopp-prefill-enabled?))
                       (let ((old-comp? (and (gpu-prog-oopp-compacted? prog) #t)))
                         (dynamic-wind

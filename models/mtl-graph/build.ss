@@ -33,6 +33,7 @@
         "dsl-session-core"
         "dsl"
         "chat-templates"
+        "compiler-hc-mtp-rollout"
         "compiler-hc-mtp"
         "compiler"
         "registry"
