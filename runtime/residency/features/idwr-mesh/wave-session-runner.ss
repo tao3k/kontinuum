@@ -24,6 +24,7 @@
                  pre-wired-expert-slab-driver-coal-ready?
                  pre-wired-expert-slab-driver-surge-coal-ready?
                  pre-wired-expert-slab-driver-surge-dflash-fastpath?
+                 pre-wired-expert-slab-driver-caller-floor-rank
                  pre-wired-expert-slab-driver-set-certificate!
                  pre-wired-expert-slab-driver-dense-bytes
                  pre-wired-expert-slab-driver-layers
@@ -34,6 +35,8 @@
                  pre-wired-slab-layer-gu-stride
                  pre-wired-slab-layer-up-stride
                  pre-wired-slab-layer-dn-stride)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/control-plane-safety-policy
+                 runner-asym-bkl-attach-admissible?)
         (only-in "./runtime-module-graph.ss"
                  active-idwr-bpat-wave-solver
                  adaptive-os-floor-mib)
@@ -176,11 +179,15 @@
                      (c4-rewriter-stack-active-logit-entropy-sensor c4-opt)))
          (df-ok0? (and ((.@ jl dflash-engine?) df) #t))
          (pdrv0 (and prog (pre-wired-expert-slab-driver-for-prog prog)))
-         (asym0? (and (not cb-opt) pdrv0 df-ok0?
+         (topo0? (and pdrv0
                       (or (and (pre-wired-expert-slab-driver-inram-strided? pdrv0)
                                (pre-wired-expert-slab-driver-coal-ready? pdrv0))
                           (and (pre-wired-expert-slab-driver-surge-dflash-fastpath? pdrv0)
-                               (pre-wired-expert-slab-driver-surge-coal-ready? pdrv0)))))
+                               (pre-wired-expert-slab-driver-surge-coal-ready? pdrv0)))
+                      #t))
+         (asym0? (runner-asym-bkl-attach-admissible?
+                   (and cb-opt #t) (and exact-lossless? #t) (and pdrv0 #t) df-ok0? topo0?
+                   (if pdrv0 (pre-wired-expert-slab-driver-caller-floor-rank pdrv0) 2)))
          (_asym-sync (when asym0?
                        (pre-wired-expert-slab-driver-set-certificate! pdrv0 BoundedKlCert.)))
          (cb    (cond

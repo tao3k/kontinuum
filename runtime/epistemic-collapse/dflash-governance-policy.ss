@@ -35,7 +35,11 @@
                  ebc-resident-backoff-emit-pause
                  ebc-resident-backoff-next
                  ebc-tap-prefill-pending-admissible?
-                 ebc-calibrated-sunk-cost-b2-admissible?))
+                 ebc-calibrated-sunk-cost-b2-admissible?)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/control-plane-safety-policy
+                 dflash-cooldown-skip-increment-admissible?
+                 dflash-shortlist-tau-prior-active?
+                 slab-cert-kind-and-floor->rank))
 
 (export
   dflash-effective-cal-scale
@@ -81,6 +85,9 @@
   dflash-ebc-resident-backoff-next
   dflash-ebc-tap-prefill-pending-admissible?
   dflash-ebc-calibrated-sunk-cost-b2-admissible?
+  dflash-cooldown-skip-increment-admissible?
+  dflash-shortlist-tau-prior-active?
+  slab-cert-kind-and-floor->rank
   dflash-frspec-head-size
   dflash-adaptive-frspec-k
   dflash-draft-frspec-k

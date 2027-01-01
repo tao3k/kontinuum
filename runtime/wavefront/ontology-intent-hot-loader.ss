@@ -54,7 +54,7 @@
   ontology-intent-contract-on-pressure!
   ontology-intent-loader-stats)
 
-(.def (OntologyIntentHotLoader. self [ewm.TriTierZeroMissPyramidPolicy.])
+(.def (OntologyIntentHotLoader. self [ewm.ControlPlaneSafetyPolicy.])
   feature-name:                'wavefront-ontology-intent-elastic-hot-loader
   implementation-name:         'open-ontology-tri-tier-pyramid-elastic-surge-hot-loader
   delegates-ontology-to-lab?:  #t

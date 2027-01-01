@@ -166,15 +166,14 @@
     (set! e.last-obs-ms (dflash-effective-step-obs-ms #f 0.0))
     (set! e.last-flush-ms 0.0)
     (if (or (not e.has-weights?) (fx<= cap 1) (fx> (+ e.ctx-len e.pending-stash e.block-size) e.max-ctx)) (values 1 0 1.0)
-      (let* ((ir?    (%dflash-inram-strided? e.prog))
-             (lh-ok? (entropy-tree-governor-live-h-valid? e.governor))
-             (lh-mb  (if lh-ok? (inexact->exact (round (fl* (entropy-tree-governor-live-h-ewma e.governor) 1000.0))) 0)))
-        ;; `EBC-1` (`EntropyBackoffSanctityAndPrunerCoherenceLaw.lean`):
+      (let* ((res-zm? (%dflash-resident-zero-miss? e.prog))
+             (lh-ok?  (entropy-tree-governor-live-h-valid? e.governor))
+             (lh-mb   (if lh-ok? (inexact->exact (round (fl* (entropy-tree-governor-live-h-ewma e.governor) 1000.0))) 0)))
         ;; Probation wakeup during an `eblk` pause requires genuinely elevated entry entropy
         ;; (`backoff-h-mbits > wake-cap`) AND a `>= 0.25 bit` drop into the calm regime,
         ;; preventing calm-entry `eblk` streaks from cancelling `cooldown-rem` every wave.
         (when (and (not force-unthrottled?)
-                   ir? (fx= e.veto-cooldown-rem 0)
+                   res-zm? (fx= e.veto-cooldown-rem 0)
                    (dflash-ebc-calm-backoff-wakeup-admissible?
                      e.cooldown-rem e.eblk-backoff-cur lh-ok? lh-mb e.backoff-h-mbits))
           (let-values (((np nc nb) (dflash-inram-eblk-probation-wakeup-state e.consec-blocks e.eblk-backoff-cur)))
@@ -182,9 +181,10 @@
             (set! e.backoff-h-mbits 0)
             (set! e.consec-blocks nc)
             (set! e.eblk-backoff-cur nb)))
-        ;; Single-authority governor + bounded In-RAM `eblk` short pause (`<= 3` waves) &
-        ;; monotone tau(2)-aware pre-draft Shannon cap (`Q6kBk128SingleReadAndEntropyGatedPrefetchSafety.lean`):
-        (let* ((canary (if ir? 4 8))
+        ;; Single-authority governor + bounded resident zero-miss `eblk` short pause (`<= 3` waves)
+        ;; & monotone tau(2)-aware pre-draft Shannon cap (relational non-interference across
+        ;; In-RAM strided and Full-Pyramid zero-miss topologies; partial Over-RAM stays protected).
+        (let* ((canary  (if res-zm? 4 8))
                (pf-hit? (dflash-prefetch-reuse-admissible?
                           e.prefetch-valid? e.prefetch-anchor e.prefetch-epoch e.prefetch-tk
                           anchor-tok e.ctx-epoch e.pending-stash (fx> e.veto-cooldown-rem 0) #f
@@ -194,24 +194,25 @@
                (tau-eff (dflash-effective-predraft-tau-milli tau2-m tau8-m e.block-size))
                (h-cap   (dflash-shannon-predraft-h-cap-mbits tau-eff))
                (overram-pre-ok?
-                 (or ir?
+                 (or res-zm?
                      (shannon-dflash-adaptive-pre-draft-admissible? #f lh-ok? lh-mb e.pre-draft-skips canary force-unthrottled?)))
                (inram-pre-ok?
-                 (or (not ir?)
+                 (or (not res-zm?)
                      (and (or force-unthrottled? (fx= e.cooldown-rem 0))
                           (dflash-inram-unprefetched-predraft-admissible?
                             pf-hit? lh-ok? lh-mb e.pre-draft-skips canary force-unthrottled? h-cap))))
                (adm? (and inram-pre-ok?
-                          (dflash-single-authority-admissible? ir? force-unthrottled? #t e.veto-cooldown-rem e.cooldown-rem overram-pre-ok?))))
+                          (dflash-single-authority-admissible? res-zm? force-unthrottled? #t e.veto-cooldown-rem e.cooldown-rem overram-pre-ok?))))
           (if (not adm?)
-            (begin
-              (when (fx> e.veto-cooldown-rem 0)
+            (let ((had-vcd? (fx> e.veto-cooldown-rem 0))
+                  (had-cd?  (fx> e.cooldown-rem 0)))
+              (when had-vcd?
                 (set! e.veto-cooldown-rem (fx- e.veto-cooldown-rem 1)))
-              (when (fx> e.cooldown-rem 0)
+              (when had-cd?
                 (set! e.cooldown-rem (fx- e.cooldown-rem 1)))
-              (when (and (fx= e.veto-cooldown-rem 0) (fx= e.cooldown-rem 0)
-                         (or (and (not ir?) (not overram-pre-ok?))
-                             (and ir? (not inram-pre-ok?))))
+              (when (dflash-cooldown-skip-increment-admissible?
+                      had-vcd? had-cd? res-zm? overram-pre-ok? inram-pre-ok?
+                      e.veto-cooldown-rem e.cooldown-rem)
                 (set! e.pre-draft-skips (fx+ e.pre-draft-skips 1)))
               (values 1 0 1.0))
             (begin
@@ -226,7 +227,7 @@
                   (let* ((_obs (set! e.last-obs-ms (dflash-effective-step-obs-ms #t dt-ms)))
                          (em-m (inexact->exact (round (fl* (flmax 0.0 (flmin 1.0 e.emp-p-ewma)) 1000.0))))
                          (cal (dflash-effective-cal-scale em-m e.total-blocks))
-                         (cold-fn (if (or force-unthrottled? ir?)
+                         (cold-fn (if (or force-unthrottled? res-zm?)
                                     #f
                                     (lambda (depth is-fork? prob)
                                       (dflash-tree-node-cold-byte-admissible? #f depth is-fork? prob)))))
@@ -236,8 +237,8 @@
                                     (entropy-tree-governor-t1-ms-ewma e.governor) (lambda (B) (%dflash-tau-for-width e B))
                                     allow-branch? force-unthrottled? 0.02 e.max-obs-frac cal e.diff-cal-q16 cold-fn #t e.tree-scratch e.emp-p-ewma e.diff-cal-b2-q16
                                     (and (pre-wired-expert-slab-driver-for-prog e.prog) #t))))
-                      ;; `EBC-4` (extends `ACP-4`): Calibrated sunk-cost post-diffusion `B = 2`
-                      ;; algebraic dominance rescue on `100%` resident zero-miss regimes.
+                      ;; Calibrated sunk-cost post-diffusion `B = 2` algebraic dominance rescue
+                      ;; on `100%` resident zero-miss regimes.
                       (let-values (((vn br el)
                                     (if (and (fx<= vn0 1)
                                              (fx>= e.block-size 2)
@@ -250,7 +251,7 @@
                                                     (tau2-m (inexact->exact (round (fl* (flmax 1.0 (%dflash-tau-for-width e 2)) 1000.0))))
                                                     (cobs-m (inexact->exact (round (fl* (fl/ (flmax 0.0 dt-ms) t1-ms) 1000.0)))))
                                                (dflash-ebc-calibrated-sunk-cost-b2-admissible?
-                                                 (%dflash-resident-zero-miss? e.prog) #t
+                                                 res-zm? #t
                                                  (fxmin cap e.block-size) p1-m e.diff-cal-b2-q16 tau2-m cobs-m)))
                                       (let ((t1-cand (u32vector-ref e.host-toks 2)))
                                         (if (fx>= t1-cand 0)
@@ -264,19 +265,19 @@
                                       (values vn0 br0 el0))))
                         (set! e.last-el el)
                         (if (fx<= vn 1)
-                        ;; Single-Authority Governance (`SingleAuthorityEblkUnionCapAndHorizonSaturationLaw.lean`):
-                        ;; NEVER decay `emp-p-ewma` on unverified blocked waves; on In-RAM Strided,
-                        ;; `eblk` is governed solely by bounded `dflash-inram-eblk-next-state` (never
-                        ;; double-charging outer `SpeculativeRoiGate` or poisoning 4-wave canary probes),
-                        ;; while Over-RAM keeps outer ROI cold-DMA protection active.
-                        (let ((b-cd (if ir? 4 8))
-                              (m-cd (dflash-canary-cooldown-cap ir?)))
+                        ;; Single-Authority Governance: never decay `emp-p-ewma` on unverified
+                        ;; blocked waves; on resident zero-miss topologies (`InRamStrided` and
+                        ;; `FullPyramidZeroMiss`), `eblk` is governed solely by bounded resident
+                        ;; backoff (`2 -> 3` waves), while partial Over-RAM keeps ROI cold-DMA
+                        ;; protection active.
+                        (let ((b-cd (if res-zm? 4 8))
+                              (m-cd (dflash-canary-cooldown-cap res-zm?)))
                           (set! e.last-wave-eblk? #t)
                           (set! e.emp-p-ewma (dflash-next-emp-p-ewma e.emp-p-ewma #f 0.0))
                           (set! e.entropy-blocked (fx+ e.entropy-blocked 1))
-                          (when (dflash-roi-observe-admissible? ir? #f force-unthrottled?)
+                          (when (dflash-roi-observe-admissible? res-zm? #f force-unthrottled?)
                             (dflash-engine-roi-observe! eng #f 1 dt-ms 0.0 0.0 #f))
-                          (if ir?
+                          (if res-zm?
                             (let-values (((nc np ncur) (dflash-ebc-resident-backoff-next #t e.consec-blocks e.eblk-backoff-cur)))
                               (set! e.consec-blocks nc)
                               (set! e.eblk-backoff-cur ncur)
@@ -290,9 +291,9 @@
                                 (set! e.backoff-h-mbits (if lh-ok? lh-mb 0)))))
                           (values 1 0 1.0))
                         (let-values (((nc _ncd ncur)
-                                      (if ir?
+                                      (if res-zm?
                                         (dflash-ebc-resident-backoff-next #f e.consec-blocks e.eblk-backoff-cur)
-                                        (let-values (((c2 d2) (shannon-bpat-dflash-canary-backoff-next #f e.consec-blocks 3 (if ir? 4 8) (dflash-canary-cooldown-cap ir?))))
+                                        (let-values (((c2 d2) (shannon-bpat-dflash-canary-backoff-next #f e.consec-blocks 3 (if res-zm? 4 8) (dflash-canary-cooldown-cap res-zm?))))
                                           (values c2 d2 0)))))
                           (set! e.last-wave-eblk? #f)
                           (set! e.consec-blocks nc)

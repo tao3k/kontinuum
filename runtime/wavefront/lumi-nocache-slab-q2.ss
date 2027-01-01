@@ -13,6 +13,8 @@
                  actor-staging-stripe-count)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy
                  wavefront-inram-concurrent-dag-enabled?)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/control-plane-safety-policy
+                 q2-slab-mutation-guard-packed)
         "device-program.ss"
         "lumi-nocache-slab-core.ss"
         "lumi-nocache-slab-surge.ss")
@@ -131,18 +133,28 @@
           (if (or (fx< p-gu 0) (fx< p-dn 0) (fx< dst-g 0) (fx< dst-d 0) (and sp? (fx< dst-u 0)))
             #f
             (begin
-              ;; Pass 1: Strict S4 unbind of displaced Q2 occupant before GPU overwrite!
-              (when (fx>= old 0)
-                (s32vector-set! e2s old -1)
-                (s32vector-set! seid q2-slot -1)
-                (vector-set! sown q2-slot #f)
-                (s32vector-set! lv li (fxmax 0 (fx- (s32vector-ref lv li) 1)))
-                (when (and (not (fx= old eid))
-                           (fx< (lumi-nocache-slab-lookup-surge-slot slab li old) 0)
-                           (procedure? unbind-ind-fn))
-                  (unbind-ind-fn li old))
-                (set! (lumi-nocache-slab-surge-replacements slab)
-                  (fx+ (lumi-nocache-slab-surge-replacements slab) 1)))
+              ;; Pass 1: Strict S4 unbind of BOTH displaced destination occupant AND any
+              ;; prior distinct slot already holding `eid` (bijection & live-count conservation).
+              (let ((q2c  (lumi-nocache-slab-q2-surge-cap slab))
+                    (prev (if (and (fx>= eid 0) (fx< eid (s32vector-length e2s)))
+                            (s32vector-ref e2s eid) -1)))
+                (when (fx>= old 0)
+                  (s32vector-set! e2s old -1)
+                  (s32vector-set! seid q2-slot -1)
+                  (vector-set! sown q2-slot #f)
+                  (s32vector-set! lv li (fxmax 0 (fx- (s32vector-ref lv li) 1)))
+                  (when (and (not (fx= old eid))
+                             (fx< (lumi-nocache-slab-lookup-surge-slot slab li old) 0)
+                             (procedure? unbind-ind-fn))
+                    (unbind-ind-fn li old))
+                  (set! (lumi-nocache-slab-surge-replacements slab)
+                    (fx+ (lumi-nocache-slab-surge-replacements slab) 1)))
+                (when (fx= (fxand (q2-slab-mutation-guard-packed (fx>= prev 0) (fxmax 0 prev) q2-slot q2c #t #f) 1) 1)
+                  (when (fx= (s32vector-ref seid prev) eid)
+                    (s32vector-set! seid prev -1)
+                    (vector-set! sown prev #f)
+                    (s32vector-set! lv li (fxmax 0 (fx- (s32vector-ref lv li) 1))))
+                  (s32vector-set! e2s eid -1)))
               ;; Pass 2: Barrier-free concurrent Lloyd-Max GPU requantization (`GU || [UP] || DN`)!
               (let* ((conc? (wavefront-inram-concurrent-dag-enabled?))
                      (n-ops
@@ -176,7 +188,17 @@
                        (wrc (if (fx>= tk 0) (gpu-prog-wait-ticket! prog tk) -1)))
                   (when (fx>= tk 0) (gpu-prog-release-tickets! prog))
                   (if (not (fx= wrc 0))
-                    #f
+                    (begin
+                      ;; Fail-closed GPU unbind on requant failure so `e2addr[eid]` is never dangling
+                      ;; (covers self-requant `old == eid` and relocated prior-slot eviction).
+                      (when (and (procedure? unbind-ind-fn)
+                                 (fx= (fxand (q2-slab-mutation-guard-packed
+                                               #f 0 q2-slot (lumi-nocache-slab-q2-surge-cap slab) #f
+                                               (fx>= (lumi-nocache-slab-lookup-surge-slot slab li eid) 0))
+                                             2)
+                                      2))
+                        (unbind-ind-fn li eid))
+                      #f)
                     (begin
                       (when conc? (%lumi-dag-telemetry-record! slab (fx- n-ops 1)))
                       ;; Pass 3: Publish Q2 metadata + Bit-63/Bit-62-tagged `e2addr` strictly AFTER GPU requant!
@@ -335,22 +357,36 @@
             (when (and sp? (fx>= tup1 0)) (gpu-prog-free-buf! prog tup1))
             (when (fx>= tdn1 0) (gpu-prog-free-buf! prog tdn1))
             (set! want-pp? #f))
-          ;; Pass 1: Strict S4 unbind of any overwritten Q2 slots before GPU requant.
-          (for-each
-            (lambda (mp)
-              (let* ((slot (:- (cdr mp) :fixnum))
-                     (old  (s32vector-ref seid slot)))
-                (when (fx>= old 0)
-                  (s32vector-set! e2s old -1)
-                  (s32vector-set! seid slot -1)
-                  (vector-set! sown slot #f)
-                  (s32vector-set! lv li (fxmax 0 (fx- (s32vector-ref lv li) 1)))
-                  (when (and (fx< (lumi-nocache-slab-lookup-surge-slot slab li old) 0)
-                             (procedure? unbind-ind-fn))
-                    (unbind-ind-fn li old))
-                  (set! (lumi-nocache-slab-surge-replacements slab)
-                    (fx+ (lumi-nocache-slab-surge-replacements slab) 1)))))
-            plans)
+          ;; Pass 1: Strict S4 unbind of any overwritten destination slots AND any
+          ;; prior distinct Q2/Q3 slot already holding a planned `eid`.
+          (let ((q2c (lumi-nocache-slab-q2-surge-cap slab)))
+            (for-each
+              (lambda (mp)
+                (let* ((eid  (:- (car mp) :fixnum))
+                       (slot (:- (cdr mp) :fixnum))
+                       (old  (s32vector-ref seid slot))
+                       (prev (if (and (fx>= eid 0) (fx< eid (s32vector-length e2s)))
+                               (s32vector-ref e2s eid) -1)))
+                  (when (fx>= old 0)
+                    (s32vector-set! e2s old -1)
+                    (s32vector-set! seid slot -1)
+                    (vector-set! sown slot #f)
+                    (s32vector-set! lv li (fxmax 0 (fx- (s32vector-ref lv li) 1)))
+                    (when (and (fx< (lumi-nocache-slab-lookup-surge-slot slab li old) 0)
+                               (procedure? unbind-ind-fn))
+                      (unbind-ind-fn li old))
+                    (set! (lumi-nocache-slab-surge-replacements slab)
+                      (fx+ (lumi-nocache-slab-surge-replacements slab) 1)))
+                  (when (fx= (fxand (q2-slab-mutation-guard-packed (fx>= prev 0) (fxmax 0 prev) slot q2c #t #f) 1) 1)
+                    (when (fx= (s32vector-ref seid prev) eid)
+                      (s32vector-set! seid prev -1)
+                      (vector-set! sown prev #f)
+                      (s32vector-set! lv li (fxmax 0 (fx- (s32vector-ref lv li) 1))))
+                    (s32vector-set! e2s eid -1)
+                    (when (and (fx< (lumi-nocache-slab-lookup-surge-slot slab li eid) 0)
+                               (procedure? unbind-ind-fn))
+                      (unbind-ind-fn li eid)))))
+              plans))
           ;; Pass 2: Partition plans by tier (`pri` `[0 .. pc)` vs `tail` `[pc .. tot)`),
           ;; running `N = 2` ping-pong F_NOCACHE DMA overlapped behind concurrent GPU Lloyd-Max CBs!
           (let* ((pc     (%comp-primary-cap slab))

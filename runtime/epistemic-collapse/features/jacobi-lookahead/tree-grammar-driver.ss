@@ -39,7 +39,7 @@
         (only-in "../../eagle-keg3-codec.ss" eagle-hidden-taps-vocab-size eagle-hidden-taps-lm-dtype)
         "../../eagle-tree-draft-engine.ss"
         (only-in "../../dflash-config-and-taps.ss" dflash-aligned-verify-cap)
-        (only-in "../../dflash-governance-policy.ss" lmhead-shortlist-cert-admissible? dflash-shortlist-prewarm-admissible? dflash-b1-t1-calibration-mode)
+        (only-in "../../dflash-governance-policy.ss" lmhead-shortlist-cert-admissible? dflash-shortlist-prewarm-admissible? dflash-b1-t1-calibration-mode slab-cert-kind-and-floor->rank)
         "../../dflash-block-drafter.ss" "../../speculative-roi-gate.ss" "../../trace-jit-wave-coupling.ss" "../../epistemic-context-wave-coupling.ss"
         "../structural-grammar/types.ss" "../structural-grammar/engine.ss" "../structural-grammar/streaming-ast-drafter.ss"
         (only-in "../structural-grammar/core-ir.ss" soft-shadow-bypass-dflash-admissible?)
@@ -397,8 +397,9 @@
                                       (pre-wired-expert-slab-driver-handoff-ops pdrv-s)
                                       0))
                             (crk    (if (pre-wired-expert-slab-driver? pdrv-s)
-                                      (case (pre-wired-expert-slab-driver-cert-kind pdrv-s)
-                                        ((bounded-kl) 0) ((argmax-invariant) 1) (else 2))
+                                      (slab-cert-kind-and-floor->rank
+                                        (pre-wired-expert-slab-driver-cert-kind pdrv-s)
+                                        (pre-wired-expert-slab-driver-res-mass-floor-q16 pdrv-s))
                                       2))
                             (sl-cap? #f)
                             (df-sl? (and s.dflash-opt
@@ -481,8 +482,9 @@
                                        (pre-wired-expert-slab-driver-surge-healed-count pdrv-r)
                                        0))
                             (crk     (if (pre-wired-expert-slab-driver? pdrv-r)
-                                       (case (pre-wired-expert-slab-driver-cert-kind pdrv-r)
-                                         ((bounded-kl) 0) ((argmax-invariant) 1) (else 2))
+                                       (slab-cert-kind-and-floor->rank
+                                         (pre-wired-expert-slab-driver-cert-kind pdrv-r)
+                                         (pre-wired-expert-slab-driver-res-mass-floor-q16 pdrv-r))
                                        2))
                             (df-sl?  (and s.dflash-opt
                                           (fx< (graph-tape-encoder-shortlist-buf-id tenc) 0)

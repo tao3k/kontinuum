@@ -279,20 +279,30 @@
                 (make-u8vector (fx* 256 +dev-disp-bytes+) 0) (make-u32vector 4 0) (make-u32vector 64 0)
                 (make-u32vector (fx* bd 2) 0) (make-f32vector (fx* bd 4) 0.0) (make-f32vector bd 0.0)
                 0 0 0 0 0 0 0 0 0 0 0.72 78643 +dflash-cal-b2-q16-init+ 0.5
-                (let* ((ir? (%dflash-inram-strided? prog)) (cr? (%dflash-coal-ready? prog)))
-                  (f64vector (dflash-init-tau-for-regime ir? cr? 0 2 #f) (dflash-init-tau-for-regime ir? cr? 1 2 #f) (dflash-init-tau-for-regime ir? cr? 2 2 #f)))
-                (let* ((ir? (%dflash-inram-strided? prog)) (cr? (%dflash-coal-ready? prog)))
-                  (f64vector (dflash-init-tau-for-regime ir? cr? 0 4 #f) (dflash-init-tau-for-regime ir? cr? 1 4 #f) (dflash-init-tau-for-regime ir? cr? 2 4 #f)))
-                (let* ((ir? (%dflash-inram-strided? prog)) (cr? (%dflash-coal-ready? prog)))
-                  (f64vector (dflash-init-tau-for-regime ir? cr? 0 8 #f) (dflash-init-tau-for-regime ir? cr? 1 8 #f) (dflash-init-tau-for-regime ir? cr? 2 8 #f)))
+                (let* ((ir? (%dflash-inram-strided? prog)) (cr? (%dflash-coal-ready? prog))
+                       (sl-of (lambda (ln) (dflash-shortlist-tau-prior-active? ln (fx>= fr-bid 0) kfr V))))
+                  (f64vector (dflash-init-tau-for-regime ir? cr? 0 2 (sl-of 0))
+                             (dflash-init-tau-for-regime ir? cr? 1 2 (sl-of 1))
+                             (dflash-init-tau-for-regime ir? cr? 2 2 (sl-of 2))))
+                (let* ((ir? (%dflash-inram-strided? prog)) (cr? (%dflash-coal-ready? prog))
+                       (sl-of (lambda (ln) (dflash-shortlist-tau-prior-active? ln (fx>= fr-bid 0) kfr V))))
+                  (f64vector (dflash-init-tau-for-regime ir? cr? 0 4 (sl-of 0))
+                             (dflash-init-tau-for-regime ir? cr? 1 4 (sl-of 1))
+                             (dflash-init-tau-for-regime ir? cr? 2 4 (sl-of 2))))
+                (let* ((ir? (%dflash-inram-strided? prog)) (cr? (%dflash-coal-ready? prog))
+                       (sl-of (lambda (ln) (dflash-shortlist-tau-prior-active? ln (fx>= fr-bid 0) kfr V))))
+                  (f64vector (dflash-init-tau-for-regime ir? cr? 0 8 (sl-of 0))
+                             (dflash-init-tau-for-regime ir? cr? 1 8 (sl-of 1))
+                             (dflash-init-tau-for-regime ir? cr? 2 8 (sl-of 2))))
                 (let* ((ir? (%dflash-inram-strided? prog)) (cr? (%dflash-coal-ready? prog))
                        (t16-of (lambda (lane)
-                                 (let ((b8  (dflash-init-tau-for-regime ir? cr? lane 8 #f))
-                                       (b16 (dflash-init-tau-for-regime ir? cr? lane 16 #f)))
+                                 (let* ((sl? (dflash-shortlist-tau-prior-active? lane (fx>= fr-bid 0) kfr V))
+                                        (b8  (dflash-init-tau-for-regime ir? cr? lane 8 sl?))
+                                        (b16 (dflash-init-tau-for-regime ir? cr? lane 16 sl?)))
                                    (if (and ir? cr?)
                                      (fl/ (exact->inexact
                                             (dflash-zpr-resident-coal-init-tau16-milli
-                                              #f lane
+                                              sl? lane
                                               (inexact->exact (round (fl* b8 1000.0)))
                                               (inexact->exact (round (fl* b16 1000.0)))))
                                           1000.0)
@@ -330,21 +340,23 @@
         (set! e.tau-coal-regime? cr?)
         (set! e.tau16-obs-mask 0)
         (set! e.lane2-obs 0)
-        (do ((k 0 (fx+ k 1))) ((fx>= k 3))
-          (let* ((b8  (dflash-init-tau-for-regime ir? cr? k 8 #f))
-                 (b16 (dflash-init-tau-for-regime ir? cr? k 16 #f))
-                 (t16 (if (and ir? cr?)
-                        (fl/ (exact->inexact
-                               (dflash-zpr-resident-coal-init-tau16-milli
-                                 #f k
-                                 (inexact->exact (round (fl* b8 1000.0)))
-                                 (inexact->exact (round (fl* b16 1000.0)))))
-                             1000.0)
-                        b16)))
-            (f64vector-set! e.tau-b2-by-cert  k (dflash-init-tau-for-regime ir? cr? k 2 #f))
-            (f64vector-set! e.tau-b4-by-cert  k (dflash-init-tau-for-regime ir? cr? k 4 #f))
-            (f64vector-set! e.tau-b8-by-cert  k b8)
-            (f64vector-set! e.tau-b16-by-cert k t16))))
+        (let ((vsz (eagle-hidden-taps-vocab-size e.taps)))
+          (do ((k 0 (fx+ k 1))) ((fx>= k 3))
+            (let* ((sl? (dflash-shortlist-tau-prior-active? k (fx>= e.frspec-ids-bid 0) e.K-fr vsz))
+                   (b8  (dflash-init-tau-for-regime ir? cr? k 8 sl?))
+                   (b16 (dflash-init-tau-for-regime ir? cr? k 16 sl?))
+                   (t16 (if (and ir? cr?)
+                          (fl/ (exact->inexact
+                                 (dflash-zpr-resident-coal-init-tau16-milli
+                                   sl? k
+                                   (inexact->exact (round (fl* b8 1000.0)))
+                                   (inexact->exact (round (fl* b16 1000.0)))))
+                               1000.0)
+                          b16)))
+              (f64vector-set! e.tau-b2-by-cert  k (dflash-init-tau-for-regime ir? cr? k 2 sl?))
+              (f64vector-set! e.tau-b4-by-cert  k (dflash-init-tau-for-regime ir? cr? k 4 sl?))
+              (f64vector-set! e.tau-b8-by-cert  k b8)
+              (f64vector-set! e.tau-b16-by-cert k t16)))))
       (when rebuild-roi?
         (set! e.roi-gate
           (make-speculative-roi-gate-from-policy

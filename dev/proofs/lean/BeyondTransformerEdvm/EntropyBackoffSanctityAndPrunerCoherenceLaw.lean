@@ -100,7 +100,7 @@ def safeWakeupOut (x : CalmWakeupInput) : Bool :=
 private def witnessCalmStorm : CalmWakeupInput :=
   { pauseRem := 3, backoffCur := 3, liveHMbits := 240, backoffHMbits := 280 }
 
-/-- Constructive refutation of the Phase D silicon zero-pause storm (`T2 w17 -> w18`):
+/-- Constructive refutation of the calm-entry zero-pause storm (`T2 w17 -> w18`):
     with `backoffHMbits = 280` (`0.28` bits, already calm) and `liveHMbits = 240`,
     legacy `inram-eblk-probation-wakeup?` returns `true` (cancelling `pauseRem = 3`
     on the very next wave), whereas `EBC-1` preserves the pause (`false`). -/
@@ -214,7 +214,7 @@ def safeTapPendingOut (x : TapPendingInput) : Bool :=
 private def witnessFusedTailDecode : TapPendingInput :=
   { runLm := false, batchSize := 1, fusedLmheadTailActive := true }
 
-/-- Constructive refutation of the Phase D `exact-lmhead-pruner-submit-fused!`
+/-- Constructive refutation of the `exact-lmhead-pruner-submit-fused!`
     misclassification: `runLm = false, B = 1, fusedTail = true` falsely set
     `pending-prefill-rows = 1` under legacy logic, triggering redundant ground+rollback. -/
 theorem legacy_fused_tail_tap_prefill_misclass_refuted :
@@ -276,7 +276,7 @@ def safePrunerAdmitOut (x : PrunerSurvInput) : Bool :=
 private def witnessHighSurvBlowup : PrunerSurvInput :=
   { overflowFull := false, survivors := 15515, vocabSize := 262144 }
 
-/-- Constructive refutation of the Phase D `26B Q4_K_M` pruner latch (`15,515`
+/-- Constructive refutation of the `26B Q4_K_M` high-survivor pruner latch (`15,515`
     random-gather survivors on `262K` vocab, `+4..+10 ms` slower than native `B=1`). -/
 theorem legacy_high_survivor_pruner_latch_refuted :
     ¬ (∀ x : PrunerSurvInput, decide (legacyPrunerAdmitOut x = safePrunerAdmitOut x) = true) :=

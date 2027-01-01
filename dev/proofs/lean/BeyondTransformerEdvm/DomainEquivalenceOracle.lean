@@ -25,6 +25,7 @@ import BeyondTransformerEdvm.ZeroPingPongCalibratedPrunerAndResidentDflashLaw
 import BeyondTransformerEdvm.AcceptancePreservingUnionCapAndSunkCostSpecLaw
 import BeyondTransformerEdvm.PyramidConservingSwapAndUnbiasedTau16Law
 import BeyondTransformerEdvm.EntropyBackoffSanctityAndPrunerCoherenceLaw
+import BeyondTransformerEdvm.EdvmControlPlaneSafetyAndRefutationLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -69,6 +70,7 @@ open BeyondTransformerEdvm.ZeroPingPongCalibratedPrunerAndResidentDflashLaw
 open BeyondTransformerEdvm.AcceptancePreservingUnionCapAndSunkCostSpecLaw
 open BeyondTransformerEdvm.PyramidConservingSwapAndUnbiasedTau16Law
 open BeyondTransformerEdvm.EntropyBackoffSanctityAndPrunerCoherenceLaw
+open BeyondTransformerEdvm.EdvmControlPlaneSafetyAndRefutationLaw
 
 /-- Canonical 2-bit C-ABI encoding of `ResyncAction`:
     `0 = noop`, `1 = syncPrefill`, `2 = rollbackPrefix`, `3 = purgeReset`. -/
@@ -991,6 +993,67 @@ def kontEqEbcCalibratedSunkCostB2
 def kontEqEbcResidentBackoffPause
     (isEblk : UInt8) (consec curPause : UInt64) : UInt64 :=
   UInt64.ofNat (ebcResidentBackoffEmitPause (isEblk != 0) consec.toNat curPause.toNat)
+
+@[export kont_eq_cps_smooth_pyramid_budget_mib]
+def kontEqCpsSmoothPyramidBudgetMib
+    (q3Sup q2Sup : UInt8)
+    (tram av bfl bsg bc nl ne q4k q2k prs swp : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (smoothPyramidTierBudgetMib
+      (q3Sup != 0) (q2Sup != 0)
+      tram.toNat av.toNat bfl.toNat bsg.toNat bc.toNat
+      nl.toNat ne.toNat q4k.toNat q2k.toNat prs.toNat swp.toNat)
+
+@[export kont_eq_cps_smooth_pyramid_full_cov]
+def kontEqCpsSmoothPyramidFullCov
+    (q3Sup q2Sup : UInt8)
+    (sm bc nl ne q3k q2k : UInt64) : UInt8 :=
+  if smoothPyramidTierFullCoverage
+       (q3Sup != 0) (q2Sup != 0)
+       sm.toNat bc.toNat nl.toNat ne.toNat q3k.toNat q2k.toNat
+  then 1 else 0
+
+@[export kont_eq_cps_smooth_pyramid_part_packed]
+def kontEqCpsSmoothPyramidPartPacked
+    (q3Sup q2Sup : UInt8)
+    (sm bc nl ne tk q4k q3k q2k ws : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (smoothPyramidTierPartitionPacked
+      (q3Sup != 0) (q2Sup != 0)
+      sm.toNat bc.toNat nl.toNat ne.toNat tk.toNat
+      q4k.toNat q3k.toNat q2k.toNat ws.toNat)
+
+@[export kont_eq_cps_runner_asym_bkl_admit]
+def kontEqCpsRunnerAsymBklAdmit
+    (hasCustom ex hasDrv dfOk topoOk : UInt8) (rk : UInt64) : UInt8 :=
+  if runnerAsymBklAttachAdmissible
+       (hasCustom != 0) (ex != 0) (hasDrv != 0) (dfOk != 0) (topoOk != 0) rk.toNat
+  then 1 else 0
+
+@[export kont_eq_cps_cooldown_skip_inc_admit]
+def kontEqCpsCooldownSkipIncAdmit
+    (hv hc zm op rp : UInt8) (va ca : UInt64) : UInt8 :=
+  if dflashCooldownSkipIncrementAdmissible
+       (hv != 0) (hc != 0) (zm != 0) (op != 0) (rp != 0) va.toNat ca.toNat
+  then 1 else 0
+
+@[export kont_eq_cps_q2_slab_mutation_guard]
+def kontEqCpsQ2SlabMutationGuard
+    (hasPrev : UInt8) (prev dst cap : UInt64) (reqOk inQ4 : UInt8) : UInt64 :=
+  UInt64.ofNat
+    (q2SlabMutationGuardPacked
+      (hasPrev != 0) prev.toNat dst.toNat cap.toNat (reqOk != 0) (inQ4 != 0))
+
+@[export kont_eq_cps_shortlist_tau_prior_active]
+def kontEqCpsShortlistTauPriorActive
+    (lane : UInt64) (slValid : UInt8) (kFr vocabSize : UInt64) : UInt8 :=
+  if dflashShortlistTauPriorActive lane.toNat (slValid != 0) kFr.toNat vocabSize.toNat
+  then 1 else 0
+
+@[export kont_eq_cps_slab_cert_kind_floor_rank]
+def kontEqCpsSlabCertKindFloorRank
+    (certKindCode floorQ16 : UInt64) : UInt64 :=
+  UInt64.ofNat (slabCertKindAndFloorRank certKindCode.toNat floorQ16.toNat)
 
 /-- `encodeResyncAction` is injective across all 4 `ResyncAction` constructors. -/
 theorem encode_resync_action_injective (a b : ResyncAction)

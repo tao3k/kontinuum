@@ -201,18 +201,14 @@
   (def eff-a (if (and (fx= prs 0) (fx= swp 0) (fx> own-s 0))
                (fxmin tram (fx+ raw-a own-s))
                raw-a))
-  (def smib  (ewm.ttp-pyramid-surge-budget-mib
+  (def smib  (ewm.smooth-pyramid-tier-budget-mib
                q3ok? q2ok? tram eff-a
                (ewm.oeh-adaptive-envelope-plan-base-floor-mib env)
                (ewm.oeh-adaptive-envelope-plan-surge-extra-mib env)
                bcap nl E q4k q2k prs swp))
   (def rem     (fxmax 0 (fx- E bcap)))
-  (def bud-k   (* smib 1024))
   (def full-ok?
-    (and q3ok? (fx> rem 0)
-         (or (>= bud-k (* nl rem q3k))
-             (and q2ok? (> q3k q2k) (>= bud-k (* nl rem q2k))
-                  (<= (* 4 (- rem (min rem (quotient (- bud-k (* nl rem q2k)) (* nl (- q3k q2k)))))) rem)))))
+    (ewm.smooth-pyramid-tier-full-coverage? q3ok? q2ok? smib bcap nl E q3k q2k))
   (def cur-q4  (lumi-nocache-slab-surge-cap ls))
   (def cur-q3  (lumi-nocache-slab-q3-surge-cap ls))
   (def cur-q2  (lumi-nocache-slab-q2-tail-cap ls))
@@ -223,7 +219,7 @@
                  (else 0)))
   (if (and cur-full? full-ok? (fx= prs 0) (fx= swp 0) (fx<= own-s (fx+ smib 512)))
     (values cur-q4 cur-q3 cur-q2)
-    (ewm.ttp-tri-tier-pyramid-partition q3ok? q2ok? smib bcap nl E K q4k q3k q2k ws-need)))
+    (ewm.smooth-pyramid-tier-partition q3ok? q2ok? smib bcap nl E K q4k q3k q2k ws-need)))
 
 (def (%load-or-blit-surge-plans!
        (drv : pre-wired-expert-slab-driver) (ls : lumi-nocache-slab)
@@ -264,18 +260,18 @@
             (set! t2-items (cons (vector eid slot t2s) t2-items))
             (set! nvme-ps (cons mp nvme-ps))))
         plans)
-      (def blitted
-        (if (pair? t2-items)
-          (lumi-nocache-slab-blit-t2-batch-to-surge!
-            ls l (reverse t2-items) owner-tag t2-gu t2-up t2-dn t2-gs t2-us t2-ds ufn bfn)
-          0))
-      (fx+ blitted
-           (if (pair? nvme-ps)
-             (lumi-nocache-slab-load-surge-plans!
-               ls l (pre-wired-slab-layer-gu-base-off lay)
-               (pre-wired-slab-layer-up-base-off lay) (pre-wired-slab-layer-dn-base-off lay)
-               (reverse nvme-ps) owner-tag ufn bfn)
-             0)))))
+      (let ((blitted
+              (if (pair? t2-items)
+                (lumi-nocache-slab-blit-t2-batch-to-surge!
+                  ls l (reverse t2-items) owner-tag t2-gu t2-up t2-dn t2-gs t2-us t2-ds ufn bfn)
+                0)))
+        (fx+ blitted
+             (if (pair? nvme-ps)
+               (lumi-nocache-slab-load-surge-plans!
+                 ls l (pre-wired-slab-layer-gu-base-off lay)
+                 (pre-wired-slab-layer-up-base-off lay) (pre-wired-slab-layer-dn-base-off lay)
+                 (reverse nvme-ps) owner-tag ufn bfn)
+               0))))))
 
 (def (%load-or-requant-q2-plans!
        (drv : pre-wired-expert-slab-driver) (ls : lumi-nocache-slab)

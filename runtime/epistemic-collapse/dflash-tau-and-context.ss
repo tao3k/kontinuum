@@ -11,7 +11,9 @@
         :tao3k/kontinuum/runtime/wavefront/device-program
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver? pre-wired-expert-slab-driver-for-prog
-                 pre-wired-expert-slab-driver-cert-kind)
+                 pre-wired-expert-slab-driver-cert-kind
+                 pre-wired-expert-slab-driver-res-mass-floor-q16)
+        (only-in "eagle-keg3-codec.ss" eagle-hidden-taps-vocab-size)
         (only-in "dflash-config-and-taps.ss"
                  dflash-prefill-ground-plan dflash-effective-chunk-tap-bounds
                  dflash-chunk-ground-plan dflash-tap-sample-fresh?)
@@ -97,12 +99,14 @@
                  (set! e.block-size (dflash-initial-active-block-size e.max-block-size)))
                (when (dflash-kv-regime-contraction-detected? abs-e pos)
                  (let* ((ir? (%dflash-inram-strided? e.prog))
-                        (cr? (%dflash-coal-ready? e.prog)))
+                        (cr? (%dflash-coal-ready? e.prog))
+                        (vsz (eagle-hidden-taps-vocab-size e.taps)))
                    (do ((lane 0 (fx+ lane 1))) ((fx>= lane 3))
-                     (let* ((d2  (dflash-kv-regime-tau-damp (f64vector-ref e.tau-b2-by-cert lane)  (dflash-init-tau-for-regime ir? cr? lane 2 #f)  abs-e pos))
-                            (d4  (dflash-kv-regime-tau-damp (f64vector-ref e.tau-b4-by-cert lane)  (dflash-init-tau-for-regime ir? cr? lane 4 #f)  abs-e pos))
-                            (d8  (dflash-kv-regime-tau-damp (f64vector-ref e.tau-b8-by-cert lane)  (dflash-init-tau-for-regime ir? cr? lane 8 #f)  abs-e pos))
-                            (d16 (dflash-kv-regime-tau-damp (f64vector-ref e.tau-b16-by-cert lane) (dflash-init-tau-for-regime ir? cr? lane 16 #f) abs-e pos)))
+                     (let* ((sl? (dflash-shortlist-tau-prior-active? lane (fx>= e.frspec-ids-bid 0) e.K-fr vsz))
+                            (d2  (dflash-kv-regime-tau-damp (f64vector-ref e.tau-b2-by-cert lane)  (dflash-init-tau-for-regime ir? cr? lane 2 sl?)  abs-e pos))
+                            (d4  (dflash-kv-regime-tau-damp (f64vector-ref e.tau-b4-by-cert lane)  (dflash-init-tau-for-regime ir? cr? lane 4 sl?)  abs-e pos))
+                            (d8  (dflash-kv-regime-tau-damp (f64vector-ref e.tau-b8-by-cert lane)  (dflash-init-tau-for-regime ir? cr? lane 8 sl?)  abs-e pos))
+                            (d16 (dflash-kv-regime-tau-damp (f64vector-ref e.tau-b16-by-cert lane) (dflash-init-tau-for-regime ir? cr? lane 16 sl?) abs-e pos)))
                        (let-values (((m2 m4 m8 m16) (dflash-monotone-tau-quad d2 d4 d8 d16)))
                          (f64vector-set! e.tau-b2-by-cert lane m2)
                          (f64vector-set! e.tau-b4-by-cert lane m4)
@@ -189,10 +193,9 @@
   (let ((pdrv (and prog (pre-wired-expert-slab-driver-for-prog prog))))
     (if (not (pre-wired-expert-slab-driver? pdrv))
       -1
-      (case (pre-wired-expert-slab-driver-cert-kind pdrv)
-        ((bounded-kl) 0)
-        ((argmax-invariant) 1)
-        (else 2)))))
+      (slab-cert-kind-and-floor->rank
+        (pre-wired-expert-slab-driver-cert-kind pdrv)
+        (pre-wired-expert-slab-driver-res-mass-floor-q16 pdrv)))))
 
 (def (%dflash-sync-tau-regime! (e : dflash-block-engine) (ir? : :boolean) (cr? : :boolean)) => :void
   (cond
@@ -200,19 +203,21 @@
      (set! e.tau-inram-regime? #t)
      (set! e.tau-coal-regime? #t)
      (set! e.tau16-obs-mask 0)
-     (do ((lane 0 (fx+ lane 1))) ((fx>= lane 3))
-       (let* ((b8  (dflash-init-tau-for-regime #t #t lane 8 #f))
-              (b16 (dflash-init-tau-for-regime #t #t lane 16 #f))
-              (t16 (fl/ (exact->inexact
-                          (dflash-zpr-resident-coal-init-tau16-milli
-                            #f lane
-                            (inexact->exact (round (fl* b8 1000.0)))
-                            (inexact->exact (round (fl* b16 1000.0)))))
-                        1000.0)))
-         (f64vector-set! e.tau-b2-by-cert lane (dflash-init-tau-for-regime #t #t lane 2 #f))
-         (f64vector-set! e.tau-b4-by-cert lane (dflash-init-tau-for-regime #t #t lane 4 #f))
-         (f64vector-set! e.tau-b8-by-cert lane b8)
-         (f64vector-set! e.tau-b16-by-cert lane t16))))
+     (let ((vsz (eagle-hidden-taps-vocab-size e.taps)))
+       (do ((lane 0 (fx+ lane 1))) ((fx>= lane 3))
+         (let* ((sl? (dflash-shortlist-tau-prior-active? lane (fx>= e.frspec-ids-bid 0) e.K-fr vsz))
+                (b8  (dflash-init-tau-for-regime #t #t lane 8 sl?))
+                (b16 (dflash-init-tau-for-regime #t #t lane 16 sl?))
+                (t16 (fl/ (exact->inexact
+                            (dflash-zpr-resident-coal-init-tau16-milli
+                              sl? lane
+                              (inexact->exact (round (fl* b8 1000.0)))
+                              (inexact->exact (round (fl* b16 1000.0)))))
+                          1000.0)))
+           (f64vector-set! e.tau-b2-by-cert lane (dflash-init-tau-for-regime #t #t lane 2 sl?))
+           (f64vector-set! e.tau-b4-by-cert lane (dflash-init-tau-for-regime #t #t lane 4 sl?))
+           (f64vector-set! e.tau-b8-by-cert lane b8)
+           (f64vector-set! e.tau-b16-by-cert lane t16)))))
     ((and (not ir?) e.tau-coal-regime?)
      (set! e.tau-inram-regime? #f)
      (set! e.tau-coal-regime? #f)

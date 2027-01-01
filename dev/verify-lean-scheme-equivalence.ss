@@ -148,7 +148,15 @@
         %lean-ebc-tap-prefill
         %lean-ebc-pruner-roofline
         %lean-ebc-sunk-b2
-        %lean-ebc-res-pause)
+        %lean-ebc-res-pause
+        %lean-cps-smooth-bud
+        %lean-cps-smooth-fcov
+        %lean-cps-smooth-part
+        %lean-cps-runner-bkl
+        %lean-cps-cd-skip-inc
+        %lean-cps-q2-guard
+        %lean-cps-sl-tau-prior
+        %lean-cps-slab-cert-rk)
 
 (begin-foreign
   (namespace ("tao3k/kontinuum/dev/verify-lean-scheme-equivalence#"
@@ -270,7 +278,15 @@
               %lean-ebc-tap-prefill
               %lean-ebc-pruner-roofline
               %lean-ebc-sunk-b2
-              %lean-ebc-res-pause))
+              %lean-ebc-res-pause
+              %lean-cps-smooth-bud
+              %lean-cps-smooth-fcov
+              %lean-cps-smooth-part
+              %lean-cps-runner-bkl
+              %lean-cps-cd-skip-inc
+              %lean-cps-q2-guard
+              %lean-cps-sl-tau-prior
+              %lean-cps-slab-cert-rk))
   (c-declare #<<END-C
 #include <dlfcn.h>
 #include <stdint.h>
@@ -399,6 +415,14 @@ static uint8_t  (*g_fn_ebc_tap_pf)(uint8_t, uint64_t, uint8_t) = NULL;
 static uint8_t  (*g_fn_ebc_prn_rf)(uint8_t, uint64_t, uint64_t) = NULL;
 static uint8_t  (*g_fn_ebc_sunk_b2)(uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
 static uint64_t (*g_fn_ebc_res_pause)(uint8_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_cps_smooth_bud)(uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint8_t  (*g_fn_cps_smooth_fcov)(uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_cps_smooth_part)(uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint8_t  (*g_fn_cps_runner_bkl)(uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint64_t) = NULL;
+static uint8_t  (*g_fn_cps_cd_skip_inc)(uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_cps_q2_guard)(uint8_t, uint64_t, uint64_t, uint64_t, uint8_t, uint8_t) = NULL;
+static uint8_t  (*g_fn_cps_sl_tau_prior)(uint64_t, uint8_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_cps_slab_cert_rk)(uint64_t, uint64_t) = NULL;
 
 static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     if (g_fn_resync != NULL) return 1;
@@ -544,6 +568,14 @@ static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     g_fn_ebc_prn_rf   = dlsym(h, "kont_eq_ebc_pruner_roofline_survivor");
     g_fn_ebc_sunk_b2  = dlsym(h, "kont_eq_ebc_calibrated_sunk_cost_b2");
     g_fn_ebc_res_pause = dlsym(h, "kont_eq_ebc_resident_backoff_pause");
+    g_fn_cps_smooth_bud  = dlsym(h, "kont_eq_cps_smooth_pyramid_budget_mib");
+    g_fn_cps_smooth_fcov = dlsym(h, "kont_eq_cps_smooth_pyramid_full_cov");
+    g_fn_cps_smooth_part = dlsym(h, "kont_eq_cps_smooth_pyramid_part_packed");
+    g_fn_cps_runner_bkl  = dlsym(h, "kont_eq_cps_runner_asym_bkl_admit");
+    g_fn_cps_cd_skip_inc = dlsym(h, "kont_eq_cps_cooldown_skip_inc_admit");
+    g_fn_cps_q2_guard    = dlsym(h, "kont_eq_cps_q2_slab_mutation_guard");
+    g_fn_cps_sl_tau_prior = dlsym(h, "kont_eq_cps_shortlist_tau_prior_active");
+    g_fn_cps_slab_cert_rk = dlsym(h, "kont_eq_cps_slab_cert_kind_floor_rank");
     return (g_fn_resync && g_fn_root_w && g_fn_horizon &&
             g_fn_scratch && g_fn_ewma && g_fn_regime &&
             g_fn_sc3_ucap && g_fn_quot_acc && g_fn_coexist && g_fn_latent &&
@@ -578,7 +610,10 @@ static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
             g_fn_acp_ucap && g_fn_acp_spec_fl && g_fn_acp_tau_st && g_fn_acp_sunk_b2 &&
             g_fn_pcs_swap && g_fn_pcs_tau16 && g_fn_pcs_frspec && g_fn_pcs_tshift &&
             g_fn_ebc_wake && g_fn_ebc_poll && g_fn_ebc_tap_pf && g_fn_ebc_prn_rf &&
-            g_fn_ebc_sunk_b2 && g_fn_ebc_res_pause) ? 1 : 0;
+            g_fn_ebc_sunk_b2 && g_fn_ebc_res_pause &&
+            g_fn_cps_smooth_bud && g_fn_cps_smooth_fcov && g_fn_cps_smooth_part &&
+            g_fn_cps_runner_bkl && g_fn_cps_cd_skip_inc && g_fn_cps_q2_guard &&
+            g_fn_cps_sl_tau_prior && g_fn_cps_slab_cert_rk) ? 1 : 0;
 }
 
 static int64_t kont_call_resync(int so, int es, int cg, int64_t db, int64_t da, int64_t tp) {
@@ -1029,6 +1064,37 @@ static int64_t kont_call_ebc_sunk_b2(int rzm, int sunk, int64_t aw, int64_t p1, 
 static int64_t kont_call_ebc_res_pause(int ie, int64_t cc, int64_t cp) {
     return (int64_t)g_fn_ebc_res_pause((uint8_t)ie, (uint64_t)cc, (uint64_t)cp);
 }
+static int64_t kont_call_cps_smooth_bud(int q3s, int q2s, int64_t tram, int64_t av, int64_t bfl, int64_t bsg,
+                                        int64_t bc, int64_t nl, int64_t ne, int64_t q4k, int64_t q2k,
+                                        int64_t prs, int64_t swp) {
+    return (int64_t)g_fn_cps_smooth_bud((uint8_t)q3s, (uint8_t)q2s, (uint64_t)tram, (uint64_t)av, (uint64_t)bfl,
+                                        (uint64_t)bsg, (uint64_t)bc, (uint64_t)nl, (uint64_t)ne, (uint64_t)q4k,
+                                        (uint64_t)q2k, (uint64_t)prs, (uint64_t)swp);
+}
+static int64_t kont_call_cps_smooth_fcov(int q3s, int q2s, int64_t sm, int64_t bc, int64_t nl, int64_t ne, int64_t q3k, int64_t q2k) {
+    return (int64_t)g_fn_cps_smooth_fcov((uint8_t)q3s, (uint8_t)q2s, (uint64_t)sm, (uint64_t)bc, (uint64_t)nl,
+                                         (uint64_t)ne, (uint64_t)q3k, (uint64_t)q2k);
+}
+static int64_t kont_call_cps_smooth_part(int q3s, int q2s, int64_t sm, int64_t bc, int64_t nl, int64_t ne,
+                                         int64_t tk, int64_t q4k, int64_t q3k, int64_t q2k, int64_t ws) {
+    return (int64_t)g_fn_cps_smooth_part((uint8_t)q3s, (uint8_t)q2s, (uint64_t)sm, (uint64_t)bc, (uint64_t)nl,
+                                         (uint64_t)ne, (uint64_t)tk, (uint64_t)q4k, (uint64_t)q3k, (uint64_t)q2k, (uint64_t)ws);
+}
+static int64_t kont_call_cps_runner_bkl(int hc, int ex, int hd, int df, int tp, int64_t rk) {
+    return (int64_t)g_fn_cps_runner_bkl((uint8_t)hc, (uint8_t)ex, (uint8_t)hd, (uint8_t)df, (uint8_t)tp, (uint64_t)rk);
+}
+static int64_t kont_call_cps_cd_skip_inc(int hv, int hc, int zm, int op, int rp, int64_t va, int64_t ca) {
+    return (int64_t)g_fn_cps_cd_skip_inc((uint8_t)hv, (uint8_t)hc, (uint8_t)zm, (uint8_t)op, (uint8_t)rp, (uint64_t)va, (uint64_t)ca);
+}
+static int64_t kont_call_cps_q2_guard(int hp, int64_t prev, int64_t dst, int64_t cap, int rok, int iq4) {
+    return (int64_t)g_fn_cps_q2_guard((uint8_t)hp, (uint64_t)prev, (uint64_t)dst, (uint64_t)cap, (uint8_t)rok, (uint8_t)iq4);
+}
+static int64_t kont_call_cps_sl_tau_prior(int64_t lane, int slv, int64_t kfr, int64_t vsz) {
+    return (int64_t)g_fn_cps_sl_tau_prior((uint64_t)lane, (uint8_t)slv, (uint64_t)kfr, (uint64_t)vsz);
+}
+static int64_t kont_call_cps_slab_cert_rk(int64_t ckc, int64_t flq) {
+    return (int64_t)g_fn_cps_slab_cert_rk((uint64_t)ckc, (uint64_t)flq);
+}
 END-C
 )
   (define %oracle-load! (c-lambda (UTF-8-string UTF-8-string) int "kont_oracle_load"))
@@ -1149,7 +1215,15 @@ END-C
   (define %lean-ebc-tap-prefill (c-lambda (int int64 int) int64 "kont_call_ebc_tap_pf"))
   (define %lean-ebc-pruner-roofline (c-lambda (int int64 int64) int64 "kont_call_ebc_prn_rf"))
   (define %lean-ebc-sunk-b2 (c-lambda (int int int64 int64 int64 int64 int64) int64 "kont_call_ebc_sunk_b2"))
-  (define %lean-ebc-res-pause (c-lambda (int int64 int64) int64 "kont_call_ebc_res_pause")))
+  (define %lean-ebc-res-pause (c-lambda (int int64 int64) int64 "kont_call_ebc_res_pause"))
+  (define %lean-cps-smooth-bud (c-lambda (int int int64 int64 int64 int64 int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_cps_smooth_bud"))
+  (define %lean-cps-smooth-fcov (c-lambda (int int int64 int64 int64 int64 int64 int64) int64 "kont_call_cps_smooth_fcov"))
+  (define %lean-cps-smooth-part (c-lambda (int int int64 int64 int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_cps_smooth_part"))
+  (define %lean-cps-runner-bkl (c-lambda (int int int int int int64) int64 "kont_call_cps_runner_bkl"))
+  (define %lean-cps-cd-skip-inc (c-lambda (int int int int int int64 int64) int64 "kont_call_cps_cd_skip_inc"))
+  (define %lean-cps-q2-guard (c-lambda (int int64 int64 int64 int int) int64 "kont_call_cps_q2_guard"))
+  (define %lean-cps-sl-tau-prior (c-lambda (int64 int int64 int64) int64 "kont_call_cps_sl_tau_prior"))
+  (define %lean-cps-slab-cert-rk (c-lambda (int64 int64) int64 "kont_call_cps_slab_cert_rk")))
 
 (def (%lcg-next (s : :fixnum)) => :fixnum
   (fxand (fx+ (fx* (fxand s #x7fffff) 1103515245) 12345) #x3fffffff))
@@ -2509,8 +2583,106 @@ END-C
                   (ewm.ebc-resident-backoff-emit-pause ie? cc cp)
                   (%lean-ebc-res-pause (if ie? 1 0) cc cp)
                   (list ie? cc cp)))
+          ;; 119. `smoothPyramidTierBudgetMib`
+          (let* ((q3s? (fx= (next-r! 4) 0))
+                 (q2s? (not (fx= (next-r! 5) 0)))
+                 (tram (vector-ref '#(0 16384 24576 32768 49152 65536) (next-r! 6)))
+                 (av   (if (fx= tram 0) 0 (next-r! (fx+ tram 1))))
+                 (bfl  (next-r! 10000))
+                 (bsg  (next-r! 8000))
+                 (bc   (next-r! 32))
+                 (nl   (vector-ref '#(0 24 30 40 48) (next-r! 5)))
+                 (ne   (vector-ref '#(16 64 128 256) (next-r! 4)))
+                 (q2k  (vector-ref '#(0 1360 1986 2048) (next-r! 4)))
+                 (q4k  (fx+ q2k (next-r! 1600)))
+                 (prs  (if (fx= (next-r! 6) 0) 1 0))
+                 (swp  (if (fx= (next-r! 6) 0) 1 0)))
+            (chk! "smooth-pyramid-tier-budget-mib"
+                  (ewm.smooth-pyramid-tier-budget-mib (not q3s?) q2s? tram av bfl bsg bc nl ne q4k q2k prs swp)
+                  (%lean-cps-smooth-bud (if (not q3s?) 1 0) (if q2s? 1 0) tram av bfl bsg bc nl ne q4k q2k prs swp)
+                  (list (not q3s?) q2s? tram av bfl bsg bc nl ne q4k q2k prs swp)))
+          ;; 120. `smoothPyramidTierFullCoverage`
+          (let* ((q3s? (not (fx= (next-r! 5) 0)))
+                 (q2s? (not (fx= (next-r! 5) 0)))
+                 (sm   (next-r! 16000))
+                 (bc   (next-r! 32))
+                 (nl   (vector-ref '#(0 24 30 40) (next-r! 4)))
+                 (ne   (vector-ref '#(16 64 128 256) (next-r! 4)))
+                 (q2k  (vector-ref '#(0 1360 1986) (next-r! 3)))
+                 (q3k  (fx+ q2k (next-r! 1200))))
+            (chk! "smooth-pyramid-tier-full-coverage"
+                  (if (ewm.smooth-pyramid-tier-full-coverage? q3s? q2s? sm bc nl ne q3k q2k) 1 0)
+                  (%lean-cps-smooth-fcov (if q3s? 1 0) (if q2s? 1 0) sm bc nl ne q3k q2k)
+                  (list q3s? q2s? sm bc nl ne q3k q2k)))
+          ;; 121. `smoothPyramidTierPartitionPacked`
+          (let* ((q3s? (not (fx= (next-r! 5) 0)))
+                 (q2s? (not (fx= (next-r! 5) 0)))
+                 (sm   (next-r! 16000))
+                 (bc   (next-r! 32))
+                 (nl   (vector-ref '#(0 24 30 40) (next-r! 4)))
+                 (ne   (vector-ref '#(16 64 128 256) (next-r! 4)))
+                 (tk   (vector-ref '#(2 4 8) (next-r! 3)))
+                 (q2k  (vector-ref '#(0 1360 1986) (next-r! 3)))
+                 (q3k  (fx+ q2k (next-r! 900)))
+                 (q4k  (fx+ q3k (next-r! 900)))
+                 (ws   (next-r! 260)))
+            (chk! "smooth-pyramid-tier-partition-packed"
+                  (ewm.smooth-pyramid-tier-partition-packed q3s? q2s? sm bc nl ne tk q4k q3k q2k ws)
+                  (%lean-cps-smooth-part (if q3s? 1 0) (if q2s? 1 0) sm bc nl ne tk q4k q3k q2k ws)
+                  (list q3s? q2s? sm bc nl ne tk q4k q3k q2k ws)))
+          ;; 122. `runnerAsymBklAttachAdmissible`
+          (let* ((hc? (fx= (next-r! 2) 1))
+                 (ex? (fx= (next-r! 2) 1))
+                 (hd? (fx= (next-r! 2) 1))
+                 (df? (fx= (next-r! 2) 1))
+                 (tp? (fx= (next-r! 2) 1))
+                 (rk  (next-r! 4)))
+            (chk! "runner-asym-bkl-attach-admissible"
+                  (if (ewm.runner-asym-bkl-attach-admissible? hc? ex? hd? df? tp? rk) 1 0)
+                  (%lean-cps-runner-bkl (if hc? 1 0) (if ex? 1 0) (if hd? 1 0) (if df? 1 0) (if tp? 1 0) rk)
+                  (list hc? ex? hd? df? tp? rk)))
+          ;; 123. `dflashCooldownSkipIncrementAdmissible`
+          (let* ((hv? (fx= (next-r! 2) 1))
+                 (hc? (fx= (next-r! 2) 1))
+                 (zm? (fx= (next-r! 2) 1))
+                 (op? (fx= (next-r! 2) 1))
+                 (rp? (fx= (next-r! 2) 1))
+                 (va  (next-r! 4))
+                 (ca  (next-r! 4)))
+            (chk! "dflash-cooldown-skip-increment-admissible"
+                  (if (ewm.dflash-cooldown-skip-increment-admissible? hv? hc? zm? op? rp? va ca) 1 0)
+                  (%lean-cps-cd-skip-inc (if hv? 1 0) (if hc? 1 0) (if zm? 1 0) (if op? 1 0) (if rp? 1 0) va ca)
+                  (list hv? hc? zm? op? rp? va ca)))
+          ;; 124. `q2SlabMutationGuardPacked`
+          (let* ((hp?  (fx= (next-r! 2) 1))
+                 (prev (next-r! 130))
+                 (dst  (next-r! 130))
+                 (cap  (next-r! 130))
+                 (rok? (fx= (next-r! 2) 1))
+                 (iq4? (fx= (next-r! 2) 1)))
+            (chk! "q2-slab-mutation-guard-packed"
+                  (ewm.q2-slab-mutation-guard-packed hp? prev dst cap rok? iq4?)
+                  (%lean-cps-q2-guard (if hp? 1 0) prev dst cap (if rok? 1 0) (if iq4? 1 0))
+                  (list hp? prev dst cap rok? iq4?)))
+          ;; 125. `dflashShortlistTauPriorActive`
+          (let* ((lane (next-r! 4))
+                 (slv? (fx= (next-r! 2) 1))
+                 (vsz  (vector-ref '#(0 32000 65536 131072 151936 262144) (next-r! 6)))
+                 (kfr  (vector-ref '#(0 8192 16384 32768 65536 88064 262144) (next-r! 7))))
+            (chk! "dflash-shortlist-tau-prior-active"
+                  (if (ewm.dflash-shortlist-tau-prior-active? lane slv? kfr vsz) 1 0)
+                  (%lean-cps-sl-tau-prior lane (if slv? 1 0) kfr vsz)
+                  (list lane slv? kfr vsz)))
+          ;; 126. `slabCertKindAndFloorRank`
+          (let* ((ckc  (next-r! 5))
+                 (cks  (vector-ref '#(bounded-kl argmax-invariant zero-ulp-exact custom-q16 unknown-cert) ckc))
+                 (flq  (vector-ref '#(0 39322 45430 52428 52429 58982 65535 65536 70000) (next-r! 9))))
+            (chk! "slab-cert-kind-and-floor-rank"
+                  (ewm.slab-cert-kind-and-floor->rank cks flq)
+                  (%lean-cps-slab-cert-rk ckc flq)
+                  (list cks flq)))
           (lp (fx+ i 1))))
-      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=118 samples_per_law=" samples
+      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=126 samples_per_law=" samples
                  " total_checks=" total " mismatches=" mismatches)
       total)))
 

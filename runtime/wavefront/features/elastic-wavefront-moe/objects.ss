@@ -24,7 +24,8 @@
         "./calibrated-pruner-and-resident-dflash-policy.ss"
         "./acceptance-preserving-union-cap-policy.ss"
         "./pyramid-conserving-swap-policy.ss"
-        "./entropy-backoff-sanctity-policy.ss")
+        "./entropy-backoff-sanctity-policy.ss"
+        "./control-plane-safety-policy.ss")
 
 (export DecodeElasticWavefrontMoeExports
         EnableDecodeElasticWavefrontMoe)
@@ -58,7 +59,8 @@
       (CalibratedPrunerAndResidentDflashPolicy. := CalibratedPrunerAndResidentDflashPolicy.)
       (AcceptancePreservingUnionCapPolicy. := AcceptancePreservingUnionCapPolicy.)
       (PyramidConservingSwapPolicy. := PyramidConservingSwapPolicy.)
-      (EntropyBackoffSanctityPolicy. := EntropyBackoffSanctityPolicy.)))
+      (EntropyBackoffSanctityPolicy. := EntropyBackoffSanctityPolicy.)
+      (ControlPlaneSafetyPolicy. := ControlPlaneSafetyPolicy.)))
 
 (def (EnableDecodeElasticWavefrontMoe (inherited :~ object?))
   (.o (:: self inherited)
