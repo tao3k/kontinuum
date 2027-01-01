@@ -711,19 +711,19 @@
                           #t))
                        (else #f))))
                  ;; `run-span!`: speculative open-span wave loop.
-                 ;; Recurrent GDN state is snapshotted strictly on `eff-vn >= 2` waves via
-                 ;; `pb-set-pre-multi-token-hook!` (`open-span-recur-snapshot-required?`),
-                 ;; eliminating 100% of redundant 30-layer GDN blit CBs on `B = 1` open-span steps.
+                 ;; Recurrent GDN `pos0` snapshots are fused directly inside the wave/commit CB
+                 ;; (`pb-set-save-snap-on-commit!`: `%emit-snap-rec!` when `ro-gdn?=#f`, or
+                 ;; coalesced `live -> snap` blits inside `gpu-prog-commit-wave-1cb!` when `ro-gdn?=#t`),
+                 ;; eliminating 100% of separate pre-wave `gpu-prog-recur-snapshot!` Metal CBs (`3 CB -> 2 CB`)!
                  (lambda (cur-tok max-n on-tok! flush-wave! stop?-fn warm-continue? on-extra-tok!-opt)
                    (let ((p0 (:- (gpu-prog-pos prog) :fixnum))
-                         (set-hook! (.@ jl pb-set-pre-multi-token-hook!)))
+                         (set-snap! (.@ jl pb-set-save-snap-on-commit!)))
                      (when df-ok? (sgov! df egov) (att! ws df))
                      (agrm! ws #f #f #f)
                      (unless (or warm-continue? inited?) (beg! ws))
                      (when df-ok? (rb! df p0) (sync! df))
                      (dynamic-wind
-                       (lambda ()
-                         (set-hook! ws (and has-rec? (lambda () (gpu-prog-recur-snapshot! prog)))))
+                       (lambda () (when has-rec? (set-snap! ws #t)))
                        (lambda ()
                          (let lp ((cur cur-tok) (em 0) (wvs 0))
                            (if (or (fx>= em max-n) (stop?-fn))
@@ -769,4 +769,4 @@
                                          (when df-ok? (rb! df (:- (gpu-prog-pos prog) :fixnum)))
                                          (fx+ wvs 1))
                                        (lp (s32vector-ref acc (fx- n-acc 1)) (fx+ em n-acc) (fx+ wvs 1))))))))))
-                       (lambda () (set-hook! ws #f))))))))))))
+                       (lambda () (when has-rec? (set-snap! ws #f)))))))))))))

@@ -40,14 +40,28 @@
                  tape-handle-rebind-admissible?)
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver-layers
+                 pre-wired-expert-slab-driver-staging pre-wired-expert-slab-driver-split-up
+                 pre-wired-expert-slab-driver-mass-floor-q16
                  pre-wired-expert-slab-driver-inram-strided? pre-wired-expert-slab-driver-gg-batch-cap
                  pre-wired-expert-slab-driver-residency-stratum
                  pre-wired-expert-slab-driver-prewarm-inram-ind-cache!
                  pre-wired-expert-slab-driver-prewarm-coal-pf-cache!
-                 pre-wired-slab-layer pre-wired-slab-layer-router-end
+                 pre-wired-slab-layer pre-wired-slab-layer-layer-idx pre-wired-slab-layer-router-end
                  pre-wired-slab-layer-moe-gu-op
                  pre-wired-slab-layer-dense-lo pre-wired-slab-layer-dense-hi
-                 pre-wired-slab-layer-merge-lo)
+                 pre-wired-slab-layer-merge-lo
+                 pre-wired-slab-layer-b-hm pre-wired-slab-layer-b-top-ids pre-wired-slab-layer-b-top-w
+                 pre-wired-slab-layer-b-moe-act pre-wired-slab-layer-b-ym
+                 pre-wired-slab-layer-H pre-wired-slab-layer-ff-e
+                 pre-wired-slab-layer-n-experts pre-wired-slab-layer-top-k pre-wired-slab-layer-act-kind)
+        (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-transient-staging
+                 pre-wired-transient-staging? pre-wired-transient-staging-ind-table)
+        (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-split-moe-ops
+                 pre-wired-split-up-staging? pre-wired-split-up-staging-ind-table)
+        (only-in :tao3k/kontinuum/runtime/wavefront/expert-slab-hot-reload-ind
+                 expert-slab-ind-table? expert-slab-ind-prewarm-sb-cache!)
+        (only-in :tao3k/kontinuum/runtime/wavefront/expert-slab-split-ind
+                 expert-slab-split-ind-table? expert-slab-split-ind-prewarm-sb-cache!)
         (only-in :tao3k/kontinuum/runtime/wavefront/residency-stratum-governor
                  pre-wired-residency-stratum-ctx? pre-wired-residency-stratum-ctx-inram-strided)
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-inram-strided
@@ -431,6 +445,7 @@
                                     '(1 2 4 8 16)))
                                 c-pos)))
                           (lambda () (gpu-prog-set-oopp-compacted! prog old-comp?)))))))
+                (begin
                 (for-each
                   (lambda (spec)
                     (let* ((bw (car spec)) (lin? (cadr spec)) (lm-last? (caddr spec))
@@ -469,7 +484,72 @@
                               (lambda (ph) (with-super32-fn cs32 tenc lm-last? lin? bw ph body))
                               '(256 400 1088 1536))))
                         (body))))
-                  '((1 #f #t) (1 #t #t) (2 #f #t) (3 #f #t) (4 #f #t) (5 #f #t) (6 #f #t) (7 #f #t) (8 #f #t) (12 #f #t) (16 #f #t) (16 #f #f) (32 #f #f) (32 #f #t) (64 #f #f) (64 #f #t)))))
+                  '((1 #f #t) (1 #t #t) (2 #f #t) (3 #f #t) (4 #f #t) (5 #f #t) (6 #f #t) (7 #f #t) (8 #f #t) (12 #f #t) (16 #f #t) (16 #f #f) (32 #f #f) (32 #f #t) (64 #f #f) (64 #f #t)))
+                ;; Over-RAM `stage-slot 0 -> 1` template clone + compile-only `sb-cache` prewarm:
+                ;; eliminates `47-97 ms` Turn-1 Wave-0 & Wave-1 Over-RAM superblock compile stalls!
+                (gpu-prog-set-stage-slot! prog 0)
+                (let* ((rb0   (gpu-prog-runtime-bufs prog))
+                       (tok0  (:- (vector-ref rb0 0) :fixnum))
+                       (plan0 (:- (vector-ref rb0 1) :fixnum))
+                       (oopp0 (:- (vector-ref rb0 8) :fixnum)))
+                  (gpu-prog-set-stage-slot! prog 1)
+                  (let* ((rb1   (gpu-prog-runtime-bufs prog))
+                         (tok1  (:- (vector-ref rb1 0) :fixnum))
+                         (plan1 (:- (vector-ref rb1 1) :fixnum))
+                         (oopp1 (:- (vector-ref rb1 8) :fixnum))
+                         (ht    (graph-tape-encoder-tape-cache tenc))
+                         (swaps (let ((base (list (cons tok0 tok1) (cons plan0 plan1))))
+                                  (if (and (fx>= oopp0 0) (fx>= oopp1 0)) (cons (cons oopp0 oopp1) base) base)))
+                         (to-add '()))
+                    (hash-for-each
+                      (lambda (k tpl)
+                        (when (and (clone-eligible?-fn k tok0)
+                                   (compiled-tape-template? tpl)
+                                   (tape-handle-rebind-admissible?
+                                     (compiled-tape-template-n-dispatches tpl)
+                                     (u8vector-length (compiled-tape-template-tape-u8 tpl))
+                                     tok0 tok1 plan0 plan1 oopp0 oopp1))
+                          (let ((k1 (let rep ((xs k) (i 0))
+                                      (cond ((null? xs) '())
+                                            ((fx= i 10) (cons tok1 (cdr xs)))
+                                            (else (cons (car xs) (rep (cdr xs) (fx+ i 1))))))))
+                            (unless (hash-get ht k1)
+                              (set! to-add (cons (cons k1 (graph-tape-clone-template-with-dag! tpl swaps)) to-add))))))
+                      ht)
+                    (for-each (lambda (p) (hash-put! ht (car p) (cdr p))) to-add)))
+                (gpu-prog-set-stage-slot! prog 0)
+                (let* ((sb-ws (if fast-warm? '(1 2) '(1 2 4)))
+                       (fl0   (pre-wired-expert-slab-driver-mass-floor-q16 drv))
+                       (stg   (pre-wired-expert-slab-driver-staging drv))
+                       (itbl  (and (pre-wired-transient-staging? stg)
+                                   (pre-wired-transient-staging-ind-table stg)))
+                       (sup   (pre-wired-expert-slab-driver-split-up drv))
+                       (stbl  (and (pre-wired-split-up-staging? sup)
+                                   (pre-wired-split-up-staging-ind-table sup))))
+                  (when (expert-slab-ind-table? itbl)
+                    (set! (gpu-program-last-plan-linear? prog) #f)
+                    (set! ncmp (fx+ ncmp
+                                    (expert-slab-ind-prewarm-sb-cache!
+                                      itbl prog tenc lays sb-ws 0 nops 0 #t 0 fl0 fl0 #f
+                                      pre-wired-slab-layer-layer-idx pre-wired-slab-layer-moe-gu-op
+                                      pre-wired-slab-layer-merge-lo pre-wired-slab-layer-b-hm
+                                      pre-wired-slab-layer-b-top-ids pre-wired-slab-layer-b-top-w
+                                      pre-wired-slab-layer-b-moe-act pre-wired-slab-layer-b-ym
+                                      pre-wired-slab-layer-H pre-wired-slab-layer-ff-e
+                                      pre-wired-slab-layer-n-experts pre-wired-slab-layer-top-k
+                                      pre-wired-slab-layer-act-kind))))
+                  (when (expert-slab-split-ind-table? stbl)
+                    (set! (gpu-program-last-plan-linear? prog) #f)
+                    (set! ncmp (fx+ ncmp
+                                    (expert-slab-split-ind-prewarm-sb-cache!
+                                      stbl prog tenc lays sb-ws 0 nops 0 #t 0 fl0 fl0 1
+                                      pre-wired-slab-layer-layer-idx pre-wired-slab-layer-moe-gu-op
+                                      pre-wired-slab-layer-merge-lo pre-wired-slab-layer-b-hm
+                                      pre-wired-slab-layer-b-top-ids pre-wired-slab-layer-b-top-w
+                                      pre-wired-slab-layer-b-moe-act pre-wired-slab-layer-b-ym
+                                      pre-wired-slab-layer-H pre-wired-slab-layer-ff-e
+                                      pre-wired-slab-layer-n-experts pre-wired-slab-layer-top-k
+                                      pre-wired-slab-layer-act-kind))))))))
             (lambda ()
               (gpu-prog-set-stage-slot! prog old-slot)
               (set! (gpu-program-wave-save-recur-in? prog) old-save)

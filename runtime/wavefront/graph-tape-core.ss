@@ -16,6 +16,8 @@
                  DefaultDispatchPolicy. derive-adaptive-dispatch-policy default-dispatch-residency-governor)
         (only-in :tao3k/kontinuum/std/algorithms/expert-slab-single-cb-and-cold-boot-policy
                  amx-verify-gqa-pos-tier)
+        (only-in :tao3k/kontinuum/std/algorithms/concurrent-tape-dag
+                 make-dag-access make-dag-node dag-mutable-device-handle?)
         "graph-dispatch-spec.ss"
         "unified-wave-compiler.ss")
 
@@ -370,10 +372,19 @@
       (let ((p-cp (and (fx> stride 0) (fx= (fxand stride 15) 0)
                        (%pso enc 1 "mg_oopp_copy_rows_b"))))
         (if (save-recur-compute-copy-admissible? stride (and p-cp #t))
-          (let ((base (%emit-tg! enc p-cp B 1 1 256 1 1
-                        (list (list 0 src-h 0) (list 1 dst-h 0))
-                        (list (list 2 (fxquotient stride 4))))))
-            (tape-patch-record-batch-mul! col (fx+ base 8) 1))
+          (let* ((r0   (graph-tape-encoder-tape-len enc))
+                 (base (%emit-tg! enc p-cp B 1 1 256 1 1
+                         (list (list 0 src-h 0) (list 1 dst-h 0))
+                         (list (list 2 (fxquotient stride 4))))))
+            (tape-patch-record-batch-mul! col (fx+ base 8) 1)
+            ;; Exact Coffman-Bernstein DAG node (`R:{src-h}, W:{dst-h}, hard-fence?: #f`):
+            ;; eliminates 60-96 conservative barriers per Hybrid-GDN/PLE speculative wave
+            ;; so `copy_qkv || copy_ba`, `copy_ba || gdn_conv || gdn_l2`, and `copy_h4 || k || v`.
+            (graph-tape-dag-set-node! enc r0
+              (make-dag-node
+                (if (dag-mutable-device-handle? src-h) (list (make-dag-access src-h 'all)) '())
+                (if (dag-mutable-device-handle? dst-h) (list (make-dag-access dst-h 'all)) '())
+                #f)))
           (tape-patch-record-batch-mul! col (fx+ (%emit-rec! enc +gpu-disp-blit-copy+ 0 nb 0 0 0 0 0 (list (list 0 src-h 0) (list 1 dst-h 0)) '()) 8) stride))))))
 (def (%emit-snap-rec! enc gdn-readonly?)
   (let ((rb (%rt-bufs enc)))

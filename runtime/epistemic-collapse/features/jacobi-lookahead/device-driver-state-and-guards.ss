@@ -9,7 +9,8 @@
 ;;; calibration, and Shannon MTP ROI governance — re-exported transparently by
 ;;; `device-driver.ss`.
 
-(import :tao3k/kontinuum/runtime/emmu-kv/types
+(import :std/sync/concurrent
+        :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/runtime/emmu-kv/tree
         (only-in :tao3k/kontinuum/std/decoding/objects kv-regime-b1-recal-required?)
         :tao3k/kontinuum/runtime/wavefront/device-program
@@ -61,6 +62,8 @@
   jacobi-device-set-b1-cooldown-stash-fn!
   jacobi-device-set-non-mtp-postsync-fn!
   jacobi-device-set-non-mtp-post-cooldown-stash-fn!
+  jacobi-device-set-save-snap-on-commit!
+  jacobi-device-save-snap-on-commit?
   jacobi-ro-gdn-linear-ple-admissible?
   jacobi-mtp-roi-admit-policy?
   jacobi-device-mtp-roi-admit?
@@ -616,6 +619,17 @@
                                             2800)))
                             (shannon-mtp-adaptive-verify-width p-bp delta-bp hw-cap max-rollout))))))
         (fxmin (fxmax 1 hw-cap) (fxmax (fxmin 2 hw-cap) w-opt))))))
+
+(def +jacobi-save-snap-on-commit+ (make-concurrent-table 16 eq? eq?-hash))
+
+(def (jacobi-device-set-save-snap-on-commit! (drv : jacobi-device-driver) (on? : :boolean)) => :void
+  (if on?
+    (concurrent-table-set! +jacobi-save-snap-on-commit+ drv #t)
+    (concurrent-table-delete! +jacobi-save-snap-on-commit+ drv))
+  (void))
+
+(def (jacobi-device-save-snap-on-commit? (drv : jacobi-device-driver)) => :boolean
+  (and (concurrent-table-ref +jacobi-save-snap-on-commit+ drv #f) #t))
 
 (def (jacobi-device-mtp-in-cooldown? (drv : jacobi-device-driver)) => :boolean
   (using (d drv :- jacobi-device-driver)

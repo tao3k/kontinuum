@@ -513,21 +513,24 @@
   (let ((ro-m (gpu-program-wave-gdn-readonly? prog)))
     (%submit-recur-copy! prog #f (and ro-m (not (equal? ro-m 0))))))
 
-(def (%run-recur-replay-core! prog n-acc include-restore? (plan-u8-opt #f) (needs-compact? #f))
+(def (%run-recur-replay-core! prog n-acc include-restore? (plan-u8-opt #f) (needs-compact? #f) (save-snap? #f))
   (%ensure-recur-scanned! prog)
   (when include-restore? (%ple-restore-host! prog))
   (cond
     ((or (<= n-acc 0) (null? (gpu-program-recur-entries prog))) 0)
     ((or (not (gpu-program-recur-inputs-saved? prog)) (> n-acc (gpu-program-recur-wave-B prog))) -4)
     (else
-     (let* ((ro-m  (gpu-program-wave-gdn-readonly? prog))
-            (ro?   (and ro-m (not (equal? ro-m 0))))
-            (pos0  (gpu-program-recur-snap-pos0 prog))
-            (plan-b (%active-plan-buf prog))
-            (cmp?  (and needs-compact? plan-u8-opt (>= (u8vector-length plan-u8-opt) +emmu-kv-plan-bytes+)))
-            (cache (gpu-program-recur-tape-cache prog))
-            (key   (list 'replay include-restore? ro? cmp? n-acc plan-b))
-            (hit   (hash-get cache key))
+     (let* ((ro-m     (gpu-program-wave-gdn-readonly? prog))
+            (ro?      (and ro-m (not (equal? ro-m 0))))
+            (do-snap? (and save-snap? ro?))
+            (pos0     (gpu-program-recur-snap-pos0 prog))
+            (plan-b   (%active-plan-buf prog))
+            (cmp?     (and needs-compact? plan-u8-opt (>= (u8vector-length plan-u8-opt) +emmu-kv-plan-bytes+)))
+            (cache    (gpu-program-recur-tape-cache prog))
+            (key      (if do-snap?
+                        (list 'replay include-restore? ro? cmp? n-acc plan-b #t)
+                        (list 'replay include-restore? ro? cmp? n-acc plan-b)))
+            (hit      (hash-get cache key))
             (entry
               (or hit
                   (let* ((ops     (%ensure-ops-vec! prog)) (nops (vector-length ops))
@@ -541,6 +544,16 @@
                                         (let ((e (car xs)))
                                           (if (and ro? (vector-ref e 2)) (lp (cdr xs) acc) (lp (cdr xs) (cons e acc))))))
                                     '()))
+                         ;; Fused 1-CB open-span snapshot (`do-snap? = #t` with `ro? = #t`):
+                         ;; verify left GDN `live` untouched at `pos0`, so prepending GDN `live -> snap`
+                         ;; blits into the SAME coalesced `MTLBlitCommandEncoder` eliminates the separate
+                         ;; pre-wave `gpu-prog-recur-snapshot!` Metal CB (`3 CB -> 2 CB`, `0-ULP` rewind!).
+                         (spairs  (if do-snap?
+                                    (let lp ((xs (gpu-program-recur-entries prog)) (acc '()))
+                                      (if (null? xs) (reverse acc)
+                                        (let ((e (car xs)))
+                                          (if (vector-ref e 2) (lp (cdr xs) (cons e acc)) (lp (cdr xs) acc)))))
+                                    '()))
                          (p-cmp   (if cmp? (gpu-prog-resolve-pso! prog 1 "mg_compact_rows_by_plan" -1 0 0 0 0) -1))
                          (p-ple   (gpu-prog-resolve-pso! prog 1 "mg_ple_gate_and_conv_b" -1 0 0 0 0))
                          (p-conv   (gpu-prog-resolve-pso! prog 1 "mg_gdn_conv1d_silu_b" -1 0 0 0 0))
@@ -548,11 +561,12 @@
                          (p-b1     (gpu-prog-resolve-pso! prog 1 "mg_gdn_recurrence_b1" -1 0 0 0 0))
                          (p-narrow (gpu-prog-resolve-pso! prog 1 "mg_gdn_recurrence_narrow_b" -1 0 0 0 0))
                          (p-wide   (gpu-prog-resolve-pso! prog 1 "mg_gdn_recurrence_b" -1 0 0 0 0))
-                         (tape     (make-u8vector (* (max 16 (+ (length rpairs) (* n-gdn 5) 16)) +dev-disp-bytes+) 0))
+                         (tape     (make-u8vector (* (max 16 (+ (length rpairs) (length spairs) (* n-gdn 5) 16)) +dev-disp-bytes+) 0))
                          (nd 0) (gi 0) (pos-offs '())
                          (gdn-convs '()) (gdn-l2s '()) (gdn-recs '())
                          (hw (lambda (w) (if (= w #xFFFFFFFF) +dev-buf-dummy+ (bitwise-ior +dev-buf-weight+ w)))))
                     (for-each (lambda (e) (%write-blit-copy! tape nd (vector-ref e 1) (vector-ref e 0)) (set! nd (+ nd 1))) rpairs)
+                    (for-each (lambda (e) (%write-blit-copy! tape nd (vector-ref e 0) (vector-ref e 1)) (set! nd (+ nd 1))) spairs)
                     (do ((i 0 (+ i 1))) ((= i nops))
                       (let* ((op (vector-ref ops i)) (k (u32vector-ref op 0)))
                         (cond
@@ -596,28 +610,32 @@
   (%run-recur-replay-core! prog n-acc #t #f #f))
 
 ;; Single-CB fused tree/partial wave commit: combines `mg_kv_compact_tree` +
-;; recurrent restore blits + recurrent replay into ONE submitted tape & wait.
-(def (gpu-prog-commit-wave-1cb! prog n-acc include-restore? plan-u8-opt needs-compact? run-replay?)
+;; recurrent restore/snapshot blits + recurrent replay into ONE submitted tape & wait.
+(def (gpu-prog-commit-wave-1cb! prog n-acc include-restore? plan-u8-opt needs-compact? run-replay?
+                                (save-snap-before-replay? #f))
   (%ensure-recur-scanned! prog)
   (let* ((do-cmp? (and needs-compact? plan-u8-opt (>= (u8vector-length plan-u8-opt) +emmu-kv-plan-bytes+)))
          (do-rep? (and run-replay? (> n-acc 0) (pair? (gpu-program-recur-entries prog)))))
     (cond
       ((and (not do-cmp?) (not do-rep?)) 0)
-      ((not do-cmp?) (%run-recur-replay-core! prog n-acc include-restore? #f #f))
+      ((not do-cmp?) (%run-recur-replay-core! prog n-acc include-restore? #f #f save-snap-before-replay?))
       ((not do-rep?) (gpu-prog-compact-emuu-kv-plan! prog plan-u8-opt))
       ((or (not (gpu-program-recur-inputs-saved? prog)) (> n-acc (gpu-program-recur-wave-B prog))) -4)
       (else
        (when include-restore? (%ple-restore-host! prog))
-       (let* ((ro-m    (gpu-program-wave-gdn-readonly? prog))
-              (ro?     (and ro-m (not (equal? ro-m 0))))
-              (pos0    (gpu-program-recur-snap-pos0 prog))
-              (plan-b  (%active-plan-buf prog))
-              (comp?   (gpu-program-oopp-compacted? prog))
-              (lkv     (gpu-program-layer-emuu-kv-pos prog))
-              (alidx   (gpu-program-oopp-attn-lidx prog))
-              (cache   (gpu-program-recur-tape-cache prog))
-              (ckey    (list 'commit-1cb include-restore? ro? comp? n-acc plan-b))
-              (hit     (hash-get cache ckey))
+       (let* ((ro-m     (gpu-program-wave-gdn-readonly? prog))
+              (ro?      (and ro-m (not (equal? ro-m 0))))
+              (do-snap? (and save-snap-before-replay? ro?))
+              (pos0     (gpu-program-recur-snap-pos0 prog))
+              (plan-b   (%active-plan-buf prog))
+              (comp?    (gpu-program-oopp-compacted? prog))
+              (lkv      (gpu-program-layer-emuu-kv-pos prog))
+              (alidx    (gpu-program-oopp-attn-lidx prog))
+              (cache    (gpu-program-recur-tape-cache prog))
+              (ckey     (if do-snap?
+                          (list 'commit-1cb include-restore? ro? comp? n-acc plan-b #t)
+                          (list 'commit-1cb include-restore? ro? comp? n-acc plan-b)))
+              (hit      (hash-get cache ckey))
               (entry
                 (or hit
                     (let* ((ops     (%ensure-ops-vec! prog)) (nops (vector-length ops))
@@ -630,6 +648,11 @@
                                         (if (null? xs) (reverse acc)
                                           (let ((e (car xs))) (if (and ro? (vector-ref e 2)) (lp (cdr xs) acc) (lp (cdr xs) (cons e acc))))))
                                       '()))
+                           (spairs  (if do-snap?
+                                      (let lp ((xs (gpu-program-recur-entries prog)) (acc '()))
+                                        (if (null? xs) (reverse acc)
+                                          (let ((e (car xs))) (if (vector-ref e 2) (lp (cdr xs) (cons e acc)) (lp (cdr xs) acc)))))
+                                      '()))
                            (p-kv    (gpu-prog-resolve-pso! prog 1 "mg_kv_compact_tree" -1 0 0 0 0))
                            (p-cmp   (gpu-prog-resolve-pso! prog 1 "mg_compact_rows_by_plan" -1 0 0 0 0))
                            (p-ple   (gpu-prog-resolve-pso! prog 1 "mg_ple_gate_and_conv_b" -1 0 0 0 0))
@@ -638,12 +661,13 @@
                            (p-b1     (gpu-prog-resolve-pso! prog 1 "mg_gdn_recurrence_b1" -1 0 0 0 0))
                            (p-narrow (gpu-prog-resolve-pso! prog 1 "mg_gdn_recurrence_narrow_b" -1 0 0 0 0))
                            (p-wide   (gpu-prog-resolve-pso! prog 1 "mg_gdn_recurrence_b" -1 0 0 0 0))
-                           (tape     (make-u8vector (* (+ (length rpairs) (* n-gdn 5) 64) +dev-disp-bytes+) 0))
+                           (tape     (make-u8vector (* (+ (length rpairs) (length spairs) (* n-gdn 5) 64) +dev-disp-bytes+) 0))
                            (nd 0) (gi 0) (qkv-i 0)
                            (pos-offs '()) (pov-offs '())
                            (gdn-convs '()) (gdn-l2s '()) (gdn-recs '())
                            (hw (lambda (w) (if (= w #xFFFFFFFF) +dev-buf-dummy+ (bitwise-ior +dev-buf-weight+ w)))))
                       (for-each (lambda (e) (%write-blit-copy! tape nd (vector-ref e 1) (vector-ref e 0)) (set! nd (+ nd 1))) rpairs)
+                      (for-each (lambda (e) (%write-blit-copy! tape nd (vector-ref e 0) (vector-ref e 1)) (set! nd (+ nd 1))) spairs)
                       (do ((i 0 (+ i 1))) ((= i nops))
                         (let* ((op (vector-ref ops i)) (k (u32vector-ref op 0)))
                           (cond

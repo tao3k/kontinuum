@@ -56,6 +56,7 @@
   expert-slab-ind-set-min-live-per-layer!
   %ind-effective-min-live
   expert-slab-ind-assemble-superblock!
+  expert-slab-ind-prewarm-sb-cache!
   expert-slab-ind-run-superblock!
   expert-slab-b1-safe-floor-q16
   expert-slab-ind-close!
@@ -629,6 +630,93 @@
                 (values tape cur p0v p1v ok-tpl? #f))))
           (values tape cur p0v p1v ok-tpl? #f))))))
 
+(def (%ind-resolve-cached-sb!
+       (tbl : expert-slab-ind-table) (enc : graph-tape-encoder)
+       (lvec : :vector) (s : :fixnum) (e : :fixnum) (B : :fixnum)
+       (blk-lo : :fixnum) (blk-hi : :fixnum) (pos0 : :fixnum) (blk-lm? : :boolean) (akb : :fixnum)
+       (fl-root-q16 : :fixnum) (fl-spec-q16 : :fixnum) (save-x? : :boolean)
+       (lay-idx-fn : :procedure) (lay-gu-op-fn : :procedure) (lay-merge-lo-fn : :procedure)
+       (lay-b-hm-fn : :procedure) (lay-b-ids-fn : :procedure) (lay-b-w-fn : :procedure)
+       (lay-b-act-fn : :procedure) (lay-b-ym-fn : :procedure)
+       (lay-H-fn : :procedure) (lay-ffe-fn : :procedure) (lay-E-fn : :procedure)
+       (lay-K-fn : :procedure) (lay-act-fn : :procedure)
+       (u-cap : :fixnum) (surge-1cb? : :boolean))
+  (using (t tbl :- expert-slab-ind-table)
+    (def rev (fx+ (object-state-revision (graph-tape-encoder-lib-state enc))
+                  (object-state-revision (graph-tape-encoder-tape-state enc))))
+    (def full-lv? (fx>= (%ind-effective-min-live tbl fl-spec-q16) t.n-experts))
+    (when (or (not (eq? enc t.sb-cache-enc)) (not (fx= rev t.sb-cache-rev)))
+      (hash-clear! t.sb-cache) (set! t.sb-cache-enc enc) (set! t.sb-cache-rev rev))
+    (let* ((rw (graph-tape-encoder-op-rewriter enc)) (ph (graph-tape-encoder-post-op-hook enc))
+           (rb-fn (graph-tape-encoder-runtime-bufs-fn enc)) (rb (and rb-fn (rb-fn)))
+           (rb-at (lambda (i) (if (and (vector? rb) (fx> (vector-length rb) i)) (vector-ref rb i) -1)))
+           (slot-rbs (list (rb-at 0) (rb-at 1) (rb-at 3) (rb-at 8)))
+           (skey (list B s e blk-lo blk-hi blk-lm? akb fl-root-q16 fl-spec-q16 save-x? u-cap surge-1cb?
+                       (fx> t.q2-surge-cap-extra 0) full-lv?
+                       (and rw (car rw)) (and ph (car ph)) (graph-tape-rewriter-subtags enc)
+                       (graph-tape-encoder-shortlist-buf-id enc) (graph-tape-encoder-shortlist-len enc)
+                       (graph-tape-encoder-moe-verify-count enc) (graph-tape-encoder-moe-confine-buf-id enc)))
+           (key (cons slot-rbs skey)) (bkey (cons 'slot-base skey)) (ent (hash-get t.sb-cache key)))
+      (cond
+        (ent
+         (let ((u (vector-ref ent 0)))
+           (apply-tape-pos-patches! u (vector-ref ent 2) (vector-ref ent 3) pos0)
+           (values u (vector-ref ent 1) (vector-ref ent 4))))
+        ((let* ((base (hash-get t.sb-cache bkey))
+                (swaps (and (vector? base) (build-slot-rebind-pairs (vector-ref base 0) slot-rbs %ind-h-dev))))
+           (and swaps (cons base swaps)))
+         => (lambda (hit)
+              (let* ((be (vector-ref (car hit) 1)) (nC (vector-ref be 1))
+                     (uC (clone-raw-tape-u8-rebind-handles (vector-ref be 0) nC (cdr hit)))
+                     (p0C (vector-ref be 2)) (p1C (vector-ref be 3)) (cC (vector-ref be 4)))
+                (hash-put! t.sb-cache key (vector uC nC p0C p1C cC))
+                (concurrent-table-set! +ind-sb-slot-clones+ tbl
+                  (fx+ (:- (concurrent-table-ref +ind-sb-slot-clones+ tbl 0) :fixnum) 1))
+                (apply-tape-pos-patches! uC p0C p1C pos0) (values uC nC cC))))
+        (else
+         (let-values (((tA nA p0v p1v ok-tpl? c?)
+                       (expert-slab-ind-assemble-superblock!
+                         tbl enc lvec s e B blk-lo blk-hi pos0 blk-lm? akb fl-root-q16 fl-spec-q16 save-x?
+                         lay-idx-fn lay-gu-op-fn lay-merge-lo-fn lay-b-hm-fn lay-b-ids-fn lay-b-w-fn
+                         lay-b-act-fn lay-b-ym-fn lay-H-fn lay-ffe-fn lay-E-fn lay-K-fn lay-act-fn u-cap surge-1cb?)))
+           (if ok-tpl?
+             (let* ((uA (make-u8vector (fx* (fx+ nA 34) +dev-disp-bytes+) 0)) (ent (vector uA nA p0v p1v c?)))
+               (subu8vector-move! tA 0 (fx* nA +dev-disp-bytes+) uA 0)
+               (hash-put! t.sb-cache key ent)
+               (unless (hash-get t.sb-cache bkey) (hash-put! t.sb-cache bkey (vector slot-rbs ent)))
+               (values uA nA c?))
+             (values tA nA c?))))))))
+
+;; Compile-only Over-RAM Fused-GU `sb-cache` prewarm (`stage-slot 0` compile + O(nd) `0 -> 1` clone, 0 GPU submits).
+(def (expert-slab-ind-prewarm-sb-cache!
+       (tbl : expert-slab-ind-table) prog (enc : graph-tape-encoder) (lvec : :vector)
+       (widths : :list) (blk-lo : :fixnum) (blk-hi : :fixnum) (pos0 : :fixnum) (blk-lm? : :boolean)
+       (akb : :fixnum) (fl-root-q16 : :fixnum) (fl-spec-q16 : :fixnum) (save-x? : :boolean)
+       (lay-idx-fn : :procedure) (lay-gu-op-fn : :procedure) (lay-merge-lo-fn : :procedure)
+       (lay-b-hm-fn : :procedure) (lay-b-ids-fn : :procedure) (lay-b-w-fn : :procedure)
+       (lay-b-act-fn : :procedure) (lay-b-ym-fn : :procedure)
+       (lay-H-fn : :procedure) (lay-ffe-fn : :procedure) (lay-E-fn : :procedure)
+       (lay-K-fn : :procedure) (lay-act-fn : :procedure)
+       (u-cap : :fixnum := 0) (surge-1cb? : :boolean := #f)) => :fixnum
+  (let ((nl (vector-length lvec)) (old-s (:- (gpu-program-stage-slot prog) :fixnum)) (warmed 0))
+    (if (or (expert-slab-ind-table-closed? tbl) (fx<= nl 0)) 0
+      (dynamic-wind void
+        (lambda ()
+          (for-each
+            (lambda (bw)
+              (when (and (fixnum? bw) (fx>= bw 1) (fx<= bw 16))
+                (for-each (lambda (sl)
+                            (gpu-prog-set-stage-slot! prog sl)
+                            (%ind-resolve-cached-sb! tbl enc lvec 0 (fx- nl 1) bw blk-lo blk-hi pos0 blk-lm? akb
+                              fl-root-q16 fl-spec-q16 save-x? lay-idx-fn lay-gu-op-fn lay-merge-lo-fn
+                              lay-b-hm-fn lay-b-ids-fn lay-b-w-fn lay-b-act-fn lay-b-ym-fn
+                              lay-H-fn lay-ffe-fn lay-E-fn lay-K-fn lay-act-fn u-cap surge-1cb?)
+                            (set! warmed (fx+ warmed 1)))
+                          '(0 1))))
+            widths)
+          warmed)
+        (lambda () (gpu-prog-set-stage-slot! prog old-s))))))
+
 ;; Execute contiguous super-block `[s .. e]` using zero-allocation cached templates + O(1) `pos0` patch.
 (def (expert-slab-ind-run-superblock!
        (tbl : expert-slab-ind-table) prog (enc : graph-tape-encoder)
@@ -645,73 +733,17 @@
     (def ext-nd (if (pair? tail-tape-pair) (:- (cdr tail-tape-pair) :fixnum) 0))
     (def comp?  (let ((cf (graph-tape-encoder-oopp-compacted-fn enc))) (and cf (cf))))
     (def use-c? (and (fx<= B 16) (not comp?) (fx<= ext-nd 32)))
-    (def rev    (fx+ (object-state-revision (graph-tape-encoder-lib-state enc))
-                     (object-state-revision (graph-tape-encoder-tape-state enc))))
-    (def full-lv? (fx>= (%ind-effective-min-live tbl fl-spec-q16) t.n-experts))
-    (when (and use-c? (or (not (eq? enc t.sb-cache-enc)) (not (fx= rev t.sb-cache-rev))))
-      (hash-clear! t.sb-cache)
-      (set! t.sb-cache-enc enc)
-      (set! t.sb-cache-rev rev))
     (let-values (((tape base-nd conc?)
-                  (if (not use-c?)
+                  (if use-c?
+                    (%ind-resolve-cached-sb! tbl enc lvec s e B blk-lo blk-hi pos0 blk-lm? akb fl-root-q16 fl-spec-q16 save-x?
+                      lay-idx-fn lay-gu-op-fn lay-merge-lo-fn lay-b-hm-fn lay-b-ids-fn lay-b-w-fn
+                      lay-b-act-fn lay-b-ym-fn lay-H-fn lay-ffe-fn lay-E-fn lay-K-fn lay-act-fn u-cap surge-1cb?)
                     (let-values (((u n _p0 _p1 _ok c?)
                                   (expert-slab-ind-assemble-superblock!
                                     tbl enc lvec s e B blk-lo blk-hi pos0 blk-lm? akb fl-root-q16 fl-spec-q16 save-x?
                                     lay-idx-fn lay-gu-op-fn lay-merge-lo-fn lay-b-hm-fn lay-b-ids-fn lay-b-w-fn
-                                    lay-b-act-fn lay-b-ym-fn lay-H-fn lay-ffe-fn lay-E-fn lay-K-fn lay-act-fn
-                                    u-cap surge-1cb?)))
-                      (values u n c?))
-                    (let* ((rw    (graph-tape-encoder-op-rewriter enc))
-                           (ph    (graph-tape-encoder-post-op-hook enc))
-                           (rb-fn (graph-tape-encoder-runtime-bufs-fn enc))
-                           (rb    (and rb-fn (rb-fn)))
-                           (rb-at (lambda (i) (if (and (vector? rb) (fx> (vector-length rb) i)) (vector-ref rb i) -1)))
-                           (slot-rbs (list (rb-at 0) (rb-at 1) (rb-at 3) (rb-at 8)))
-                           (skey  (list B s e blk-lo blk-hi blk-lm? akb fl-root-q16 fl-spec-q16 save-x? u-cap surge-1cb?
-                                        (fx> t.q2-surge-cap-extra 0) full-lv?
-                                        (and rw (car rw)) (and ph (car ph)) (graph-tape-rewriter-subtags enc)
-                                        (graph-tape-encoder-shortlist-buf-id enc) (graph-tape-encoder-shortlist-len enc)
-                                        (graph-tape-encoder-moe-verify-count enc) (graph-tape-encoder-moe-confine-buf-id enc)))
-                           (key   (cons slot-rbs skey))
-                           (bkey  (cons 'slot-base skey))
-                           (ent   (hash-get t.sb-cache key)))
-                      (cond
-                        (ent
-                         (let ((u (vector-ref ent 0)))
-                           (apply-tape-pos-patches! u (vector-ref ent 2) (vector-ref ent 3) pos0)
-                           (values u (vector-ref ent 1) (vector-ref ent 4))))
-                        ((let* ((base (hash-get t.sb-cache bkey))
-                                (swaps (and (vector? base)
-                                            (build-slot-rebind-pairs (vector-ref base 0) slot-rbs %ind-h-dev))))
-                           (and swaps (cons base swaps)))
-                         => (lambda (hit)
-                              (let* ((be  (vector-ref (car hit) 1))
-                                     (nC  (vector-ref be 1))
-                                     (uC  (clone-raw-tape-u8-rebind-handles (vector-ref be 0) nC (cdr hit)))
-                                     (p0C (vector-ref be 2))
-                                     (p1C (vector-ref be 3))
-                                     (cC  (vector-ref be 4)))
-                                (hash-put! t.sb-cache key (vector uC nC p0C p1C cC))
-                                (concurrent-table-set! +ind-sb-slot-clones+ tbl
-                                  (fx+ (:- (concurrent-table-ref +ind-sb-slot-clones+ tbl 0) :fixnum) 1))
-                                (apply-tape-pos-patches! uC p0C p1C pos0)
-                                (values uC nC cC))))
-                        (else
-                         (let-values (((tA nA p0v p1v ok-tpl? c?)
-                                       (expert-slab-ind-assemble-superblock!
-                                         tbl enc lvec s e B blk-lo blk-hi pos0 blk-lm? akb fl-root-q16 fl-spec-q16 save-x?
-                                         lay-idx-fn lay-gu-op-fn lay-merge-lo-fn lay-b-hm-fn lay-b-ids-fn lay-b-w-fn
-                                         lay-b-act-fn lay-b-ym-fn lay-H-fn lay-ffe-fn lay-E-fn lay-K-fn lay-act-fn
-                                         u-cap surge-1cb?)))
-                           (if ok-tpl?
-                             (let* ((uA  (make-u8vector (fx* (fx+ nA 34) +dev-disp-bytes+) 0))
-                                    (ent (vector uA nA p0v p1v c?)))
-                               (subu8vector-move! tA 0 (fx* nA +dev-disp-bytes+) uA 0)
-                               (hash-put! t.sb-cache key ent)
-                               (unless (hash-get t.sb-cache bkey)
-                                 (hash-put! t.sb-cache bkey (vector slot-rbs ent)))
-                               (values uA nA c?))
-                             (values tA nA c?)))))))))
+                                    lay-b-act-fn lay-b-ym-fn lay-H-fn lay-ffe-fn lay-E-fn lay-K-fn lay-act-fn u-cap surge-1cb?)))
+                      (values u n c?)))))
       (def tb-bar (if (and (fx> ext-nd 0) conc? (dag-tape-concurrent? (car tail-tape-pair) ext-nd)) 1 0))
       (def sub-nd (fx+ base-nd (fx+ tb-bar ext-nd)))
       (when (fx> ext-nd 0)
@@ -745,27 +777,18 @@
       (set! t.closed? #t)
       (when prog
         (do ((l 0 (fx+ l 1))) ((fx>= l t.n-layers))
-          (when (fx>= (s32vector-ref t.e2addr-gu-bufs l) 0)
-            (gpu-prog-free-buf! prog (s32vector-ref t.e2addr-gu-bufs l)) (s32vector-set! t.e2addr-gu-bufs l -1))
-          (when (fx>= (s32vector-ref t.e2addr-dn-bufs l) 0)
-            (gpu-prog-free-buf! prog (s32vector-ref t.e2addr-dn-bufs l)) (s32vector-set! t.e2addr-dn-bufs l -1))
-          (when (fx>= (s32vector-ref t.eff-w-bufs l) 0)
-            (gpu-prog-free-buf! prog (s32vector-ref t.eff-w-bufs l)) (s32vector-set! t.eff-w-bufs l -1)))
+          (for-each (lambda (v) (when (fx>= (s32vector-ref v l) 0) (gpu-prog-free-buf! prog (s32vector-ref v l)) (s32vector-set! v l -1)))
+                    (list t.e2addr-gu-bufs t.e2addr-dn-bufs t.eff-w-bufs)))
         (when (fx>= t.save-x-buf 0) (gpu-prog-free-buf! prog t.save-x-buf) (set! t.save-x-buf -1))
         (expert-slab-coal-ind-close! t.coal-st prog)
         (when (fx>= t.miss-flag-buf 0) (gpu-prog-free-buf! prog t.miss-flag-buf) (set! t.miss-flag-buf -1)))))
   (void))
 
 (def (expert-slab-ind-stats tbl) => :list
-  (if (not (expert-slab-ind-table? tbl))
-    '()
+  (if (not (expert-slab-ind-table? tbl)) '()
     (using (t tbl :- expert-slab-ind-table)
-      `((ind-fast-1cb-hits      . ,t.fast-1cb-hits)
-        (ind-fast-1cb-fallbacks . ,t.fast-1cb-fallbacks)
-        (ind-superblock-hits    . ,t.superblock-hits)
-        (ind-superblock-misses  . ,t.superblock-misses)
-        (ind-last-miss-layer    . ,t.last-miss-layer)
-        (ind-dag-tapes          . ,t.dag-tapes)
-        (ind-dag-bars-emit      . ,t.dag-bars-emit)
-        (ind-dag-bars-saved     . ,t.dag-bars-saved)
-        (ind-sb-slot-clones     . ,(concurrent-table-ref +ind-sb-slot-clones+ tbl 0))))))
+      `((ind-fast-1cb-hits . ,t.fast-1cb-hits) (ind-fast-1cb-fallbacks . ,t.fast-1cb-fallbacks)
+        (ind-superblock-hits . ,t.superblock-hits) (ind-superblock-misses . ,t.superblock-misses)
+        (ind-last-miss-layer . ,t.last-miss-layer) (ind-dag-tapes . ,t.dag-tapes)
+        (ind-dag-bars-emit . ,t.dag-bars-emit) (ind-dag-bars-saved . ,t.dag-bars-saved)
+        (ind-sb-slot-clones . ,(concurrent-table-ref +ind-sb-slot-clones+ tbl 0))))))

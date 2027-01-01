@@ -316,7 +316,10 @@
           (dynamic-wind
             (lambda () (graph-tape-set-shortlist! tenc sl-buf v-sh))
             (lambda ()
-              (let* ((_snap (when is-rec? (gpu-prog-recur-snapshot! prog)))
+              ;; When `is-rec?` and `B >= 2` (guaranteed by `multi-field-grouped-wave-admissible?`),
+              ;; `gpu-prog-begin-wave! ... save-rec=1` already fuses `%emit-snap-rec!` at `op-start = 0`
+              ;; inside the single wave CB (`2 CB -> 1 CB`, -50% GDN snapshot blits, 0 extra GPU wait!).
+              (let* ((_snap (when (and is-rec? (fx<= B 1)) (gpu-prog-recur-snapshot! prog)))
                      (r2 (%with-phase-cert prog 'stage-b-shortlist
                            (lambda ()
                              (let* ((r0 (gpu-prog-begin-wave! prog tokB B (if is-rec? 1 0) #f))

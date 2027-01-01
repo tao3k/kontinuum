@@ -86,6 +86,8 @@
   jacobi-device-set-b1-cooldown-stash-fn!
   jacobi-device-set-non-mtp-postsync-fn!
   jacobi-device-set-non-mtp-post-cooldown-stash-fn!
+  jacobi-device-set-save-snap-on-commit!
+  jacobi-device-save-snap-on-commit?
   jacobi-ro-gdn-linear-ple-admissible?
   jacobi-device-driver-stats
   JacobiDeviceDriver.)
@@ -548,12 +550,15 @@
                              (new-p (if trunc? (fx+ pos0 n-acc) (emmu-kv-commit-result-new-spine-len cres)))
                              (need-rep? (and d.has-rec? (fx> eff-n 1) (or ro-gdn? (fx< n-acc eff-n)))))
                     ;; Single-CB fused commit (`0 CBs` on full linear accept, `1 CB` on partial/tree!)
+                    ;; When open-span rewind is active under `ro-gdn?`, fold GDN `live -> snap` blits
+                    ;; directly into this single commit CB (`3 CB -> 2 CB`, `0-ULP` rewind fidelity!).
                     (if (or ncmp? need-rep?)
                       (begin
                         (gpu-prog-set-pos! prog pos0)
                         (gpu-prog-commit-wave-1cb!
                           prog n-acc need-rep?
-                          (emmu-kv-tree-state-plan-u8 st) ncmp? need-rep?))
+                          (emmu-kv-tree-state-plan-u8 st) ncmp? need-rep?
+                          (and ro-gdn? (jacobi-device-save-snap-on-commit? d))))
                       (gpu-prog-advance-ple-host! prog))
                     (gpu-prog-set-pos! prog new-p)
                     (let* ((w-us    (flmax 1.0 (fl- (%now-us) t0)))

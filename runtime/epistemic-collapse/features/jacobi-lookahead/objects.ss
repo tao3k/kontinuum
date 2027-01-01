@@ -141,6 +141,9 @@
       (pb-attach-entropy-sync! := pb-session-attach-entropy-sync!)
       (pb-attach-b1-prepare! := pb-session-attach-b1-prepare!)
       (pb-set-pre-multi-token-hook! := pb-session-set-pre-multi-token-hook!)
+      (pb-set-save-snap-on-commit! :=
+        (lambda (ws on?)
+          (jacobi-device-set-save-snap-on-commit! (epistemic-wave-session-jdrv ws) on?)))
       (postwave-entropy-poll-required? := postwave-entropy-poll-required?)
       (pb-set-escape-directive! :=
         (lambda (ws ban-toks (ttl 1) (force-tok -1) (delta 14.0))

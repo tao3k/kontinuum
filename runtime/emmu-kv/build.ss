@@ -268,6 +268,7 @@
         "features/epistemic-mmu/arena"
         "features/epistemic-mmu/expert-vm"
         "features/graph-kv-session/session"
+        "tier-dram-bank-policy"
         "tier-dram-bank"
         "convergence-zerospill-wave"
         "ctx-governed-wave"

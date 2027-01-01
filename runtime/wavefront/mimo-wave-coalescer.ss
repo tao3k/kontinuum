@@ -15,6 +15,8 @@
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/algorithms/entropy-tree-governor
         (only-in :tao3k/kontinuum/std/algorithms/serving-acceleration-policy mcone-wave-requires-lmhead?)
+        (only-in :tao3k/kontinuum/std/lease/single-authority-corouting-and-mcone-bulk-prefill
+                 nd9-mcone-gdn-bulk-prefill-admissible?)
         :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/runtime/emmu-kv/tree
         "device-program.ss"
@@ -331,16 +333,39 @@
                               (gpu-prog-release-tickets! prog)
                               (gpu-prog-end-wave! prog c 0 1 #f meta4)))
                           (pf-lp (fx+ pos c))))))))
-              (let ((gdn-seed #f))
+              (let ((gdn-seed #f)
+                    (w0-bcast '()))
                 (when gdn-bank
-                  (%mimo-gdn-bank-broadcast-prefix! prog gdn-bank K)
+                  (let* ((max-s0   (let lp ((b 0) (m 0))
+                                     (if (fx>= b K) m
+                                       (lp (fx+ b 1) (fxmax m (s32vector-length (vector-ref rvecs b)))))))
+                         (bulk-ok? (and (not pre-seeded)
+                                        (nd9-mcone-gdn-bulk-prefill-admissible?
+                                          #t (and (gpu-prog-has-ple? prog) #t) #t K N max-s0 S P min-cap))))
+                    (cond
+                      (bulk-ok?
+                       ;; Reverse bulk prefill runs lane `K-1` directly from live GDN state and
+                       ;; overwrites `gdn-bank[K-1]`, so only lanes `0 .. K-2` need prefix broadcast!
+                       (when (fx> K 1)
+                         (%mimo-gdn-bank-broadcast-prefix! prog gdn-bank (fx- K 1)))
+                       (set! gdn-seed (mimo-try-gdn-reverse-bulk-suffix-prefill! prog tenc gdn-bank rvecs K N P S min-cap))
+                       (unless gdn-seed
+                         (if (%mimo-gdn-bank-w0-fuse-admissible? gdn-bank K)
+                           (set! w0-bcast (%mimo-gdn-bank-make-broadcast-entries gdn-bank K))
+                           (%mimo-gdn-bank-broadcast-prefix! prog gdn-bank K))))
+                      (pre-seeded
+                       (%mimo-gdn-bank-broadcast-prefix! prog gdn-bank K))
+                      ((%mimo-gdn-bank-w0-fuse-admissible? gdn-bank K)
+                       ;; Defer Wave-0 prefix broadcast into Wave-0 compute CB (`2 CB -> 1 CB`)
+                       ;; strictly within the silicon-proven `<= 16`-blit envelope!
+                       (set! w0-bcast (%mimo-gdn-bank-make-broadcast-entries gdn-bank K)))
+                      (else
+                       (%mimo-gdn-bank-broadcast-prefix! prog gdn-bank K))))
                   (when pooled?
                     (let ((pool (:- gdn-pool-opt banked-gdn-pool)))
                       (banked-gdn-pool-mark-blitted! pool prog K)
                       (unless (banked-gdn-pool-wave-zero-admissible? pool prog K)
                         (error "mimo-coalescer-run-continuous-queue!: pooled GDN wave-0 blit invariant failed" K))))
-                  (unless pre-seeded
-                    (set! gdn-seed (mimo-try-gdn-reverse-bulk-suffix-prefill! prog tenc gdn-bank rvecs K N P S min-cap)))
                   (set! prev-rw (%mimo-gdn-bank-install-rewriter! tenc gdn-bank mask-box))
                   (set! installed? #t))
                 (do ((b 0 (fx+ b 1))) ((fx>= b K)) (u32vector-set! job-id b b))
@@ -351,7 +376,8 @@
                                   (begin (do ((b 0 (fx+ b 1))) ((fx>= b K)) (s32vector-set! toks b (s32vector-ref (vector-ref rvecs b) 0)))
                                          (values 0 0 0 0.0))))))
                   (let loop ((w w0) (dec-w dw0) (tot-gen tg0) (dec-ms dm0) (nan-c 0)
-                             (next-job K) (recycled 0) (compacts 0) (act-sum (fx* w0 K)) (blit-ms 0.0))
+                             (next-job K) (recycled 0) (compacts 0) (act-sum (fx* w0 K)) (blit-ms 0.0)
+                             (pend-bcast w0-bcast))
                 => mimo-queue-report
                 ;; 2a. Recycle any finished lane `b` immediately from pending queue (`depths[b] := 0`)!
                 (let-values (((nj r-cnt r-lanes)
@@ -369,9 +395,10 @@
                                       (s32vector-set! toks b (s32vector-ref (vector-ref rvecs nj) 0))
                                       (rlp (fx+ b 1) (fx+ nj 1) (fx+ rc 1) (cons b rl)))
                                     (rlp (fx+ b 1) nj rc rl))))))
-                  (let* ((pre-gdn (if (and gdn-bank (pair? r-lanes))
-                                    (%mimo-gdn-bank-make-reset-entries gdn-bank r-lanes)
-                                    '()))
+                  (let* ((pre-gdn (let ((rst (if (and gdn-bank (pair? r-lanes))
+                                               (%mimo-gdn-bank-make-reset-entries gdn-bank r-lanes)
+                                               '())))
+                                    (if (pair? pend-bcast) (append pend-bcast rst) rst)))
                          (n-rec   (fx+ recycled r-cnt))
                          ;; 2b. Compute active count & trailing-compacted batch width `eff-K` (`<= K`)!
                          (alive-n (let lp ((b 0) (c 0))
@@ -443,7 +470,7 @@
                                (nf      (if (fx= rc2 0) (u32vector-ref meta4 0) 1)))
                           (if (or (not (fx= rc2 0)) (fx> nf 0))
                             (loop w-lim dec-w tot-gen dec-ms (fx+ nan-c (fxmax 1 nf))
-                                  nj n-rec n-cmp act-sum blit-ms)
+                                  nj n-rec n-cmp act-sum blit-ms '())
                             (let ((w-gen 0))
                               (do ((b 0 (fx+ b 1))) ((fx>= b eff-K))
                                 (unless (vector-ref done? b)
@@ -493,7 +520,7 @@
                                     (if (fx> w-gen 0) (fx+ dec-w 1) dec-w)
                                     (fx+ tot-gen w-gen)
                                     (if (fx> w-gen 0) (fl+ dec-ms wms) dec-ms)
-                                    nan-c nj n-rec n-cmp (fx+ act-sum alive-n) blit-ms))))))))))))
+                                    nan-c nj n-rec n-cmp (fx+ act-sum alive-n) blit-ms '()))))))))))))
             (when installed? (%mimo-gdn-bank-restore-rewriter! tenc prev-rw))
             (if pooled?
               (banked-gdn-pool-mark-dirty! (:- gdn-pool-opt banked-gdn-pool))
