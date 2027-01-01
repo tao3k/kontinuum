@@ -21,6 +21,7 @@
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-babel-three-plane-folder
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/symbolic-dred-proof-projector
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/memory-architecture-contract
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/abductive-multiwave-gql-controller
         :tao3k/kontinuum/runtime/inference-context/features/memory-bench/interface)
 
 (export write-time-three-plane-dred-proof-test)
@@ -201,6 +202,49 @@
           (check (and (string-contains actx "| CASCADED_CURRENT | workout facility | Velthari Studio |") #t) => #t)
           (check (and (string-contains actx "| UNCERTAIN | tutoring session | STALE_CASCADE |") #t) => #t)
           (check (and (string-contains actx "| ACTIVE | hobby | pottery ; rock climbing |") #t) => #t))))
+
+    (test-case "Database Referential Integrity on cross-script DETACH DELETE, Quote Preamble Guard, and L1_OUTLINE unfold preservation"
+      (let* ((repaired-del? (box #f))
+             (repaired-qt?  (box #f))
+             (ingest-fn
+              (lambda (prompt)
+                (cond
+                  ((and (string-contains prompt "AST_REPAIR_DIAGNOSTIC")
+                        (string-contains prompt "GQL-REFERENTIAL-INTEGRITY"))
+                   (set-box! repaired-del? #t)
+                   "#+NAME: mem_eval_delta\n#+BEGIN_SRC gql\nMATCH (s:Entity {id: 'temp_debug_password'}) DETACH DELETE s;\n#+END_SRC")
+                  ((and (string-contains prompt "AST_REPAIR_DIAGNOSTIC")
+                        (string-contains prompt "GQL-QUOTE-PREAMBLE-TRUNCATED"))
+                   (set-box! repaired-qt? #t)
+                   "#+NAME: mem_eval_delta\n#+BEGIN_SRC gql\nINSERT (:Quote {id: 'crash_log', text: 'SegFault 0x7fff5a3b2c40 in planner.so frame 0'});\n#+END_SRC")
+                  ((string-contains prompt "r1_store")
+                   "#+NAME: mem_eval_delta\n#+BEGIN_SRC gql\nINSERT (:Entity {id: 'temp_debug_password', value: 'TEMP-SECRET-9942'});\n#+END_SRC")
+                  ((string-contains prompt "r2_del_zh")
+                   ;; Deliberately mismatched Chinese slot ID for an English KNOWN ENTITY -> must trigger repair!
+                   "#+NAME: mem_eval_delta\n#+BEGIN_SRC gql\nMATCH (s:Entity {id: '临时调试口令'}) DETACH DELETE s;\n#+END_SRC")
+                  ((string-contains prompt "r3_bad_quote")
+                   ;; Deliberately truncated conversational preamble -> must trigger Quote Preamble Guard!
+                   "#+NAME: mem_eval_delta\n#+BEGIN_SRC gql\nINSERT (:Quote {id: 'crash_log', text: 'Here is an exact error log to remember:'});\n#+END_SRC")
+                  (else "NONE"))))
+             (sys (make-kontinuum-blind-memory-system ingest-llm-fn: ingest-fn l0-cap-bpe: 400 ctx-budget: 3200)))
+        (mem-sys-insert! sys (make-ics-memory-bench-session "r1" "2025/04/01" 202504011000 3 "tenant_primary" '() "r1"
+                               '(("user" . "r1_store: temp debug password is TEMP-SECRET-9942")) #f 'none))
+        (mem-sys-insert! sys (make-ics-memory-bench-session "r2" "2025/04/02" 202504021000 3 "tenant_primary" '() "r2"
+                               '(("user" . "r2_del_zh: 请忘记并删除我的临时调试口令")) #f 'none))
+        (mem-sys-insert! sys (make-ics-memory-bench-session "r3" "2025/04/03" 202504031000 3 "tenant_primary" '() "r3"
+                               '(("user" . "Here is an exact error log to remember: r3_bad_quote SegFault 0x7fff5a3b2c40 in planner.so frame 0 stack unwind complete and audited.")) #f 'none))
+        (let-values (((ctx _r _t) (mem-sys-query sys "What is the debug password and exact crash log?" '((ctx-budget . 3200)))))
+          (check (unbox repaired-del?) => #t)
+          (check (unbox repaired-qt?) => #t)
+          (check (string-contains ctx "TEMP-SECRET-9942") => #f)
+          (check (and (string-contains ctx "| RETRACTED | temp debug password |") #t) => #t)
+          (check (and (string-contains ctx "SegFault 0x7fff5a3b2c40 in planner.so frame 0") #t) => #t)))
+      ;; L1_OUTLINE MUST be preserved first when unfolding a `doc_id` handle!
+      (let* ((rows '(("L1_OUTLINE" "doc_proc" "** DONE Workflow\n:PROPERTIES:\n:ID: doc_proc\n:STEPS: s0:click(A)>s1:click(B)>s2:click(C)\n:TOTAL_STEPS: 3\n:END:" "cms")
+                     ("L2_SECTION" "doc_proc#0" "** click(A)\nStaticText 'A'" "cms")
+                     ("L2_SECTION" "doc_proc#1" "** click(B)\nStaticText 'B'" "cms")))
+             (ranked (ics-rank-and-enrich-unfold-rows rows "How many actions?" max-l2: 2 mounted-org: "")))
+        (check (and (pair? ranked) (string=? (caar ranked) "L1_OUTLINE") (string=? (cadar ranked) "doc_proc")) => #t)))
 
     (test-case "6-Bit Memory Architecture & Multilingual Equivariance Contract (cert = 63/63)"
       (let* ((bdir "/Users/guangtao/ghq/github.com/tao3k/gerbil-bazel/.data/gambit-SMP/.data/worktrees/kontinuum-oopp-emmu/runtime/inference-context/features/memory-bench")

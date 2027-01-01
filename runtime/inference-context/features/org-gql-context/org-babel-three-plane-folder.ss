@@ -209,9 +209,22 @@
       (append (if (pair? k-lines) (list (make-org-section-spec 1 "KNOWN ENTITIES" properties: '(("ID" . "epistemic_known_entities") ("EMUU_STRATUM" . "1") ("EMUU_PREFIX_LEVEL" . "1")) body: (string-join k-lines "\n"))) '())
               (list (make-org-section-spec 1 "USER TURNS" properties: '(("ID" . "epistemic_ingest_turns") ("EMUU_STRATUM" . "2")) body: (string-join (append t-lines '("ORG_GQL:")) "\n")))))))
 
+(def (%quote-looks-like-truncated-preamble? (qtxt : :string) (src-turns : :list)) => :boolean
+  (let* ((qt (string-trim qtxt))
+         (qn (string-length qt)))
+    (and (fx> qn 8) (fx< qn 56) (pair? src-turns)
+         (let ((qlow (string-downcase qt)))
+           (ormap (lambda (turn)
+                    (let* ((tt (string-trim turn))
+                           (tn (string-length tt)))
+                      (and (fx>= tn (fx+ (fx* qn 2) 28))
+                           (string=? (string-downcase (substring tt 0 qn)) qlow))))
+                  src-turns)))))
+
 (def (ics-three-plane-eval-babel-document!
        (st : ics-blind-dred-store) (org-doc : :string)
-       sid: (sid : :string := "") ts: (ts : :integer := 0))
+       sid: (sid : :string := "") ts: (ts : :integer := 0)
+       source-turns: (src-turns : :list := '()))
   (let* ((ov   (ics-ensure-three-plane-overlay st))
          (fht  (ics-three-plane-ontology-overlay-entity->facet ov))
          (aht  (ics-three-plane-ontology-overlay-alias->canonical ov))
@@ -219,12 +232,14 @@
          (msht (ics-three-plane-ontology-overlay-multiset-slots ov))
          (kht  (ics-blind-dred-store-known-entities st))
          (vht  (ics-blind-dred-store-entity-value->name st))
+         (had-known? (fx> (hash-length kht) 0))
          (spec0 (ics-three-plane-ontology-overlay-ontology-spec ov))
          (spec1 (parse-org-ascent-ontology-spec org-doc base: spec0))
          (adm   (if (eq? spec1 spec0) #f (compile-ascent-ontology-program spec1)))
          (spec  (if (and adm (ascent-ontology-admission-receipt-admitted? adm))
                   (begin (ics-three-plane-ontology-overlay-ontology-spec-set! ov spec1) spec1)
-                  spec0)))
+                  spec0))
+         (ref-diags '()))
     (let-values (((facets aliases msets)
                   (ics-three-plane-extract-facets-and-aliases org-doc
                     ontology-contract: (ascent-ontology-spec-role-contract spec) ontology-spec: spec)))
@@ -279,10 +294,67 @@
                              (for-each (lambda (d) (hash-put! h (res-id (cdr d)) (res-id (car d)))) (ics-blind-dred-store-dep-edges st))
                              (for-each (lambda (d) (hash-put! h (cdr d) (car d))) cdeps)
                              (for-each (lambda (r) (hash-put! h (cadr r) (car r))) crules0) h))
-                 (cchgs0 (map (lambda (c) (cons (res-id (car c)) (cdr c))) lc))
-                 (cdels0 (map (lambda (d) (cons (res-id (car d)) (cdr d))) ldel))
+                 (cchgs-raw (map (lambda (c) (cons (res-id (car c)) (cdr c))) lc))
+                 (cdels-raw (map (lambda (d) (cons (res-id (car d)) (cdr d))) ldel))
+                 ;; Pure Database Referential Integrity Check on `MATCH ... DETACH DELETE` & `MATCH ... SET`:
+                 ;; Never apply phantom tombstones or orphan SET updates when `KNOWN ENTITIES` is non-empty!
+                 ;; Entities explicitly inserted in the same block (`count(lf) > count(lc)`) remain valid.
+                 (lf-cnt-ht (let ((h (make-hash-table)))
+                              (for-each (lambda (f) (let ((k (res-id (car f)))) (hash-put! h k (fx+ 1 (hash-ref h k 0))))) lf) h))
+                 (lc-cnt-ht (let ((h (make-hash-table)))
+                              (for-each (lambda (c) (hash-put! h (car c) (fx+ 1 (hash-ref h (car c) 0)))) cchgs-raw) h))
+                 (known-or-inserted? (lambda (k)
+                                       (or (hash-key? kht k)
+                                           (fx> (hash-ref lf-cnt-ht k 0) (hash-ref lc-cnt-ht k 0)))))
+                 (dangling-dels
+                  (if had-known?
+                    (filter (lambda (d) (not (known-or-inserted? (car d)))) cdels-raw)
+                    '()))
+                 (dangling-chgs
+                  (if (and had-known? (pair? src-turns))
+                    (filter (lambda (c) (not (known-or-inserted? (car c)))) cchgs-raw)
+                    '()))
+                 (bad-quotes
+                  (filter (lambda (q) (%quote-looks-like-truncated-preamble? (cadr q) src-turns)) lq))
+                 (_ref-check
+                  (begin
+                    (for-each
+                      (lambda (d)
+                        (set! ref-diags
+                          (cons (make-ics-gql-ast-diagnostic "GQL-REFERENTIAL-INTEGRITY" 'semantic-rejected 'dangling-delete
+                                  (string-append "[GQL-REFERENTIAL-INTEGRITY] Dangling DETACH DELETE target '" (car d)
+                                                 "' is not in KNOWN ENTITIES. Re-emit MATCH (s:Entity {id: '<exact_known_id>'}) DETACH DELETE s; using the EXACT matching id from KNOWN ENTITIES above (even if originally stored in another language).")
+                                  0 'delete (car d) (hash-keys kht) "MATCH (s:Entity {id: '<exact_known_id>'}) DETACH DELETE s;")
+                                ref-diags)))
+                      dangling-dels)
+                    (for-each
+                      (lambda (c)
+                        (set! ref-diags
+                          (cons (make-ics-gql-ast-diagnostic "GQL-REFERENTIAL-INTEGRITY" 'semantic-rejected 'dangling-set
+                                  (string-append "[GQL-REFERENTIAL-INTEGRITY] Dangling MATCH ... SET target '" (car c)
+                                                 "' is not in KNOWN ENTITIES. Re-emit MATCH (n:Entity {id: '<exact_known_id>'}) SET n.value = '" (cadr c)
+                                                 "'; using the EXACT matching id from KNOWN ENTITIES above (or use INSERT (:Entity ...) if this is genuinely a brand-new slot).")
+                                  0 'set (car c) (hash-keys kht) "MATCH (n:Entity {id: '<exact_known_id>'}) SET n.value = '...';")
+                                ref-diags)))
+                      dangling-chgs)
+                    (for-each
+                      (lambda (q)
+                        (set! ref-diags
+                          (cons (make-ics-gql-ast-diagnostic "GQL-QUOTE-PREAMBLE-TRUNCATED" 'semantic-rejected 'quote-preamble
+                                  (string-append "[GQL-QUOTE-PREAMBLE-TRUNCATED] Verbatim Quote '" (car q) "' captured only the user's conversational lead-in ('" (cadr q)
+                                                 "'). Re-emit INSERT (:Quote {id: '" (car q) "', text: '<complete exact verbatim payload>'}); containing ONLY the complete exact requested log/passage without the conversational wrapper.")
+                                  0 'quote (cadr q) '() "INSERT (:Quote {id: '...', text: '<complete exact payload>'});")
+                                ref-diags)))
+                      bad-quotes)))
+                 (dang-c-ht (let ((h (make-hash-table))) (for-each (lambda (c) (hash-put! h (car c) #t)) dangling-chgs) h))
+                 (cchgs0 (if (pair? dangling-chgs) (filter (lambda (c) (not (hash-key? dang-c-ht (car c)))) cchgs-raw) cchgs-raw))
+                 (cdels0 (if (pair? dangling-dels) (filter (lambda (d) (hash-key? kht (car d))) cdels-raw) cdels-raw))
+                 (lq-ok  (if (pair? bad-quotes)
+                           (filter (lambda (q) (not (%quote-looks-like-truncated-preamble? (cadr q) src-turns))) lq)
+                           lq))
                  (del-ht (let ((h (make-hash-table))) (for-each (lambda (d) (hash-put! h (car d) #t)) cdels0) h))
-                 (cfacts0 (map (lambda (f) (list (res-id (car f)) (cadr f) (caddr f) (cadddr f))) lf))
+                 (cfacts0 (filter (lambda (f) (not (hash-key? dang-c-ht (car f))))
+                                  (map (lambda (f) (list (res-id (car f)) (cadr f) (caddr f) (cadddr f))) lf)))
                  (first-f (let ((h (make-hash-table)))
                             (for-each (lambda (f) (unless (hash-key? h (car f)) (hash-put! h (car f) (string-trim (cadr f))))) cfacts0) h))
                  (raw-ch  (let ((h (make-hash-table)))
@@ -318,8 +390,8 @@
                         (let ((ce (res-id (car fc))) (fv (cdr fc)))
                           (when (and (fx>= (string-length ce) 2) (fx>= (string-length fv) 2)) (hash-put! fht ce fv)))) facets)
             (ics-epistemic-ledger-apply-delta! st sid: sid ts: ts facts: cfacts dependencies: cdeps
-              rules: crules changes: cchgs deletions: cdels verbatim-quotes: lq)))
-        (values diags n-ev)))))
+              rules: crules changes: cchgs deletions: cdels verbatim-quotes: lq-ok)))
+        (values (append diags (reverse ref-diags)) n-ev)))))
 
 (def (%salvage-unclosed-babel-gql (s : :string)) => :string
   (let* ((low (string-downcase s)) (n (string-length s))
@@ -367,16 +439,16 @@
                        (raw0 (llm-fn prompt)) (s0 (%salvage-unclosed-babel-gql (string-trim (if (string? raw0) raw0 "")))))
                   (ics-blind-dred-store-ingest-llm-calls-set! st (fx+ 1 (ics-blind-dred-store-ingest-llm-calls st)))
                   (unless (or (fx= (string-length s0) 0) (string-ci=? s0 "NONE") (string-ci=? s0 "NONE."))
-                    (let-values (((d0 n0) (ics-three-plane-eval-babel-document! st s0 sid: sid ts: ts)))
+                    (let-values (((d0 n0) (ics-three-plane-eval-babel-document! st s0 sid: sid ts: ts source-turns: ck)))
                       (let ((diags (if (and (fx= n0 0) (null? d0))
                                      (list (make-ics-gql-ast-diagnostic "ORG-BABEL-HEADER-INVALID" 'parse-rejected 'invalid-header
                                              "Expected #+NAME: mem_eval_delta and #+BEGIN_SRC gql ... #+END_SRC."
                                              0 'header "#+BEGIN_SRC gql" '("#+BEGIN_SRC gql") "#+BEGIN_SRC gql")) d0)))
                         (when (pair? diags)
                           (let* ((dmsg (string-join (map (lambda (d) (string-append "- " (ics-gql-ast-diagnostic-message d) "\n" (ics-gql-ast-diagnostic-caret-snippet d))) diags) "\n"))
-                                 (rinstr (if (fx> n0 0) "\nAST_REPAIR_DIAGNOSTIC (emit ONLY ONE #+NAME: mem_eval_delta + #+BEGIN_SRC gql ... #+END_SRC block containing ONLY the repaired statement(s) — do NOT repeat already-valid lines):\n" "\nAST_REPAIR_DIAGNOSTIC:\n"))
+                                 (rinstr (if (fx> n0 0) "\nAST_REPAIR_DIAGNOSTIC (emit ONLY ONE #+NAME: mem_eval_delta + #+BEGIN_SRC gql ... #+END_SRC block containing ONE repaired statement for EVERY diagnostic listed below — do NOT omit any diagnostic and do NOT repeat already-valid lines):\n" "\nAST_REPAIR_DIAGNOSTIC:\n"))
                                  (rraw (llm-fn (string-append prompt rinstr dmsg (if (fx> n0 0) "" (string-append "\nPrior:\n" s0)) "\nRepaired ORG_GQL:\n")))
                                  (s1 (%salvage-unclosed-babel-gql (string-trim (if (string? rraw) rraw "")))))
                             (ics-blind-dred-store-ingest-llm-calls-set! st (fx+ 1 (ics-blind-dred-store-ingest-llm-calls st)))
-                            (when (fx> (string-length s1) 0) (ics-three-plane-eval-babel-document! st s1 sid: sid ts: ts)))))))))
+                            (when (fx> (string-length s1) 0) (ics-three-plane-eval-babel-document! st s1 sid: sid ts: ts source-turns: '())))))))))
               chunks)))))))

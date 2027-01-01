@@ -108,4 +108,48 @@
           (check (and (string-contains ctx "not_observed={delete customer") #t) => #f)))
       ;; Strict plain-prose identity on Chinese + English prose
       (let ((plain (ics-extract-structural-ast-inventory '("用户说：项目代号是星辰计划，预算 50 万元。" "User confirmed the launch date is May 12."))))
-        (check plain => '())))))
+        (check plain => '())))
+
+    (test-case "Pure Ascent BETWEEN_WITNESS, role-filtered active_peers ADJACENT_WHY_NOT, and predecessor SUCCESSOR_BOUNDARY"
+      ;; 1. Exact BETWEEN_WITNESS (`Delete Customer` .. `Login as Customer` .. `Back`)
+      (let* ((tb-lines '("RootWebArea 'Customer Detail'"
+                         "  toolbar 'Actions'"
+                         "    button 'Delete Customer'"
+                         "    button 'Login as Customer'"
+                         "    button 'Back'"))
+             (doc (make-ics-org-fold-document "cust1" "Customer Detail" 10 "2026-01-01" "t1" "cms" '("outcome_success") '() 40))
+             (sec (make-ics-org-fold-section "cust1" 0 "view" "Customer Detail" tb-lines '() '() ""))
+             (rows (ics-evaluate-ascent-closed-ast-audit (list (list doc sec 1000))
+                     "What action is between \"Delete Customer\" and \"Back\"?" '("Delete Customer" "Back"))))
+        (check (ormap (lambda (r) (and (string=? (car r) "BETWEEN_WITNESS")
+                                       (string=? (caddr r) "BETWEEN_MEMBER:Login as Customer")))
+                      rows) => #t))
+      ;; 2. Passive `assert` StaticText between interactive `transitions`/`subsumes` form fields preserves ADJACENT_WHY_NOT
+      (let* ((fm-lines '("RootWebArea 'Create submission'"
+                         "  main 'Form'"
+                         "    textbox 'Title'"
+                         "    textbox 'Body'"
+                         "    StaticText 'markdown allowed'"
+                         "    combobox 'Forum'"))
+             (doc (make-ics-org-fold-document "sub1" "Create submission" 10 "2026-01-01" "t1" "forum" '("outcome_success") '() 40))
+             (sec (make-ics-org-fold-section "sub1" 2 "fill" "Create submission" fm-lines '() '() ""))
+             (rows (ics-evaluate-ascent-closed-ast-audit (list (list doc sec 1000))
+                     "What field is between \"Body\" and \"Forum\"?" '("Body" "Forum"))))
+        (check (ormap (lambda (r) (and (string=? (car r) "ADJACENT_WHY_NOT")
+                                       (string=? (caddr r) "REFUTED_DIRECTLY_ADJACENT")
+                                       (and (string-contains (cadddr r) "Body")
+                                            (string-contains (cadddr r) "Forum") #t)))
+                      rows) => #t))
+      ;; 3. Bidirectional predecessor boundary (`prev -> cur`) proves `Body` is absent on predecessor page
+      (let* ((s0 (make-ics-org-fold-section "nav1" 0 "open" "Forum Home"
+                   '("RootWebArea 'Forum Home'" "  link 'Submit'" "  link 'Comments'") '() '() ""))
+             (s1 (make-ics-org-fold-section "nav1" 1 "click(link 'Submit')" "Create submission"
+                   '("RootWebArea 'Create submission'" "  textbox 'Title'" "  textbox 'Body'") '() '() ""))
+             (doc (make-ics-org-fold-document "nav1" "Create post" 10 "2026-01-01" "t1" "forum" '("outcome_success") (list s0 s1) 60))
+             (sht (let ((h (make-hash-table))) (hash-put! h "nav1#0" s0) (hash-put! h "nav1#1" s1) h))
+             (rows (ics-evaluate-ascent-closed-ast-audit (list (list doc s1 1000))
+                     "Is there a `Body` textbox on the `Forum Home` page?" '("Body" "Forum Home") sec-by-key: sht)))
+        (check (ormap (lambda (r) (and (string=? (car r) "SUCCESSOR_BOUNDARY")
+                                       (string=? (caddr r) "ABSENT_BEFORE_SUCCESSOR")
+                                       (and (string-contains (cadddr r) "Body") #t)))
+                      rows) => #t)))))

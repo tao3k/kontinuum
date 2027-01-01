@@ -180,27 +180,31 @@
                                       n.child-ids))))
                     (cond
                       ((and (eq? n.algebraic-role 'subsumes) (fx> (string-length lb) 0))
-                       ;; Emit container header under its own kind (unless it is a top-level super-container
-                       ;; envelope) AND under direct non-container leaf child kinds (never polluting sub-containers!).
-                       (let ((hdr (org-fold-clip-str (string-join ["[" sk ":" lb stgs "]"] "") 84)))
-                         (unless top-envelope?
-                           (push-b! bkt n.algebraic-role n.atomic-verbatim? hdr))
-                         (when (and has-ch? (not top-envelope?) (fx<= (length n.child-ids) 24))
-                           (let ((child-kinds (make-hash-table)))
-                             (for-each
-                               (lambda (cid)
-                                 (alet (ch (hash-ref nht cid #f))
-                                   (when (and (ontology-ast-node? ch)
-                                              (not (eq? (ontology-ast-node-algebraic-role ch) 'subsumes))
-                                              (not (string-ci=? (ontology-ast-node-syntax-kind ch) "DiscourseLine")))
-                                     (let ((ck (string->symbol (string-downcase (ontology-ast-node-syntax-kind ch)))))
-                                       (unless (or (eq? ck bkt) (hash-key? child-kinds ck))
-                                         (hash-put! child-kinds ck #t)
-                                         (push-b! ck (ontology-ast-node-algebraic-role ch)
-                                                  (ontology-ast-node-atomic-verbatim? ch) hdr))))))
-                               n.child-ids)))))
+                       ;; Non-atomic leaf containers (no children) emit their clean label directly;
+                       ;; atomic or non-leaf containers emit `[kind:label]` (skipping root envelopes)
+                       ;; plus direct non-container leaf child kinds.
+                       (if (and (not has-ch?) (not n.atomic-verbatim?))
+                         (push-b! bkt n.algebraic-role n.atomic-verbatim?
+                                  (org-fold-clip-str (string-join [lb stgs] "") 96))
+                         (let ((hdr (org-fold-clip-str (string-join ["[" sk ":" lb stgs "]"] "") 84)))
+                           (unless top-envelope?
+                             (push-b! bkt n.algebraic-role n.atomic-verbatim? hdr))
+                           (when (and has-ch? (not top-envelope?) (fx<= (length n.child-ids) 24))
+                             (let ((child-kinds (make-hash-table)))
+                               (for-each
+                                 (lambda (cid)
+                                   (alet (ch (hash-ref nht cid #f))
+                                     (when (and (ontology-ast-node? ch)
+                                                (not (eq? (ontology-ast-node-algebraic-role ch) 'subsumes))
+                                                (not (string-ci=? (ontology-ast-node-syntax-kind ch) "DiscourseLine")))
+                                       (let ((ck (string->symbol (string-downcase (ontology-ast-node-syntax-kind ch)))))
+                                         (unless (or (eq? ck bkt) (hash-key? child-kinds ck))
+                                           (hash-put! child-kinds ck #t)
+                                           (push-b! ck (ontology-ast-node-algebraic-role ch)
+                                                    (ontology-ast-node-atomic-verbatim? ch) hdr))))))
+                                 n.child-ids))))))
                       ((fx> (string-length lb) 0)
-                       (let* ((ecap  (if (eq? n.algebraic-role 'quote) 124 72))
+                       (let* ((ecap  (if (eq? n.algebraic-role 'quote) 240 160))
                               (entry (org-fold-clip-str (string-join [lb stgs] "") ecap)))
                          (push-b! bkt n.algebraic-role n.atomic-verbatim? entry)))))))))
           (ontology-ast-projection-nodes proj))

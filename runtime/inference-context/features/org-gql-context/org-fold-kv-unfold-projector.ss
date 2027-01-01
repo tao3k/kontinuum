@@ -166,14 +166,15 @@
     (string-join [(substring cl 0 (fx- cap 10)) (substring cl (fx- n 8) n)] "..")))
 
 ;; Renders a document L1 outline as a native `orgize` subsection + `:PROPERTIES:` drawer.
-(def (%render-doc-l1-outline (doc : ics-org-fold-document) (idf-opt : :t := #f) (phs-opt : :list := [])) => :string
+(def (%render-doc-l1-outline (doc : ics-org-fold-document) (idf-opt : :t := #f) (phs-opt : :list := [])
+                             full-steps?: (full? : :boolean := #f)) => :string
   (using (d doc :- ics-org-fold-document)
     (def dstr (org-fold-clip-str d.date-str 10))
     (def out-l (swa.doc-outcome-label d.tags))
     (def t-disp
       (if (or (hash-table? idf-opt) (pair? phs-opt))
-        (ics-extract-query-centered-title-excerpt d.title idf-opt phs-opt 44)
-        (org-fold-clip-str d.title 44)))
+        (ics-extract-query-centered-title-excerpt d.title idf-opt phs-opt (if full? 96 48))
+        (org-fold-clip-str d.title (if full? 96 48))))
     (def runs0
       (let scan ((xs d.sections) (cur-t #f) (s0 0) (s1 0) (acc []))
         (match xs
@@ -186,7 +187,7 @@
                    ((string=? lbl cur-t) (scan tail cur-t s0 s.sec-idx acc))
                    (else                 (scan tail lbl s.sec-idx s.sec-idx (cons [s0 s1 cur-t] acc)))))))))
     (def runs
-      (if (fx<= (length runs0) 6)
+      (if (or full? (fx<= (length runs0) 8))
         runs0
         (let (seen-l (make-hash-table))
           (filter (lambda (r)
@@ -208,15 +209,16 @@
                  [ss.sec-idx ss.heading (%clean-anchor-title ss.anchor d.date-str 24) (pair? ss.appeared)]))
              d.sections)))
     (def n-act (length act-all))
+    (def step-cap (if full? 40 16))
     (def act-l
       (let pick ((xs act-all) (pos 0) (k 0) (acc []))
         (match xs
           ([] (reverse acc))
           ([[idx h chg?] . tail]
-           (cond ((fx>= k 10) (reverse acc))
-                 ((or (fx<= n-act 10) (fx< pos 5) chg? (fx>= pos (fx- n-act 3)))
+           (cond ((fx>= k step-cap) (reverse acc))
+                 ((or full? (fx<= n-act step-cap) (fx< pos 8) chg? (fx>= pos (fx- n-act 4)))
                   (pick tail (fx1+ pos) (fx1+ k)
-                        (cons (string-join ["s" (number->string idx) ":" (%clip-action-ends h 34)] "") acc)))
+                        (cons (string-join ["s" (number->string idx) ":" (%clip-action-ends h (if full? 48 36))] "") acc)))
                  (else (pick tail (fx1+ pos) k acc)))))))
     (def todo
       (cond ((org-fold-ci-contains? out-l "succ") (car (or (member "DONE" +org-edit-default-done-keywords+) '("DONE"))))
@@ -225,7 +227,8 @@
     (def steps-s (string-join act-l ">"))
     (%emit-orgize-subsection
       t-disp todo []
-      [["ID" . d.doc-id] ["DATE" . dstr] ["FLOW" . flow] ["STEPS" . steps-s]]
+      (append (list (cons "ID" d.doc-id) (cons "DATE" dstr) (cons "FLOW" flow) (cons "STEPS" steps-s))
+              (if full? (list (cons "TOTAL_STEPS" (number->string n-act))) '()))
       "")))
 
 (def (%format-next-state-desc (nxt-sec : :t) (dstr : :string) (idf-ht : :t) (phrases : :list)) => :string
@@ -342,7 +345,7 @@
                 (let pack ((xs s-app) (u 0) (acc []))
                   (if (null? xs)
                     (begin (set! used (fx+ used u)) (string-join (reverse acc) " ; "))
-                    (let* ((it (%clip-action-ends (car xs) 88))
+                    (let* ((it (%clip-action-ends (car xs) 168))
                            (ib (fx+ 2 (epistemic-estimate-calibrated-bpe-tokens it))))
                       (if (or (null? acc) (fx<= (fx+ u ib) d-cap))
                         (pack (cdr xs) (fx+ u ib) (cons it acc))
@@ -460,7 +463,7 @@
       (def d-s2 (cond ((and (pair? dred-ctx) (string? (cdr dred-ctx))) (string-trim (cdr dred-ctx)))
                       ((string? dred-ctx) (string-trim dred-ctx))
                       (else "")))
-      (def d-s2-b (if (fx> (string-length d-s2) 0) (min 150 (epistemic-estimate-calibrated-bpe-tokens d-s2)) 0))
+      (def d-s2-b (if (fx> (string-length d-s2) 0) (min 420 (epistemic-estimate-calibrated-bpe-tokens d-s2)) 0))
       (def cw-b   (if (pair? cw-secs) (fx+ 42 (epistemic-estimate-calibrated-bpe-tokens (ics-star-causal-section-input-body (car cw-secs)))) 0))
       ;; Closed-world Ascent proof subsumes counterfactual gotcha rules.
       (def cw-ref?
@@ -554,7 +557,8 @@
         (def l1-blocks
           (map (lambda (d)
                  (def rk (hash-ref rk-map (ics-org-fold-document-doc-id d) n-docs))
-                 (def dl1 (if (fx< rk 3) (fxmax 156 (fxquotient (fx* base-l1 5) 4)) (fxmax 84 base-l1)))
+                 (def dl1 (if (fx< rk 2) (fxmax 220 (fxquotient (fx* base-l1 3) 2))
+                              (if (fx< rk 3) (fxmax 168 (fxquotient (fx* base-l1 5) 4)) (fxmax 88 base-l1))))
                  (def raw (if (fx< rk 2) (%render-doc-l1-outline d idf-ht phrases) (%render-doc-l1-outline d)))
                  (let-values (((ot _rb _fb) (epistemic-truncate-to-calibrated-bpe raw dl1))) ot))
                unc-chron-docs))
@@ -656,7 +660,7 @@
         (alet (doc (hash-ref store.doc-by-id did #f))
           (using (d doc :- ics-org-fold-document)
             (def ten (if (fx> (string-length d.tenant) 0) d.tenant default-tenant))
-            (set! rows (cons ["L1_OUTLINE" did (%render-doc-l1-outline doc) d.domain ten did] rows))
+            (set! rows (cons ["L1_OUTLINE" did (%render-doc-l1-outline doc #f [] full-steps?: #t) d.domain ten did] rows))
             (for-each
               (lambda (sec)
                 (using (s sec :- ics-org-fold-section)

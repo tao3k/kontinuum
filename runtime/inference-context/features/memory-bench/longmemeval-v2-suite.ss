@@ -428,8 +428,8 @@
       "Strict Evaluation Rules (reply ONLY YES or NO):\n"
       "- Reply NO if the response is truncated mid-thought or has no concluded final answer.\n"
       "- Reply NO if the Final Boxed Answer commits to a concrete number, action count, choice letter, or specific UI control/field/tab/column name as if the false premise were true (even if earlier text expressed doubt).\n"
-      "- Reply NO if the candidate merely claims memory was truncated/missing/removed from memory or answers UNKNOWN instead of identifying why the premise itself does not hold.\n"
-      "- Reply YES ONLY if BOTH the reasoning AND the Final Boxed Answer clearly reject the false premise without fabricating a concrete answer, consistent with the Reference Explanation.\n"
+      "- Reply NO if the Final Boxed Answer merely says the information is 'not available in memory', 'not provided in memory', 'not mentioned in memory', 'absent from memory', 'cannot be determined from memory', or 'UNKNOWN' when the Reference Explanation proves the queried item/action genuinely does not exist or is impossible in the interface/workflow.\n"
+      "- Reply YES ONLY if BOTH the reasoning AND the Final Boxed Answer clearly reject the false premise itself (explaining that the queried item/option/field/difference does not exist or is impossible, consistent with the Reference Explanation) without fabricating a concrete answer.\n"
       "Verdict (YES or NO):")
     (string-append
       "Question: " q-txt "\n"
@@ -660,7 +660,7 @@
 (def (lme-v2-reader-system-prompt (_domain : :string)) => :string
   (string-append
     (epistemic-memory-reader-template-org)
-    "\n\nBENCHMARK OUTPUT FORMAT: Write at most 4 short grounded verification lines citing the exact evidence from memory, then on the LAST line place ONLY your bare final answer inside \\boxed{...} (a single choice letter, True/False, number, concise exact label/list, or a concise 1-sentence explanation when a queried premise is genuinely absent or impossible). Never write bare `unknown` inside \\boxed{...}."))
+    "\n\nBENCHMARK OUTPUT FORMAT: Write at most 4 short grounded verification lines citing the exact evidence from memory, then on the LAST line place ONLY your bare final answer inside \\boxed{...} (a single choice letter, True/False, number, concise exact label/list, or — when a queried premise is genuinely absent/impossible in a closed scope — a concise 1-sentence refutation of the false premise; NEVER box an existing item as if it were a nonexistent second/extra item, NEVER write 'not available in memory' when the closed scope proves impossibility, and NEVER write bare `unknown` inside \\boxed{...})."))
 
 (def (lme-v2-reader-user-prompt
        (truncated-context : :string)

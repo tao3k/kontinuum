@@ -121,8 +121,8 @@
 (def (ics-symbolic-dred-materialize-and-project
        (st : ics-blind-dred-store)
        question:      (question : :string := "")
-       stratum1-cap:  (s1-cap : :fixnum := 1400)
-       stratum2-cap:  (s2-cap : :fixnum := 620))
+       stratum1-cap:  (s1-cap : :fixnum := 1800)
+       stratum2-cap:  (s2-cap : :fixnum := 1050))
   (let* ((ov      (ics-ensure-three-plane-overlay st))
          (spec    (ics-three-plane-ontology-overlay-ontology-spec ov))
          (fht     (ics-three-plane-ontology-overlay-entity->facet ov))

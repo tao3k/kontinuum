@@ -27,7 +27,7 @@
 
 (.def AbductiveMultiWaveGqlController.
   feature-name: 'abductive-multiwave-gql-controller lean-submodule: 'AbductiveMultiWaveGqlPremiseAndGotchaSafety
-  max-waves-ceiling: 3 max-wave-bpe-ceiling: 650 complete-ast-premise-trichotomy?: #t
+  max-waves-ceiling: 3 max-wave-bpe-ceiling: 900 complete-ast-premise-trichotomy?: #t
   contract-driven-ast-projection?: #t emuu-kv-prefix-conserving?: #t
   zero-nl-phrase-hardcoding?: #t zero-benchmark-format-leakage?: #t zero-regex?: #t)
 
@@ -77,22 +77,30 @@
                   (epistemic-extract-multilingual-atoms hdr)))
       sc)))
 
-(def (%enrich-l2-row-with-ast-inventory (row : :list) (idf-opt : :t := #f) (phs : :list := '())) => :list
+(def (%enrich-l2-row-with-ast-inventory (row : :list) (idf-opt : :t := #f) (phs : :list := '()) (inv-bpe : :fixnum := 280)) => :list
   (if (not (and (fx>= (length row) 4) (string=? (car row) "L2_SECTION") (string? (caddr row)))) row
     (let* ((val (caddr row)) (lines (string-split val #\newline)) (inv (ics-extract-structural-ast-inventory lines))
-           (itxt (ics-render-structural-ast-inventory inv max-bpe: 240 idf-ht: idf-opt phrases: phs)))
+           (itxt (ics-render-structural-ast-inventory inv max-bpe: inv-bpe idf-ht: idf-opt phrases: phs)))
       (if (fx= (string-length itxt) 0) row
         (let ((hdr (if (pair? lines) (car lines) "")) (rst (if (pair? lines) (string-join (cdr lines) "\n") "")))
           (cons (car row) (cons (cadr row) (cons (string-append hdr "\n" itxt "\n" rst) (cdddr row)))))))))
 
 (def (ics-rank-and-enrich-unfold-rows (rows : :list) (question : :string) max-l2: (max-l2 : :fixnum := 4) mounted-org: (mounted-org : :string := "")) => :list
   (let-values (((phrases ancs) (epistemic-extract-quoted-anchors question)))
-    (let* ((unseen-l2 (filter (lambda (r) (and (string=? (car r) "L2_SECTION") (fx>= (length r) 2) (not (%row-seen-in-org? (cadr r) mounted-org)))) rows))
-           (eff-rows  (if (pair? unseen-l2) (filter (lambda (r) (or (not (string=? (car r) "L2_SECTION")) (not (%row-seen-in-org? (cadr r) mounted-org)))) rows) rows))
+    ;; Preserve full chronological `L1_OUTLINE` rows whenever a document handle is unfolded (crucial for action counting!),
+    ;; AND preserve explicitly targeted `L2_SECTION`s (<= 3 matched sections) at high AST resolution even if truncated excerpts were mounted!
+    (let* ((l1-rows   (filter (lambda (r) (and (pair? r) (string=? (car r) "L1_OUTLINE"))) rows))
+           (l2-all    (filter (lambda (r) (and (pair? r) (string=? (car r) "L2_SECTION"))) rows))
+           (exact-sec? (and (null? l1-rows) (fx<= (length l2-all) 3)))
+           (inv-bpe   (if exact-sec? 420 280))
+           (unseen-l2 (if exact-sec? l2-all
+                        (filter (lambda (r) (and (fx>= (length r) 2) (not (%row-seen-in-org? (cadr r) mounted-org)))) l2-all)))
+           (eff-rows  (append (filter (lambda (r) (not (or (string=? (car r) "L2_SECTION") (string=? (car r) "L1_OUTLINE")))) rows)
+                              (if (pair? unseen-l2) unseen-l2 l2-all)))
            (q-atoms   (epistemic-extract-multilingual-atoms question)) (inits (epistemic-extract-allcaps-initialisms question)))
       (if (fx<= (length eff-rows) 1)
         (let ((q-idf (let ((h (make-hash-table))) (for-each (lambda (w) (hash-put! h w 120)) q-atoms) (for-each (lambda (a) (hash-put! h a 300)) ancs) h)))
-          (map (lambda (r) (%enrich-l2-row-with-ast-inventory r q-idf phrases)) eff-rows))
+          (append l1-rows (map (lambda (r) (%enrich-l2-row-with-ast-inventory r q-idf phrases inv-bpe)) eff-rows)))
         (let* ((anc-ht  (let ((h (make-hash-table))) (for-each (lambda (a) (hash-put! h a #t)) ancs) h))
                (n-rows  (max 1 (length eff-rows))) (dfht (make-hash-table))
                (r-atms  (map (lambda (r) (let ((as (epistemic-extract-multilingual-atoms (if (fx>= (length r) 3) (caddr r) ""))))
@@ -104,19 +112,22 @@
                                         (lambda (a b) (fx> (car a) (car b)))))
                (l2-top  (let lp ((xs sorted) (k 0) (acc '()))
                           (cond ((or (null? xs) (fx>= k max-l2)) (reverse acc))
-                                ((string=? (cadr (car xs)) "L2_SECTION") (lp (cdr xs) (fx+ k 1) (cons (%enrich-l2-row-with-ast-inventory (cdar xs) idf-ht phrases) acc)))
+                                ((string=? (cadr (car xs)) "L2_SECTION") (lp (cdr xs) (fx+ k 1) (cons (%enrich-l2-row-with-ast-inventory (cdar xs) idf-ht phrases inv-bpe) acc)))
                                 (else (lp (cdr xs) k acc)))))
-               (others  (filter (lambda (r) (not (or (string=? (car r) "L2_SECTION") (string=? (car r) "L1_OUTLINE")))) (map cdr sorted))))
-          (if (pair? l2-top) (append others l2-top) (map (lambda (r) (%enrich-l2-row-with-ast-inventory r idf-ht phrases)) (map cdr sorted))))))))
+               (others  (filter (lambda (r) (not (or (string=? (car r) "L2_SECTION") (string=? (car r) "L1_OUTLINE")))) (map cdr sorted)))
+               (l1-cap  (if (pair? l1-rows) (let take2 ((xs l1-rows) (k 0) (a '())) (if (or (null? xs) (fx>= k 2)) (reverse a) (take2 (cdr xs) (fx+ k 1) (cons (car xs) a)))) '())))
+          (if (pair? l2-top)
+            (append l1-cap others l2-top)
+            (append l1-cap (map (lambda (r) (%enrich-l2-row-with-ast-inventory r idf-ht phrases inv-bpe)) (map cdr sorted)))))))))
 
 (def (%eval-abductive-gql-unfold-records (records : :list) (tombs : :list) (dep-edges : :list) (base-org : :string) (qorg : :string) (bname : :string) (ten : :string) (bud : :fixnum) (ont : :t) (qt : :string))
   (ics-eval-gql-match-unfold-records-into-context records tombs dep-edges base-org qorg block-name: bname active-tenant: ten unfold-budget: bud ontology-contract: ont query-text: qt))
 
 (def (ics-eval-abductive-gql-unfold-wave
        (records : :list) (tombs : :list) (dep-edges : :list) (base-context-org : :string) (query-org : :string)
-       question: (qtext : :string := "") wave-idx: (widx : :fixnum := 1) unfold-budget: (budget : :fixnum := 580)
+       question: (qtext : :string := "") wave-idx: (widx : :fixnum := 1) unfold-budget: (budget : :fixnum := 720)
        active-tenant: (tenant : :string := "tenant_primary") ontology-contract: (ont-opt : :t := #f))
-  (let* ((eff-bud (min 650 (max 240 budget))) (bname (string-append "unfold_wave_" (number->string widx))))
+  (let* ((eff-bud (min 900 (max 240 budget))) (bname (string-append "unfold_wave_" (number->string widx))))
     (let-values (((_edoc mrec) (ics-org-babel-eval-gql-match-unfold query-org records tombs dep-edges block-name: bname active-tenant: tenant ontology-contract: ont-opt attach-results?: #f)))
       (let* ((ranked (ics-rank-and-enrich-unfold-rows (ics-gql-match-unfold-receipt-matched-rows mrec) qtext max-l2: 2 mounted-org: base-context-org))
              (cut-cnt (length ranked)))
@@ -135,8 +146,8 @@
 
 (def (ics-run-abductive-multiwave-gql-loop
        (base-context-org : :string) (question : :string) (llm-turn-fn : :t) (wave-unfold-fn : :t)
-       max-waves: (max-w : :fixnum := 2) unfold-budget: (ubud : :fixnum := 580)
-       swa-ring-slack: (swa-slack : :fixnum := 1024) prefix-bpe: (pfx-bpe : :fixnum := 1400))
+       max-waves: (max-w : :fixnum := 2) unfold-budget: (ubud : :fixnum := 720)
+       swa-ring-slack: (swa-slack : :fixnum := 1600) prefix-bpe: (pfx-bpe : :fixnum := 1400))
   (let ((eff-max (min 3 (max 1 max-w))) (pfx-h0 (c4-fnv1a-64-string base-context-org)) (pfx-len (string-length base-context-org)))
     (let lp ((cur-ctx base-context-org) (wave 0) (tot-utoks 0) (all-ids '()) (tot-cut 0) (last-verdict 'insufficient-scope) (last-miss '()) (pfx-ok-all? #t))
       (let* ((allow-unfold? (and (fx< wave eff-max) (eq? last-verdict 'insufficient-scope)))
@@ -144,7 +155,7 @@
         (let-values (((kind gql-blk diag) (if allow-unfold? (ics-inspect-gql-unfold-turn raw-reply) (values 'none "" ""))))
           (cond
             ((and allow-unfold? (eq? kind 'valid-unfold))
-             (let-values (((nxt-ctx urec cw-rec cut-n) (wave-unfold-fn cur-ctx gql-blk (fx+ wave 1) (min 650 ubud))))
+             (let-values (((nxt-ctx urec cw-rec cut-n) (wave-unfold-fn cur-ctx gql-blk (fx+ wave 1) (min 900 ubud))))
                (let* ((p-ok? (and pfx-ok-all? (fx>= (string-length nxt-ctx) pfx-len) (= pfx-h0 (c4-fnv1a-64-string (substring nxt-ctx 0 pfx-len)))))
                       (v (closed-world-premise-receipt-verdict cw-rec)) (miss (closed-world-premise-receipt-missing-witnesses cw-rec))
                       (ut (ics-dred-gql-unfold-context-receipt-unfold-tokens urec)) (uids (ics-dred-gql-unfold-context-receipt-unfolded-entity-ids urec))
