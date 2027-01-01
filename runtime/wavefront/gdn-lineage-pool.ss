@@ -110,10 +110,48 @@
          (rbufs (gpu-prog-runtime-bufs prog))
          (ents  (vector-ref rbufs 7))
          (svec  (make-vector cap #f))
+         (tvec  (make-vector cap #f))
          (ctrs  (make-s64vector 13 0)))
     (do ((s 0 (+ s 1))) ((>= s cap))
       (vector-set! svec s (vector #f 0 0 0 -1 -1 #f #f #f)))
-    (vector prog cap svec ctrs (make-completion-fifo-gate 'kont-gdn-lineage-pool) cap '() ents)))
+    (vector prog cap svec ctrs (make-completion-fifo-gate 'kont-gdn-lineage-pool)
+            cap '() ents tvec (make-u8vector +dev-disp-bytes+ 0))))
+
+;; Pre-pack and cache immutable `(snap-tape, rest-tape, nd)` per materialized slot
+;; (`0` per-call heap allocation, `0` list reversal, `0` record repacking on hot snapshots/restores).
+(def (%gdn-ensure-slot-tapes-locked! pool slot-id sl)
+  (let* ((tvec (and (> (vector-length pool) 8) (vector-ref pool 8)))
+         (hit  (and (vector? tvec) (vector-ref tvec slot-id))))
+    (if (vector? hit)
+      hit
+      (let* ((pairs (%gdn-ensure-slot-bank-locked! pool sl))
+             (nd    (length pairs))
+             (stape (and (> nd 0) (make-u8vector (* nd +dev-disp-bytes+) 0)))
+             (rtape (and (> nd 0) (make-u8vector (* nd +dev-disp-bytes+) 0))))
+        (when (> nd 0)
+          (let lp ((xs pairs) (i 0))
+            (when (pair? xs)
+              (let ((lh (caar xs)) (sh (cdar xs)))
+                (%gdn-write-blit-copy! stape i lh sh)
+                (%gdn-write-blit-copy! rtape i sh lh))
+              (lp (cdr xs) (+ i 1)))))
+        (let ((ent (vector stape rtape nd)))
+          (when (vector? tvec) (vector-set! tvec slot-id ent))
+          ent)))))
+
+;; Caller holds `mu`. Submits a pre-packed slot blit tape (sync or async) with zero allocation.
+(def (%gdn-submit-cached-tape-locked! pool tape nd async?)
+  (if (or (not tape) (<= nd 0))
+    0
+    (let ((prog (vector-ref pool 0)))
+      (when (and async? (>= (length (vector-ref pool 6)) +gdn-pool-async-soft-watermark+))
+        (%gdn-drain-tickets-locked! pool))
+      (let ((tk (gpu-prog-submit-tape! prog tape nd 0)))
+        (if (< tk 0)
+          -2
+          (if async?
+            (begin (vector-set! pool 6 (cons tk (vector-ref pool 6))) 0)
+            (begin (gpu-prog-wait-ticket! prog tk) 0)))))))
 
 ;; Caller must hold `mu`. Drains all pending async blit tickets cleanly so the
 ;; 16-slot hardware ticket ring (`KONT_DEV_MAX_TICKETS`) never overflows.
@@ -173,7 +211,9 @@
         (lambda ()
           (when (>= (length (vector-ref pool 6)) +gdn-pool-async-soft-watermark+)
             (%gdn-drain-tickets-locked! pool))
-          (let ((tape (make-u8vector +dev-disp-bytes+ 0)))
+          (let ((tape (if (> (vector-length pool) 9)
+                        (vector-ref pool 9)
+                        (make-u8vector +dev-disp-bytes+ 0))))
             (%gdn-write-blit-copy! tape 0 src-buf dst-buf nbytes src-off dst-off)
             (let ((tk (gpu-prog-submit-tape! prog tape 1 0)))
               (if (< tk 0)
@@ -260,10 +300,8 @@
       (s64vector-set! ctrs 2 (+ (s64vector-ref ctrs 2) 1))
       -1)
      (else
-      (let* ((pairs (%gdn-ensure-slot-bank-locked! pool sl))
-             (brc   (if async?
-                      (%gdn-submit-blit-pairs-async-locked! pool pairs)
-                      (gpu-prog-blit-pairs! prog pairs))))
+      (let* ((tents (%gdn-ensure-slot-tapes-locked! pool slot-id sl))
+             (brc   (%gdn-submit-cached-tape-locked! pool (vector-ref tents 0) (vector-ref tents 2) async?)))
         (if (= brc 0)
           (let-values (((p-snap lkv-snap comp?) (gpu-prog-snapshot-oopp-cursors prog)))
             (vector-set! sl 0 #t)
@@ -377,11 +415,11 @@
              (else
               (when (pair? (vector-ref pool 6))
                 (%gdn-drain-tickets-locked! pool))
-              (let* ((rev-pairs (map (lambda (p) (cons (cdr p) (car p))) (vector-ref sl 6)))
-                     (brc       (gpu-prog-blit-pairs! prog rev-pairs))
-                     (rpos      (vector-ref sl 3))
-                     (rep       (vector-ref sl 2))
-                     (rtok      (vector-ref sl 5)))
+              (let* ((tents (%gdn-ensure-slot-tapes-locked! pool slot-id sl))
+                     (brc   (%gdn-submit-cached-tape-locked! pool (vector-ref tents 1) (vector-ref tents 2) #f))
+                     (rpos  (vector-ref sl 3))
+                     (rep   (vector-ref sl 2))
+                     (rtok  (vector-ref sl 5)))
                 (when (= brc 0)
                   (gpu-prog-restore-oopp-cursors! prog rpos (vector-ref sl 7) (vector-ref sl 8))
                   (s64vector-set! ctrs 1 (+ (s64vector-ref ctrs 1) 1)))
@@ -436,11 +474,11 @@
               (s64vector-set! ctrs 3 (+ (s64vector-ref ctrs 3) 1))
               (values -3 (vector-ref sl 3) (vector-ref sl 2) (vector-ref sl 5)))
              (else
-              (let* ((rev-pairs (map (lambda (p) (cons (cdr p) (car p))) (vector-ref sl 6)))
-                     (brc       (%gdn-submit-blit-pairs-async-locked! pool rev-pairs))
-                     (rpos      (vector-ref sl 3))
-                     (rep       (vector-ref sl 2))
-                     (rtok      (vector-ref sl 5)))
+              (let* ((tents (%gdn-ensure-slot-tapes-locked! pool slot-id sl))
+                     (brc   (%gdn-submit-cached-tape-locked! pool (vector-ref tents 1) (vector-ref tents 2) #t))
+                     (rpos  (vector-ref sl 3))
+                     (rep   (vector-ref sl 2))
+                     (rtok  (vector-ref sl 5)))
                 (when (= brc 0)
                   (gpu-prog-restore-oopp-cursors! prog rpos (vector-ref sl 7) (vector-ref sl 8))
                   (s64vector-set! ctrs 1 (+ (s64vector-ref ctrs 1) 1))

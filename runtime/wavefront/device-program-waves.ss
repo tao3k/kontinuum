@@ -29,6 +29,7 @@
   gpu-prog-begin-wave!
   gpu-prog-end-wave!
   gpu-prog-compact-emuu-kv-plan!
+  gpu-prog-compact-emuu-kv-dual-plan!
   gpu-prog-recur-snapshot!
   gpu-prog-recur-restore!
   gpu-prog-recur-replay!
@@ -387,75 +388,107 @@
           (u32vector-set! meta4-u32 3 moe-e)))
       0)))
 
+(def (%build-kv-compact-entry prog qkv-ps pid comp? lkv alidx b0 b1)
+  (let* ((nd   (length qkv-ps))
+         (tape (if (= nd 0) #f (make-u8vector (* nd +dev-disp-bytes+) 0)))
+         (povs '()))
+    (when tape
+      (let lp ((xs qkv-ps) (i 0))
+        (when (pair? xs)
+          (let* ((item   (car xs))
+                 (op     (if (pair? item) (car item) item))
+                 (pb     (if (pair? item) (if (cdr item) b0 b1) b0))
+                 (stride (* (u32vector-ref op 26) (u32vector-ref op 27)))
+                 (pov    (if (and comp? (< i (vector-length alidx)))
+                           (u32vector-ref lkv (vector-ref alidx i)) #xFFFFFFFF)))
+            (%write-compute-rec! tape i +dev-disp-threads+ pid stride 1 1 256 1 1
+              `((0 ,(u32vector-ref op 4)) (1 ,(u32vector-ref op 5)) (2 ,pb))
+              `((3 ,stride) (4 ,(u32vector-ref op 29)) (5 ,pov)))
+            ;; Disjoint `(kv-k[i], kv-v[i])` with read-only plan buffers -> barrier-free concurrent wave.
+            (tape-record-set-concurrent! tape i #t)
+            (when (and comp? (< i (vector-length alidx)))
+              (set! povs (cons (cons (+ (* i +dev-disp-bytes+) 184) (vector-ref alidx i)) povs))))
+          (lp (cdr xs) (+ i 1)))))
+    (vector tape nd povs)))
+
 (def (gpu-prog-compact-emuu-kv-plan! prog plan-u8 (lo-op 0) (hi-op -1))
   (if (or (not plan-u8) (< (u8vector-length plan-u8) +emmu-kv-plan-bytes+))
     -1
     (let ((pid (gpu-prog-resolve-pso! prog 1 "mg_kv_compact_tree" -1 0 0 0 0)))
-      (if (< pid 0)
-        -6
-        (let* ((ops    (%ensure-ops-vec! prog))
-               (nops   (vector-length ops))
-               (lo     (max 0 lo-op))
-               (hi     (if (< hi-op 0) nops (min nops hi-op)))
-               (plan-b (%active-plan-buf prog))
-               (comp?  (gpu-program-oopp-compacted? prog))
-               (lkv    (gpu-program-layer-emuu-kv-pos prog))
-               (alidx  (gpu-program-oopp-attn-lidx prog))
-               (cache  (gpu-program-recur-tape-cache prog))
-               (ckey   (list 'kv-compact lo hi comp? plan-b))
+      (if (< pid 0) -6
+        (let* ((ops   (%ensure-ops-vec! prog)) (nops (vector-length ops))
+               (lo    (max 0 lo-op)) (hi (if (< hi-op 0) nops (min nops hi-op)))
+               (plan-b (%active-plan-buf prog)) (comp? (gpu-program-oopp-compacted? prog))
+               (lkv   (gpu-program-layer-emuu-kv-pos prog)) (alidx (gpu-program-oopp-attn-lidx prog))
+               (cache (gpu-program-recur-tape-cache prog))
+               (ckey  (list 'kv-compact lo hi comp? plan-b))
                (entry
                  (or (hash-get cache ckey)
                      (let* ((qkv-ops (let lp ((i lo) (acc '()))
                                        (if (>= i hi) (reverse acc)
                                          (let ((op (vector-ref ops i)))
-                                           (if (= (u32vector-ref op 0) +mg-op-qkv-prep+)
-                                             (lp (+ i 1) (cons op acc))
-                                             (lp (+ i 1) acc))))))
-                            (nd   (length qkv-ops))
-                            (tape (if (= nd 0) #f (make-u8vector (* nd +dev-disp-bytes+) 0)))
-                            (povs '()))
-                       (when tape
-                         ;; All `mg_kv_compact_tree` layers operate on strictly disjoint
-                         ;; `(kv-k[i], kv-v[i])` buffers with read-only `plan-b` ->
-                         ;; barrier-free `MTLDispatchTypeConcurrent` wave (`0` barriers!).
-                         (let lp ((xs qkv-ops) (i 0))
-                           (when (pair? xs)
-                             (let* ((op     (car xs))
-                                    (kv-k   (u32vector-ref op 4))
-                                    (kv-v   (u32vector-ref op 5))
-                                    (stride (* (u32vector-ref op 26) (u32vector-ref op 27)))
-                                    (kv-cap (u32vector-ref op 29))
-                                    (pov    (if (and comp? (< i (vector-length alidx)))
-                                              (u32vector-ref lkv (vector-ref alidx i))
-                                              #xFFFFFFFF)))
-                               (%write-compute-rec!
-                                 tape i +dev-disp-threads+ pid stride 1 1 256 1 1
-                                 `((0 ,kv-k) (1 ,kv-v) (2 ,plan-b))
-                                 `((3 ,stride) (4 ,kv-cap) (5 ,pov)))
-                               (tape-record-set-concurrent! tape i #t)
-                               (when (and comp? (< i (vector-length alidx)))
-                                 (set! povs (cons (cons (+ (* i +dev-disp-bytes+) 184) (vector-ref alidx i)) povs))))
-                             (lp (cdr xs) (+ i 1)))))
-                       (let ((ent (vector tape nd povs)))
-                         (hash-put! cache ckey ent)
-                         ent))))
-               (tape   (vector-ref entry 0))
-               (nd     (vector-ref entry 1)))
+                                           (lp (+ i 1) (if (= (u32vector-ref op 0) +mg-op-qkv-prep+) (cons op acc) acc))))))
+                            (ent (%build-kv-compact-entry prog qkv-ops pid comp? lkv alidx plan-b plan-b)))
+                       (hash-put! cache ckey ent) ent)))
+               (tape (vector-ref entry 0)) (nd (vector-ref entry 1)))
           (gpu-prog-write-u8! prog plan-b 0 plan-u8 +emmu-kv-plan-bytes+)
-          (if (or (not tape) (= nd 0))
-            0
+          (if (or (not tape) (= nd 0)) 0
             (begin
-              (for-each (lambda (pr) (%put-u32! tape (car pr) (u32vector-ref lkv (cdr pr))))
-                        (vector-ref entry 2))
+              (for-each (lambda (pr) (%put-u32! tape (car pr) (u32vector-ref lkv (cdr pr)))) (vector-ref entry 2))
               (let ((tk (blind-gpu-dev-submit-tape! (gpu-program-dev prog) tape nd)))
                 (if (< tk 0) -5
                   (let ((wrc (gpu-prog-wait-ticket! prog tk)))
                     (when (= wrc 0)
                       (let ((sp0 (%get-u32-le plan-u8 +emmu-kv-off-spine-pos0+)))
-                        (if (or (gpu-program-oopp-compacted? prog) (<= sp0 0))
-                          (gpu-prog-invalidate-emuu-kv-from! prog 0)
-                          (gpu-prog-invalidate-emuu-kv-from! prog sp0))))
+                        (gpu-prog-invalidate-emuu-kv-from! prog (if (or comp? (<= sp0 0)) 0 sp0))))
                     wrc))))))))))
+
+;; Single-CB dual-plan concurrent mid-layer KV commit (`2 CB -> 1 CB`, 0 barriers):
+;; stages `prefix-plan-u8` into slot-0 `plan-buf` (`[0 .. exit-op)`) and `tail-plan-u8`
+;; into slot-1 `plan-buf-alt` (`[exit-op .. nops)`), compacting ALL attention layers
+;; concurrently inside ONE barrier-free `MTLDispatchTypeConcurrent` command buffer.
+(def (gpu-prog-compact-emuu-kv-dual-plan! prog prefix-plan-u8 tail-plan-u8 (exit-op : :fixnum))
+  (let* ((ops (%ensure-ops-vec! prog)) (nops (vector-length ops))
+         (b0  (gpu-program-plan-buf prog)) (b1 (gpu-program-plan-buf-alt prog)))
+    (cond
+      ((or (not prefix-plan-u8) (not tail-plan-u8)
+           (< (u8vector-length prefix-plan-u8) +emmu-kv-plan-bytes+)
+           (< (u8vector-length tail-plan-u8) +emmu-kv-plan-bytes+)) -1)
+      ((or (< b0 0) (< b1 0) (= b0 b1) (<= exit-op 0) (>= exit-op nops))
+       (let ((r1 (gpu-prog-compact-emuu-kv-plan! prog prefix-plan-u8 0 exit-op)))
+         (if (= r1 0) (gpu-prog-compact-emuu-kv-plan! prog tail-plan-u8 exit-op nops) r1)))
+      (else
+       (let ((pid (gpu-prog-resolve-pso! prog 1 "mg_kv_compact_tree" -1 0 0 0 0)))
+         (if (< pid 0) -6
+           (let* ((comp? (gpu-program-oopp-compacted? prog))
+                  (lkv   (gpu-program-layer-emuu-kv-pos prog)) (alidx (gpu-program-oopp-attn-lidx prog))
+                  (cache (gpu-program-recur-tape-cache prog))
+                  (ckey  (list 'kv-compact-dual exit-op comp? b0 b1))
+                  (entry
+                    (or (hash-get cache ckey)
+                        (let* ((qkv-ps (let lp ((i 0) (acc '()))
+                                         (if (>= i nops) (reverse acc)
+                                           (let ((op (vector-ref ops i)))
+                                             (lp (+ i 1)
+                                                 (if (= (u32vector-ref op 0) +mg-op-qkv-prep+)
+                                                   (cons (cons op (< i exit-op)) acc) acc))))))
+                               (ent (%build-kv-compact-entry prog qkv-ps pid comp? lkv alidx b0 b1)))
+                          (hash-put! cache ckey ent) ent)))
+                  (tape (vector-ref entry 0)) (nd (vector-ref entry 1)))
+             (set! (gpu-program-last-plan-linear? prog) #f)
+             (gpu-prog-write-u8! prog b0 0 prefix-plan-u8 +emmu-kv-plan-bytes+)
+             (gpu-prog-write-u8! prog b1 0 tail-plan-u8 +emmu-kv-plan-bytes+)
+             (if (or (not tape) (= nd 0)) 0
+               (begin
+                 (for-each (lambda (pr) (%put-u32! tape (car pr) (u32vector-ref lkv (cdr pr)))) (vector-ref entry 2))
+                 (let ((tk (blind-gpu-dev-submit-tape! (gpu-program-dev prog) tape nd)))
+                   (if (< tk 0) -5
+                     (let ((wrc (gpu-prog-wait-ticket! prog tk)))
+                       (when (= wrc 0)
+                         (let ((sp0 (min (%get-u32-le prefix-plan-u8 +emmu-kv-off-spine-pos0+)
+                                         (%get-u32-le tail-plan-u8 +emmu-kv-off-spine-pos0+))))
+                           (gpu-prog-invalidate-emuu-kv-from! prog (if (or comp? (<= sp0 0)) 0 sp0))))
+                       wrc))))))))))))
 
 (def (%submit-recur-copy! prog to-snap? skip-gdn-s?)
   (let* ((cache (gpu-program-recur-tape-cache prog))

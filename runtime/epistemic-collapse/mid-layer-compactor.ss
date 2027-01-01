@@ -238,18 +238,16 @@
               W m (quotient tot-l 2) tot-l contig?
               (- t1 t0) (- t2 t1) (- t3 t2) (- t4 t3) (- t4 t0) surv)))))))
 
-;; Split-stratum exact KV commit after a mid-layer compacted wave:
-;;   - Prefix layers `[0 .. exit-op)` compact original indices `surv[acc[k]]`
-;;   - Tail layers   `[exit-op .. nops)` compact compacted indices `acc[k]`
+;; Split-stratum exact 1-CB dual-plan KV commit after a mid-layer compacted wave:
+;;   - Prefix layers `[0 .. exit-op)` compact original indices `surv[acc[k]]` via slot-0 `plan-buf`
+;;   - Tail layers   `[exit-op .. nops)` compact compacted indices `acc[k]` via slot-1 `plan-buf-alt`
+;; Executes ALL attention layers concurrently in ONE Metal CB (`2 CB -> 1 CB`, 0 barriers).
 (def (mid-layer-compact-commit-kv! (comp : mid-layer-compactor)
                                    (prefix-plan-u8 : :u8vector)
                                    (tail-plan-u8   : :u8vector))
   (let* ((prog    (mid-layer-compactor-prog comp))
-         (exit-op (mid-layer-compaction-site-exit-op (mid-layer-compactor-site comp)))
-         (nops    (gpu-prog-op-count prog))
-         (rc1     (gpu-prog-compact-emuu-kv-plan! prog prefix-plan-u8 0 exit-op))
-         (rc2     (gpu-prog-compact-emuu-kv-plan! prog tail-plan-u8 exit-op nops)))
-    (if (and (= rc1 0) (= rc2 0)) 0 (if (not (= rc1 0)) rc1 rc2))))
+         (exit-op (mid-layer-compaction-site-exit-op (mid-layer-compactor-site comp))))
+    (gpu-prog-compact-emuu-kv-dual-plan! prog prefix-plan-u8 tail-plan-u8 exit-op)))
 
 (.def (MidLayerDeadBranchCompactor. self [AlgorithmEngineBase.])
   feature-name:        'mid-layer-dead-branch-compaction

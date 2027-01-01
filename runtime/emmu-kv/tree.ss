@@ -301,7 +301,9 @@
                                        (force-linear? #f)
                                        (recur-restore-replay-fn #f)
                                        (has-ple? #f)
-                                       (inline-snap? #f))
+                                       (inline-snap? #f)
+                                       (commit-1cb-fn #f)
+                                       (advance-ple-fn #f))
   (if (or (fx<= n-nodes 1) (> temp 1e-4))
     (let-values (((nxt nanf) (step-fn (s32vector-ref toks-s32 0) temp seed)))
       (if (or (fx< nxt 0) (fx> nanf 0))
@@ -335,23 +337,41 @@
                 (set-pos-fn saved-pos)
                 (when (and has-rec? (or (not ro-gdn?) has-ple?)) (recur-restore-fn))
                 (values 0 1))
-              (let* ((res   (emmu-kv-commit-greedy-path! st preds out-accepted-s32))
-                     (n-acc (emmu-kv-commit-result-n-acc res))
-                     (ncmp? (emmu-kv-commit-result-needs-compact? res)))
-                (when ncmp?
-                  (compact-kv-fn (emmu-kv-tree-state-plan-u8 st)))
-                (set-pos-fn (emmu-kv-commit-result-new-spine-len res))
-                (when (and has-rec? (or ro-gdn? (fx< n-acc eff-n)))
-                  (if (and (not ro-gdn?) (not ncmp?) (procedure? recur-restore-replay-fn))
-                    (begin
-                      (set-pos-fn saved-pos)
-                      (recur-restore-replay-fn n-acc)
-                      (set-pos-fn (emmu-kv-commit-result-new-spine-len res)))
-                    (begin
-                      (when (or (not ro-gdn?) has-ple?) (recur-restore-fn))
-                      (set-pos-fn saved-pos)
-                      (if ncmp?
-                        (recur-replay-fn n-acc (emmu-kv-tree-state-plan-u8 st) #t)
-                        (recur-replay-fn n-acc))
-                      (set-pos-fn (emmu-kv-commit-result-new-spine-len res)))))
+              (let* ((res       (emmu-kv-commit-greedy-path! st preds out-accepted-s32))
+                     (n-acc     (emmu-kv-commit-result-n-acc res))
+                     (ncmp?     (emmu-kv-commit-result-needs-compact? res))
+                     (new-spine (emmu-kv-commit-result-new-spine-len res))
+                     (need-rep? (and has-rec? (or ro-gdn? (fx< n-acc eff-n)))))
+                ;; Fused 1-CB commit (`3 CB -> 1 CB`, `0-ULP`): collapses KV compaction +
+                ;; recurrent restore blits + stage-batched concurrent GDN replay into ONE CB!
+                (cond
+                  ((and (procedure? commit-1cb-fn) (or ncmp? need-rep?))
+                   (set-pos-fn saved-pos)
+                   (commit-1cb-fn
+                     n-acc
+                     (and need-rep? (or (not ro-gdn?) has-ple?))
+                     (emmu-kv-tree-state-plan-u8 st)
+                     ncmp?
+                     need-rep?)
+                   (set-pos-fn new-spine))
+                  ((and (not ncmp?) (not need-rep?))
+                   (when (procedure? advance-ple-fn) (advance-ple-fn))
+                   (set-pos-fn new-spine))
+                  (else
+                   (when ncmp?
+                     (compact-kv-fn (emmu-kv-tree-state-plan-u8 st)))
+                   (set-pos-fn new-spine)
+                   (when need-rep?
+                     (if (and (not ro-gdn?) (not ncmp?) (procedure? recur-restore-replay-fn))
+                       (begin
+                         (set-pos-fn saved-pos)
+                         (recur-restore-replay-fn n-acc)
+                         (set-pos-fn new-spine))
+                       (begin
+                         (when (or (not ro-gdn?) has-ple?) (recur-restore-fn))
+                         (set-pos-fn saved-pos)
+                         (if ncmp?
+                           (recur-replay-fn n-acc (emmu-kv-tree-state-plan-u8 st) #t)
+                           (recur-replay-fn n-acc))
+                         (set-pos-fn new-spine))))))
                 (values n-acc 0)))))))))

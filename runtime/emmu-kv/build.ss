@@ -246,6 +246,7 @@
         "wave-engine"
         "features/bitplane-pager/pager"
         "features/spectral-basis/basis"
+        "lazy-model-extents-gguf"
         "lazy-model-extents"
         "features/strata-residency/objects"
         "offheap-tcp-lane"

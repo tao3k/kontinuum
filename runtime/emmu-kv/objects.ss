@@ -104,7 +104,8 @@
   .verify-on-actuator!:
    (lambda (st toks-s32 parents-s32 ascent-masks-u64 n akb temp seed out-acc-s32 meta4
                fwd-fn cmp-fn spos-fn pos-fn hrec-fn rsnp-fn rrst-fn rrpl-fn step-fn
-               (prefer-snap? #t) (rrst-rpl-fn #f) (has-ple? #f) (inline-snap? #f))
+               (prefer-snap? #t) (rrst-rpl-fn #f) (has-ple? #f) (inline-snap? #f)
+               (commit-1cb-fn #f) (advance-ple-fn #f))
      (let* ((eff-akb (if (and (= akb 0)
                               (.@ self enable-causal-experts)
                               (> (.@ self default-expert-budget) 0))
@@ -116,7 +117,7 @@
        (emmu-kv-verify-tree-on-actuator!
          st toks-s32 parents-s32 use-masks cap-n eff-akb temp seed out-acc-s32 meta4
          fwd-fn cmp-fn spos-fn pos-fn hrec-fn rsnp-fn rrst-fn rrpl-fn step-fn
-         prefer-snap? force-l? rrst-rpl-fn has-ple? inline-snap?))))
+         prefer-snap? force-l? rrst-rpl-fn has-ple? inline-snap? commit-1cb-fn advance-ple-fn))))
 
 ;; True incremental child prototypes — override ONLY delta slots, inherit ALL methods!
 (.def (EmmuKvLinearChain. @ [EmmuKvTreeProto.])

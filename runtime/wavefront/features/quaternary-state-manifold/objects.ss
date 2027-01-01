@@ -8,7 +8,8 @@
 ;;;            `LeanPoo` `closePending64` Quiescent `SkillCartridge`), `0-ULP` Chunked-WY
 ;;;            3-Tap Causal Seam Refold, and Hybrid-SSM `<think>` Clean Turn Compaction.
 
-(import (only-in :clan/poo/object .o object?)
+(import :std/sync/concurrent
+        (only-in :clan/poo/object .o object?)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  f32->u32-bits pack-gpu-dispatch-256b!)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
@@ -49,6 +50,42 @@
 (declare (block) (standard-bindings) (extended-bindings))
 
 (def +quaternary-dep-masks+ '(#b0001 #b0010 #b0100 #b1000))
+
+;; Persistent grow-only SGPT device scratch bank keyed by manifold identity (`0` struct ABI break,
+;; eliminates 7 per-call `MTLBuffer` heap alloc+free roundtrips in `quaternary-gpu-sgpt-eval-gate!`).
+(def +quaternary-sgpt-scratch-banks+ (make-concurrent-table 16 eq? eq?-hash))
+
+(def (%free-sgpt-bank! prog bank) => :void
+  (when (vector? bank)
+    (%free-bufs! prog (list (vector-ref bank 3) (vector-ref bank 4) (vector-ref bank 5)
+                            (vector-ref bank 6) (vector-ref bank 7) (vector-ref bank 8)
+                            (vector-ref bank 9))))
+  (void))
+
+(def (%ensure-sgpt-scratch-bank! (mf : quaternary-gpu-manifold) prog
+                                 (nb : :fixnum) (dh : :fixnum) (fcap : :fixnum))
+  (let ((cur (concurrent-table-ref +quaternary-sgpt-scratch-banks+ mf #f)))
+    (if (and (vector? cur)
+             (fx>= (:- (vector-ref cur 0) :fixnum) nb)
+             (fx>= (:- (vector-ref cur 1) :fixnum) dh)
+             (fx>= (:- (vector-ref cur 2) :fixnum) fcap))
+      cur
+      (begin
+        (%free-sgpt-bank! prog cur)
+        (let* ((nb-c (fxmax 16 nb))
+               (dh-c (fxmax 64 dh))
+               (fc-c (fxmax 16 fcap))
+               (bq    (gpu-prog-alloc-buf! prog (fxmax 64 (fx* dh-c 4)) 0))
+               (bkmin (gpu-prog-alloc-buf! prog (fxmax 64 (fx* (fx* nb-c dh-c) 4)) 0))
+               (bkmax (gpu-prog-alloc-buf! prog (fxmax 64 (fx* (fx* nb-c dh-c) 4)) 0))
+               (bflg  (gpu-prog-alloc-buf! prog (fxmax 64 (fx* nb-c 4)) 0))
+               (bep   (gpu-prog-alloc-buf! prog (fxmax 64 (fx* nb-c 4)) 0))
+               (bfid  (gpu-prog-alloc-buf! prog (fxmax 64 (fx* fc-c 4)) 0))
+               (bind  (gpu-prog-alloc-buf! prog 64 0))
+               (bnk   (vector nb-c dh-c fc-c bq bkmin bkmax bflg bep bfid bind
+                              (make-u32vector 4 0) (make-u32vector fc-c 0))))
+          (concurrent-table-set! +quaternary-sgpt-scratch-banks+ mf bnk)
+          bnk)))))
 
 ;; Resolve all 3 S-Tile-Lang PSOs from `lib_slot 1` (falling back to strict-IEEE
 ;; `lib_slot 6` compiled with `fast_math = 0` when running on a bare `gpu-program`).
@@ -108,59 +145,58 @@
        (delta-tol : :fixnum) (query-rect-epoch : :fixnum) (tau-fault : :flonum) (fault-cap : :fixnum))
   => sgpt-gpu-gate-result
   (using (m mf :- quaternary-gpu-manifold)
-    (let* ((nb (fxmax 1 num-blocks)) (dh (fxmax 1 d-head)) (fcap (fxmax 1 fault-cap))
-           (bq (gpu-prog-alloc-buf! m.prog (fxmax 64 (fx* dh 4)) 0))
-           (bkmin (gpu-prog-alloc-buf! m.prog (fxmax 64 (fx* (fx* nb dh) 4)) 0))
-           (bkmax (gpu-prog-alloc-buf! m.prog (fxmax 64 (fx* (fx* nb dh) 4)) 0))
-           (bflg (gpu-prog-alloc-buf! m.prog (fxmax 64 (fx* nb 4)) 0))
-           (bep (gpu-prog-alloc-buf! m.prog (fxmax 64 (fx* nb 4)) 0))
-           (bfid (gpu-prog-alloc-buf! m.prog (fxmax 64 (fx* fcap 4)) 0))
-           (bind (gpu-prog-alloc-buf! m.prog 64 0)))
-      (unwind-protect
-        (begin
-          (gpu-prog-write-f32! m.prog bq 0 q-f32 dh)
-          (gpu-prog-write-f32! m.prog bkmin 0 kmin-f32 (fx* nb dh))
-          (gpu-prog-write-f32! m.prog bkmax 0 kmax-f32 (fx* nb dh))
-          (gpu-prog-write-u32! m.prog bflg 0 page-flags nb)
-          (gpu-prog-write-u32! m.prog bep  0 page-epochs nb)
-          (pack-gpu-dispatch-256b!
-            m.tape-u8 0 +dev-disp-tg+ m.pso-sgpt 1 1 1 128 1 1
-            (list (list 0 (bitwise-ior +dev-buf-device+ bq))
-                  (list 1 (bitwise-ior +dev-buf-device+ bkmin))
-                  (list 2 (bitwise-ior +dev-buf-device+ bkmax))
-                  (list 3 (bitwise-ior +dev-buf-device+ bflg))
-                  (list 4 (bitwise-ior +dev-buf-device+ bep))
-                  (list 5 (bitwise-ior +dev-buf-device+ bfid))
-                  (list 6 (bitwise-ior +dev-buf-device+ bind)))
-            (list (list 7 nb) (list 8 dh)
-                  (list 9 gram-res) (list 10 v-max) (list 11 delta-tol)
-                  (list 12 query-rect-epoch) (list 13 (f32->u32-bits tau-fault))
-                  (list 14 fcap)))
-          (let* ((t0 (host-clock-now-s))
-                 (tk (:- (gpu-prog-submit-tape! m.prog m.tape-u8 1) :fixnum))
-                 (rc (if (fx>= tk 0) (:- (gpu-prog-wait-ticket! m.prog tk) :fixnum) -1))
-                 (ms (fl* 1000.0 (fl- (host-clock-now-s) t0))))
-            (when (not (fx= rc 0))
-              (error "quaternary-gpu-sgpt-eval-gate!: GPU dispatch failed" tk rc))
-            (let ((ind-v (make-u32vector 4 0)))
-              (gpu-prog-read-u32! m.prog bind 0 ind-v 3)
-              (let* ((cnt  (:- (u32vector-ref ind-v 0) :fixnum))
-                     (iy   (:- (u32vector-ref ind-v 1) :fixnum))
-                     (iz   (:- (u32vector-ref ind-v 2) :fixnum))
-                     (ids  (if (fx> cnt 0)
-                             (let ((fv (make-u32vector cnt 0)))
-                               (gpu-prog-read-u32! m.prog bfid 0 fv cnt)
-                               (let lp ((i 0) (acc '()))
-                                 (if (fx>= i cnt) (reverse acc)
-                                   (lp (fx+ i 1) (cons (:- (u32vector-ref fv i) :fixnum) acc)))))
-                             '()))
-                     (mode (if (fx= (quaternary-sgpt-fault-dispatch-mode gram-res v-max delta-tol) 0)
-                             'sram-fastpath 'sgpt-page-fault)))
-                (if (eq? mode 'sram-fastpath)
-                  (set! m.sgpt-sram-hits (fx+ m.sgpt-sram-hits 1))
-                  (set! m.sgpt-page-faults (fx+ m.sgpt-page-faults 1)))
-                (make-sgpt-gpu-gate-result mode cnt ids cnt iy iz ms)))))
-        (%free-bufs! m.prog (list bq bkmin bkmax bflg bep bfid bind))))))
+    (let* ((nb   (fxmax 1 num-blocks)) (dh (fxmax 1 d-head)) (fcap (fxmax 1 fault-cap))
+           (bnk  (%ensure-sgpt-scratch-bank! mf m.prog nb dh fcap))
+           (bq    (:- (vector-ref bnk 3) :fixnum))
+           (bkmin (:- (vector-ref bnk 4) :fixnum))
+           (bkmax (:- (vector-ref bnk 5) :fixnum))
+           (bflg  (:- (vector-ref bnk 6) :fixnum))
+           (bep   (:- (vector-ref bnk 7) :fixnum))
+           (bfid  (:- (vector-ref bnk 8) :fixnum))
+           (bind  (:- (vector-ref bnk 9) :fixnum))
+           (ind-v (:- (vector-ref bnk 10) :u32vector))
+           (fv    (:- (vector-ref bnk 11) :u32vector)))
+      (gpu-prog-write-f32! m.prog bq 0 q-f32 dh)
+      (gpu-prog-write-f32! m.prog bkmin 0 kmin-f32 (fx* nb dh))
+      (gpu-prog-write-f32! m.prog bkmax 0 kmax-f32 (fx* nb dh))
+      (gpu-prog-write-u32! m.prog bflg 0 page-flags nb)
+      (gpu-prog-write-u32! m.prog bep  0 page-epochs nb)
+      (pack-gpu-dispatch-256b!
+        m.tape-u8 0 +dev-disp-tg+ m.pso-sgpt 1 1 1 128 1 1
+        (list (list 0 (bitwise-ior +dev-buf-device+ bq))
+              (list 1 (bitwise-ior +dev-buf-device+ bkmin))
+              (list 2 (bitwise-ior +dev-buf-device+ bkmax))
+              (list 3 (bitwise-ior +dev-buf-device+ bflg))
+              (list 4 (bitwise-ior +dev-buf-device+ bep))
+              (list 5 (bitwise-ior +dev-buf-device+ bfid))
+              (list 6 (bitwise-ior +dev-buf-device+ bind)))
+        (list (list 7 nb) (list 8 dh)
+              (list 9 gram-res) (list 10 v-max) (list 11 delta-tol)
+              (list 12 query-rect-epoch) (list 13 (f32->u32-bits tau-fault))
+              (list 14 fcap)))
+      (let* ((t0 (host-clock-now-s))
+             (tk (:- (gpu-prog-submit-tape! m.prog m.tape-u8 1) :fixnum))
+             (rc (if (fx>= tk 0) (:- (gpu-prog-wait-ticket! m.prog tk) :fixnum) -1))
+             (ms (fl* 1000.0 (fl- (host-clock-now-s) t0))))
+        (when (not (fx= rc 0))
+          (error "quaternary-gpu-sgpt-eval-gate!: GPU dispatch failed" tk rc))
+        (gpu-prog-read-u32! m.prog bind 0 ind-v 3)
+        (let* ((cnt  (:- (u32vector-ref ind-v 0) :fixnum))
+               (iy   (:- (u32vector-ref ind-v 1) :fixnum))
+               (iz   (:- (u32vector-ref ind-v 2) :fixnum))
+               (ids  (if (fx> cnt 0)
+                       (begin
+                         (gpu-prog-read-u32! m.prog bfid 0 fv cnt)
+                         (let lp ((i 0) (acc '()))
+                           (if (fx>= i cnt) (reverse acc)
+                             (lp (fx+ i 1) (cons (:- (u32vector-ref fv i) :fixnum) acc)))))
+                       '()))
+               (mode (if (fx= (quaternary-sgpt-fault-dispatch-mode gram-res v-max delta-tol) 0)
+                       'sram-fastpath 'sgpt-page-fault)))
+          (if (eq? mode 'sram-fastpath)
+            (set! m.sgpt-sram-hits (fx+ m.sgpt-sram-hits 1))
+            (set! m.sgpt-page-faults (fx+ m.sgpt-page-faults 1)))
+          (make-sgpt-gpu-gate-result mode cnt ids cnt iy iz ms))))))
 
 ;; ── 2. Live GPU Cone-Isolated `SI-Plasticity` (`mg_si_plasticity_lora_wy_epilogue`) ─
 
@@ -372,6 +408,10 @@
 (def (quaternary-gpu-manifold-close! (mf : quaternary-gpu-manifold)) => :void
   (using (m mf :- quaternary-gpu-manifold)
     (for-each (lambda (kv) (quaternary-gpu-abort-cone! mf (car kv))) (hash->list m.cones-tbl))
+    (let ((sbnk (concurrent-table-ref +quaternary-sgpt-scratch-banks+ mf #f)))
+      (when (vector? sbnk)
+        (concurrent-table-delete! +quaternary-sgpt-scratch-banks+ mf)
+        (%free-sgpt-bank! m.prog sbnk)))
     (when (vector? m.refold-bufs)
       (%free-bufs! m.prog (vector->list m.refold-bufs))
       (set! m.refold-bufs #f) (set! m.refold-cap 0))

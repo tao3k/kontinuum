@@ -38,6 +38,7 @@
         (gxc: "features/jacobi-lookahead/decode-optimality-policy"
               (extra-inputs: ("runtime/epistemic-collapse/features/jacobi-lookahead/specs/decode-optimality-default.json")))
         "eagle-tree-draft-engine"
+        "eagle-self-distiller-codec"
         "eagle-self-distiller"
         "eagle-bottleneck-distiller"
         "features/jacobi-lookahead/laws-and-pool"

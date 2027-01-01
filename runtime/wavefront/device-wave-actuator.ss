@@ -527,6 +527,9 @@
                                (gpu-prog-recur-replay! prog na (car rest) (and (pair? (cdr rest)) (cadr rest)))
                                (gpu-prog-recur-replay! prog na)))
         .recur-restore-and-replay!: (lambda (na) (gpu-prog-recur-restore-and-replay! prog na))
+        .commit-wave-1cb!: (lambda (na inc-rst? plan-u8 ncmp? run-rep? (save-snap? #f))
+                             (gpu-prog-commit-wave-1cb! prog na inc-rst? plan-u8 ncmp? run-rep? save-snap?))
+        .advance-ple-host!: (lambda () (gpu-prog-advance-ple-host! prog))
         .step!:            (lambda (tok temp seed meta4)
                              (let ((md (and (atomic-box-ref moe-on?) (fl<= (exact->inexact temp) 0.0) (atomic-box-ref moe-drv))))
                                (if md
