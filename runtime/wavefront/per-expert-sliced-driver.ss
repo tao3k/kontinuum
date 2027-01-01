@@ -35,7 +35,8 @@
         :tao3k/kontinuum/std/lease/per-expert-sliced-residency
         "gguf-mmap-store.ss"
         "device-program.ss"
-        "graph-dispatch-encoder.ss")
+        "graph-dispatch-encoder.ss"
+        "wavefront-dispatch-mop.ss")
 
 (export
   +lazy-expert-wid-base+
@@ -51,6 +52,7 @@
   per-expert-sliced-driver-for-prog
   per-expert-sliced-driver-close!
   per-expert-sliced-driver-stats
+  per-expert-sliced-group-routing-runs
   per-expert-sliced-pack-microwave-tape!)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -427,6 +429,14 @@
             (lp (cdr xs) (fx+ idx 1))))))
     ri))
 
+;; Group `(b << 8) | k` pairs by expert ID via CLOS-MOP `SlicedMoeWavePolicy.`
+;; (`WavefrontBusinessInterfaceAndMopRefutationLaw.lean` R1): suppresses duplicate
+;; `(b, eid)` pairs so non-atomic `mg_moe_down_slice_q4_0` is provably WAW-free!
+(def (per-expert-sliced-group-routing-runs
+       (B : :fixnum) (K : :fixnum) (ids-u32 : :u32vector)
+       policy: (pol SlicedMoeWavePolicy.))
+  (wavefront-sanitize-moe-runs/fast pol B K ids-u32))
+
 ;; Execute arbitrary `B > 1` prefill layer in bounded micro-waves (`<= C_cap` experts/wave)
 ;; so even `B = 64` touching all 128 experts NEVER exceeds `C_cap` live wired slices!
 (def (%submit-layer-batch-microwaves!
@@ -456,23 +466,15 @@
          (h-tw  (%h-dev (per-expert-sliced-layer-b-top-w lay)))
          (h-ym  (%h-dev (per-expert-sliced-layer-b-ym lay)))
          (gx-gu (%ceil-div ff-e 4))
-         (gx-dn (%ceil-div H 4))
-         ;; Group `(b << 8) | k` pairs by expert ID
-         (by-exp (make-hash-table))
-         (raw-es '()))
-    (do ((b 0 (fx+ b 1))) ((fx>= b B))
-      (do ((k 0 (fx+ k 1))) ((fx>= k K))
-        (let* ((eid  (u32vector-ref ids-u32 (fx+ (fx* b K) k)))
-               (pk   (fxior (fxarithmetic-shift-left b 8) k))
-               (prev (hash-get by-exp eid)))
-          (unless prev (set! raw-es (cons eid raw-es)))
-          (hash-put! by-exp eid (cons pk (or prev '()))))))
+         (gx-dn (%ceil-div H 4)))
+    (let-values (((by-exp raw-es-ord _sup)
+                  (per-expert-sliced-group-routing-runs B K ids-u32)))
     ;; Overlap micro-wave 0 expert materialization & `pairs-buf` packing WITH GPU Dense FFN `tk-B`
     ;; (`pairs-buf` is disjoint from Dense FFN `d-lo..d-hi`):
     ;;   - `nw == 1`: defer reaping `tk-B` across the layer boundary just like `B = 1` (`2L -> L` waits!).
     ;;   - `nw > 1`: submit micro-wave 0 onto Metal's serial FIFO queue behind `tk-B`, then reap `tk-B`
     ;;     (`0 us` already retired!) when draining micro-wave 0.
-    (let* ((waves (per-expert-sliced-cache-partition-waves cache (reverse raw-es)))
+    (let* ((waves (per-expert-sliced-cache-partition-waves cache raw-es-ord))
            (nw    (length waves)))
       (%ensure-pairs-capacity! drv (fx+ 16 (fx* B K)))
       (let* ((pbuf-id (per-expert-sliced-driver-pairs-buf drv))
@@ -539,9 +541,10 @@
                         ;; Both tickets are retired (0 in flight) -> safe quiescent ticket release!
                         (when (fx>= tk 0) (gpu-prog-wait-ticket! prog tk))
                         (when (fx>= pend-B 0) (gpu-prog-wait-ticket! prog pend-B))
-                        (gpu-prog-release-tickets! prog)
+                        (when (wavefront-quiescent-ticket-release?/fast DeviceTicketWavePolicy. 0)
+                          (gpu-prog-release-tickets! prog))
                         (per-expert-sliced-cache-complete-epoch! cache ep)
-                        (lp (cdr ws) (fx+ wi 1) -1))))))))))))))
+                        (lp (cdr ws) (fx+ wi 1) -1)))))))))))))))
 
 ;; Master overlapped range executor (`A_L -> B_L (GPU Dense FFN) || wait(A_L) -> C_L`).
 (def (%sliced-submit-range!

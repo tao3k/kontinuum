@@ -135,6 +135,7 @@
         "oopp-graph-scanner"
         "oopp-wave-planner-core"
         "oopp-wave-planner"
+        "wavefront-dispatch-mop"
         "per-expert-sliced-driver"
         "persistent-megakernel-matcher"
         "gpu-weight-arena-plan"
@@ -194,6 +195,7 @@
         "topic-expert-lifecycle-ops"
         "topic-expert-lifecycle"
         "temporal-scope-choice-engine"
+        "temporal-scope-slot-helpers"
         "temporal-scope-slot-ops"
         "temporal-scope-footprint-ops"
         "temporal-scope-expert-scheduler")))

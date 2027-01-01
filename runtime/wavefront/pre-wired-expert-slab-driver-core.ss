@@ -51,7 +51,8 @@
                  expert-slab-ind-table-roi-score-set!)
         (only-in "expert-slab-split-ind.ss" current-split-ind-plan-resume-stager split-ind-plan-select-non-t1)
         (only-in "expert-slab-coalesced-ind.ss" expert-slab-coal-ind-state expert-slab-coal-ind-state? expert-slab-coal-ind-state-ready?)
-        (only-in "per-expert-sliced-driver.ss" +lazy-expert-wid-base+ current-per-expert-sliced-moe-mode current-per-expert-sliced-cap-per-layer gguf-header-requests-per-expert-sliced? gguf-store-supports-per-expert-sliced?))
+        (only-in "per-expert-sliced-driver.ss" +lazy-expert-wid-base+ current-per-expert-sliced-moe-mode current-per-expert-sliced-cap-per-layer gguf-header-requests-per-expert-sliced? gguf-store-supports-per-expert-sliced?)
+        "wavefront-dispatch-mop.ss")
 
 (export #t
         (import: "pre-wired-expert-slab-types.ss"))
@@ -216,7 +217,8 @@
        (lay : pre-wired-slab-layer) (B : :fixnum)
        (ids-u32 : :u32vector) (ws-f32 : :f32vector)
        (tail-end : :fixnum) (pos0 : :fixnum) (lm? : :boolean) (akb : :fixnum)
-       (wave-lm? : :boolean := #f)) => :fixnum
+       (wave-lm? : :boolean := #f)
+       (tk-B : :fixnum := -1))
   (let* ((prog  (pre-wired-expert-slab-driver-prog drv))
          (pool  (:- (pre-wired-expert-slab-driver-pool drv) pre-wired-pool-state))
          (stg   (:- (pre-wired-expert-slab-driver-staging drv) pre-wired-transient-staging))
@@ -368,7 +370,7 @@
           (if (fx= nw 1)
             (set! (pre-wired-transient-staging-single-mw-waves stg) (fx+ (pre-wired-transient-staging-single-mw-waves stg) 1))
             (set! (pre-wired-transient-staging-multi-mw-waves stg) (fx+ (pre-wired-transient-staging-multi-mw-waves stg) 1)))
-          (let lp ((cs tchunks) (wi 0))
+          (let lp ((cs tchunks) (wi 0) (pend-B tk-B))
             (let* ((tc     (car cs)) (last? (fx= (fx+ wi 1) nw))
                    (w-eids (if last? (append res-e tc) tc))
                    (ep     (fx+ (pre-wired-expert-slab-driver-wave-epoch drv) 1)))
@@ -512,9 +514,15 @@
                         (when (pair? tc) (pre-wired-transient-mark-stage-submitted! stg ep))
                         (let ((tk (gpu-prog-submit-tape! prog tape tot-nd
                                     (if (and last? (fx= tail-end (gpu-prog-op-count prog)) (gpu-program-wave-save-recur-in? prog)) 1 0))))
-                          (if last? tk
-                            (begin (when (fx>= tk 0) (gpu-prog-wait-ticket! prog tk))
-                                   (pre-wired-pool-complete-epoch! pool ep) (lp (cdr cs) (fx+ wi 1))))))))))))))))))
+                          (if last?
+                            (values tk pend-B)
+                            (begin
+                              (when (fx>= tk 0) (gpu-prog-wait-ticket! prog tk))
+                              (when (fx>= pend-B 0) (gpu-prog-wait-ticket! prog pend-B))
+                              (when (wavefront-quiescent-ticket-release?/fast DeviceTicketWavePolicy. 0)
+                                (gpu-prog-release-tickets! prog))
+                              (pre-wired-pool-complete-epoch! pool ep)
+                              (lp (cdr cs) (fx+ wi 1) -1)))))))))))))))))
 
 ;; Helper: check if `(li, eid)` is currently staged in the Tier-2 ring.
 (def (%split-ind-in-t2-ring? (stg : pre-wired-transient-staging) (li : :fixnum) (eid : :fixnum)) => :boolean

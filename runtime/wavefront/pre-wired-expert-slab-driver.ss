@@ -39,7 +39,7 @@
                  overram-fused-shortlist-spine-bounded-kl-admissible?)
         (prefix-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/interface ewm.)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate coerce-information-certificate cert-moe-corouting-alpha-q16 cert-residency-mass-floor-q16)
-        "gguf-mmap-store.ss" "device-program.ss" "graph-dispatch-encoder.ss" "wavefront-residency-algebra.ss" "lumi-nocache-slab.ss" "pre-wired-transient-staging.ss" "pre-wired-split-moe-ops.ss" "pre-wired-grouped-gemm-dispatch.ss" "pre-wired-inram-strided.ss" "residency-stratum-governor.ss" "layer-residency-pipeline.ss"
+        "gguf-mmap-store.ss" "device-program.ss" "graph-dispatch-encoder.ss" "wavefront-residency-algebra.ss" "lumi-nocache-slab.ss" "pre-wired-transient-staging.ss" "pre-wired-split-moe-ops.ss" "pre-wired-grouped-gemm-dispatch.ss" "pre-wired-inram-strided.ss" "residency-stratum-governor.ss" "layer-residency-pipeline.ss" "wavefront-dispatch-mop.ss"
         (only-in "expert-slab-hot-reload.ss"
                  expert-slab-ind-table expert-slab-ind-table?
                  expert-slab-ind-table-coal-st expert-slab-ind-table-t2-ready?
@@ -379,7 +379,11 @@
                    (wrc   (if dir-i? 0 (gpu-prog-wait-ticket! prog cur-A))))
               (when (fx>= prev-B 0) (gpu-prog-wait-ticket! prog prev-B))
               (if (not (fx= wrc 0))
-                (begin (when (fx>= tk-B 0) (gpu-prog-wait-ticket! prog tk-B)) -1)
+                (begin
+                  (when (fx>= tk-B 0) (gpu-prog-wait-ticket! prog tk-B))
+                  (when (wavefront-quiescent-ticket-release?/fast DeviceTicketWavePolicy. 0)
+                    (gpu-prog-release-tickets! prog))
+                  -1)
                 (let* ((K    (pre-wired-slab-layer-top-k lay))
                        (E    (pre-wired-slab-layer-n-experts lay))
                        (li   (pre-wired-slab-layer-layer-idx lay))
@@ -396,8 +400,8 @@
                   (gpu-prog-read-u32! prog (pre-wired-slab-layer-b-top-ids lay) 0 ids need)
                   (gpu-prog-read-f32! prog (pre-wired-slab-layer-b-top-w lay) 0 ws need)
                   (let ((hk (concurrent-table-ref +pool-slab-hooks+ 'observe #f))) (when hk (hk drv li B K E ids ws)))
-                  (let* ((top1-0 (let ((e0 (u32vector-ref ids 0))) (if (and (fx>= e0 0) (fx< e0 E)) e0 -1)))
-                         (tk-C
+                  (let ((top1-0 (let ((e0 (u32vector-ref ids 0))) (if (and (fx>= e0 0) (fx< e0 E)) e0 -1))))
+                    (let-values (((tk-C rem-B)
                            (if (fx= B 1)
                              (let* ((ep   (fx+ (pre-wired-expert-slab-driver-wave-epoch drv) 1))
                                     (liveh (pre-wired-transient-layer-live-hot stg li))
@@ -415,7 +419,7 @@
                                        (let cp ((r fw) (k 0)) (when (pair? r) (f32vector-set! ov k (car r)) (cp (cdr r) (fx+ k 1))))
                                        (gpu-prog-write-f32! prog (pre-wired-slab-layer-b-top-w lay) 0 ov fn)
                                        (set! (pre-wired-expert-slab-driver-hr-renorm-writes drv) (fx+ (pre-wired-expert-slab-driver-hr-renorm-writes drv) 1))))
-                                   (%submit-layer-b1-two-tier! drv enc lay fe tail-end pos0 (and last? lm?) akb ep))))
+                                   (values (%submit-layer-b1-two-tier! drv enc lay fe tail-end pos0 (and last? lm?) akb ep) tk-B))))
                              (begin
                                (when (and (fx> li 0) (fx>= prev-top1 0))
                                  (let ((obs (let olp ((k 0) (a '()))
@@ -424,7 +428,7 @@
                                                   (olp (fx+ k 1) (if (and (fx>= e 0) (fx< e E)) (cons e a) a)))))))
                                    (pre-wired-pool-corouter-observe! pool (fx- li 1) prev-top1 obs)))
                                (%submit-layer-batch-two-tier!
-                                 drv enc lay B ids ws tail-end pos0 (and last? lm?) akb wlm?)))))
+                                 drv enc lay B ids ws tail-end pos0 (and last? lm?) akb wlm? tk-B)))))
                     (when (and next-lay (fx>= top1-0 0))
                       (let* ((nli     (pre-wired-slab-layer-layer-idx next-lay))
                              (sp-nxt? (pre-wired-slab-layer-split-gu? next-lay))
@@ -505,7 +509,7 @@
                                     (if (layer-prefetch-actor? pactor)
                                       (layer-prefetch-actor-publish! (:- pactor layer-prefetch-actor) run-ranges!)
                                       (run-ranges!))))))))))
-                    (lp (fx+ idx 1) tk-C tk-B top1-0))))))))))
+                    (lp (fx+ idx 1) tk-C rem-B top1-0)))))))))))
 
 ;; Finalize Two-Tier Belady Envelope & Single-CB Indirect MoE Driver.
 (def (pre-wired-expert-slab-driver-finalize!

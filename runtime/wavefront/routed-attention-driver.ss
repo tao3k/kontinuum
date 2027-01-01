@@ -37,7 +37,8 @@
                  six-law-routed-blocklist-admit?
                  six-law-layer-kv-bpat-bytes)
         "device-program.ss"
-        "graph-dispatch-encoder.ss")
+        "graph-dispatch-encoder.ss"
+        "wavefront-dispatch-mop.ss")
 
 (export
   +gqa-routed-super32-lib-slot+
@@ -445,9 +446,11 @@
                   (values 'gpu-submit-failed 0 0 #f))))))))))
 
 ;; Execute ALL admitted global FP16 layers in ONE single Metal 3 CommandBuffer (`L CB -> 1 CB`).
-;; Automatically enables barrier-free `MTLDispatchTypeConcurrent` when every admitted layer
-;; writes a strictly disjoint output buffer (`use-o-snap?: #t` or distinct `o-bid`s; `stats-buf-id`
-;; uses `atomic_fetch_add_explicit`), falling back to in-CB serial order if outputs alias!
+;; Uses CLOS-MOP `RoutedAttnWavePolicy.` (`wavefront-admit-concurrent-routed-bank`, R3)
+;; to enable barrier-free `MTLDispatchTypeConcurrent` ONLY when BOTH output-vs-output (WAW)
+;; AND output-vs-input `{q, k, v, kept}` (cross-layer RAW/WAR) are strictly disjoint
+;; (`stats-buf-id` uses `atomic_fetch_add_explicit`), failing closed to deterministic
+;; in-CB serial order whenever any WAW or cross-layer RAW/WAR alias exists!
 (def (routed-attn-bank-exec-all-layers!
        (bank : routed-attn-bank)
        allow-full-parity?: (allow-full? : :boolean := #f)
@@ -459,8 +462,7 @@
         (let* ((cur-ep  (gpu-prog-emuu-kv-write-epoch b.prog))
                (cur-cep (gpu-prog-emuu-kv-compaction-epoch b.prog))
                (st-vec  (make-vector n 'rejected-fail-closed))
-               (seen-o  (make-hash-table-eqv))
-               (disj?   #t)
+               (specs   '())
                (adms    '()))
           (do ((i 0 (fx+ i 1))) ((fx>= i n))
             (using (s (vector-ref b.layers i) :- routed-attn-layer-slot)
@@ -475,30 +477,31 @@
                                 s.routed-n-blocks s.routed-kept-blocks
                                 s.kv-bytes-per-block s.observer-bytes))))
                 (when adm?
-                  (let ((o-use (if (and use-o-snap? (fx>= s.o-snap-bid 0)) s.o-snap-bid s.o-bid)))
-                    (if (hash-key? seen-o o-use)
-                      (set! disj? #f)
-                      (hash-put! seen-o o-use #t))
-                    (set! adms (cons (vector i s o-use) adms)))))))
+                  (let ((o-use (if (and use-o-snap? (fx>= s.o-snap-bid 0)) s.o-snap-bid s.o-bid))
+                        (q-use (if (and allow-full? (fx>= s.q-tap-epoch 0)) s.q-snap-bid s.q-bid)))
+                    (set! specs (cons (vector o-use q-use s.k-bid s.v-bid s.kept-bid) specs))
+                    (set! adms (cons (vector i s o-use q-use) adms)))))))
           (let* ((ordered (reverse adms))
                  (m       (length ordered)))
             (if (fx<= m 0)
               (values 'rejected-fail-closed 0 0 0 st-vec)
-              (let ((tape  (%routed-ensure-tape! bank m))
-                    (conc? (and disj? (fx>= m 2)))
-                    (ok-st (if allow-full? 'full-parity 'routed-super32-silicon)))
+              (let* ((tape  (%routed-ensure-tape! bank m))
+                     (mode  (wavefront-admit-concurrent-routed-bank/fast
+                              RoutedAttnWavePolicy. (reverse specs)))
+                     (conc? (eq? mode 'concurrent))
+                     (ok-st (if allow-full? 'full-parity 'routed-super32-silicon)))
                 (let lp ((xs ordered) (ci 0))
                   (when (pair? xs)
                     (let* ((it    (car xs))
-                           (o-use (:- (vector-ref it 2) :fixnum)))
+                           (o-use (:- (vector-ref it 2) :fixnum))
+                           (q-use (:- (vector-ref it 3) :fixnum)))
                       (using (s (vector-ref it 1) :- routed-attn-layer-slot)
-                        (let* ((q-use (if (and allow-full? (fx>= s.q-tap-epoch 0)) s.q-snap-bid s.q-bid))
-                               (bufs  `((0 ,(%h-dev q-use))
-                                        (1 ,(%h-dev s.k-bid))
-                                        (2 ,(%h-dev s.v-bid))
-                                        (3 ,(%h-dev o-use))
-                                        (4 ,(%h-dev s.kept-bid))
-                                        (5 ,(%h-dev b.stats-buf-id)))))
+                        (let ((bufs `((0 ,(%h-dev q-use))
+                                      (1 ,(%h-dev s.k-bid))
+                                      (2 ,(%h-dev s.v-bid))
+                                      (3 ,(%h-dev o-use))
+                                      (4 ,(%h-dev s.kept-bid))
+                                      (5 ,(%h-dev b.stats-buf-id)))))
                           (let-values (((pso tg-sz) (%select-routed-pso b s.head-dim)))
                             (%pack-tg! tape ci pso s.h-q 1 tg-sz bufs
                                        (%routed-layer-imms-u8 s s.routed-seq-len s.routed-kept-count s.routed-n-blocks))

@@ -277,6 +277,7 @@
         "features/oopp-effect-handlers/handlers"
         "peft-adapter-manifest"
         "peft-adapter-bundle"
+        "policy-device-async-plan"
         "policy-device-async-sync"
         (gxc: "serving-manifest-proto"
               (extra-inputs: ("runtime/residency/manifests/island-microkernel.json"
