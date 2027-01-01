@@ -7,7 +7,8 @@
 ;;;            Depth Loop (`gdn_ro_mode = 1`), Lyapunov Period `p <= 3` `M-Cone` Dark-Slot
 ;;;            Bifurcation, and Maxwell's Demon Vocab-Quotient GPU Gate Executor.
 
-(import (only-in :clan/poo/object .o object?)
+(import :std/sync/concurrent
+        (only-in :clan/poo/object .o object?)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  f32->u32-bits pack-gpu-dispatch-256b!)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/latent-loop-bellman-tiles
@@ -134,6 +135,7 @@
                   (list 7 (if c.trained-adapter? 1 0))))
           (let* ((tk (gpu-prog-submit-tape! c.prog tape 2))
                  (_w (when (fx>= tk 0) (gpu-prog-wait-ticket! c.prog tk))))
+            (gpu-prog-release-tickets! c.prog)
             (gpu-prog-read-f32! c.prog c.b-metrics 0 c.metrics-f32 4)
             (gpu-prog-read-u32! c.prog c.b-verdict 0 c.verdict-u32 1)
             (gpu-prog-read-u32! c.prog c.b-indir   0 c.indir-u32   3)))
@@ -141,6 +143,7 @@
         (begin
           (let* ((tk0 (gpu-prog-submit-tape! c.prog tape 1))
                  (_w0 (when (fx>= tk0 0) (gpu-prog-wait-ticket! c.prog tk0))))
+            (gpu-prog-release-tickets! c.prog)
             (gpu-prog-read-f32! c.prog c.b-metrics 0 c.metrics-f32 4))
           (let ((rms0 (f32vector-ref c.metrics-f32 0)))
             (set! c.rms-anchor (if (fl> rms0 0.0) rms0 1.0)))
@@ -161,6 +164,7 @@
                   (list 7 (if c.trained-adapter? 1 0))))
           (let* ((tk1 (gpu-prog-submit-tape! c.prog tape 1))
                  (_w1 (when (fx>= tk1 0) (gpu-prog-wait-ticket! c.prog tk1))))
+            (gpu-prog-release-tickets! c.prog)
             (gpu-prog-read-u32! c.prog c.b-verdict 0 c.verdict-u32 1)
             (gpu-prog-read-u32! c.prog c.b-indir   0 c.indir-u32   3))))
       (let* ((rms-cur (f32vector-ref c.metrics-f32 0))
@@ -208,8 +212,69 @@
         (lp (fx+ iter 1))
         rec))))
 
+;; Zero-ABI-break persistent high-water GPU scratch bank for `vocab-quotient-demon-gpu-eval!`
+;; (eliminates 10 Metal `MTLBuffer` allocs + 10 frees per call; freed unconditionally on close!).
+;; Bank layout: `#(w-cap h-cap kh-cap g-cap gh-cap bw bx bhid bot bov bsc bcmu bcrd bsur bind ot ov sc)`.
+(def +vq-demon-scratch-banks+ (make-concurrent-table 16 eq? eq?-hash))
+
+(def (%free-vq-scratch-bank! prog bnk) => :void
+  (when (vector? bnk)
+    (do ((i 5 (fx+ i 1))) ((fx>= i 15))
+      (let ((bid (:- (vector-ref bnk i) :fixnum)))
+        (when (fx>= bid 0)
+          (gpu-prog-free-buf! prog bid)
+          (vector-set! bnk i -1)))))
+  (void))
+
+(def (%ensure-vq-scratch-bank! (ctx : latent-depth-loop-gpu-ctx) prog
+                               (w-len : :fixnum) (H : :fixnum) (K-hot : :fixnum) (G : :fixnum))
+  (let* ((gh  (fxmax 1 (fx* G H)))
+         (g1  (fxmax 1 G))
+         (cur (concurrent-table-ref +vq-demon-scratch-banks+ ctx #f)))
+    (if (and (vector? cur)
+             (fx>= (:- (vector-ref cur 0) :fixnum) w-len)
+             (fx>= (:- (vector-ref cur 1) :fixnum) H)
+             (fx>= (:- (vector-ref cur 2) :fixnum) K-hot)
+             (fx>= (:- (vector-ref cur 3) :fixnum) g1)
+             (fx>= (:- (vector-ref cur 4) :fixnum) gh))
+      cur
+      (let* ((bnk (if (vector? cur)
+                    cur
+                    (let ((v (vector 0 0 0 0 0
+                                     -1 -1 -1
+                                     (gpu-prog-alloc-buf! prog 64 0)
+                                     (gpu-prog-alloc-buf! prog 64 0)
+                                     (gpu-prog-alloc-buf! prog 64 0)
+                                     -1 -1 -1
+                                     (gpu-prog-alloc-buf! prog 64 0)
+                                     (make-u32vector 1 #xFFFFFFFF)
+                                     (make-f32vector 1 0.0)
+                                     (make-u32vector 1 0))))
+                      (concurrent-table-set! +vq-demon-scratch-banks+ ctx v)
+                      v)))
+             (grow! (lambda (cap-i buf-i need)
+                      (when (fx< (:- (vector-ref bnk cap-i) :fixnum) need)
+                        (let ((old (:- (vector-ref bnk buf-i) :fixnum)))
+                          (when (fx>= old 0) (gpu-prog-free-buf! prog old)))
+                        (vector-set! bnk buf-i (gpu-prog-alloc-buf! prog (fxmax 64 (fx* need 4)) 0))
+                        (vector-set! bnk cap-i need)))))
+        (grow! 0 5 w-len)
+        (grow! 1 6 H)
+        (grow! 2 7 K-hot)
+        (when (fx< (:- (vector-ref bnk 3) :fixnum) g1)
+          (let ((old-r (:- (vector-ref bnk 12) :fixnum))
+                (old-s (:- (vector-ref bnk 13) :fixnum)))
+            (when (fx>= old-r 0) (gpu-prog-free-buf! prog old-r))
+            (when (fx>= old-s 0) (gpu-prog-free-buf! prog old-s)))
+          (vector-set! bnk 12 (gpu-prog-alloc-buf! prog (fxmax 64 (fx* g1 4)) 0))
+          (vector-set! bnk 13 (gpu-prog-alloc-buf! prog (fxmax 64 (fx* g1 4)) 0))
+          (vector-set! bnk 3 g1))
+        (grow! 4 11 gh)
+        bnk))))
+
 ;; Live GPU Maxwell's Demon Vocab-Quotient Gate (`mg_vq_hot_shortlist_argmax` +
 ;; `mg_vq_cold_cluster_demon_gate`): returns `(values best-hot-tok best-hot-val surv-cnt)`.
+;; Uses a persistent high-water GPU scratch bank (`0` per-call Metal buffer allocs/frees).
 (def (vocab-quotient-demon-gpu-eval!
        (ctx : latent-depth-loop-gpu-ctx)
        (w-f32 : :f32vector) (x-f32 : :f32vector) (hot-ids : :u32vector)
@@ -218,21 +283,23 @@
   (using (c ctx :- latent-depth-loop-gpu-ctx)
     (when (or (fx< c.pso-vq-hot 0) (fx< c.pso-vq-demon 0))
       (error "vocab-quotient-demon-gpu-eval!: missing vocab-quotient PSOs"))
-    (let* ((bw   (gpu-prog-alloc-buf! c.prog (fxmax 64 (fx* (f32vector-length w-f32) 4)) 0))
-           (bx   (gpu-prog-alloc-buf! c.prog (fxmax 64 (fx* H 4)) 0))
-           (bhid (gpu-prog-alloc-buf! c.prog (fxmax 64 (fx* K-hot 4)) 0))
-           (bot  (gpu-prog-alloc-buf! c.prog 64 0))
-           (bov  (gpu-prog-alloc-buf! c.prog 64 0))
-           (bsc  (gpu-prog-alloc-buf! c.prog 64 0))
-           (bcmu (gpu-prog-alloc-buf! c.prog (fxmax 64 (fx* (fxmax 1 (fx* G H)) 4)) 0))
-           (bcrd (gpu-prog-alloc-buf! c.prog (fxmax 64 (fx* (fxmax 1 G) 4)) 0))
-           (bsur (gpu-prog-alloc-buf! c.prog (fxmax 64 (fx* (fxmax 1 G) 4)) 0))
-           (bind (gpu-prog-alloc-buf! c.prog 64 0))
-           (tape c.tape-u8)
-           (ot   (make-u32vector 1 #xFFFFFFFF))
-           (ov   (make-f32vector 1 0.0))
-           (sc   (make-u32vector 1 0)))
-      (gpu-prog-write-f32! c.prog bw 0 w-f32 (f32vector-length w-f32))
+    (let* ((wlen (f32vector-length w-f32))
+           (bnk  (%ensure-vq-scratch-bank! ctx c.prog wlen H K-hot G))
+           (bw   (:- (vector-ref bnk 5) :fixnum))
+           (bx   (:- (vector-ref bnk 6) :fixnum))
+           (bhid (:- (vector-ref bnk 7) :fixnum))
+           (bot  (:- (vector-ref bnk 8) :fixnum))
+           (bov  (:- (vector-ref bnk 9) :fixnum))
+           (bsc  (:- (vector-ref bnk 10) :fixnum))
+           (bcmu (:- (vector-ref bnk 11) :fixnum))
+           (bcrd (:- (vector-ref bnk 12) :fixnum))
+           (bsur (:- (vector-ref bnk 13) :fixnum))
+           (bind (:- (vector-ref bnk 14) :fixnum))
+           (ot   (:- (vector-ref bnk 15) :u32vector))
+           (ov   (:- (vector-ref bnk 16) :f32vector))
+           (sc   (:- (vector-ref bnk 17) :u32vector))
+           (tape c.tape-u8))
+      (gpu-prog-write-f32! c.prog bw 0 w-f32 wlen)
       (gpu-prog-write-f32! c.prog bx 0 x-f32 H)
       (gpu-prog-write-u32! c.prog bhid 0 hot-ids K-hot)
       (gpu-prog-write-f32! c.prog bcmu 0 c-mu (fx* G H))
@@ -258,11 +325,10 @@
         (list (list 7 G) (list 8 H)))
       (let* ((tk (gpu-prog-submit-tape! c.prog tape 2))
              (_w (when (fx>= tk 0) (gpu-prog-wait-ticket! c.prog tk))))
+        (gpu-prog-release-tickets! c.prog)
         (gpu-prog-read-u32! c.prog bot 0 ot 1)
         (gpu-prog-read-f32! c.prog bov 0 ov 1)
         (gpu-prog-read-u32! c.prog bsc 0 sc 1))
-      (for-each (lambda (bid) (gpu-prog-free-buf! c.prog bid))
-                (list bw bx bhid bot bov bsc bcmu bcrd bsur bind))
       (let* ((raw-tok (u32vector-ref ot 0))
              (tok-id  (if (fx>= raw-tok #x80000000) -1 raw-tok)))
         (values tok-id (f32vector-ref ov 0) (u32vector-ref sc 0))))))
@@ -271,6 +337,10 @@
   (using (c ctx :- latent-depth-loop-gpu-ctx)
     (unless c.closed?
       (set! c.closed? #t)
+      (let ((bnk (concurrent-table-ref +vq-demon-scratch-banks+ ctx #f)))
+        (when (vector? bnk)
+          (%free-vq-scratch-bank! c.prog bnk)
+          (concurrent-table-delete! +vq-demon-scratch-banks+ ctx)))
       (for-each (lambda (bid) (when (fx>= bid 0) (gpu-prog-free-buf! c.prog bid)))
                 (list c.b-tap-ring c.b-metrics c.b-bellman c.b-verdict c.b-indir))))
   (void))

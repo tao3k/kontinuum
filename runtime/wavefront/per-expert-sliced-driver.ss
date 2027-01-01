@@ -365,7 +365,7 @@
        (pos0 : :fixnum)
        (lm? : :boolean)
        (akb : :fixnum)
-       (tk-B : :fixnum)) => :fixnum
+       (tk-B : :fixnum))
   (let* ((prog  (per-expert-sliced-driver-prog drv))
          (cache (:- (per-expert-sliced-driver-cache drv) per-expert-sliced-cache))
          (li    (per-expert-sliced-layer-layer-idx lay))
@@ -393,21 +393,25 @@
                (prev (hash-get by-exp eid)))
           (unless prev (set! raw-es (cons eid raw-es)))
           (hash-put! by-exp eid (cons pk (or prev '()))))))
+    ;; Overlap micro-wave 0 expert materialization & `pairs-buf` packing WITH GPU Dense FFN `tk-B`
+    ;; (`pairs-buf` is disjoint from Dense FFN `d-lo..d-hi`):
+    ;;   - `nw == 1`: defer reaping `tk-B` across the layer boundary just like `B = 1` (`2L -> L` waits!).
+    ;;   - `nw > 1`: submit micro-wave 0 onto Metal's serial FIFO queue behind `tk-B`, then reap `tk-B`
+    ;;     (`0 us` already retired!) when draining micro-wave 0.
     (let* ((waves (per-expert-sliced-cache-partition-waves cache (reverse raw-es)))
            (nw    (length waves)))
-      (when (fx>= tk-B 0) (gpu-prog-wait-ticket! prog tk-B))
       (%ensure-pairs-capacity! drv (fx+ 16 (fx* B K)))
       (let* ((pbuf-id (per-expert-sliced-driver-pairs-buf drv))
              (pbuf    (%h-dev pbuf-id))
              (pu32    (per-expert-sliced-driver-tmp-pairs-u32 drv)))
-        (let lp ((ws waves) (wi 0))
+        (let lp ((ws waves) (wi 0) (pend-B tk-B))
         (let* ((w-eids (car ws))
                (last?  (fx= (fx+ wi 1) nw))
                (ep     (fx+ (per-expert-sliced-driver-wave-epoch drv) 1)))
           (set! (per-expert-sliced-driver-wave-epoch drv) ep)
           (set! (per-expert-sliced-driver-micro-waves drv)
             (fx+ (per-expert-sliced-driver-micro-waves drv) 1))
-          (%materialize-layer-experts! drv lay w-eids ep #f)
+          (%materialize-layer-experts! drv lay w-eids ep (fx>= pend-B 0))
           ;; Pack all `(b, k)` pairs for this micro-wave into `pairs-buf` (offset >= 16 to keep B=1 prefix intact!)
           (let ((off-u32 16)
                 (runs    '()))
@@ -465,12 +469,14 @@
                                        tape (fx* moe-nd +dev-disp-bytes+)))
                   (let ((tk (gpu-prog-submit-tape! prog tape tot-nd 0)))
                     (if last?
-                      tk
+                      (values tk pend-B)
                       (begin
-                        ;; Drain immediately before next micro-wave so cold slices unwire!
+                        ;; Drain immediately before next micro-wave so cold slices unwire;
+                        ;; `pend-B` already retired before `tk` on Metal's serial queue -> 0 us reap!
                         (when (fx>= tk 0) (gpu-prog-wait-ticket! prog tk))
+                        (when (fx>= pend-B 0) (gpu-prog-wait-ticket! prog pend-B))
                         (per-expert-sliced-cache-complete-epoch! cache ep)
-                        (lp (cdr ws) (fx+ wi 1)))))))))))))))
+                        (lp (cdr ws) (fx+ wi 1) -1))))))))))))))
 
 ;; Master overlapped range executor (`A_L -> B_L (GPU Dense FFN) || wait(A_L) -> C_L`).
 (def (%sliced-submit-range!
@@ -549,9 +555,10 @@
                         (let ((tk-C (%submit-layer-b1-fused! drv enc lay eids tail-end pos0 (and last? lm?) akb)))
                           ;; Defer reaping `tk-B` until `tk-C` completes on next layer (cuts waits 60 -> 30)!
                           (lp (fx+ idx 1) tk-C tk-B)))
-                      (let ((tk-C (%submit-layer-batch-microwaves!
-                                    drv enc lay B ids tail-end pos0 (and last? lm?) akb tk-B)))
-                        (lp (fx+ idx 1) tk-C -1)))))))))))))
+                      (let-values (((tk-C rem-B)
+                                    (%submit-layer-batch-microwaves!
+                                      drv enc lay B ids tail-end pos0 (and last? lm?) akb tk-B)))
+                        (lp (fx+ idx 1) tk-C rem-B)))))))))))))
 
 ;; Scan compiled ops, validate hardware certification (`Theorem ES-1d`), allocate
 ;; `4 KiB` pairs buffer + sliced PSOs, and install range-submit hook on `tenc`.

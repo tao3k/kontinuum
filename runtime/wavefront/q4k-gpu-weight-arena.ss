@@ -17,7 +17,8 @@
 ;;;   - Over-RAM-safe admission: strictly rejects Over-RAM MoE models (`0 B` extra).
 
 (import (only-in :clan/poo/object .def)
-        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u32s->u8v-le pack-gpu-dispatch-256b!)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
+                 u32s->u8v-le pack-gpu-dispatch-256b! tape-record-set-concurrent!)
         :tao3k/kontinuum/std/contracts/objects
         "device-program.ss"
         "unified-wave-compiler.ss"
@@ -41,6 +42,7 @@
   q4kgpu-arena-admissible-dense?
   q4kgpu-dispatch-route
   q4kgpu-splitk-scratch-admissible?
+  q4kgpu-pack-jobs-concurrent!
   q4kgpu-arena-create
   q4kgpu-arena-free!
   q4kgpu-arena-install-rewriter!
@@ -209,6 +211,55 @@
               (else (lp (fx+ i 1))))))))
     (values plan n-add n-m3 n-prmsn)))
 
+;; Pack independent dense `Q4_K -> Q4_K_GPU` weight-tile jobs (`#(wid bid N K nt32 nk64)`)
+;; inside `MTLDispatchTypeConcurrent` command buffers (`<= 512` dispatches per CB -> 1 CB for
+;; all standard models; FIFO-pipelined with 1 terminal wait if `> 512`). Every destination `bid`
+;; is strictly disjoint so all Apple Silicon GPU cores pack independent matrices concurrently
+;; with zero inter-dispatch barriers and literal `0-ULP` byte-identical `1,280 B` tiles.
+(def (q4kgpu-pack-jobs-concurrent! prog (p-pack : :fixnum) (jobs : :list)) => :boolean
+  (if (or (fx< p-pack 0) (null? jobs))
+    #t
+    (let* ((max-per-cb 512)
+           (n-jobs     (length jobs))
+           (cap-d      (fxmin max-per-cb n-jobs))
+           (tape       (make-u8vector (fx* cap-d +dev-disp-bytes+) 0))
+           (tks        '())
+           (ok?        #t))
+      (dynamic-wind
+        void
+        (lambda ()
+          (let lp ((xs jobs) (c 0))
+            (cond
+              ((null? xs)
+               (when (and ok? (fx> c 0))
+                 (let ((tk (gpu-prog-submit-tape! prog tape c)))
+                   (if (fx>= tk 0) (set! tks (cons tk tks)) (set! ok? #f)))))
+              (else
+               (let* ((jb   (car xs))
+                      (wid  (vector-ref jb 0)) (bid  (vector-ref jb 1))
+                      (N    (vector-ref jb 2)) (K    (vector-ref jb 3))
+                      (nt32 (vector-ref jb 4)) (nk64 (vector-ref jb 5)))
+                 (pack-gpu-dispatch-256b!
+                   tape c +dev-disp-tg+ p-pack nt32 nk64 1 128 1 1
+                   `((0 ,(%h-w wid)) (1 ,(%h-dev bid)))
+                   `((2 ,(u32s->u8v-le (list N))) (3 ,(u32s->u8v-le (list K)))))
+                 (tape-record-set-concurrent! tape c #t)
+                 (let ((nc (fx+ c 1)))
+                   (if (fx>= nc cap-d)
+                     (let ((tk (gpu-prog-submit-tape! prog tape nc)))
+                       (if (fx>= tk 0)
+                         (begin (set! tks (cons tk tks)) (lp (cdr xs) 0))
+                         (set! ok? #f)))
+                     (lp (cdr xs) nc)))))))
+          (for-each
+            (lambda (tk)
+              (when (not (fx= (gpu-prog-wait-ticket! prog tk) 0))
+                (set! ok? #f)))
+            tks)
+          ok?)
+        (lambda ()
+          (gpu-prog-release-tickets! prog))))))
+
 (def (q4kgpu-arena-create prog)
   (let ((p-pack (%pso1 prog "mg_pack_q4k_gpu_tile")))
     (if (fx< p-pack 0)
@@ -241,29 +292,8 @@
                  (add-w! (u32vector-ref v 10) (u32vector-ref v 25) (u32vector-ref v 26)))))))
         (if (null? jobs)
           #f
-          (let* ((js   (reverse jobs))
-                 (tape (make-u8vector (fx* 16 +dev-disp-bytes+) 0)))
-            (let lp ((xs js) (c 0))
-              (cond
-                ((null? xs)
-                 (when (fx> c 0)
-                   (let ((tk (gpu-prog-submit-tape! prog tape c)))
-                     (gpu-prog-wait-ticket! prog tk) (gpu-prog-release-tickets! prog))))
-                (else
-                 (let* ((jb (car xs)) (wid (vector-ref jb 0)) (bid (vector-ref jb 1))
-                        (N (vector-ref jb 2)) (K (vector-ref jb 3))
-                        (nt32 (vector-ref jb 4)) (nk64 (vector-ref jb 5)))
-                   (pack-gpu-dispatch-256b!
-                     tape c +dev-disp-tg+ p-pack nt32 nk64 1 128 1 1
-                     `((0 ,(%h-w wid)) (1 ,(%h-dev bid)))
-                     `((2 ,(u32s->u8v-le (list N))) (3 ,(u32s->u8v-le (list K)))))
-                   (let ((nc (fx+ c 1)))
-                     (if (fx>= nc 16)
-                       (begin
-                         (let ((tk (gpu-prog-submit-tape! prog tape nc)))
-                           (gpu-prog-wait-ticket! prog tk) (gpu-prog-release-tickets! prog))
-                         (lp (cdr xs) 0))
-                       (lp (cdr xs) nc)))))))
+          (begin
+            (q4kgpu-pack-jobs-concurrent! prog p-pack (reverse jobs))
             (let-values (((fplan n-add n-m3 n-prmsn) (%build-q4k-fusion-plan prog wmap)))
               (let ((sk-b (gpu-prog-alloc-raw-buf! prog 1048576 1)))
                 (make-q4kgpu-weight-arena
