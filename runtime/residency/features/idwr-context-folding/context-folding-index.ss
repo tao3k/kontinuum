@@ -376,9 +376,10 @@
                        (set! (slot-emmu-org-gql-state-ceiling-compactions st)
                              (fx+ (slot-emmu-org-gql-state-ceiling-compactions st) 1))
                        (values joined "" folded pct ancs 'compacted)))))))
-            (let* ((seeds (if (pair? pos-s)
-                            pos-s
-                            (list (ics-org-element-section-spec-id (list-ref specs (fx- (length specs) 1))))))
+            (let* ((base-seeds (if (pair? pos-s) pos-s (list last-sid)))
+                   (seeds (if (and is-active-turn? (not (member last-sid base-seeds)))
+                            (append base-seeds (list last-sid))
+                            base-seeds))
                    (rcpt  (ics-compress-org-babel-gql
                             #f (list (cons path scanned)) specs
                             gql-seed-ids: seeds
