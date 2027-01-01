@@ -49,6 +49,10 @@
                  ttp-row0-root-floor-q16
                  ttp-mode-a-full-single-cb-admissible?
                  ttp-tri-tier-spec-union-cap)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/acceptance-preserving-union-cap-policy
+                 acp-spec-union-cap-pct
+                 acp-speculative-union-cap
+                 acp-resident-spec-floor-q16)
         (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.)
         (only-in :tao3k/kontinuum/runtime/config/active-snapshot active-headroom-bkl-single-cb-min-cap-pct)
         (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy
@@ -315,22 +319,36 @@
        (let ()
          (def m        (vector-length lvec))
          (def ends     t.layer-end-ops)
-         (def fl-spec  (swu-coalesced-spec-floor-q16 ck-rk res-floor-q16 B surge-1cb?))
-         (def min-live (%ind-effective-min-live tbl fl-spec))
-         ;; `TTP-2a`: Restore exact Row-0 Sanctity (`fl-root = 65536`) under full 100% Tri-Tier Pyramid.
-         (def fl-root  (if (and surge-1cb? (or (fx>= B 2) (fx= ck-rk 1)))
-                         (ttp-row0-root-floor-q16 #t ck-rk res-floor-q16 (fxmax 2 B) min-live E)
+         (def fl-spec0 (swu-coalesced-spec-floor-q16 ck-rk res-floor-q16 B surge-1cb?))
+         (def min-live (%ind-effective-min-live tbl fl-spec0))
+         (def full-cov? (and surge-1cb? (fx> E 0) (fx>= min-live E)))
+         ;; `ACP-2`: Elevate speculative row mass floor on 100% resident Tri-Tier Pyramid (`E/E`)
+         ;; while keeping partial-surge Over-RAM untouched.
+         (def fl-spec  (acp-resident-spec-floor-q16 full-cov? ck-rk B fl-spec0))
+         (def coal-ok? (expert-slab-coal-ind-admissible? t.coal-st B t.H K))
+         ;; `TTP-2a`: Restore exact Row-0 Sanctity (`fl-root = 65536`) under full 100% Tri-Tier Pyramid
+         ;; strictly on the coalesced `B >= 2` path (`coal-ok? = #t`), because non-coalesced `B == 1`
+         ;; (`mg_moe_gu_ind_*`) treats `fl-root >= 65536` as `ZeroUlpExact` and rejects Bit-62 `Q3` pointers!
+         (def fl-root  (if (and surge-1cb? (fx>= B 2) coal-ok?)
+                         (ttp-row0-root-floor-q16 #t ck-rk res-floor-q16 B min-live E)
                          (single-cb-row-floor-q16 B 0 fl-eff res-floor-q16)))
+         (def svx-lv   (if (and (not coal-ok?) (fx>= fl-root 65536))
+                         (%ind-effective-min-live tbl 65536)
+                         min-live))
          (def live-h   (:- (current-fused-ind-live-h-mbits) :fixnum))
-         (def ad-pct   (wavefront-inram-mi-preserving-union-cap-pct
-                         B ck-rk (fx>= live-h 0) (fxmax 0 live-h) (wavefront-inram-effective-union-cap-pct)))
-         (def u-cap    (ttp-tri-tier-spec-union-cap surge-1cb? fl-spec B K cap min-live q2-ext E ad-pct))
+         (def ad-pct   (if full-cov?
+                         (acp-spec-union-cap-pct
+                           B ck-rk (fx>= live-h 0) (fxmax 0 live-h) (wavefront-inram-effective-union-cap-pct))
+                         (wavefront-inram-mi-preserving-union-cap-pct
+                           B ck-rk (fx>= live-h 0) (fxmax 0 live-h) (wavefront-inram-effective-union-cap-pct))))
+         (def u-cap    (if full-cov?
+                         (acp-speculative-union-cap #t fl-spec B K E ad-pct)
+                         (ttp-tri-tier-spec-union-cap surge-1cb? fl-spec B K cap min-live q2-ext E ad-pct)))
          (def xbytes   (fx* B (fx* t.H 4)))
          (def split    (fxmin 4 (fx- m 1)))
          (def split-op (and (fx= B 1) (fx>= m 8)
                             (s32vector-ref ends (:- (lay-idx-fn (vector-ref lvec (fx- split 1))) :fixnum))))
          (def can-split? (and (fixnum? split-op) (fx> split-op op-start) (fx< split-op op-end)))
-         (def coal-ok? (expert-slab-coal-ind-admissible? t.coal-st B t.H K))
          ;; `TTP-2b`: Lift Mode-A 1-CB to `B <= 16` when full Tri-Tier Pyramid (`min-live >= E`).
          (def full?
            (or (ttp-mode-a-full-single-cb-admissible? cap min-live E surge-1cb? coal-ok? B t.consec-clean)
@@ -385,7 +403,7 @@
                     (s (vector-ref h 0)) (e (vector-ref h 1))
                     (lo (vector-ref h 2)) (hi (vector-ref h 3)) (hlm? (vector-ref h 4))
                     (mf (expert-slab-ind-run-superblock!
-                          tbl prog enc lvec s e B lo hi pos0 hlm? akb fl-root fl-spec (and (fx< min-live E) (fx> lo op-start))
+                          tbl prog enc lvec s e B lo hi pos0 hlm? akb fl-root fl-spec (and (fx< svx-lv E) (fx> lo op-start))
                           lay-idx-fn lay-gu-op-fn lay-merge-lo-fn lay-b-hm-fn lay-b-ids-fn lay-b-w-fn
                           lay-b-act-fn lay-b-ym-fn lay-H-fn lay-ffe-fn lay-E-fn lay-K-fn lay-act-fn
                           htpair u-cap surge-1cb?)))
@@ -407,13 +425,13 @@
                      (if (and (fx>= mk s) (fx<= mk e))
                        (let* ((m-lo (if (fx> mk s) (s32vector-ref ends (:- (lay-idx-fn (vector-ref lvec (fx- mk 1))) :fixnum)) lo))
                               (m-hi (if (fx= mk e) hi (s32vector-ref ends miss-li)))
-                              (valid? (and (or (fx= mk s) (and (fx> m-lo lo) (fx< m-lo hi)))
+                              (valid? (and (or (fx= mk s) (and (fx< svx-lv E) (fx> m-lo lo) (fx< m-lo hi)))
                                            (or (fx= mk e) (and (fx> m-hi m-lo) (fx< m-hi hi))))))
-                         (when (and valid? (fx> m-lo op-start))
+                         (when (and valid? (fx< svx-lv E) (fx> m-lo op-start))
                            (gpu-prog-copy-buf! prog t.save-x-buf (fx* miss-li xbytes) prog t.b-x 0 xbytes))
                          (cond
                            ((not valid?)
-                            (when (fx> lo op-start)
+                            (when (and (fx< svx-lv E) (fx> lo op-start))
                               (gpu-prog-copy-buf! prog t.save-x-buf (fx* (:- (lay-idx-fn (vector-ref lvec s)) :fixnum) xbytes) prog t.b-x 0 xbytes))
                             (let* ((etk (run-exact-subrange! lo op-end (if lm? 1 0)))
                                    (wrc (if (fx>= etk 0) (gpu-prog-wait-ticket! prog etk) -1)))

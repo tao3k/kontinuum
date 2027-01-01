@@ -23,7 +23,19 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/calibrated-pruner-and-resident-dflash-policy
                  zpr-tau16-obs-valid?
                  zpr-wide-horizon-probe-admissible?
-                 zpr-resident-coal-init-tau16-milli))
+                 zpr-resident-coal-init-tau16-milli)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/acceptance-preserving-union-cap-policy
+                 acp-sunk-cost-b2-admissible?)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/pyramid-conserving-swap-policy
+                 pcs-unbiased-tau16-observe-milli
+                 pcs-compact-draft-frspec-k
+                 pcs-topic-shift-cal-reset-required?)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/entropy-backoff-sanctity-policy
+                 ebc-calm-backoff-wakeup-admissible?
+                 ebc-resident-backoff-emit-pause
+                 ebc-resident-backoff-next
+                 ebc-tap-prefill-pending-admissible?
+                 ebc-calibrated-sunk-cost-b2-admissible?))
 
 (export
   dflash-effective-cal-scale
@@ -60,6 +72,15 @@
   dflash-zpr-tau16-obs-valid?
   dflash-zpr-wide-horizon-probe-admissible?
   dflash-zpr-resident-coal-init-tau16-milli
+  dflash-acp-sunk-cost-b2-admissible?
+  dflash-pcs-unbiased-tau16-observe-milli
+  dflash-pcs-compact-draft-frspec-k
+  dflash-pcs-topic-shift-cal-reset-required?
+  dflash-ebc-calm-backoff-wakeup-admissible?
+  dflash-ebc-resident-backoff-emit-pause
+  dflash-ebc-resident-backoff-next
+  dflash-ebc-tap-prefill-pending-admissible?
+  dflash-ebc-calibrated-sunk-cost-b2-admissible?
   dflash-frspec-head-size
   dflash-adaptive-frspec-k
   dflash-draft-frspec-k
@@ -158,6 +179,15 @@
 (def dflash-zpr-tau16-obs-valid?              zpr-tau16-obs-valid?)
 (def dflash-zpr-wide-horizon-probe-admissible? zpr-wide-horizon-probe-admissible?)
 (def dflash-zpr-resident-coal-init-tau16-milli zpr-resident-coal-init-tau16-milli)
+(def dflash-acp-sunk-cost-b2-admissible?      acp-sunk-cost-b2-admissible?)
+(def dflash-pcs-unbiased-tau16-observe-milli  pcs-unbiased-tau16-observe-milli)
+(def dflash-pcs-compact-draft-frspec-k        pcs-compact-draft-frspec-k)
+(def dflash-pcs-topic-shift-cal-reset-required? pcs-topic-shift-cal-reset-required?)
+(def dflash-ebc-calm-backoff-wakeup-admissible? ebc-calm-backoff-wakeup-admissible?)
+(def dflash-ebc-resident-backoff-emit-pause   ebc-resident-backoff-emit-pause)
+(def dflash-ebc-resident-backoff-next         ebc-resident-backoff-next)
+(def dflash-ebc-tap-prefill-pending-admissible? ebc-tap-prefill-pending-admissible?)
+(def dflash-ebc-calibrated-sunk-cost-b2-admissible? ebc-calibrated-sunk-cost-b2-admissible?)
 
 (def (%dflash-coal-ready? prog) => :boolean
   (let ((pdrv (and prog (pre-wired-expert-slab-driver-for-prog prog))))

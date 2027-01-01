@@ -26,6 +26,8 @@
                  esd-mtp-preserve-ewma-on-begin-turn?)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/calibrated-pruner-and-resident-dflash-policy
                  zpr-pruner-calibrated-entropy-bits)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/entropy-backoff-sanctity-policy
+                 ebc-pruner-roofline-survivor-admissible?)
         "../../speculative-roi-gate.ss"
         "types.ss"
         "decode-optimality-policy.ss"
@@ -392,7 +394,9 @@
              (ovf? (fx= (u32vector-ref st 4) 1))
              (surv (u32vector-ref st 3))
              (vsz  (exact-lmhead-pruner-vocab-size prn))
-             (full-ovf? (and used-prn? (pruner-full-vocab-overflow-fast-reject? ovf? surv vsz)))
+             (full-ovf? (and used-prn?
+                             (or (pruner-full-vocab-overflow-fast-reject? ovf? surv vsz)
+                                 (not (ebc-pruner-roofline-survivor-admissible? ovf? surv vsz)))))
              (w-i (fxmax 1 (inexact->exact (round w-us)))))
         (cond
           ((and (fx= d.pruner-roi-state 0) (not used-prn?))
@@ -401,6 +405,8 @@
           ((and (or (fx= d.pruner-roi-state 1) (fx= d.pruner-roi-state 2)) full-ovf?)
            (set! d.pruner-roi-ok? #f)
            (set! d.pruner-roi-state 3))
+          ((and (fx>= d.pruner-roi-state 3) d.pruner-roi-ok? full-ovf?)
+           (set! d.pruner-roi-ok? #f))
           ((and (fx= d.pruner-roi-state 1) used-prn?)
            (set! d.pruner-roi-state 2))
           ((and (fx= d.pruner-roi-state 2) used-prn?)

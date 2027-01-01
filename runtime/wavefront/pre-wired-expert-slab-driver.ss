@@ -65,6 +65,7 @@
   gguf-header-requests-pre-wired-pool? (struct-out pre-wired-slab-layer) (struct-out pre-wired-expert-slab-driver)
   pre-wired-expert-slab-driver-create pre-wired-expert-slab-driver-bind-hook pre-wired-expert-slab-driver-finalize!
   pre-wired-expert-slab-driver-for-prog pre-wired-expert-slab-driver-set-certificate! pre-wired-expert-slab-driver-set-mass-floor-q16!
+  pre-wired-expert-slab-driver-set-caller-floor-rank! pre-wired-expert-slab-driver-caller-floor-rank
   pre-wired-expert-slab-driver-set-live-entropy-mbits!
   pre-wired-expert-slab-driver-set-bt-mcde-active!
   pre-wired-expert-slab-driver-mass-floor-q16 pre-wired-expert-slab-driver-materialize-tier1-binds!
@@ -554,9 +555,10 @@
                (pool  (pre-wired-expert-slab-driver-pool d))
                (lslab (and (pre-wired-transient-staging? stg)
                            (pre-wired-transient-staging-lumi-slab (:- stg pre-wired-transient-staging))))
-               (q2ok? (if (fx>= caller-rk 0)
-                        (fx< caller-rk 2)
-                        (not (eq? (pre-wired-expert-slab-driver-cert-kind d) 'zero-ulp-exact))))
+               (cfrk  (if (fx>= caller-rk 0)
+                        caller-rk
+                        (pre-wired-expert-slab-driver-caller-floor-rank d)))
+               (q2ok? (fx< cfrk 2))
                (q4-l  (lumi-nocache-slab-surge-live-at lslab 0))
                (q2-l  (if q2ok? (lumi-nocache-slab-q2-surge-live-at lslab 0) 0))
                (sg-l  (fx+ q4-l q2-l))
@@ -577,8 +579,9 @@
               (ewm.esd-surge-dflash-fastpath-admissible?
                 #f t2r? coal? prs swp sg-l eff E K))))))))
 
-;; ZPR-2: Formal zero-miss resident DFlash regime predicate (In-RAM strided OR
-;; 100% live E/E Tri-Tier Pyramid across every layer with calm OS & cert-rank < 2).
+;; ACP-3 / ZPR-2: Transient-morph-invariant structural resident DFlash regime predicate
+;; (In-RAM strided OR 100% live E/E Tri-Tier Pyramid gated on persistent `caller-floor-rank < 2`
+;; and calm OS so transient `ZeroUlpExact` `cmorph` snaps NEVER wipe calibrated `tau` lanes).
 (def (pre-wired-expert-slab-driver-full-pyramid-live?
        drv caller-floor-rank: (caller-rk : :fixnum := -1)) => :boolean
   (if (not (pre-wired-expert-slab-driver? drv))
@@ -592,15 +595,14 @@
                (lslab (and (pre-wired-transient-staging? stg)
                            (pre-wired-transient-staging-lumi-slab (:- stg pre-wired-transient-staging))))
                (coal? (pre-wired-expert-slab-driver-surge-coal-ready? d))
-               (rk    (if (fx>= caller-rk 0)
+               (cfrk  (if (fx>= caller-rk 0)
                         caller-rk
-                        (case (pre-wired-expert-slab-driver-cert-kind d)
-                          ((bounded-kl) 0) ((argmax-invariant) 1) (else 2)))))
+                        (pre-wired-expert-slab-driver-caller-floor-rank d))))
           (if (or (not (pre-wired-pool-state? pool))
                   (not (pre-wired-transient-staging? stg))
                   (not (lumi-nocache-slab? lslab))
                   (not coal?)
-                  (fx>= rk 2))
+                  (fx>= cfrk 2))
             #f
             (let* ((E   (pre-wired-pool-state-n-experts (:- pool pre-wired-pool-state)))
                    (min-lv (lumi-nocache-slab-min-total-live
@@ -610,7 +612,7 @@
                    (tel (host-os-detailed-memory-telemetry))
                    (prs (host-memory-telemetry-kernel-pressure-level tel))
                    (swp (host-memory-telemetry-swapout-pages-per-s tel)))
-              (ewm.zpr-zero-miss-resident-dflash-regime? #f fp? coal? rk prs swp))))))))
+              (ewm.acp-resident-tau-regime-stable? #f fp? coal? cfrk prs swp))))))))
 (def (pre-wired-expert-slab-driver-gg-batch-cap drv) => :fixnum
   (let* ((lays (and (pre-wired-expert-slab-driver? drv) (pre-wired-expert-slab-driver-layers (:- drv pre-wired-expert-slab-driver))))
          (lay0 (and (vector? lays) (fx> (vector-length lays) 0) (vector-ref lays 0))))

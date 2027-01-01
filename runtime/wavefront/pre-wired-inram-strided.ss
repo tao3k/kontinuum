@@ -39,6 +39,10 @@
                  wavefront-inram-effective-union-cap-pct
                  wavefront-inram-concurrent-dag-enabled?
                  wavefront-inram-strided-dispatch-mode)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/acceptance-preserving-union-cap-policy
+                 acp-spec-union-cap-pct
+                 acp-speculative-union-cap
+                 acp-resident-spec-floor-q16)
         "device-program.ss"
         "graph-dispatch-encoder.ss"
         "expert-slab-coalesced-ind.ss"
@@ -327,14 +331,15 @@
                                    (else '(zero-ulp-exact argmax-invariant bounded-kl))))
                   (for-each
                     (lambda (ck)
-                      (let-values (((fl-root fl-spec wu?)
+                      (let-values (((fl-root fl-spec0 wu?)
                                     (wavefront-inram-asymmetric-row-floors #t ck B (cert->floor ck))))
+                        (def ck-rank  (cert->rank ck))
+                        (def fl-spec  (acp-resident-spec-floor-q16 #t ck-rank B fl-spec0))
                         (def kmin     (if (fx>= fl-spec 65536) K (ect-moe-shannon-k-min K fl-spec)))
                         (def base-pct (wavefront-inram-effective-union-cap-pct))
-                        (def ck-rank  (cert->rank ck))
                         (def (cap-for armed? h-mb)
-                          (wavefront-inram-speculative-union-cap #t wu? fl-spec B K E0
-                            (wavefront-inram-mi-preserving-union-cap-pct B ck-rank armed? h-mb base-pct)))
+                          (acp-speculative-union-cap wu? fl-spec B K E0
+                            (acp-spec-union-cap-pct B ck-rank armed? h-mb base-pct)))
                         (def u-hi (cap-for #f 0))
                         (def u-md (cap-for #t 2000))
                         (def u-lo (cap-for #t 500))
@@ -451,14 +456,16 @@
       (def tf     (and (not sp?) (:- (pre-wired-transient-staging-ind-table s) expert-slab-ind-table)))
       (def coal?  (and (not sp?) tf
                        (expert-slab-coal-ind-admissible? (expert-slab-ind-table-coal-st tf) B H K)))
-      ;; Keeps `B=1` and Row 0 strictly 0-ULP exact (`fl-root = 65536`) while allowing Wave-Union on speculative rows.
-      (let-values (((fl-root fl-spec wu?) (wavefront-inram-asymmetric-row-floors #t ck B eff-fl)))
-        (def kmin   (if (fx>= fl-spec 65536) K (ect-moe-shannon-k-min K fl-spec)))
-        (def ck-rk  (match ck ('zero-ulp-exact 2) ('argmax-invariant 1) (_ 0)))
-        (def ad-pct (wavefront-inram-mi-preserving-union-cap-pct
-                      B ck-rk (fx>= live-h-mbits 0) (fxmax 0 live-h-mbits)
-                      (wavefront-inram-effective-union-cap-pct)))
-        (def u-cap  (wavefront-inram-speculative-union-cap #t wu? fl-spec B K E0 ad-pct))
+      ;; Keeps `B=1` and Row 0 strictly 0-ULP exact (`fl-root = 65536`) while allowing
+      ;; acceptance-preserving Wave-Union (`ACP-1` + `ACP-2`) on resident speculative rows.
+      (let-values (((fl-root fl-spec0 wu?) (wavefront-inram-asymmetric-row-floors #t ck B eff-fl)))
+        (def ck-rk   (match ck ('zero-ulp-exact 2) ('argmax-invariant 1) (_ 0)))
+        (def fl-spec (acp-resident-spec-floor-q16 #t ck-rk B fl-spec0))
+        (def kmin    (if (fx>= fl-spec 65536) K (ect-moe-shannon-k-min K fl-spec)))
+        (def ad-pct  (acp-spec-union-cap-pct
+                       B ck-rk (fx>= live-h-mbits 0) (fxmax 0 live-h-mbits)
+                       (wavefront-inram-effective-union-cap-pct)))
+        (def u-cap   (acp-speculative-union-cap wu? fl-spec B K E0 ad-pct))
         (def min-gb (wavefront-inram-coal-aware-min-verify-gg-batch
                       coal? wu? E0 K (:- (.@ WavefrontInRamStridedPolicy. min-verify-grouped-gemm-batch) :fixnum)))
         (def use-coal-b?

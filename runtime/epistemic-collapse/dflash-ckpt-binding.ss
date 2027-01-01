@@ -8,6 +8,8 @@
 
 (import (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u32s->u8v-le pack-gpu-dispatch-256b!)
         (only-in :tao3k/kontinuum/std/ops/control-ops current-commit-barrier-depth)
+        (only-in :tao3k/kontinuum/std/algorithms/expert-slab-single-cb-and-cold-boot-policy
+                 current-fused-lmhead-tail-tape)
         (only-in :tao3k/kontinuum/std/decoding/objects dflash-effective-max-ctx)
         (only-in :tao3k/kontinuum/runtime/concurrency/ws-steal-pool
                  ws-async-handle? default-ws-pool-submit-async! ws-pool-await-async!)
@@ -89,7 +91,7 @@
                    (tp e.taps)
                    (ckpt-blk (dflash-ckpt-config-block-size cfg))
                    (eff-blk  (dflash-effective-block-size e.block-size ckpt-blk))
-                   (kfr-draft0 (dflash-draft-frspec-k e.K-fr (eagle-hidden-taps-vocab-size tp) e.K-fr-draft))
+                   (kfr-draft0 (dflash-pcs-compact-draft-frspec-k (fx>= e.p-frspec-pack 0) e.K-fr (eagle-hidden-taps-vocab-size tp) e.K-fr-draft))
                    (can-fr-q4? (and (not e.use-full-vocab?) (fx>= e.p-q4-lin-m8 0) (fx>= e.p-q4-lin-m16 0) (fx= (fxmodulo H 64) 0)
                                     (or (dflash-frspec-q4gpu-pack-admissible? (eagle-hidden-taps-lm-dtype tp) H kfr-draft0 (fx>= e.p-frspec-pack 0) #t)
                                         (and (fx>= e.p-embed 0) (fx>= e.p-f32-q4 0) (fx>= e.p-pack-q4gpu 0)))))
@@ -573,7 +575,9 @@
             ;; use `e.last-tap-rows` instead of an earlier chunk's compiled row count.
             (set! e.tap-rows-min 0)
             (set! e.tap-rows-max 0)
-            (if (and (not lm?) (fx> B 0))
+            ;; `EBC-2b`: Never classify fused-tail decode waves (`exact-lmhead-pruner` with
+            ;; `run-lmhead = 0` inside `current-fused-lmhead-tail-tape`) as prefill chunks.
+            (if (dflash-ebc-tap-prefill-pending-admissible? lm? B (and (current-fused-lmhead-tail-tape) #t))
               (begin (set! e.pending-prefill-rows rows) (set! e.pending-prefill-end-pos (fx+ pos0 B)))
               (begin (set! e.pending-prefill-rows 0) (set! e.pending-prefill-end-pos -1)))))))
     (if (and e.real-mtap? (fx>= e.p-tap-sc 0) (fx>= e.tap-mh-f16-bid 0))

@@ -169,10 +169,14 @@
       (let* ((ir?    (%dflash-inram-strided? e.prog))
              (lh-ok? (entropy-tree-governor-live-h-valid? e.governor))
              (lh-mb  (if lh-ok? (inexact->exact (round (fl* (entropy-tree-governor-live-h-ewma e.governor) 1000.0))) 0)))
+        ;; `EBC-1` (`EntropyBackoffSanctityAndPrunerCoherenceLaw.lean`):
+        ;; Probation wakeup during an `eblk` pause requires genuinely elevated entry entropy
+        ;; (`backoff-h-mbits > wake-cap`) AND a `>= 0.25 bit` drop into the calm regime,
+        ;; preventing calm-entry `eblk` streaks from cancelling `cooldown-rem` every wave.
         (when (and (not force-unthrottled?)
-                   (or (dflash-entropy-drop-wakeup? ir? e.veto-cooldown-rem e.cooldown-rem lh-ok? lh-mb e.backoff-h-mbits)
-                       (and ir? (fx= e.veto-cooldown-rem 0)
-                            (dflash-inram-eblk-probation-wakeup? e.cooldown-rem e.eblk-backoff-cur lh-ok? lh-mb))))
+                   ir? (fx= e.veto-cooldown-rem 0)
+                   (dflash-ebc-calm-backoff-wakeup-admissible?
+                     e.cooldown-rem e.eblk-backoff-cur lh-ok? lh-mb e.backoff-h-mbits))
           (let-values (((np nc nb) (dflash-inram-eblk-probation-wakeup-state e.consec-blocks e.eblk-backoff-cur)))
             (set! e.cooldown-rem np)
             (set! e.backoff-h-mbits 0)
@@ -227,13 +231,39 @@
                                     (lambda (depth is-fork? prob)
                                       (dflash-tree-node-cold-byte-admissible? #f depth is-fork? prob)))))
                     (set! e.last-p1-prob (flmax 0.0 (flmin 1.0 (f32vector-ref e.host-meta 4))))
-                    (let-values (((vn br el)
+                    (let-values (((vn0 br0 el0)
                                   (dflash-build-entropy-tree! anchor-tok e.host-toks e.host-meta e.block-size out-toks out-pars cap dt-ms
                                     (entropy-tree-governor-t1-ms-ewma e.governor) (lambda (B) (%dflash-tau-for-width e B))
                                     allow-branch? force-unthrottled? 0.02 e.max-obs-frac cal e.diff-cal-q16 cold-fn #t e.tree-scratch e.emp-p-ewma e.diff-cal-b2-q16
                                     (and (pre-wired-expert-slab-driver-for-prog e.prog) #t))))
-                      (set! e.last-el el)
-                      (if (fx<= vn 1)
+                      ;; `EBC-4` (extends `ACP-4`): Calibrated sunk-cost post-diffusion `B = 2`
+                      ;; algebraic dominance rescue on `100%` resident zero-miss regimes.
+                      (let-values (((vn br el)
+                                    (if (and (fx<= vn0 1)
+                                             (fx>= e.block-size 2)
+                                             (fx>= cap 2)
+                                             (fx>= (u32vector-length e.host-toks) 4)
+                                             (fx>= (s32vector-length out-toks) 2)
+                                             (fx>= (s32vector-length out-pars) 2)
+                                             (let* ((t1-ms  (flmax 0.5 (entropy-tree-governor-t1-ms-ewma e.governor)))
+                                                    (p1-m   (inexact->exact (round (fl* e.last-p1-prob 1000.0))))
+                                                    (tau2-m (inexact->exact (round (fl* (flmax 1.0 (%dflash-tau-for-width e 2)) 1000.0))))
+                                                    (cobs-m (inexact->exact (round (fl* (fl/ (flmax 0.0 dt-ms) t1-ms) 1000.0)))))
+                                               (dflash-ebc-calibrated-sunk-cost-b2-admissible?
+                                                 (%dflash-resident-zero-miss? e.prog) #t
+                                                 (fxmin cap e.block-size) p1-m e.diff-cal-b2-q16 tau2-m cobs-m)))
+                                      (let ((t1-cand (u32vector-ref e.host-toks 2)))
+                                        (if (fx>= t1-cand 0)
+                                          (begin
+                                            (s32vector-set! out-toks 0 anchor-tok)
+                                            (s32vector-set! out-pars 0 -1)
+                                            (s32vector-set! out-toks 1 t1-cand)
+                                            (s32vector-set! out-pars 1 0)
+                                            (values 2 0 (fl+ 1.0 e.last-p1-prob)))
+                                          (values vn0 br0 el0)))
+                                      (values vn0 br0 el0))))
+                        (set! e.last-el el)
+                        (if (fx<= vn 1)
                         ;; Single-Authority Governance (`SingleAuthorityEblkUnionCapAndHorizonSaturationLaw.lean`):
                         ;; NEVER decay `emp-p-ewma` on unverified blocked waves; on In-RAM Strided,
                         ;; `eblk` is governed solely by bounded `dflash-inram-eblk-next-state` (never
@@ -247,7 +277,7 @@
                           (when (dflash-roi-observe-admissible? ir? #f force-unthrottled?)
                             (dflash-engine-roi-observe! eng #f 1 dt-ms 0.0 0.0 #f))
                           (if ir?
-                            (let-values (((nc np ncur) (dflash-inram-eblk-backoff-next #t e.consec-blocks e.eblk-backoff-cur)))
+                            (let-values (((nc np ncur) (dflash-ebc-resident-backoff-next #t e.consec-blocks e.eblk-backoff-cur)))
                               (set! e.consec-blocks nc)
                               (set! e.eblk-backoff-cur ncur)
                               (when (fx> np 0)
@@ -261,7 +291,7 @@
                           (values 1 0 1.0))
                         (let-values (((nc _ncd ncur)
                                       (if ir?
-                                        (dflash-inram-eblk-backoff-next #f e.consec-blocks e.eblk-backoff-cur)
+                                        (dflash-ebc-resident-backoff-next #f e.consec-blocks e.eblk-backoff-cur)
                                         (let-values (((c2 d2) (shannon-bpat-dflash-canary-backoff-next #f e.consec-blocks 3 (if ir? 4 8) (dflash-canary-cooldown-cap ir?))))
                                           (values c2 d2 0)))))
                           (set! e.last-wave-eblk? #f)
@@ -270,7 +300,7 @@
                           (set! e.last-prop-n vn)
                           (set! e.last-prop-br br)
                           (set! e.total-proposed (fx+ e.total-proposed (fx- vn 1)))
-                          (set! e.total-tree-forks (fx+ e.total-tree-forks br)) (values vn br el))))))))))))))
+                          (set! e.total-tree-forks (fx+ e.total-tree-forks br)) (values vn br el)))))))))))))))
 
 (def (dflash-engine-commit-wave! (eng : dflash-block-engine) (n-acc : :fixnum)
                                  (acc-nodes #f) (next-anchor : :fixnum := -1)

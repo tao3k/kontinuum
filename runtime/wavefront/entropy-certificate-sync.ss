@@ -111,7 +111,7 @@
       (let* ((drv (:- b.slab-drv-opt pre-wired-expert-slab-driver))
              (bud (nd13-resolve-cert-residency-budget b.residency-pol b.floor-rank rank))
              (stg (pre-wired-expert-slab-driver-staging drv)))
-        (pre-wired-expert-slab-driver-set-certificate! drv cert)
+        (pre-wired-expert-slab-driver-set-certificate! drv cert transient?: #t)
         (when (pre-wired-transient-staging? stg)
           (let ((s (:- stg pre-wired-transient-staging)))
             (set! (pre-wired-transient-staging-promote-hyst s)
@@ -144,6 +144,9 @@
                  initial-cert: ZeroUlpExactCert.
                  prose-cert:   ArgmaxInvariantCert.
                  calm-cert:    BoundedKlCert.)))
+    (when (pre-wired-expert-slab-driver? slab-drv-opt)
+      (pre-wired-expert-slab-driver-set-caller-floor-rank!
+        (:- slab-drv-opt pre-wired-expert-slab-driver) flr))
     (make-entropy-certificate-bridge
       gov flr sgr (and asym-root-exact? #t) (and initial-protected-span? #t)
       +cert-rank-zero-ulp+ +cert-rank-zero-ulp+ 0

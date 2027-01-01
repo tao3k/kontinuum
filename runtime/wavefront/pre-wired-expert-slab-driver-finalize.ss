@@ -338,6 +338,7 @@
 (def (pre-wired-expert-slab-driver-close! drv) => :void
   (when (and (pre-wired-expert-slab-driver? drv) (not (pre-wired-expert-slab-driver-closed? drv)))
     (set! (pre-wired-expert-slab-driver-closed? drv) #t)
+    (concurrent-table-delete! +slab-caller-floor-rank+ drv)
     (when (layer-prefetch-actor? (pre-wired-expert-slab-driver-prefetch-actor drv))
       (layer-prefetch-actor-close! (:- (pre-wired-expert-slab-driver-prefetch-actor drv) layer-prefetch-actor))
       (set! (pre-wired-expert-slab-driver-prefetch-actor drv) #f))

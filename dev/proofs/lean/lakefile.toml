@@ -38,5 +38,8 @@ roots = [
   "BeyondTransformerEdvm.TriTierZeroMissPyramidAndMmaSurgeLaw",
   "BeyondTransformerEdvm.ZeroPingPongCalibratedPrunerAndResidentDflashLaw",
   "BeyondTransformerEdvm.WavefrontBusinessInterfaceAndMopRefutationLaw",
+  "BeyondTransformerEdvm.AcceptancePreservingUnionCapAndSunkCostSpecLaw",
+  "BeyondTransformerEdvm.PyramidConservingSwapAndUnbiasedTau16Law",
+  "BeyondTransformerEdvm.EntropyBackoffSanctityAndPrunerCoherenceLaw",
   "BeyondTransformerEdvm.DomainEquivalenceOracle"
 ]

@@ -134,7 +134,21 @@
         %lean-zpr-resident-df
         %lean-zpr-tau16-obs
         %lean-zpr-wide-probe
-        %lean-zpr-init-tau16)
+        %lean-zpr-init-tau16
+        %lean-acp-union-cap-pct
+        %lean-acp-resident-spec-fl
+        %lean-acp-tau-stable
+        %lean-acp-sunk-b2
+        %lean-pcs-t1-q3-swap
+        %lean-pcs-tau16-milli
+        %lean-pcs-draft-frspec-k
+        %lean-pcs-topic-shift-reset
+        %lean-ebc-calm-wakeup
+        %lean-ebc-dual-poll
+        %lean-ebc-tap-prefill
+        %lean-ebc-pruner-roofline
+        %lean-ebc-sunk-b2
+        %lean-ebc-res-pause)
 
 (begin-foreign
   (namespace ("tao3k/kontinuum/dev/verify-lean-scheme-equivalence#"
@@ -242,7 +256,21 @@
               %lean-zpr-resident-df
               %lean-zpr-tau16-obs
               %lean-zpr-wide-probe
-              %lean-zpr-init-tau16))
+              %lean-zpr-init-tau16
+              %lean-acp-union-cap-pct
+              %lean-acp-resident-spec-fl
+              %lean-acp-tau-stable
+              %lean-acp-sunk-b2
+              %lean-pcs-t1-q3-swap
+              %lean-pcs-tau16-milli
+              %lean-pcs-draft-frspec-k
+              %lean-pcs-topic-shift-reset
+              %lean-ebc-calm-wakeup
+              %lean-ebc-dual-poll
+              %lean-ebc-tap-prefill
+              %lean-ebc-pruner-roofline
+              %lean-ebc-sunk-b2
+              %lean-ebc-res-pause))
   (c-declare #<<END-C
 #include <dlfcn.h>
 #include <stdint.h>
@@ -355,6 +383,22 @@ static uint64_t (*g_fn_zpr_res_df)(uint8_t, uint8_t, uint8_t, uint64_t, uint64_t
 static uint64_t (*g_fn_zpr_t16_obs)(uint8_t, uint8_t, uint64_t, uint64_t) = NULL;
 static uint64_t (*g_fn_zpr_probe)(uint64_t, uint64_t, uint8_t, uint64_t, uint8_t, uint64_t, uint64_t, uint64_t) = NULL;
 static uint64_t (*g_fn_zpr_it16)(uint8_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_acp_ucap)(uint64_t, uint64_t, uint8_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_acp_spec_fl)(uint8_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_acp_tau_st)(uint8_t, uint8_t, uint8_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_acp_sunk_b2)(uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_pcs_swap)(uint8_t, uint8_t, uint8_t, uint64_t, uint64_t, uint64_t,
+                                 uint8_t, uint8_t, uint8_t, uint64_t, uint64_t,
+                                 uint8_t, uint64_t, uint8_t) = NULL;
+static uint64_t (*g_fn_pcs_tau16)(uint8_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_pcs_frspec)(uint8_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_pcs_tshift)(uint64_t, uint64_t, uint64_t) = NULL;
+static uint8_t  (*g_fn_ebc_wake)(uint64_t, uint64_t, uint8_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_ebc_poll)(uint8_t, uint8_t, uint64_t, uint64_t) = NULL;
+static uint8_t  (*g_fn_ebc_tap_pf)(uint8_t, uint64_t, uint8_t) = NULL;
+static uint8_t  (*g_fn_ebc_prn_rf)(uint8_t, uint64_t, uint64_t) = NULL;
+static uint8_t  (*g_fn_ebc_sunk_b2)(uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_ebc_res_pause)(uint8_t, uint64_t, uint64_t) = NULL;
 
 static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     if (g_fn_resync != NULL) return 1;
@@ -486,6 +530,20 @@ static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     g_fn_zpr_t16_obs  = dlsym(h, "kont_eq_zpr_tau16_obs_valid");
     g_fn_zpr_probe    = dlsym(h, "kont_eq_zpr_wide_horizon_probe");
     g_fn_zpr_it16     = dlsym(h, "kont_eq_zpr_resident_coal_init_tau16");
+    g_fn_acp_ucap     = dlsym(h, "kont_eq_acp_spec_union_cap_pct");
+    g_fn_acp_spec_fl  = dlsym(h, "kont_eq_acp_resident_spec_floor_q16");
+    g_fn_acp_tau_st   = dlsym(h, "kont_eq_acp_resident_tau_regime_stable");
+    g_fn_acp_sunk_b2  = dlsym(h, "kont_eq_acp_sunk_cost_b2_admissible");
+    g_fn_pcs_swap     = dlsym(h, "kont_eq_pcs_t1_q3_atomic_swap");
+    g_fn_pcs_tau16    = dlsym(h, "kont_eq_pcs_unbiased_tau16_milli");
+    g_fn_pcs_frspec   = dlsym(h, "kont_eq_pcs_compact_draft_frspec_k");
+    g_fn_pcs_tshift   = dlsym(h, "kont_eq_pcs_topic_shift_cal_reset");
+    g_fn_ebc_wake     = dlsym(h, "kont_eq_ebc_calm_backoff_wakeup");
+    g_fn_ebc_poll     = dlsym(h, "kont_eq_ebc_dual_sensor_poll_source");
+    g_fn_ebc_tap_pf   = dlsym(h, "kont_eq_ebc_tap_prefill_pending");
+    g_fn_ebc_prn_rf   = dlsym(h, "kont_eq_ebc_pruner_roofline_survivor");
+    g_fn_ebc_sunk_b2  = dlsym(h, "kont_eq_ebc_calibrated_sunk_cost_b2");
+    g_fn_ebc_res_pause = dlsym(h, "kont_eq_ebc_resident_backoff_pause");
     return (g_fn_resync && g_fn_root_w && g_fn_horizon &&
             g_fn_scratch && g_fn_ewma && g_fn_regime &&
             g_fn_sc3_ucap && g_fn_quot_acc && g_fn_coexist && g_fn_latent &&
@@ -516,7 +574,11 @@ static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
             g_fn_ttp_mode_a && g_fn_ttp_ucap && g_fn_ttp_mma_ok &&
             g_fn_ttp_mma_rd && g_fn_ttp_df_att && g_fn_ttp_sl_pw &&
             g_fn_zpr_prn_mb && g_fn_zpr_res_df && g_fn_zpr_t16_obs &&
-            g_fn_zpr_probe && g_fn_zpr_it16) ? 1 : 0;
+            g_fn_zpr_probe && g_fn_zpr_it16 &&
+            g_fn_acp_ucap && g_fn_acp_spec_fl && g_fn_acp_tau_st && g_fn_acp_sunk_b2 &&
+            g_fn_pcs_swap && g_fn_pcs_tau16 && g_fn_pcs_frspec && g_fn_pcs_tshift &&
+            g_fn_ebc_wake && g_fn_ebc_poll && g_fn_ebc_tap_pf && g_fn_ebc_prn_rf &&
+            g_fn_ebc_sunk_b2 && g_fn_ebc_res_pause) ? 1 : 0;
 }
 
 static int64_t kont_call_resync(int so, int es, int cg, int64_t db, int64_t da, int64_t tp) {
@@ -917,6 +979,56 @@ static int64_t kont_call_zpr_probe(int64_t cfg, int64_t cur, int cal, int64_t ow
 static int64_t kont_call_zpr_it16(int sl, int64_t lane, int64_t t8, int64_t t16) {
     return (int64_t)g_fn_zpr_it16((uint8_t)sl, (uint64_t)lane, (uint64_t)t8, (uint64_t)t16);
 }
+static int64_t kont_call_acp_ucap(int64_t B, int64_t rk, int lhv, int64_t lhm, int64_t bp) {
+    return (int64_t)g_fn_acp_ucap((uint64_t)B, (uint64_t)rk, (uint8_t)lhv, (uint64_t)lhm, (uint64_t)bp);
+}
+static int64_t kont_call_acp_spec_fl(int res, int64_t rk, int64_t B, int64_t bf) {
+    return (int64_t)g_fn_acp_spec_fl((uint8_t)res, (uint64_t)rk, (uint64_t)B, (uint64_t)bf);
+}
+static int64_t kont_call_acp_tau_st(int ir, int fp, int cr, int64_t cfrk, int64_t prs, int64_t swp) {
+    return (int64_t)g_fn_acp_tau_st((uint8_t)ir, (uint8_t)fp, (uint8_t)cr,
+                                    (uint64_t)cfrk, (uint64_t)prs, (uint64_t)swp);
+}
+static int64_t kont_call_acp_sunk_b2(int rzm, int sc, int64_t added, int64_t p1, int64_t t2, int64_t cobs) {
+    return (int64_t)g_fn_acp_sunk_b2((uint8_t)rzm, (uint8_t)sc,
+                                     (uint64_t)added, (uint64_t)p1, (uint64_t)t2, (uint64_t)cobs);
+}
+static int64_t kont_call_pcs_swap(int cl, int pf, int q2s, int64_t cfrk, int64_t prs, int64_t swp,
+                                  int ov, int iq4, int iq2, int64_t q2c, int64_t q2l,
+                                  int inq, int64_t islt, int hf) {
+    return (int64_t)g_fn_pcs_swap((uint8_t)cl, (uint8_t)pf, (uint8_t)q2s,
+                                  (uint64_t)cfrk, (uint64_t)prs, (uint64_t)swp,
+                                  (uint8_t)ov, (uint8_t)iq4, (uint8_t)iq2,
+                                  (uint64_t)q2c, (uint64_t)q2l,
+                                  (uint8_t)inq, (uint64_t)islt, (uint8_t)hf);
+}
+static int64_t kont_call_pcs_tau16(int f16, int64_t t8, int64_t t16, int64_t obs) {
+    return (int64_t)g_fn_pcs_tau16((uint8_t)f16, (uint64_t)t8, (uint64_t)t16, (uint64_t)obs);
+}
+static int64_t kont_call_pcs_frspec(int oov, int64_t kt, int64_t vs, int64_t bcap) {
+    return (int64_t)g_fn_pcs_frspec((uint8_t)oov, (uint64_t)kt, (uint64_t)vs, (uint64_t)bcap);
+}
+static int64_t kont_call_pcs_tshift(int64_t st, int64_t op, int64_t np) {
+    return (int64_t)g_fn_pcs_tshift((uint64_t)st, (uint64_t)op, (uint64_t)np);
+}
+static int64_t kont_call_ebc_wake(int64_t pr, int64_t bc, int lv, int64_t lh, int64_t bh) {
+    return (int64_t)g_fn_ebc_wake((uint64_t)pr, (uint64_t)bc, (uint8_t)lv, (uint64_t)lh, (uint64_t)bh);
+}
+static int64_t kont_call_ebc_poll(int hs, int hp, int64_t pn, int64_t lpn) {
+    return (int64_t)g_fn_ebc_poll((uint8_t)hs, (uint8_t)hp, (uint64_t)pn, (uint64_t)lpn);
+}
+static int64_t kont_call_ebc_tap_pf(int rlm, int64_t bs, int ft) {
+    return (int64_t)g_fn_ebc_tap_pf((uint8_t)rlm, (uint64_t)bs, (uint8_t)ft);
+}
+static int64_t kont_call_ebc_prn_rf(int ovf, int64_t surv, int64_t vsz) {
+    return (int64_t)g_fn_ebc_prn_rf((uint8_t)ovf, (uint64_t)surv, (uint64_t)vsz);
+}
+static int64_t kont_call_ebc_sunk_b2(int rzm, int sunk, int64_t aw, int64_t p1, int64_t cal, int64_t t2, int64_t co) {
+    return (int64_t)g_fn_ebc_sunk_b2((uint8_t)rzm, (uint8_t)sunk, (uint64_t)aw, (uint64_t)p1, (uint64_t)cal, (uint64_t)t2, (uint64_t)co);
+}
+static int64_t kont_call_ebc_res_pause(int ie, int64_t cc, int64_t cp) {
+    return (int64_t)g_fn_ebc_res_pause((uint8_t)ie, (uint64_t)cc, (uint64_t)cp);
+}
 END-C
 )
   (define %oracle-load! (c-lambda (UTF-8-string UTF-8-string) int "kont_oracle_load"))
@@ -1023,7 +1135,21 @@ END-C
   (define %lean-zpr-resident-df (c-lambda (int int int int64 int64 int64) int64 "kont_call_zpr_res_df"))
   (define %lean-zpr-tau16-obs (c-lambda (int int int64 int64) int64 "kont_call_zpr_t16_obs"))
   (define %lean-zpr-wide-probe (c-lambda (int64 int64 int int64 int int64 int64 int64) int64 "kont_call_zpr_probe"))
-  (define %lean-zpr-init-tau16 (c-lambda (int int64 int64 int64) int64 "kont_call_zpr_it16")))
+  (define %lean-zpr-init-tau16 (c-lambda (int int64 int64 int64) int64 "kont_call_zpr_it16"))
+  (define %lean-acp-union-cap-pct (c-lambda (int64 int64 int int64 int64) int64 "kont_call_acp_ucap"))
+  (define %lean-acp-resident-spec-fl (c-lambda (int int64 int64 int64) int64 "kont_call_acp_spec_fl"))
+  (define %lean-acp-tau-stable (c-lambda (int int int int64 int64 int64) int64 "kont_call_acp_tau_st"))
+  (define %lean-acp-sunk-b2 (c-lambda (int int int64 int64 int64 int64) int64 "kont_call_acp_sunk_b2"))
+  (define %lean-pcs-t1-q3-swap (c-lambda (int int int int64 int64 int64 int int int int64 int64 int int64 int) int64 "kont_call_pcs_swap"))
+  (define %lean-pcs-tau16-milli (c-lambda (int int64 int64 int64) int64 "kont_call_pcs_tau16"))
+  (define %lean-pcs-draft-frspec-k (c-lambda (int int64 int64 int64) int64 "kont_call_pcs_frspec"))
+  (define %lean-pcs-topic-shift-reset (c-lambda (int64 int64 int64) int64 "kont_call_pcs_tshift"))
+  (define %lean-ebc-calm-wakeup (c-lambda (int64 int64 int int64 int64) int64 "kont_call_ebc_wake"))
+  (define %lean-ebc-dual-poll (c-lambda (int int int64 int64) int64 "kont_call_ebc_poll"))
+  (define %lean-ebc-tap-prefill (c-lambda (int int64 int) int64 "kont_call_ebc_tap_pf"))
+  (define %lean-ebc-pruner-roofline (c-lambda (int int64 int64) int64 "kont_call_ebc_prn_rf"))
+  (define %lean-ebc-sunk-b2 (c-lambda (int int int64 int64 int64 int64 int64) int64 "kont_call_ebc_sunk_b2"))
+  (define %lean-ebc-res-pause (c-lambda (int int64 int64) int64 "kont_call_ebc_res_pause")))
 
 (def (%lcg-next (s : :fixnum)) => :fixnum
   (fxand (fx+ (fx* (fxand s #x7fffff) 1103515245) 12345) #x3fffffff))
@@ -2240,8 +2366,151 @@ END-C
                   (ewm.zpr-resident-coal-init-tau16-milli sl? lane t8 t16)
                   (%lean-zpr-init-tau16 (if sl? 1 0) lane t8 t16)
                   (list sl? lane t8 t16)))
+          ;; 105. `acpSpecUnionCapPct` (`ACP-1`)
+          (let* ((B    (next-r! 20))
+                 (rk   (next-r! 4))
+                 (lhv? (fx= (next-r! 2) 1))
+                 (lhm  (next-r! 4000))
+                 (bp   (if (fx= (next-r! 8) 0) 0 (fx+ 50 (next-r! 450)))))
+            (chk! "acp-spec-union-cap-pct"
+                  (ewm.acp-spec-union-cap-pct B rk lhv? lhm bp)
+                  (%lean-acp-union-cap-pct B rk (if lhv? 1 0) lhm bp)
+                  (list B rk lhv? lhm bp)))
+          ;; 106. `acpResidentSpecFloorQ16` (`ACP-2`)
+          (let* ((res? (fx= (next-r! 2) 1))
+                 (rk   (next-r! 4))
+                 (B    (next-r! 18))
+                 (bf   (vector-ref '#(0 32768 39322 45875 52429 52431 60000 65536) (next-r! 8))))
+            (chk! "acp-resident-spec-floor-q16"
+                  (ewm.acp-resident-spec-floor-q16 res? rk B bf)
+                  (%lean-acp-resident-spec-fl (if res? 1 0) rk B bf)
+                  (list res? rk B bf)))
+          ;; 107. `acpResidentTauRegimeStable` (`ACP-3`)
+          (let* ((ir?  (fx= (next-r! 3) 0))
+                 (fp?  (fx= (next-r! 2) 1))
+                 (cr?  (fx= (next-r! 2) 1))
+                 (cfrk (next-r! 4))
+                 (prs  (if (fx= (next-r! 5) 0) 1 0))
+                 (swp  (if (fx= (next-r! 5) 0) 1 0)))
+            (chk! "acp-resident-tau-regime-stable"
+                  (if (ewm.acp-resident-tau-regime-stable? ir? fp? cr? cfrk prs swp) 1 0)
+                  (%lean-acp-tau-stable (if ir? 1 0) (if fp? 1 0) (if cr? 1 0) cfrk prs swp)
+                  (list ir? fp? cr? cfrk prs swp)))
+          ;; 108. `acpSunkCostB2Admissible` (`ACP-4`)
+          (let* ((rzm?  (fx= (next-r! 2) 1))
+                 (sc?   (fx= (next-r! 2) 1))
+                 (added (next-r! 18))
+                 (p1    (next-r! 1200))
+                 (t2    (fx+ 900 (next-r! 900)))
+                 (cobs  (next-r! 2500)))
+            (chk! "acp-sunk-cost-b2-admissible"
+                  (if (ewm.acp-sunk-cost-b2-admissible? rzm? sc? added p1 t2 cobs) 1 0)
+                  (%lean-acp-sunk-b2 (if rzm? 1 0) (if sc? 1 0) added p1 t2 cobs)
+                  (list rzm? sc? added p1 t2 cobs)))
+          ;; 109. `pcsT1Q3AtomicSwapAction` (`PCS-1`)
+          (let* ((cl?  (fx= (next-r! 8) 0))
+                 (pf?  (fx= (next-r! 8) 0))
+                 (q2s? (not (fx= (next-r! 8) 0)))
+                 (cfrk (next-r! 4))
+                 (prs  (if (fx= (next-r! 6) 0) 1 0))
+                 (swp  (if (fx= (next-r! 6) 0) 1 0))
+                 (ov?  (not (fx= (next-r! 8) 0)))
+                 (iq4? (fx= (next-r! 5) 0))
+                 (iq2? (fx= (next-r! 5) 0))
+                 (q2c  (vector-ref '#(0 16 64 119 128) (next-r! 5)))
+                 (q2l  (if (fx> q2c 0) (next-r! (fx+ q2c 1)) 0))
+                 (inq? (fx= (next-r! 2) 1))
+                 (islt (next-r! 140))
+                 (hf?  (fx= (next-r! 2) 1)))
+            (chk! "pcs-t1-q3-atomic-swap-action"
+                  (ewm.pcs-t1-q3-atomic-swap-action cl? pf? q2s? cfrk prs swp ov? iq4? iq2? q2c q2l inq? islt hf?)
+                  (%lean-pcs-t1-q3-swap (if cl? 1 0) (if pf? 1 0) (if q2s? 1 0) cfrk prs swp
+                                        (if ov? 1 0) (if iq4? 1 0) (if iq2? 1 0) q2c q2l
+                                        (if inq? 1 0) islt (if hf? 1 0))
+                  (list cl? pf? q2s? cfrk prs swp ov? iq4? iq2? q2c q2l inq? islt hf?)))
+          ;; 110. `pcsUnbiasedTau16ObserveMilli` (`PCS-2`)
+          (let* ((f16? (fx= (next-r! 2) 1))
+                 (t8   (fx+ 800 (next-r! 5600)))
+                 (t16  (fx+ 800 (next-r! 5600)))
+                 (obs  (fx+ 500 (next-r! 6200))))
+            (chk! "pcs-unbiased-tau16-observe-milli"
+                  (ewm.pcs-unbiased-tau16-observe-milli f16? t8 t16 obs)
+                  (%lean-pcs-tau16-milli (if f16? 1 0) t8 t16 obs)
+                  (list f16? t8 t16 obs)))
+          ;; 111. `pcsCompactDraftFrspecK` (`PCS-3`)
+          (let* ((oov? (fx= (next-r! 2) 1))
+                 (kt   (next-r! 131072))
+                 (vs   (vector-ref '#(128 1024 32768 100000 131072 151936 262144) (next-r! 7)))
+                 (bcap (vector-ref '#(0 8192 16384 32768 49152 65536 98304) (next-r! 7))))
+            (chk! "pcs-compact-draft-frspec-k"
+                  (ewm.pcs-compact-draft-frspec-k oov? kt vs bcap)
+                  (%lean-pcs-draft-frspec-k (if oov? 1 0) kt vs bcap)
+                  (list oov? kt vs bcap)))
+          ;; 112. `pcsTopicShiftCalResetRequired` (`PCS-4`)
+          (let* ((st (next-r! 32))
+                 (op (if (fx= (next-r! 4) 0) 0 (fx+ 1 (next-r! 256))))
+                 (np (next-r! 128)))
+            (chk! "pcs-topic-shift-cal-reset-required"
+                  (if (ewm.pcs-topic-shift-cal-reset-required? st op np) 1 0)
+                  (%lean-pcs-topic-shift-reset st op np)
+                  (list st op np)))
+          ;; 113. `ebcCalmBackoffWakeupAdmissible` (`EBC-1`)
+          (let* ((pr  (next-r! 16))
+                 (bc  (next-r! 16))
+                 (lv? (fx= (next-r! 2) 1))
+                 (lh  (next-r! 3000))
+                 (bh  (next-r! 3000)))
+            (chk! "ebc-calm-backoff-wakeup-admissible"
+                  (if (ewm.ebc-calm-backoff-wakeup-admissible? pr bc lv? lh bh) 1 0)
+                  (%lean-ebc-calm-wakeup pr bc (if lv? 1 0) lh bh)
+                  (list pr bc lv? lh bh)))
+          ;; 114. `ebcDualSensorPollSource` (`EBC-2a`)
+          (let* ((hs? (fx= (next-r! 2) 1))
+                 (hp? (fx= (next-r! 2) 1))
+                 (pn  (next-r! 100))
+                 (lpn (next-r! 100)))
+            (chk! "ebc-dual-sensor-poll-source"
+                  (ewm.ebc-dual-sensor-poll-source hs? hp? pn lpn)
+                  (%lean-ebc-dual-poll (if hs? 1 0) (if hp? 1 0) pn lpn)
+                  (list hs? hp? pn lpn)))
+          ;; 115. `ebcTapPrefillPendingAdmissible` (`EBC-2b`)
+          (let* ((rlm? (fx= (next-r! 2) 1))
+                 (bs   (next-r! 64))
+                 (ft?  (fx= (next-r! 2) 1)))
+            (chk! "ebc-tap-prefill-pending-admissible"
+                  (if (ewm.ebc-tap-prefill-pending-admissible? rlm? bs ft?) 1 0)
+                  (%lean-ebc-tap-prefill (if rlm? 1 0) bs (if ft? 1 0))
+                  (list rlm? bs ft?)))
+          ;; 116. `ebcPrunerRooflineSurvivorAdmissible` (`EBC-3`)
+          (let* ((ovf? (fx= (next-r! 4) 0))
+                 (vsz  (vector-ref '#(0 1024 32768 65536 131072 151936 262144) (next-r! 7)))
+                 (surv (if (fx= (next-r! 3) 0) (next-r! 2048) (next-r! 65536))))
+            (chk! "ebc-pruner-roofline-survivor-admissible"
+                  (if (ewm.ebc-pruner-roofline-survivor-admissible? ovf? surv vsz) 1 0)
+                  (%lean-ebc-pruner-roofline (if ovf? 1 0) surv vsz)
+                  (list ovf? surv vsz)))
+          ;; 117. `ebcCalibratedSunkCostB2Admissible` (`EBC-4`)
+          (let* ((rzm?  (fx= (next-r! 2) 1))
+                 (sunk? (fx= (next-r! 2) 1))
+                 (aw    (next-r! 18))
+                 (p1    (next-r! 1100))
+                 (cal   (fx+ 20000 (next-r! 80000)))
+                 (t2    (fx+ 900 (next-r! 900)))
+                 (co    (next-r! 2500)))
+            (chk! "ebc-calibrated-sunk-cost-b2-admissible"
+                  (if (ewm.ebc-calibrated-sunk-cost-b2-admissible? rzm? sunk? aw p1 cal t2 co) 1 0)
+                  (%lean-ebc-sunk-b2 (if rzm? 1 0) (if sunk? 1 0) aw p1 cal t2 co)
+                  (list rzm? sunk? aw p1 cal t2 co)))
+          ;; 118. `ebcResidentBackoffEmitPause` (`EBC-1b`)
+          (let* ((ie? (fx= (next-r! 2) 1))
+                 (cc  (next-r! 8))
+                 (cp  (next-r! 16)))
+            (chk! "ebc-resident-backoff-emit-pause"
+                  (ewm.ebc-resident-backoff-emit-pause ie? cc cp)
+                  (%lean-ebc-res-pause (if ie? 1 0) cc cp)
+                  (list ie? cc cp)))
           (lp (fx+ i 1))))
-      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=104 samples_per_law=" samples
+      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=118 samples_per_law=" samples
                  " total_checks=" total " mismatches=" mismatches)
       total)))
 

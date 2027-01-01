@@ -78,6 +78,8 @@
                  entropy-governor-observe-silicon-entropy!)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/adaptive-waterfill-q2-policy
                  aqs-pruner-entropy-feed-admissible?)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/entropy-backoff-sanctity-policy
+                 ebc-dual-sensor-poll-source)
         (only-in :tao3k/kontinuum/std/algorithms/entropy-feedback-telemetry-policy
                  silicon-entropy-sanitize-mbits)
         (only-in :tao3k/kontinuum/runtime/config/active-snapshot
@@ -281,34 +283,40 @@
          (stab-ms 0.0) (emit-ms 0.0) (poll-ms-box (box 0.0))
          (wave-entropy-polled-box (box #f))
          (postwave-poll-req? (.@ jl postwave-entropy-poll-required?))
+         ;; `EBC-2a`: Check pruner fresh monotonic wave nonce FIRST (`src == 2`) so
+         ;; intentional `ExactBitplaneLmHeadPruner` waves never falsely pollute
+         ;; `LogitEntropySensor.` `stale-skips` while keeping op-20 waves (`src == 1`) fail-closed.
          (poll-silicon-entropy!
            (lambda ((rows-n : :fixnum) (acc-nodes #f))
              (set-box! wave-entropy-polled-box #t)
              (let ((tp0 (%now-ms)))
                (when (and (or (logit-entropy-sensor? sens) cb egov) (or cb egov))
-                 (let-values (((fresh? _mx sh mm)
-                               (if (logit-entropy-sensor? sens)
-                                 (if (s32vector? acc-nodes)
-                                   (logit-entropy-sensor-poll-accepted! sens acc-nodes rows-n)
-                                   (logit-entropy-sensor-poll-wave! sens rows-n))
-                                 (values #f 0.0 0.0 0.0))))
-                   (if fresh?
-                     (let ((hm (silicon-entropy-sanitize-mbits (flfinite? sh) (inexact->exact (round (fl* sh 1000.0)))))
-                           (mg (if (and (flfinite? mm) (fl>= mm 0.0)) (inexact->exact (round (fl* mm 1000.0))) 0)))
-                       (when egov (entropy-governor-observe-silicon-entropy! egov sh))
-                       (when cb (entropy-certificate-bridge-observe-wave! cb #t hm mg)))
-                     (let-values (((pf? ph pm pnonce) (pb-poll-prn! ws last-prn-nonce)))
-                       (if (aqs-pruner-entropy-feed-admissible? (logit-entropy-sensor? sens) pf?)
-                         (begin
-                           (set! last-prn-nonce pnonce)
-                           (let ((hm (silicon-entropy-sanitize-mbits (flfinite? ph) (inexact->exact (round (fl* ph 1000.0)))))
-                                 (mg (if (and (flfinite? pm) (fl>= pm 0.0)) (inexact->exact (round (fl* pm 1000.0))) 0)))
-                             (when egov (entropy-governor-observe-silicon-entropy! egov ph))
-                             (when cb (entropy-certificate-bridge-observe-wave! cb #t hm mg))))
-                         (begin
-                           (when pf? (set! last-prn-nonce pnonce))
-                           (when (and (logit-entropy-sensor? sens) cb)
-                             (entropy-certificate-bridge-observe-wave! cb #f 0 0))))))))
+                 (let* ((cur-pn (pb-prn-nonce ws))
+                        (src    (ebc-dual-sensor-poll-source
+                                  (logit-entropy-sensor? sens) (fx> cur-pn 0) cur-pn last-prn-nonce)))
+                   (cond
+                     ((fx= src 2)
+                      (let-values (((pf? ph pm pnonce) (pb-poll-prn! ws last-prn-nonce)))
+                        (when pf? (set! last-prn-nonce pnonce))
+                        (if (aqs-pruner-entropy-feed-admissible? (logit-entropy-sensor? sens) pf?)
+                          (let ((hm (silicon-entropy-sanitize-mbits (flfinite? ph) (inexact->exact (round (fl* ph 1000.0)))))
+                                (mg (if (and (flfinite? pm) (fl>= pm 0.0)) (inexact->exact (round (fl* pm 1000.0))) 0)))
+                            (when egov (entropy-governor-observe-silicon-entropy! egov ph))
+                            (when cb (entropy-certificate-bridge-observe-wave! cb #t hm mg)))
+                          (when (and (logit-entropy-sensor? sens) cb)
+                            (entropy-certificate-bridge-observe-wave! cb #f 0 0)))))
+                     ((fx= src 1)
+                      (let-values (((fresh? _mx sh mm)
+                                    (if (s32vector? acc-nodes)
+                                      (logit-entropy-sensor-poll-accepted! sens acc-nodes rows-n)
+                                      (logit-entropy-sensor-poll-wave! sens rows-n))))
+                        (if fresh?
+                          (let ((hm (silicon-entropy-sanitize-mbits (flfinite? sh) (inexact->exact (round (fl* sh 1000.0)))))
+                                (mg (if (and (flfinite? mm) (fl>= mm 0.0)) (inexact->exact (round (fl* mm 1000.0))) 0)))
+                            (when egov (entropy-governor-observe-silicon-entropy! egov sh))
+                            (when cb (entropy-certificate-bridge-observe-wave! cb #t hm mg)))
+                          (when cb
+                            (entropy-certificate-bridge-observe-wave! cb #f 0 0))))))))
                (set-box! poll-ms-box (fl+ (:- (unbox poll-ms-box) :flonum) (flmax 0.0 (fl- (%now-ms) tp0)))))))
          (log-decode-timing!
            (lambda (em wv)

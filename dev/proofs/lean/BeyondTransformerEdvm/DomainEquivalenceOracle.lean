@@ -22,6 +22,9 @@ import BeyondTransformerEdvm.AdaptiveWaterfillQ2SpilloverLaw
 import BeyondTransformerEdvm.RateDistortionQ3SurgeAndGdnPrefixLaw
 import BeyondTransformerEdvm.TriTierZeroMissPyramidAndMmaSurgeLaw
 import BeyondTransformerEdvm.ZeroPingPongCalibratedPrunerAndResidentDflashLaw
+import BeyondTransformerEdvm.AcceptancePreservingUnionCapAndSunkCostSpecLaw
+import BeyondTransformerEdvm.PyramidConservingSwapAndUnbiasedTau16Law
+import BeyondTransformerEdvm.EntropyBackoffSanctityAndPrunerCoherenceLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -63,6 +66,9 @@ open BeyondTransformerEdvm.AdaptiveWaterfillQ2SpilloverLaw
 open BeyondTransformerEdvm.RateDistortionQ3SurgeAndGdnPrefixLaw
 open BeyondTransformerEdvm.TriTierZeroMissPyramidAndMmaSurgeLaw
 open BeyondTransformerEdvm.ZeroPingPongCalibratedPrunerAndResidentDflashLaw
+open BeyondTransformerEdvm.AcceptancePreservingUnionCapAndSunkCostSpecLaw
+open BeyondTransformerEdvm.PyramidConservingSwapAndUnbiasedTau16Law
+open BeyondTransformerEdvm.EntropyBackoffSanctityAndPrunerCoherenceLaw
 
 /-- Canonical 2-bit C-ABI encoding of `ResyncAction`:
     `0 = noop`, `1 = syncPrefill`, `2 = rollbackPrefix`, `3 = purgeReset`. -/
@@ -904,6 +910,87 @@ def kontEqZprWideHorizonProbe
 def kontEqZprResidentCoalInitTau16
     (sl : UInt8) (lane t8 t16 : UInt64) : UInt64 :=
   UInt64.ofNat (zprResidentCoalInitTau16Milli (sl != 0) lane.toNat t8.toNat t16.toNat)
+
+@[export kont_eq_acp_spec_union_cap_pct]
+def kontEqAcpSpecUnionCapPct
+    (B rk : UInt64) (lhv : UInt8) (lhm bp : UInt64) : UInt64 :=
+  UInt64.ofNat (acpSpecUnionCapPct B.toNat rk.toNat (lhv != 0) lhm.toNat bp.toNat)
+
+@[export kont_eq_acp_resident_spec_floor_q16]
+def kontEqAcpResidentSpecFloorQ16
+    (res : UInt8) (rk B bf : UInt64) : UInt64 :=
+  UInt64.ofNat (acpResidentSpecFloorQ16 (res != 0) rk.toNat B.toNat bf.toNat)
+
+@[export kont_eq_acp_resident_tau_regime_stable]
+def kontEqAcpResidentTauRegimeStable
+    (ir fp cr : UInt8) (cfrk prs swp : UInt64) : UInt64 :=
+  if acpResidentTauRegimeStable (ir != 0) (fp != 0) (cr != 0) cfrk.toNat prs.toNat swp.toNat
+  then 1 else 0
+
+@[export kont_eq_acp_sunk_cost_b2_admissible]
+def kontEqAcpSunkCostB2Admissible
+    (rzm sc : UInt8) (added p1 t2 cobs : UInt64) : UInt64 :=
+  if acpSunkCostB2Admissible (rzm != 0) (sc != 0) added.toNat p1.toNat t2.toNat cobs.toNat
+  then 1 else 0
+
+@[export kont_eq_pcs_t1_q3_atomic_swap]
+def kontEqPcsT1Q3AtomicSwap
+    (cl pf q2s : UInt8) (cfrk prs swp : UInt64)
+    (ov iq4 iq2 : UInt8) (q2c q2l : UInt64)
+    (inq : UInt8) (islt : UInt64) (hf : UInt8) : UInt64 :=
+  UInt64.ofNat
+    (pcsT1Q3AtomicSwapAction
+      (cl != 0) (pf != 0) (q2s != 0)
+      cfrk.toNat prs.toNat swp.toNat
+      (ov != 0) (iq4 != 0) (iq2 != 0)
+      q2c.toNat q2l.toNat (inq != 0) islt.toNat (hf != 0))
+
+@[export kont_eq_pcs_unbiased_tau16_milli]
+def kontEqPcsUnbiasedTau16Milli
+    (f16 : UInt8) (t8 t16 obs : UInt64) : UInt64 :=
+  UInt64.ofNat (pcsUnbiasedTau16ObserveMilli (f16 != 0) t8.toNat t16.toNat obs.toNat)
+
+@[export kont_eq_pcs_compact_draft_frspec_k]
+def kontEqPcsCompactDraftFrspecK
+    (oov : UInt8) (kt vs bcap : UInt64) : UInt64 :=
+  UInt64.ofNat (pcsCompactDraftFrspecK (oov != 0) kt.toNat vs.toNat bcap.toNat)
+
+@[export kont_eq_pcs_topic_shift_cal_reset]
+def kontEqPcsTopicShiftCalReset
+    (st op np : UInt64) : UInt64 :=
+  if pcsTopicShiftCalResetRequired st.toNat op.toNat np.toNat then 1 else 0
+
+@[export kont_eq_ebc_calm_backoff_wakeup]
+def kontEqEbcCalmBackoffWakeup
+    (pr bc : UInt64) (lv : UInt8) (lh bh : UInt64) : UInt8 :=
+  if ebcCalmBackoffWakeupAdmissible pr.toNat bc.toNat (lv != 0) lh.toNat bh.toNat then 1 else 0
+
+@[export kont_eq_ebc_dual_sensor_poll_source]
+def kontEqEbcDualSensorPollSource
+    (hs hp : UInt8) (pn lpn : UInt64) : UInt64 :=
+  UInt64.ofNat (ebcDualSensorPollSource (hs != 0) (hp != 0) pn.toNat lpn.toNat)
+
+@[export kont_eq_ebc_tap_prefill_pending]
+def kontEqEbcTapPrefillPending
+    (rlm : UInt8) (bs : UInt64) (ft : UInt8) : UInt8 :=
+  if ebcTapPrefillPendingAdmissible (rlm != 0) bs.toNat (ft != 0) then 1 else 0
+
+@[export kont_eq_ebc_pruner_roofline_survivor]
+def kontEqEbcPrunerRooflineSurvivor
+    (ovf : UInt8) (surv vsz : UInt64) : UInt8 :=
+  if ebcPrunerRooflineSurvivorAdmissible (ovf != 0) surv.toNat vsz.toNat then 1 else 0
+
+@[export kont_eq_ebc_calibrated_sunk_cost_b2]
+def kontEqEbcCalibratedSunkCostB2
+    (rzm sunk : UInt8) (aw p1 cal t2 co : UInt64) : UInt8 :=
+  if ebcCalibratedSunkCostB2Admissible
+       (rzm != 0) (sunk != 0) aw.toNat p1.toNat cal.toNat t2.toNat co.toNat
+  then 1 else 0
+
+@[export kont_eq_ebc_resident_backoff_pause]
+def kontEqEbcResidentBackoffPause
+    (isEblk : UInt8) (consec curPause : UInt64) : UInt64 :=
+  UInt64.ofNat (ebcResidentBackoffEmitPause (isEblk != 0) consec.toNat curPause.toNat)
 
 /-- `encodeResyncAction` is injective across all 4 `ResyncAction` constructors. -/
 theorem encode_resync_action_injective (a b : ResyncAction)

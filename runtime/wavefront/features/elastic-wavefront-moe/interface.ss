@@ -18,7 +18,10 @@
         "./adaptive-waterfill-q2-policy.ss"
         "./rate-distortion-q3-surge-policy.ss"
         "./tri-tier-pyramid-policy.ss"
-        "./calibrated-pruner-and-resident-dflash-policy.ss")
+        "./calibrated-pruner-and-resident-dflash-policy.ss"
+        "./acceptance-preserving-union-cap-policy.ss"
+        "./pyramid-conserving-swap-policy.ss"
+        "./entropy-backoff-sanctity-policy.ss")
 
 (export Feature
         (import: "./types.ss" "./objects.ss" "./coexistent-spacetime-policy.ss"
@@ -32,7 +35,10 @@
                  "./adaptive-waterfill-q2-policy.ss"
                  "./rate-distortion-q3-surge-policy.ss"
                  "./tri-tier-pyramid-policy.ss"
-                 "./calibrated-pruner-and-resident-dflash-policy.ss"))
+                 "./calibrated-pruner-and-resident-dflash-policy.ss"
+                 "./acceptance-preserving-union-cap-policy.ss"
+                 "./pyramid-conserving-swap-policy.ss"
+                 "./entropy-backoff-sanctity-policy.ss"))
 
 (.def Feature
   requires: '(wavefront/expert-planner wavefront/wavefront-runtime wavefront/spine-lda-wavefront)
