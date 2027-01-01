@@ -107,10 +107,11 @@
           (check (and (string-contains ctx1 "team coordination") #t) => #t)
           (check (and (string-contains ctx1 "#aurora-dev") #t) => #t)
           (check (and (string-contains ctx1 "Monday 11am") #t) => #t)
-          ;; Value-endpoint resolved cascade (`korinth-deploy.yaml`) WITHOUT old value `orinthal-build.yml` in Proof-AST:
-          (check (and (string-contains ctx2 "[CASCADED_CURRENT] ci config = korinth-deploy.yaml") #t) => #t)
+          ;; Native `OrgTable` ledger (`#+NAME: epistemic_state_ledger`) with value-endpoint cascade (`korinth-deploy.yaml`):
+          (check (and (string-contains ctx2 "#+NAME: epistemic_state_ledger") #t) => #t)
+          (check (and (string-contains ctx2 "| CASCADED_CURRENT | ci config | korinth-deploy.yaml |") #t) => #t)
           ;; Open-defeater uncertainty (`log drain`) & timeline (`2025 April 11 -> 2025 June 20`):
-          (check (and (string-contains ctx2 "[UNCERTAIN] log drain = UNCERTAIN") #t) => #t)
+          (check (and (string-contains ctx2 "| UNCERTAIN | log drain | STALE_CASCADE |") #t) => #t)
           (check (and (string-contains ctx2 "2025 April 11 -> 2025 June 20") #t) => #t)
           ;; Word-boundary tombstone scrub (`develop` scrubbed, `development` intact!):
           (check (and (string-contains ctx1 "development") #t) => #t)
@@ -137,8 +138,8 @@
         (mem-sys-insert! sys (make-ics-memory-bench-session "a2" "2025/03/05" 202503050900 3 "tenant_primary" '() "a2" '(("user" . "p2_rules")) #f 'none))
         (mem-sys-insert! sys (make-ics-memory-bench-session "a3" "2025/03/10" 202503100900 3 "tenant_primary" '() "a3" '(("user" . "p3_mut")) #f 'none))
         (let-values (((ctx _r _tel) (mem-sys-query sys "What build tool and medication are current?" '((ctx-budget . 3200)))))
-          (check (and (string-contains ctx "[CASCADED_CURRENT] build tool = Quorix Forge") #t) => #t)
-          (check (and (string-contains ctx "[CASCADED_CURRENT] medication = multivitamin") #t) => #t))))
+          (check (and (string-contains ctx "| CASCADED_CURRENT | build tool | Quorix Forge |") #t) => #t)
+          (check (and (string-contains ctx "| CASCADED_CURRENT | medication | multivitamin |") #t) => #t))))
 
     (test-case "Theorem 165a/165b: Same-timestamp functional-dependency baseline conservation & 2/3-atom timeline unification"
       (let* ((ingest-fn
@@ -158,12 +159,12 @@
         (mem-sys-insert! sys (make-ics-memory-bench-session "b2" "2025/03/05" 202503050900 3 "tenant_primary" '() "b2" '(("user" . "t2_premature")) #f 'none))
         ;; BEFORE root change: `medication` MUST remain `Quelmithin` (NOT `multivitamin`!)
         (let-values (((bef-ctx _r0 _t0) (mem-sys-query sys "What medication am I taking?" '((ctx-budget . 3200)))))
-          (check (and (string-contains bef-ctx "medication = Quelmithin") #t) => #t)
-          (check (string-contains bef-ctx "[CASCADED_CURRENT] medication = multivitamin") => #f))
+          (check (and (string-contains bef-ctx "| ACTIVE | medication | Quelmithin |") #t) => #t)
+          (check (string-contains bef-ctx "| CASCADED_CURRENT | medication | multivitamin |") => #f))
         ;; AFTER root change: `medication` cascades to `multivitamin`, and all 3 deadlines form 1 chronological spine!
         (mem-sys-insert! sys (make-ics-memory-bench-session "b3" "2025/03/12" 202503120900 3 "tenant_primary" '() "b3" '(("user" . "t3_after")) #f 'none))
         (let-values (((aft-ctx _r1 _t1) (mem-sys-query sys "What medication and sprint deadlines?" '((ctx-budget . 3200)))))
-          (check (and (string-contains aft-ctx "[CASCADED_CURRENT] medication = multivitamin") #t) => #t)
+          (check (and (string-contains aft-ctx "| CASCADED_CURRENT | medication | multivitamin |") #t) => #t)
           (check (and (string-contains aft-ctx "2025 April 11 -> 2025 May 23 -> 2025 June 20") #t) => #t))))
 
     (test-case "Theorem 165b: Causal-cone monotonicity (t_mut >= t_edge), root-retraction cascade, additive leaf & stmt AST repair"
@@ -189,17 +190,17 @@
         (mem-sys-insert! sys (make-ics-memory-bench-session "c3" "2023/03/17" 202303170550 3 "tenant_primary" '() "c3" '(("user" . "c3_rules")) #f 'none))
         ;; BEFORE t4: historical t2 mutation MUST NOT retroactively trigger t3 rules, and BOTH hobbies stay active!
         (let-values (((bctx _r0 _t0) (mem-sys-query sys "What medication, workout, tutoring, and hobbies?" '((ctx-budget . 3200)))))
-          (check (and (string-contains bctx "medication = Quelmithin") #t) => #t)
-          (check (and (string-contains bctx "workout facility = Crysthene Pool") #t) => #t)
-          (check (and (string-contains bctx "tutoring session = tutoring session (weekly)") #t) => #t)
-          (check (and (string-contains bctx "hobby = pottery ; rock climbing") #t) => #t))
+          (check (and (string-contains bctx "| ACTIVE | medication | Quelmithin |") #t) => #t)
+          (check (and (string-contains bctx "| ACTIVE | workout facility | Crysthene Pool |") #t) => #t)
+          (check (and (string-contains bctx "| ACTIVE | tutoring session | tutoring session (weekly) |") #t) => #t)
+          (check (and (string-contains bctx "| ACTIVE | hobby | pottery ; rock climbing |") #t) => #t))
         ;; AFTER t4: causal root retraction at t4 >= t3 cascades 1-hop & repaired 2-hop AND invalidates `tutoring session`!
         (mem-sys-insert! sys (make-ics-memory-bench-session "c4" "2023/03/19" 202303192210 3 "tenant_primary" '() "c4" '(("user" . "c4_resolve")) #f 'none))
         (let-values (((actx _r1 _t1) (mem-sys-query sys "What medication, workout, tutoring, and hobbies?" '((ctx-budget . 3200)))))
-          (check (and (string-contains actx "[CASCADED_CURRENT] medication = multivitamin") #t) => #t)
-          (check (and (string-contains actx "[CASCADED_CURRENT] workout facility = Velthari Studio") #t) => #t)
-          (check (and (string-contains actx "[UNCERTAIN] tutoring session = UNCERTAIN") #t) => #t)
-          (check (and (string-contains actx "hobby = pottery ; rock climbing") #t) => #t))))
+          (check (and (string-contains actx "| CASCADED_CURRENT | medication | multivitamin |") #t) => #t)
+          (check (and (string-contains actx "| CASCADED_CURRENT | workout facility | Velthari Studio |") #t) => #t)
+          (check (and (string-contains actx "| UNCERTAIN | tutoring session | STALE_CASCADE |") #t) => #t)
+          (check (and (string-contains actx "| ACTIVE | hobby | pottery ; rock climbing |") #t) => #t))))
 
     (test-case "6-Bit Memory Architecture & Multilingual Equivariance Contract (cert = 63/63)"
       (let* ((bdir "/Users/guangtao/ghq/github.com/tao3k/gerbil-bazel/.data/gambit-SMP/.data/worktrees/kontinuum-oopp-emmu/runtime/inference-context/features/memory-bench")

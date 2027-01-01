@@ -266,13 +266,16 @@
        (question-hashes : :list)
        (haystack-table : :t)
        (trajectory-table : :t)
-       variant:     (variant : :string := "lme-v2-small")
-       ctx-budget:  (budget : :integer := 200000)
-       max-states:  (max-st : :fixnum := 20)
-       reader-opts: (reader-opts : :list := '())
-       llm-judge-fn: (llm-judge : :t := #f))
-  ;; Theorem 174e: Canonical set-sorted episode ordering guarantees permutation-invariant
-  ;; haystack keys AND byte-identical L0 Stratum-1 prefix hashes across all questions!
+       variant:        (variant : :string := "lme-v2-small")
+       ctx-budget:     (budget : :integer := 200000)
+       max-states:     (max-st : :fixnum := 20)
+       reader-opts:    (reader-opts : :list := '())
+       llm-judge-fn:   (llm-judge : :t := #f)
+       require-boxed?: (req-box? : :boolean := #f))
+  ;; Canonical set-sorted episode ordering guarantees permutation-invariant haystack
+  ;; keys AND byte-identical Stratum-0/1 EMUU-KV prefixes across all questions.
+  ;; Pass 1 executes ALL memory queries & reader answers cleanly without interleaved
+  ;; judge calls (zero Slot-1 KV prefix eviction); Pass 2 evaluates all answers.
   (let* ((q-with-hkey
           (map (lambda (qh)
                  (let* ((qid   (or (hash-ref qh "id" #f) "unknown"))
@@ -292,11 +295,13 @@
               (if (string=? (car a) (car b))
                 (string<? (cadr a) (cadr b))
                 (string<? (car a) (car b))))))
+         (raw-runs '())
          (recs '())
          (lat-ms '())
          (last-hay-key #f)
          (oopp1 0)
          (ctx-toks 0))
+    ;; Pass 1: Pure KV-coherent Reader Inference across grouped shared haystacks
     (for-each
       (lambda (q-entry)
         (let* ((hkey  (car q-entry))
@@ -330,21 +335,46 @@
                                               (cons 'system-prompt (lme-v2-reader-system-prompt dom))
                                               (cons 'user-prompt (lme-v2-reader-user-prompt trunc qtxt)))
                                         reader-opts))))
-                  (let* ((dt   (max 0 (- (%now-ms) t0)))
-                         (unk? (lme-v2-is-unknown? ans))
-                         (ok?  (lme-v2-evaluate-spec evf gold ans abs? llm-judge-fn: llm-judge question: qtxt))
-                         (hit-exact? (and (pair? rids) (bench-ci-contains? trunc (car (string-split (bench-normalize-phrase gold) #\space)))))
-                         (hit-fam?   (pair? rids))
-                         (ecls (lme-v2-classify-error ok? qtype hit-exact? hit-fam?)))
+                  (let ((dt (max 0 (- (%now-ms) t0))))
                     (set! lat-ms (cons dt lat-ms))
                     (set! ctx-toks (+ ctx-toks fin-t))
                     (let ((p1 (assq 'oopp-comp-1-count qtel)))
                       (when p1 (set! oopp1 (fx+ oopp1 (cdr p1)))))
-                    (set! recs (cons (make-ics-lmev2-question-eval-record
-                                       qid dom env qtype evf fmt ok? unk? dt raw-t fin-t
-                                       ecls rids ans (string-append "lme-v2:" evf))
-                                     recs)))))))))
+                    (set! raw-runs
+                      (cons (list qid dom env qtype evf fmt qtxt gold trunc rids ans abs? dt raw-t fin-t)
+                            raw-runs)))))))))
       grouped-qs)
+    ;; Pass 2: Batched Strict Post-Pass Evaluation & Judging (zero KV eviction!)
+    (for-each
+      (lambda (rr)
+        (let* ((qid   (list-ref rr 0))
+               (dom   (list-ref rr 1))
+               (env   (list-ref rr 2))
+               (qtype (list-ref rr 3))
+               (evf   (list-ref rr 4))
+               (fmt   (list-ref rr 5))
+               (qtxt  (list-ref rr 6))
+               (gold  (list-ref rr 7))
+               (trunc (list-ref rr 8))
+               (rids  (list-ref rr 9))
+               (ans   (list-ref rr 10))
+               (abs?  (list-ref rr 11))
+               (dt    (list-ref rr 12))
+               (raw-t (list-ref rr 13))
+               (fin-t (list-ref rr 14))
+               (unk?  (lme-v2-is-unknown? ans))
+               (ok?   (lme-v2-evaluate-spec evf gold ans abs?
+                        llm-judge-fn: llm-judge question: qtxt require-boxed?: req-box?))
+               (hit-exact? (and (pair? rids)
+                                (let ((gs (string-split (bench-normalize-phrase gold) #\space)))
+                                  (and (pair? gs) (bench-ci-contains? trunc (car gs))))))
+               (hit-fam?   (pair? rids))
+               (ecls  (lme-v2-classify-error ok? qtype hit-exact? hit-fam?)))
+          (set! recs (cons (make-ics-lmev2-question-eval-record
+                             qid dom env qtype evf fmt ok? unk? dt raw-t fin-t
+                             ecls rids ans (string-append "lme-v2:" evf))
+                           recs))))
+      (reverse raw-runs))
     (let* ((ord-recs (reverse recs))
            (rep (bench-aggregate-lmev2-report
                   ord-recs

@@ -93,17 +93,9 @@
             (else (scan (fx1+ i))))))
   (string-downcase (string-trim (substring s 0 cut-pos))))
 
-(def (%callable-action-syntax? (s : :string)) => :boolean
-  (def t (string-trim s))
-  (def n (string-length t))
-  (and (fx>= n 3)
-       (let scan ((i 0))
-         (cond ((fx>= i n) #f)
-               ((char=? (string-ref t i) #\() (fx> i 0))
-               ((let (c (string-ref t i))
-                  (or (char-alphabetic? c) (char-numeric? c) (char=? c #\_) (char=? c #\-)))
-                (scan (fx1+ i)))
-               (else #f)))))
+(def (%nonempty-action-heading? (s : :string)) => :boolean
+  (let ((t (string-trim s)))
+    (and (fx>= (string-length t) 3) (fx<= (string-length t) 96))))
 
 (def (%shared-informative-atoms (sa : :list) (sb : :list) (dfht : :t) (max-df : :fixnum)) => :fixnum
   (def hb (make-hash-table))
@@ -134,21 +126,9 @@
          (loop tail ln sc)
          (loop tail best best-sc))))))
 
-(def (%interactive-control-line? (ln : :string)) => :boolean
-  (def t (string-trim ln))
-  (def n (string-length t))
-  (and (fx>= n 6)
-       (let scan ((i 0))
-         (if (or (fx>= i n) (memv (string-ref t i) '(#\space #\' #\, #\:)))
-           (and (member (string-downcase (substring t 0 i))
-                        '("checkbox" "radio" "option" "textbox" "combobox" "menuitem"))
-                #t)
-           (scan (fx1+ i))))))
-
 ;; Composes a verified destination recovery sequence when the contrasting success
-;; navigation step (`pact`) lands on a scope exposing a query-matched interactive
-;; control (`checkbox`/`radio`/`option`/`textbox`) not yet named in `pact`, plus
-;; its observed follow-up action (`idx+1`). Strictly domain-agnostic and multilingual.
+;; step (`pact`) lands on a scope exposing a novel high-IDF evidence line not yet
+;; named in `pact`, plus its observed follow-up step (`idx+1`). Strictly domain-agnostic.
 (def (%compose-verified-recovery-action
        (sht : :t) (pdoc : ics-org-fold-document) (psec : ics-org-fold-section)
        (pact : :string) (idf-ht : :t)) => :string
@@ -161,14 +141,14 @@
     (def min-ctrl-sc
       (let ((mx 0))
         (hash-for-each (lambda (_k v) (when (fx> v mx) (set! mx v))) idf-ht)
-        (fxmax 16 (fxmin 200 (fxquotient mx 2)))))
-    (def best-ctrl
+        (fxmax 32 (fxmin 200 (fxquotient mx 2)))))
+    (def best-ev
       (let lp ((xs (append ps.appeared ps.lines)) (best "") (bsc 0))
         (match xs
           ([] best)
           ([raw . tail]
            (def t (string-trim raw))
-           (if (not (%interactive-control-line? t))
+           (if (or (fx< (string-length t) 4) (fx> (string-length t) 140))
              (lp tail best bsc)
              (let ((sc 0) (seen (make-hash-table)))
                (for-each
@@ -180,17 +160,17 @@
                (if (and (fx>= sc min-ctrl-sc) (fx> sc bsc))
                  (lp tail (org-fold-clip-str t 56) sc)
                  (lp tail best bsc))))))))
-    (if (fx= (string-length best-ctrl) 0)
+    (if (fx= (string-length best-ev) 0)
       (org-fold-clip-str pact 96)
       (let* ((anc   (org-fold-clip-str (%anchor-page-title ps.anchor) 32))
              (nxt   (hash-ref sht (org-fold-sec-key pd.doc-id (fx1+ ps.sec-idx)) #f))
              (nhdg  (if (and (ics-org-fold-section? nxt)
-                             (%callable-action-syntax? (ics-org-fold-section-heading nxt)))
+                             (%nonempty-action-heading? (ics-org-fold-section-heading nxt)))
                       (org-fold-clip-str (string-trim (ics-org-fold-section-heading nxt)) 40)
                       ""))
              (mid   (if (fx> (string-length anc) 0)
-                      (string-join ["[" anc ": " best-ctrl "]"] "")
-                      (string-join ["[" best-ctrl "]"] ""))))
+                      (string-join ["[" anc ": " best-ev "]"] "")
+                      (string-join ["[" best-ev "]"] ""))))
         (if (fx> (string-length nhdg) 0)
           (string-join [base-a mid nhdg] " -> ")
           (string-join [base-a mid] " -> "))))))
@@ -225,8 +205,8 @@
                              (or (pair? ns.appeared)
                                  (fx> (string-length (string-trim ns.note)) 0)
                                  (not (string-ci=? anc (string-trim ns.anchor))))))))
-             (and (not (%callable-action-syntax? s.heading))
-                  (ormap (lambda (sd) (%callable-action-syntax? (ics-org-fold-section-heading sd))) d.sections))
+             (and (not (%nonempty-action-heading? s.heading))
+                  (ormap (lambda (sd) (%nonempty-action-heading? (ics-org-fold-section-heading sd))) d.sections))
              (and (not nxt) (ics-org-fold-section? prev) (null? s.appeared)
                   (string-ci=? anc (string-trim (ics-org-fold-section-anchor prev))))))))
 

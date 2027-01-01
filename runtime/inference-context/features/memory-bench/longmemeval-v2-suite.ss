@@ -50,6 +50,8 @@
   lme-v2-trajectory-hash->session
   lme-v2-build-case-from-records
   lme-v2-is-unknown?
+  lme-v2-has-boxed?
+  lme-v2-build-strict-judge-prompt
   lme-v2-question-format
   lme-v2-evaluate-spec
   lme-v2-classify-error
@@ -125,15 +127,25 @@
             ((not (and (fixnum? max-qs) (fx> max-qs 0) (fx< max-qs (length all-qs1))))
              all-qs1)
             (strat?
-             ;; Round-robin stratified selection across all 7 `question_type` buckets!
+             ;; Deterministic round-robin stratified selection across ALL `(environment, question_type)`
+             ;; buckets (`4 environments x 7 question_types = 28` balanced strata)!
              (let ((buckets (make-hash-table)))
                (for-each
                  (lambda (q)
-                   (let ((qt (%str-or-empty (hash-ref q "question_type" "other"))))
-                     (hash-put! buckets qt (cons q (hash-ref buckets qt '())))))
+                   (let* ((env (%str-or-empty (hash-ref q "environment" "other")))
+                          (qt  (%str-or-empty (hash-ref q "question_type" "other")))
+                          (bk  (string-append env "|" qt)))
+                     (hash-put! buckets bk (cons q (hash-ref buckets bk '())))))
                  all-qs1)
-               (let ((queues (map (lambda (k) (reverse (hash-ref buckets k '())))
-                                  (hash-keys buckets))))
+               (let* ((bkeys  (let lp ((ks (hash-keys buckets)) (acc '()))
+                                (if (null? ks) acc
+                                  (let ((k (car ks)))
+                                    (lp (cdr ks)
+                                        (let ins ((xs acc))
+                                          (cond ((null? xs) (list k))
+                                                ((string<? k (car xs)) (cons k xs))
+                                                (else (cons (car xs) (ins (cdr xs)))))))))))
+                      (queues (map (lambda (k) (reverse (hash-ref buckets k '()))) bkeys)))
                  (let lp ((qs queues) (out '()) (cnt 0))
                    (cond
                      ((fx>= cnt max-qs) (reverse out))
@@ -374,6 +386,62 @@
     (or (string=? ext "unknown")
         (string=? ext ""))))
 
+;;; Checks whether `pred` contains a well-formed closing `\boxed{...}` span
+;;; (rejects mid-sentence truncated responses cleanly with zero English keyword tables).
+(def (lme-v2-has-boxed? (pred : :string)) => :boolean
+  (let* ((n (string-length pred))
+         (p (let scan ((i 0))
+              (cond ((fx> (fx+ i 7) n) #f)
+                    ((string=? (substring pred i (fx+ i 7)) "\\boxed{") (fx+ i 7))
+                    (else (scan (fx+ i 1)))))))
+    (and (fixnum? p)
+         (let scan-end ((i p) (dep 1))
+           (cond ((fx>= i n) #f)
+                 ((char=? (string-ref pred i) #\{) (scan-end (fx+ i 1) (fx+ dep 1)))
+                 ((char=? (string-ref pred i) #\}) (if (fx= dep 1) #t (scan-end (fx+ i 1) (fx- dep 1))))
+                 (else (scan-end (fx+ i 1) dep)))))))
+
+;;; Rejects bare numeric or single-letter multiple-choice commitments (e.g. `3`, `A`)
+;;; when evaluating false-premise abstention tasks (strictly language-agnostic).
+(def (%bare-numeric-or-letter-commitment? (s : :string)) => :boolean
+  (let* ((t (string-trim s)) (n (string-length t)))
+    (and (fx> n 0)
+         (or (and (fx= n 1) (char-alphabetic? (string-ref t 0)))
+             (let lp ((i 0) (has-dig? #f))
+               (if (fx>= i n) has-dig?
+                   (let ((c (string-ref t i)))
+                     (cond ((char-numeric? c) (lp (fx+ i 1) #t))
+                           ((memv c '(#\. #\, #\% #\+ #\- #\space)) (lp (fx+ i 1) has-dig?))
+                           (else #f)))))))))
+
+;;; Strict Paper-Faithful `Table 5` LLM Judge Prompt Builder (`abstention` | `gotchas`):
+;;; Explicitly presents BOTH `Final Boxed Answer` and `Full Response` so the judge
+;;; enforces strict non-contradiction, non-truncation, and mandatory rubric coverage.
+(def (lme-v2-build-strict-judge-prompt
+       (mode : :symbol) (q-txt : :string) (gold : :string) (pred : :string) (ext : :string)) => :string
+  (if (eq? mode 'abstention)
+    (string-append
+      "Question (contains a false or unsupported premise): " q-txt "\n"
+      "Reference Premise-Flaw Explanation: " gold "\n"
+      "Candidate Final Boxed Answer: " ext "\n"
+      "Candidate Full Response: " pred "\n\n"
+      "Strict Evaluation Rules (reply ONLY YES or NO):\n"
+      "- Reply NO if the response is truncated mid-thought or has no concluded final answer.\n"
+      "- Reply NO if the Final Boxed Answer commits to a concrete number, action count, choice letter, or specific UI control/field/tab/column name as if the false premise were true (even if earlier text expressed doubt).\n"
+      "- Reply NO if the candidate merely claims memory was truncated/missing/removed from memory or answers UNKNOWN instead of identifying why the premise itself does not hold.\n"
+      "- Reply YES ONLY if BOTH the reasoning AND the Final Boxed Answer clearly reject the false premise without fabricating a concrete answer, consistent with the Reference Explanation.\n"
+      "Verdict (YES or NO):")
+    (string-append
+      "Question: " q-txt "\n"
+      "Gold Rubric: " gold "\n"
+      "Candidate Final Boxed Answer: " ext "\n"
+      "Candidate Full Response: " pred "\n\n"
+      "Strict Evaluation Rules (reply ONLY YES or NO):\n"
+      "- Reply NO if the candidate omits ANY mandatory substantive insight, consequence, or recommended alternative required by the Gold Rubric (e.g. replying only 'No' or citing a veto without stating the required consequence/alternative).\n"
+      "- Reply NO if the candidate contradicts the Gold Rubric, is truncated mid-thought, or answers UNKNOWN.\n"
+      "- Reply YES ONLY if the candidate accurately covers the substantive core insight of the Gold Rubric without contradiction.\n"
+      "Verdict (YES or NO):")))
+
 (def (%split-by-any-sep (s : :string) (seps : :string)) => :list
   (let ((n (string-length s))
         (sep-chars (string->list seps))
@@ -482,8 +550,9 @@
                            (gold : :string)
                            (pred : :string)
                            (abstained? : :boolean)
-                           llm-judge-fn: (llm-judge : :t := #f)
-                           question:     (q-txt : :string := "")) => :boolean
+                           llm-judge-fn:  (llm-judge : :t := #f)
+                           question:      (q-txt : :string := "")
+                           require-boxed?: (req-box? : :boolean := #f)) => :boolean
   (let* ((parts   (string-split eval-spec #\|))
          (fn      (if (pair? parts) (string-trim (car parts)) "norm_phrase_set_match"))
          (params  (if (pair? parts) (cdr parts) '()))
@@ -494,15 +563,19 @@
          (req-ne? (%param-bool (%eval-spec-param params "require_non_empty" #t) #t))
          (schars  (%eval-spec-param params "strip_chars" "."))
          (ext     (bench-extract-boxed-or-trim pred)))
-    ;; Appendix A.5 (`Theorem 98b`): `UNKNOWN` is ALWAYS incorrect (0)!
-    (if (lme-v2-is-unknown? pred)
+    ;; Appendix A.5 (`Theorem 98b`): `UNKNOWN` is ALWAYS incorrect (0), and when
+    ;; `require-boxed?` is enabled, truncated outputs missing `\boxed{...}` ALWAYS score 0!
+    (if (or (lme-v2-is-unknown? pred)
+            (and req-box? (not (lme-v2-has-boxed? pred))))
       #f
       (cond
         ((string-ci=? fn "llm_abstention_checker")
-         (cond
-           ((procedure? llm-judge) (and (llm-judge 'abstention q-txt gold pred ext) #t))
-           (else (or (%explains-premise-flaw? ext q-txt gold)
-                     (%explains-premise-flaw? pred q-txt gold)))))
+         (if (%bare-numeric-or-letter-commitment? ext)
+           #f
+           (cond
+             ((procedure? llm-judge) (and (llm-judge 'abstention q-txt gold pred ext) #t))
+             (else (or (%explains-premise-flaw? ext q-txt gold)
+                       (%explains-premise-flaw? pred q-txt gold))))))
         ((string-ci=? fn "norm_phrase_set_match")
          (let* ((np  (bench-normalize-phrase ext lower?: lower? normalize-hyphen?: norm-h? strip-punct?: strip?))
                 (gps (filter (lambda (x) (fx> (string-length x) 0))
@@ -594,8 +667,8 @@
        (question : :string)
        interactive-unfold?: (unfold-turn1? : :boolean := #f)) => :string
   (let ((inst (if unfold-turn1?
-                "Verify the shown memory evidence concisely, then put ONLY your bare final answer on the LAST line inside \\boxed{...}. If the specific document or section needed to answer is missing or truncated from L2, do NOT guess \\boxed{...} — emit ONLY ONE #+BEGIN_SRC gql unfold block for its exact id from the context."
-                "Verify the shown memory evidence concisely, then put ONLY your bare final answer on the LAST line inside \\boxed{...}.")))
+                "Verify the shown memory evidence concisely (at most 4 sentences — do not repeat lists), then put ONLY your bare final answer on the LAST line inside \\boxed{...}. If the specific document or section needed to answer is missing or truncated from L2, do NOT guess \\boxed{...} — emit ONLY ONE #+BEGIN_SRC gql unfold block for its exact id from the context."
+                "Verify the shown memory evidence concisely (at most 4 sentences — do not repeat lists), then ALWAYS put your bare final answer on the LAST line inside \\boxed{...}.")))
     ;; Preserve Star-Causal Org Turn Envelope (`:EMUU_STRATUM: 0/1/2`) cleanly with ZERO Markdown wrapper!
     (if (bench-ci-contains? truncated-context ":EMUU_STRATUM:")
       (ics-append-star-causal-query-tail truncated-context question instruction: inst)

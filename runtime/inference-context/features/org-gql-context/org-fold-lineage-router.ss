@@ -8,7 +8,7 @@
 ;;; Lineage Frontier Router (`Theorems 93, 147, 153a, 157a-b, 159a-b, 162a-c`).
 ;;; Strictly decoupled from storage structs and prompt/KV rendering.
 
-(import (only-in :clan/poo/object .def) (only-in :std/string/misc string-join)
+(import (only-in :clan/poo/object .def) (only-in :std/string/misc string-join string-trim)
         (only-in :tao3k/kontinuum/compiler/stratum-graph-kv/core c4-stable-sort)
         (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-multilingual-structural-atoms
                  epistemic-extract-multilingual-atoms epistemic-extract-quoted-anchors epistemic-extract-structural-bigrams
@@ -39,9 +39,8 @@
             (pb (%domain-base-prefix b)))
         (and (fx> (string-length pa) 0) (string=? pa pb)))))
 
-;; Language-agnostic shared-prefix morphological match (`len >= 5`, bounded delta `<= 5`)
-;; for OOV query atoms (`df == 0`) and low-DF quoted anchor atoms (`df <= max-df`) so
-;; inflected forms (e.g. suspect/suspected, fraud/fraudulent) connect without stemmers.
+;; Uniform language-agnostic morphological prefix match (`min-len >= 5`, bounded delta `<= 2`)
+;; for OOV query atoms (`df == 0`) and low-DF quoted anchor atoms (`df <= max-df`).
 (def (%resolve-morph-prefix-atoms (dfht : :t) (w : :string) (max-df : :fixnum)) => :list
   (def wl (string-length w))
   (if (fx< wl 5)
@@ -53,7 +52,7 @@
             (let* ((kl (string-length k))
                    (mn (min wl kl)))
               (when (and (fx>= mn 5)
-                         (fx<= (abs (fx- wl kl)) 5)
+                         (fx<= (abs (fx- wl kl)) 2)
                          (string-ci=? (substring w 0 mn) (substring k 0 mn)))
                 (set! hits (cons (cons k df) hits))))))
         dfht)
@@ -67,26 +66,22 @@
   (if (fx> exact 0)
     exact
     (let ((wl (string-length w)) (best 0))
-      (when (fx>= wl 4)
+      (when (fx>= wl 5)
         (hash-for-each
           (lambda (qw qwt)
             (when (fx> qwt 0)
               (let* ((ql (string-length qw))
                      (mn (min wl ql)))
-                (when (and (fx>= mn 4) (fx<= (abs (fx- wl ql)) 4)
+                (when (and (fx>= mn 5) (fx<= (abs (fx- wl ql)) 2)
                            (string-ci=? (substring w 0 mn) (substring qw 0 mn)))
                   (let ((scaled (fxquotient (fx* qwt 3) 4)))
                     (when (fx> scaled best) (set! best scaled)))))))
           idf-ht))
       best)))
 
-(def (%callable-short-heading? (h : :string)) => :boolean
-  (def n (string-length h))
-  (and (fx>= n 4) (fx<= n 72)
-       (let scan ((i 0))
-         (and (fx< i n)
-              (or (char=? (string-ref h i) #\()
-                  (scan (fx1+ i)))))))
+(def (%concise-transition-heading? (h : :string)) => :boolean
+  (let ((n (string-length (string-trim h))))
+    (and (fx>= n 3) (fx<= n 72))))
 
 (def (%build-query-idf (st : ics-unified-org-fold-store) (q-atoms : :list) (ancs : :list))
   (let* ((n-secs (max 1 (ics-unified-org-fold-store-total-sections st)))
@@ -392,11 +387,10 @@
                                     (epistemic-extract-multilingual-atoms (string-join app "\n")))))
                       (when (fx> bonus 0) (hash-put! sec-scores sk (fx+ (hash-ref sec-scores sk 0) bonus)))))))
               top-cands)
-            ;; Intra-document First-Transition Minimality (strictly rank-preserving across docs!):
-            ;; Within each top candidate document whose current peak section is NOT already a
-            ;; query-matched callable action (`peak-max-wt < 32` or non-callable), promote the
-            ;; EARLIEST callable action section (`s.heading` matching >= 2 query atoms with
-            ;; >= 1 informative stem `wt >= 32` and `+DIFF`) up to that document's peak score.
+            ;; Intra-document First-Transition Minimality (strictly rank-preserving across docs):
+            ;; Within each top candidate multi-section document whose current peak section has
+            ;; no state delta (`appeared`), promote the earliest state-changing section whose
+            ;; heading matches >= 2 informative query atoms up to that document's peak score.
             (let ((top-dids (make-hash-table)) (doc-max-ht (make-hash-table))
                   (doc-peak-sk (make-hash-table)) (first-tr-hit (make-hash-table)))
               (for-each
@@ -415,17 +409,17 @@
                          (dmax (hash-ref doc-max-ht did 0))
                          (psk  (hash-ref doc-peak-sk did #f))
                          (psec (and psk (hash-ref sht psk #f)))
-                         (peak-callable?
+                         (peak-has-delta?
                           (and (ics-org-fold-section? psec)
-                               (%callable-short-heading? (ics-org-fold-section-heading psec)))))
-                    (when (and doc (fx> dmax 0) (not peak-callable?)
+                               (pair? (ics-org-fold-section-appeared psec)))))
+                    (when (and doc (fx> dmax 0) (not peak-has-delta?)
                                (pair? (cdr (ics-org-fold-document-sections doc))))
                       (for-each
                         (lambda (sec)
                           (using (s sec :- ics-org-fold-section)
                             (when (and (not (hash-key? first-tr-hit did))
-                                       (pair? s.appeared) (%callable-short-heading? s.heading))
-                              (let ((sh (make-hash-table)) (h-hits 0) (h-wt 0) (max-wt 0))
+                                       (pair? s.appeared) (%concise-transition-heading? s.heading))
+                              (let ((sh (make-hash-table)) (h-hits 0) (max-wt 0))
                                 (for-each
                                   (lambda (w)
                                     (when (and (fx>= (string-length w) 4) (not (hash-key? sh w)))
@@ -433,14 +427,12 @@
                                         (when (fx> wt 0)
                                           (hash-put! sh w #t)
                                           (set! h-hits (fx1+ h-hits))
-                                          (set! h-wt (fx+ h-wt wt))
                                           (when (fx> wt max-wt) (set! max-wt wt))))))
                                   (epistemic-extract-multilingual-atoms s.heading))
                                 (when (and (fx>= h-hits 2) (fx>= max-wt 32))
                                   (let* ((sk  (org-fold-sec-key did s.sec-idx))
                                          (cur (hash-ref sec-scores sk 0)))
                                     (hash-put! first-tr-hit did #t)
-                                    ;; Cap strictly at `dmax`: zero cross-doc rank inversion!
                                     (when (and (fx> cur 0) (fx< cur dmax))
                                       (hash-put! sec-scores sk dmax))))))))
                         (ics-org-fold-document-sections doc)))))

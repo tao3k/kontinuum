@@ -143,13 +143,23 @@
         (check (equal? (ics-parse-cluster-selection-reply "C1, C2" cids) '("C1" "C2")) => #t)))
 
     (test-case "Bug C Regression: Tracking history exclusion, chronological sort & native Org headings"
-      (let* ((aft-c (car (meme-episode-hash->cases (%sample-meme-with-history) checkpoint: 'after)))
+      (let* ((aft-c (car (meme-episode-hash->cases (%sample-meme-with-history) checkpoint: 'after include-oracle-edb?: #t)))
              (meta  (ics-bench-case-metadata-alist aft-c))
-             (bf    (cdr (assq 'base-facts meta)))
-             (cr    (cdr (assq 'cond-rules meta)))
+             (obef  (cdr (assq 'oracle-before-alist meta)))
+             (oaft  (cdr (assq 'oracle-after-alist meta)))
+             (ohist (cdr (assq 'oracle-history-alist meta)))
+             (bf    (filter (lambda (kv) (not (assoc (car kv) ohist))) obef))
              (deps  (map (lambda (e) (cons (ics-bench-dependency-edge-source-entity e)
                                            (ics-bench-dependency-edge-target-entity e)))
                          (ics-bench-case-dependency-edges aft-c)))
+             (cr    (filter pair?
+                      (map (lambda (d)
+                             (let ((ap (assoc (cdr d) oaft)))
+                               (if (and ap (string? (cdr ap)) (fx> (string-length (cdr ap)) 0)
+                                        (not (string-ci=? (cdr ap) "deleted")))
+                                 (list (car d) (cdr d) (cdr ap))
+                                 '())))
+                           deps)))
              (dred  (ics-ascent-derive-stratified-fact-ledger
                       deps bf cr
                       (ics-bench-case-changed-entities aft-c)

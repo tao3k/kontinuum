@@ -241,9 +241,9 @@
       (def nap-s
         (let take3 ((xs nap-ord) (k 0) (acc []))
           (if (or (null? xs) (fx>= k 3)) (string-join (reverse acc) " ; ")
-            (take3 (cdr xs) (fx1+ k) (cons (org-fold-clip-str (car xs) 54) acc)))))
+            (take3 (cdr xs) (fx1+ k) (cons (%clip-action-ends (car xs) 54) acc)))))
       (if (or (fx> (string-length nxt-a) 0) (fx> (string-length nap-s) 0))
-        (%join-nonempty [(org-fold-clip-str ns.heading 32)
+        (%join-nonempty [(%clip-action-ends ns.heading 32)
                          (if (fx> (string-length nxt-a) 0) (string-join ["->" nxt-a] " ") "")
                          (if (fx> (string-length nap-s) 0) (string-join ["+" nap-s] " ") "")] " ")
         ""))))
@@ -273,7 +273,7 @@
     (def nxt-clip (org-fold-clip-str nxt-val 96))
     (def base-props [["ID" . sk] ["ANCHOR" . anc-s]])
     (def base-hdr (%emit-orgize-subsection leaf-title todo tags base-props ""))
-    (def meta-cap (min (fxmax 76 (fxquotient (fx* max-bpe 50) 100)) (fx- max-bpe 24)))
+    (def meta-cap (min (fxmax 52 (fxquotient (fx* max-bpe 34) 100)) (fx- max-bpe 44)))
     (def note-clip (org-fold-clip-str note-v 150))
     (def nobs-clip (org-fold-clip-str next-obs-v 140))
     (def opt-props
@@ -301,8 +301,8 @@
                        (admit tail acc best)))
                    (admit tail acc best)))))))))
     (def rem-b    (fx- max-bpe (fx+ (epistemic-estimate-calibrated-bpe-tokens meta-c) 4)))
-    (def aria-b   (cond ((fx>= rem-b 88) (min 220 (fxquotient (fx* rem-b 56) 100)))
-                        ((fx>= rem-b 52) (min 56 (fx- rem-b 10)))
+    (def aria-b   (cond ((fx>= rem-b 110) (min 240 (fxmax 88 (fxquotient (fx* rem-b 54) 100))))
+                        ((fx>= rem-b 68)  (min 76 (fx- rem-b 12)))
                         (else 0)))
     (def aria-txt
       (if (and (fx>= aria-b 24) (pair? s.lines))
@@ -332,22 +332,21 @@
               (lambda (a b) (fx> (cdr a) (cdr b)))))
           (def used (epistemic-estimate-calibrated-bpe-tokens hdr))
           (def (rank-diff-line ln)
-            (def l0 (string-trim ln))
-            (def st-b
-              (if (and (org-fold-ci-contains? aria-txt "| status |")
-                       (org-fold-ci-contains? l0 "statictext '")
-                       (fx>= (string-length l0) 14)
-                       (org-fold-ci-contains? aria-txt (substring l0 12 (min (fx1- (string-length l0)) 48))))
-                12000 0))
-            (def score (apply + st-b (map (lambda (w) (hash-ref idf-ht w 0)) (epistemic-extract-multilingual-atoms ln))))
+            (def score (apply + 0 (map (lambda (w) (hash-ref idf-ht w 0)) (epistemic-extract-multilingual-atoms ln))))
             (cons score ln))
           (def app-txt
             (if (pair? s.appeared)
-              (let (s-app (map cdr (c4-stable-sort (map rank-diff-line s.appeared) (lambda (a b) (fx> (car a) (car b))))))
-                (let-values (((at _rb ab) (epistemic-truncate-to-calibrated-bpe
-                                            (string-join s-app " ; ")
-                                            (fxmax 32 (fxquotient (fx* max-bpe 30) 100)))))
-                  (set! used (fx+ used ab)) at))
+              (let ((s-app  (map cdr (c4-stable-sort (map rank-diff-line s.appeared) (lambda (a b) (fx> (car a) (car b))))))
+                    (d-cap  (min 110 (fxmax 36 (fxquotient (fx* max-bpe 24) 100)))))
+                ;; Whole-item `+DIFF` packing: never cut an item mid-label!
+                (let pack ((xs s-app) (u 0) (acc []))
+                  (if (null? xs)
+                    (begin (set! used (fx+ used u)) (string-join (reverse acc) " ; "))
+                    (let* ((it (%clip-action-ends (car xs) 88))
+                           (ib (fx+ 2 (epistemic-estimate-calibrated-bpe-tokens it))))
+                      (if (or (null? acc) (fx<= (fx+ u ib) d-cap))
+                        (pack (cdr xs) (fx+ u ib) (cons it acc))
+                        (begin (set! used (fx+ used u)) (string-join (reverse acc) " ; ")))))))
               ""))
           (def chosen [])
           (for-each
@@ -447,7 +446,7 @@
             [["WHY_NOT_NONMEMBERSHIP" "unified_org_fold" "ABSENT_FROM_MEMORY"
               (string-join ["not_observed={" (string-join (closed-world-premise-receipt-missing-witnesses cw-rec) ", ") "}"] "")]]
             [])
-          (ics-evaluate-ascent-closed-ast-audit scored-ds question phrases max-scopes: 3 sec-by-key: sht idf-ht: idf-ht)))
+          (ics-evaluate-ascent-closed-ast-audit scored-ds question phrases max-scopes: 5 sec-by-key: sht idf-ht: idf-ht)))
       (def cw-secs
         (if (pair? cw-rows)
           [(make-ics-star-causal-section-input
@@ -463,16 +462,15 @@
                       (else "")))
       (def d-s2-b (if (fx> (string-length d-s2) 0) (min 150 (epistemic-estimate-calibrated-bpe-tokens d-s2)) 0))
       (def cw-b   (if (pair? cw-secs) (fx+ 42 (epistemic-estimate-calibrated-bpe-tokens (ics-star-causal-section-input-body (car cw-secs)))) 0))
-      ;; Law CG-3: closed-world refutation subsumes counterfactual gotcha rules.
+      ;; Closed-world Ascent proof subsumes counterfactual gotcha rules.
       (def cw-ref?
         (ormap (lambda (r)
                  (let (v (caddr r))
                    (or (org-fold-ci-contains? v "ABSENT_FROM_MEMORY")
-                       (org-fold-ci-contains? v "OPTION_ABSENT_FROM_CLOSED_SET")
-                       (org-fold-ci-contains? v "COLUMN_ABSENT_FROM_CLOSED_SET")
-                       (org-fold-ci-contains? v "ONLY_1_LINK_IN_SCOPE")
-                       (org-fold-ci-contains? v "ZERO_ELEMENTS_BETWEEN")
-                       (org-fold-ci-contains? v "ONLY_1_FIELD_HERE"))))
+                       (org-fold-ci-contains? v "REFUTED_FALSE_PREMISE")
+                       (org-fold-ci-contains? v "REFUTED_DIRECTLY_ADJACENT")
+                       (org-fold-ci-contains? v "ONLY_1_MEMBER_IN_SCOPE")
+                       (org-fold-ci-contains? v "ABSENT_BEFORE_SUCCESSOR"))))
                cw-rows))
       (def got-rec (if cw-ref? (make-ics-gotcha-consolidation-receipt [] 0 0 0)
                      (ics-consolidate-counterfactual-gotchas st question ranked-secs idf-ht max-witnesses: 2)))
@@ -484,16 +482,63 @@
         (if (fx> (string-length got-txt) 0)
           [(make-ics-star-causal-section-input "counterfactual_gotcha_rules" "COUNTERFACTUAL GOTCHA & FAILURE-TO-SUCCESS CONTRASTS" got-txt 35 [])]
           []))
+      ;; Complete-Coverage Query-Invariant Stratum-1 Canonical L1 Atlas:
+      ;; Only populate when the entire corpus fits (`n_docs <= 24`, e.g. chat/MEME)
+      ;; so Stratum-1 delivers 60-75% EMUU-KV reuse without starving L2 leaves or
+      ;; exceeding Host-RAM EMKV2 anchor limits on 100+ document haystacks!
+      (def atlas-cap (if (and (not swa-mode?) (fx>= eff-bud 3400)
+                              (fx= (string-length d-s1) 0)
+                              (fx<= (length store.documents) 24))
+                       (min 1100 (fxquotient (fx* eff-bud 26) 100))
+                       0))
+      (defvalues (l1-atlas-secs l1-atlas-cov l1-atlas-used)
+        (if (fx<= atlas-cap 0)
+          (values [] (make-hash-table) 0)
+          (let* ((cht store.l0-atlas-cache)
+                 (ck  (cons 'l1-atlas atlas-cap)))
+            (cond
+              ((and (hash-table? cht) (hash-ref cht ck #f))
+               => (lambda (c) (values (car c) (cadr c) (caddr c))))
+              (else
+               (let* ((docs (c4-stable-sort store.documents %doc-chron-less?))
+                      (cov  (make-hash-table))
+                      (blks [])
+                      (used 24))
+                 (for-each
+                   (lambda (doc)
+                     (when (fx< used atlas-cap)
+                       (let* ((raw (%render-doc-l1-outline doc))
+                              (one (let-values (((cl _rb _fb) (epistemic-truncate-to-calibrated-bpe raw 92))) cl))
+                              (ob  (fx+ 4 (epistemic-estimate-calibrated-bpe-tokens one))))
+                         (when (fx<= (fx+ used ob) atlas-cap)
+                           (set! blks (cons one blks))
+                           (set! used (fx+ used ob))
+                           (hash-put! cov (ics-org-fold-document-doc-id doc) #t)))))
+                   docs)
+                 (let* ((txt  (string-join (reverse blks) "\n\n"))
+                        (secs (if (fx> (string-length txt) 0)
+                                [(make-ics-star-causal-section-input
+                                   "stratum1_canonical_l1_atlas"
+                                   "CANONICAL L1 CORPUS OUTLINES (QUERY-INVARIANT EMUU-KV PREFIX)"
+                                   txt 14 [])]
+                                []))
+                        (act  (if (pair? secs) (fx+ 38 (epistemic-estimate-calibrated-bpe-tokens txt)) 0)))
+                   (when (hash-table? cht) (hash-put! cht ck (list secs cov act)))
+                   (values secs cov act))))))))
       (def var-bud
         (if swa-mode?
           (let* ((samp (map (lambda (t) (string-join (ics-org-fold-section-lines (cadr t)) "\n")) scored-ds))
                  (cal-s2 (swa.epistemic-swa-calibrate-bpe-budget swa-cap samp)))
             (let-values (((s2c _l1 _l2 _uc) (swa.epistemic-compute-swa-dual-turn-budgets cal-s2)))
               (fxmax 460 (fx- (min cal-s2 s2c) (fx+ (fxquotient d-s2-b 2) (fxquotient got-b 2))))))
-          (fxmax 560 (fx- eff-bud (fx+ l0-used ont-bpe got-b cw-b d-s2-b 290)))))
-      (def l1-bud (if swa-mode? (min 220 (fxquotient (fx* var-bud 28) 100)) (min 620 (fxquotient (fx* var-bud 32) 100))))
+          (fxmax 560 (fx- eff-bud (fx+ l0-used l1-atlas-used ont-bpe got-b cw-b d-s2-b 240)))))
+      (def unc-chron-docs
+        (filter (lambda (d) (not (hash-key? l1-atlas-cov (ics-org-fold-document-doc-id d)))) chron-docs))
+      (def l1-bud (cond ((null? unc-chron-docs) 0)
+                        (swa-mode? (min 220 (fxquotient (fx* var-bud 28) 100)))
+                        (else (min 460 (fxquotient (fx* var-bud 26) 100)))))
       (def l2-bud (fxmax (if swa-mode? 380 480) (fx- var-bud l1-bud)))
-      (def n-docs (fxmax 1 (length chron-docs)))
+      (def n-docs (fxmax 1 (length unc-chron-docs)))
       (def rk-map (make-hash-table))
       (def rendered-sk-ht (make-hash-table))
       (def veto-ok-ht (make-hash-table))
@@ -505,14 +550,14 @@
                     (hash-put! veto-ok-ht (ics-gotcha-contrast-witness-fail-sec-key w) #t)))
                 (ics-gotcha-consolidation-receipt-admitted-contrasts got-rec))
       (let ()
-        (def base-l1 (fxmax (if swa-mode? 44 72) (fxquotient l1-bud n-docs)))
+        (def base-l1 (fxmax (if swa-mode? 44 72) (fxquotient (fxmax 1 l1-bud) n-docs)))
         (def l1-blocks
           (map (lambda (d)
                  (def rk (hash-ref rk-map (ics-org-fold-document-doc-id d) n-docs))
-                 (def dl1 (if (fx< rk 3) (fxmax 176 (fxquotient (fx* base-l1 5) 4)) (fxmax 84 base-l1)))
+                 (def dl1 (if (fx< rk 3) (fxmax 156 (fxquotient (fx* base-l1 5) 4)) (fxmax 84 base-l1)))
                  (def raw (if (fx< rk 2) (%render-doc-l1-outline d idf-ht phrases) (%render-doc-l1-outline d)))
                  (let-values (((ot _rb _fb) (epistemic-truncate-to-calibrated-bpe raw dl1))) ot))
-               chron-docs))
+               unc-chron-docs))
         (def l1-secs
           (if (pair? l1-blocks)
             [(make-ics-star-causal-section-input
@@ -520,7 +565,7 @@
                (string-join l1-blocks "\n\n") 50 [])]
             []))
         (def ont-sec  [(make-ics-star-causal-section-input "stratum1_ascent_dusa_ontology" "ASCENT & DUSA FINITE-CHOICE ONTOLOGY" ont-txt 12 [])])
-        (def s1-secs  (append l0-secs ont-sec
+        (def s1-secs  (append l0-secs ont-sec l1-atlas-secs
                               (if (fx> (string-length d-s1) 0)
                                 [(make-ics-star-causal-section-input "stratum1_three_plane_ledger" "THREE-PLANE EPISTEMIC STATE LEDGER" d-s1 15 [])] [])))
         (def dred-secs
@@ -534,20 +579,22 @@
         (def lin-hdr (if (lin.ics-reasoning-lineage-receipt? lin-rec)
                        (lin.render-lineage-evidence-header lin-rec rendered-sk-ht: rendered-sk-ht) ""))
         (def lin-bpe (if (fx> (string-length lin-hdr) 0) (epistemic-estimate-calibrated-bpe-tokens lin-hdr) 0))
-        ;; Measure exact rendered BPE of all non-L2 strata + Org framing so the waterfill
-        ;; L2 budget strictly prevents tail-truncating the final chronological L2 leaf.
-        (def pre-org
-          (ics-project-star-causal-org-context
-            "anchor_unified_org_fold_memory" "KONTINUUM UNIFIED LOSSLESS ORG-FOLD ANCHOR" anc-body
-            (append l1-secs dred-secs cw-secs got-secs)
-            canonical-prefix-levels: (if (pair? s1-secs) [(cons 1 s1-secs)] [])
-            tenant-domain: "kontinuum-unified-org-fold" verify-track: "measure-conserving-splice"))
-        (def pre-used (epistemic-estimate-calibrated-bpe-tokens pre-org))
+        ;; Single-pass exact prefix-measured BPE budget (eliminates redundant double Org projection!)
+        (def s1-bpe-est
+          (fx+ 110 l0-used ont-bpe l1-atlas-used
+               (if (fx> (string-length d-s1) 0)
+                 (fx+ 38 (epistemic-estimate-calibrated-bpe-tokens d-s1))
+                 0)))
+        (def s2-pre-bpe
+          (fx+ 48 cw-b got-b
+               (if (pair? l1-secs) (fx+ 36 (epistemic-estimate-calibrated-bpe-tokens (ics-star-causal-section-input-body (car l1-secs)))) 0)
+               (if (pair? dred-secs) (fx+ 36 (epistemic-estimate-calibrated-bpe-tokens (ics-star-causal-section-input-body (car dred-secs)))) 0)))
+        (def pre-used (fx+ s1-bpe-est s2-pre-bpe))
         (def n-sd-eff (fxmax 1 (length scored-ds)))
         (def l2-eff
           (if swa-mode?
             (fxmax 320 (fx- l2-bud (fx+ lin-bpe (fx* 8 n-sd-eff))))
-            (fxmax 380 (fx- eff-bud (fx+ pre-used lin-bpe 64 (fx* 8 n-sd-eff))))))
+            (fxmax 380 (fx- eff-bud (fx+ pre-used lin-bpe 48 (fx* 8 n-sd-eff))))))
         (def sec-floor (fxmax 64 (min 110 (fxquotient l2-eff n-sd-eff))))
         (def l2-secs
           (if (null? scored-ds)

@@ -174,13 +174,13 @@
   (if (fx> exact 0)
     exact
     (let ((wl (string-length w)) (best 0))
-      (when (fx>= wl 4)
+      (when (fx>= wl 5)
         (hash-for-each
           (lambda (qw qwt)
             (when (fx> qwt 0)
               (let* ((ql (string-length qw))
                      (mn (min wl ql)))
-                (when (and (fx>= mn 4) (fx<= (abs (fx- wl ql)) 1)
+                (when (and (fx>= mn 5) (fx<= (abs (fx- wl ql)) 2)
                            (string-ci=? (substring w 0 mn) (substring qw 0 mn)))
                   (let ((scaled (fxquotient (fx* qwt 3) 4)))
                     (when (fx> scaled best) (set! best scaled)))))))

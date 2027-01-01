@@ -168,4 +168,4 @@
                (txt (ics-render-aria-ast-role-inventory inv max-bpe: 220 phrases: '("Filters"))))
           (check (and (string-contains txt "[menu:List Actions]") #t) => #t)
           (check (and (string-contains txt "[combobox:Filters]") #t) => #t)
-          (check (and (string-contains txt "Incident Mobile | Incident Portal") #t) => #t))))))
+          (check (and (string-contains txt "Incident Mobile ; Incident Portal") #t) => #t))))))

@@ -2,20 +2,20 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 15 Unit & Property-Based Verification Suite (`Theorems 154-156`):
-;;;   1. Theorem 154a: Water-Filling Min-Floor Allocation (100 deterministic trials:
+;;; Pure-Math Memory Kernels & Zero-Leak GQL Verification Suite:
+;;;   1. Water-Filling Min-Floor Allocation (100 deterministic trials:
 ;;;      non-starvation, sum conservation, weight monotonicity, scale equivariance).
-;;;   2. Theorem 154b: O(L) Optimal Shannon-IDF Contiguous Interval Selection
+;;;   2. O(L) Optimal Shannon-IDF Contiguous Interval Selection
 ;;;      (verified against exact O(L^2) brute-force oracle + non-vacuous clipping
 ;;;      + query-centered L2 unfold slicing on oversized section).
-;;;   3. Theorem 155:  Certified Causal Impact Cone, Monotonic DAG Linearization
+;;;   3. Certified Causal Impact Cone, Monotonic DAG Linearization
 ;;;      + Cycle Refusal, and Sub-20-ns 5-Obligation Memory Envelope Certification.
-;;;   4. Theorem 156:  Zero-Leak Markdown-Fenced GQL Classifier (` ```gql/sql/sentence `)
+;;;   4. Zero-Leak Markdown-Fenced GQL Classifier (` ```gql/sql/sentence `)
 ;;;      -> Bounded Tier-3 Org-Contract AST Self-Repair Loop.
 
 (import :std/test
         (only-in :std/string/misc string-contains)
-        (prefix-in :tao3k/kontinuum/runtime/substrate-bridge/blind-proof-kernel-adapter pk.)
+        (prefix-in :tao3k/kontinuum/runtime/substrate-actuators/blind-proof-kernel-adapter pk.)
         (prefix-in :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/memory-math-kernel math.)
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/epistemic-dred-unfold
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/interactive-gql-unfold-controller
@@ -38,7 +38,7 @@
     best-v))
 
 (def memory-math-kernel-test
-  (test-suite "Phase 15: Pure-Math Memory Kernels & Zero-Leak GQL (Theorems 154-156)"
+  (test-suite "Pure-Math Memory Kernels & Zero-Leak GQL"
 
     (test-case "Theorem 154a: Water-Filling non-starvation, sum conservation, monotonicity & scale equivariance (100 PBT trials)"
       (let lp ((k 0) (seed 42))

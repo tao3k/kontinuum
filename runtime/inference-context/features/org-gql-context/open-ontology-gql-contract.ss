@@ -32,6 +32,7 @@
         :tao3k/agentic-ai-lab/modules/ai-agentic-context/features/ontology/ascent-ontology-dsl
         :tao3k/agentic-ai-lab/modules/ai-agentic-context/features/ontology/ascent-ontology-compiler
         :tao3k/agentic-ai-lab/modules/ai-agentic-context/features/ontology/ascent-ontology-choice
+        :tao3k/agentic-ai-lab/modules/ai-agentic-context/features/ontology/ast-grammar-parser
         (only-in :tao3k/agentic-ai-lab/modules/ai-agentic-context/features/ontology/objects
                  ContextOntologyExports)
         (only-in :tao3k/agentic-ai-lab/modules/ai-agentic-context/org-contract/epistemic-memory-templates
@@ -49,6 +50,9 @@
   (import: :tao3k/agentic-ai-lab/modules/ai-agentic-context/features/ontology/ascent-ontology-dsl)
   (import: :tao3k/agentic-ai-lab/modules/ai-agentic-context/features/ontology/ascent-ontology-compiler)
   (import: :tao3k/agentic-ai-lab/modules/ai-agentic-context/features/ontology/ascent-ontology-choice)
+  (import: :tao3k/agentic-ai-lab/modules/ai-agentic-context/features/ontology/ast-grammar-parser)
+  (import: :tao3k/agentic-ai-lab/modules/ai-agentic-context/features/ontology/types)
+  ics-default-structural-grammar-receipt
   ics-gql-ontology-contract?
   ics-gql-ontology-contract-custom-label-count
   (struct-out ast-ontology-projection-rule)
@@ -87,6 +91,18 @@
 (def ics-gql-ontology-contract-extend context-ontology-contract-extend)
 (def ics-parse-org-ontology-contract parse-org-context-ontology-contract)
 (def ics-parse-org-ast-ontology-projection-rules parse-org-ast-ontology-projection-rules)
+
+(def *cached-default-structural-grammar-receipt* #f)
+
+(def (ics-default-structural-grammar-receipt (contract-org : :t := #f)) => dynamic-grammar-quarantine-receipt
+  (if (and (string? contract-org) (fx> (string-length contract-org) 0))
+    (quarantine-org-dynamic-grammar contract-org)
+    (let ((c *cached-default-structural-grammar-receipt*))
+      (if (dynamic-grammar-quarantine-receipt? c)
+        c
+        (let ((r (quarantine-org-dynamic-grammar (epistemic-memory-aria-trajectory-ast-contract-org))))
+          (set! *cached-default-structural-grammar-receipt* r)
+          r)))))
 
 (def (ics-load-aria-trajectory-ascent-ontology-spec) => ascent-ontology-spec
   (parse-org-ascent-ontology-spec

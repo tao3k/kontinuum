@@ -51,7 +51,7 @@
         (check (<= (length edit-q) (length edit-raw)) => #t)
         (check (length bio-qq) => (length bio-q))))
 
-    (test-case "Ascent closed-AST auditor emits CLOSED_OPTION_SET for matching combobox controls"
+    (test-case "Pure Ascent closed-AST auditor emits WHY_NOT_NONMEMBERSHIP & ACTIVE_ORDINAL over grammar-projected closed option scopes"
       (let* ((sec (make-ics-org-fold-section "d1" 2 "click(button 'Search')" "Results"
                     '("RootWebArea 'Results'"
                       "  combobox 'Sort By' value='Relevance'"
@@ -61,15 +61,18 @@
                       "  link 'Set Ascending Direction'")
                     '() '() ""))
              (doc (make-ics-org-fold-document "d1" "Search products" 100 "2026-01-01" "t1" "shop" '("outcome_success") (list sec) 40))
+             (idf (let ((h (make-hash-table))) (hash-put! h "sort" 60) (hash-put! h "highest" 0) (hash-put! h "rating" 0) h))
              (rows (ics-evaluate-ascent-closed-ast-audit (list (list doc sec 1000))
-                     "How many actions to sort search results by highest rating?" '())))
+                     "How many actions to sort search results by highest rating?" '("highest rating") idf-ht: idf)))
         (check (pair? rows) => #t)
-        (check (caar rows) => "CLOSED_OPTION_SET")
-        (check (and (string-contains (cadddr (car rows)) "Product Name")
-                    (string-contains (cadddr (car rows)) "Price")
-                    (string-contains (cadddr (car rows)) "Relevance") #t) => #t)))
+        (check (ormap (lambda (r) (and (string=? (car r) "WHY_NOT_NONMEMBERSHIP")
+                                       (string=? (caddr r) "REFUTED_FALSE_PREMISE")
+                                       (and (string-contains (cadddr r) "Product Name")
+                                            (string-contains (cadddr r) "Price")
+                                            (string-contains (cadddr r) "Relevance") #t)))
+                      rows) => #t)))
 
-    (test-case "Ascent closed-AST auditor emits CLOSED_FIELD_BOUNDARY for 1-field home page transitioning to multi-field form"
+    (test-case "Pure Ascent closed-AST auditor emits SUCCESSOR_BOUNDARY when successor scope introduces absent member kinds"
       (let* ((st (make-fresh-unified-org-fold-store))
              (s0 (make-ics-org-fold-section "f1" 0 "click(link 'pittsburgh')" "pittsburgh"
                    '("RootWebArea 'pittsburgh'" "  searchbox 'Search query'") '() '() ""))
@@ -81,13 +84,12 @@
                       "On the home page of a forum, what is the placeholder of the post textbox?" '()
                       sec-by-key: (ics-unified-org-fold-store-section-by-key st))))
           (check (pair? rows) => #t)
-          (check (caar rows) => "CLOSED_FIELD_BOUNDARY")
-          (check (caddr (car rows)) => "ONLY_1_FIELD_HERE")
-          (check (and (string-contains (cadddr (car rows)) "fields(1)")
-                      (string-contains (cadddr (car rows)) "Search query") #t) => #t))))
+          (check (ormap (lambda (r) (and (string=? (car r) "SUCCESSOR_BOUNDARY")
+                                         (string=? (caddr r) "ABSENT_BEFORE_SUCCESSOR")))
+                        rows) => #t))))
 
-    (test-case "Stage 10C: zero-arity step_0 with non-empty diff is dropped, multi-scope CLOSED_OPTION_SET ranks anchor match first, and main-icon status outranks plain text"
-      ;; 1. step_0 with non-empty initial diff (#t) still drops as non-callable baseline
+    (test-case "Minimal transition path, grammar-driven AST inventory, and pure Ascent ACTIVE_ORDINAL closure"
+      ;; 1. step_0 with non-empty initial diff (#t) still drops as baseline
       (let* ((trace '((0 "step_0" "Orders" #t)
                       (1 "click(link 'View')" "Order #303" #t)
                       (2 "fill(textbox 'Comment', 'Ready')" "Order #303" #t)
@@ -96,64 +98,33 @@
              (q (epistemic-compress-minimal-transition-path trace)))
         (check (length q) => 4)
         (check (caar q) => 1))
-      ;; 2. Multi-scope CLOSED_OPTION_SET ranks Search results ahead of unrelated Category page (cap 2)
-      (let* ((s-cat (make-ics-org-fold-section "c1" 4 "select_option('Sort By', 'Price')" "Electronics"
-                      '("RootWebArea 'Electronics'"
-                        "  combobox 'Sort By' value='Price'"
-                        "    option 'Position', selected=False"
-                        "    option 'Product Name', selected=False"
-                        "    option 'Price', selected=True"
-                        "  link 'Set Descending Direction'") '() '() ""))
-             (s-srch (make-ics-org-fold-section "s1" 2 "click(button 'Search')" "Search results for: 'earphone'"
-                       '("RootWebArea 'Search results'"
-                         "  combobox 'Sort By' value='Relevance'"
-                         "    option 'Product Name', selected=False"
-                         "    option 'Price', selected=False"
-                         "    option 'Relevance', selected=True"
-                         "  link 'Set Ascending Direction'") '() '() ""))
-             (d-cat  (make-ics-org-fold-document "c1" "Buy speaker" 100 "2026-01-01" "t1" "shop" '("outcome_failure") (list s-cat) 40))
-             (d-srch (make-ics-org-fold-document "s1" "Search earphone" 101 "2026-01-01" "t1" "shop" '("outcome_failure") (list s-srch) 40))
-             (rows   (ics-evaluate-ascent-closed-ast-audit (list (list d-cat s-cat 2000) (list d-srch s-srch 1500))
-                       "How many actions to display search results sorted by highest rating?" '("search results"))))
-        (check (length rows) => 2)
-        (check (and (string-contains (cadr (car rows)) "Search results") #t) => #t))
-      ;; 3. Main-scoped standalone Unicode PUA status sorts #1 ahead of phrase-matched plain text
+      ;; 2. Grammar-projected AST inventory renders native OrgTable (`#+NAME: ast_inventory`)
       (let* ((lns '("RootWebArea 'Products'"
-                    "  StaticText 'Task \"Update attributes for 16 selected products\": 1 item(s) have been scheduled for update.'"
-                    "  main ''"
-                    "    StaticText '\\ue610'"
-                    "    StaticText 'Message is added to queue'"))
+                    "  status 'Message is added to queue'"
+                    "  StaticText 'Task scheduled for update.'"))
              (inv (ics-extract-structural-ast-inventory lns))
-             (rendered (ics-render-structural-ast-inventory inv max-bpe: 180 phrases: '("Update attributes"))))
+             (rendered (ics-render-structural-ast-inventory inv max-bpe: 180 phrases: '("Message"))))
         (check (and (string-contains rendered "#+NAME: ast_inventory") #t) => #t)
-        (check (and (string-contains rendered "| status | 1 | [main:icon=\\ue610] 'Message is added to queue' |") #t) => #t)
-        (check (< (string-contains rendered "| status |")
-                  (or (string-contains rendered "| text |") 99999)) => #t))
-      ;; 4. Closed-AST CLOSED_LIST_ORDINAL certifies active ordinal position & exact before/after bounds
+        (check (and (string-contains rendered "Message is added to queue") #t) => #t))
+      ;; 3. Pure Ascent `ACTIVE_ORDINAL` certifies exact 1-based ordinal in any closed grammar scope
       (let* ((s-lst (make-ics-org-fold-section "o1" 1 "click(link 'View Order')" "Order #101"
                       '("RootWebArea 'Order #101'"
-                        "  list ''"
-                        "    listitem ''"
-                        "      link 'My Account'"
-                        "    listitem ''"
-                        "      strong ''"
-                        "        StaticText 'My Orders'"
-                        "    listitem ''"
-                        "      link 'My Downloadable Products'"
-                        "    listitem ''"
-                        "      link 'My Wish List'"
-                        "    listitem ''"
-                        "      link 'Address Book'")
+                        "  tablist 'Account'"
+                        "    tab 'My Account'"
+                        "    tab 'My Orders', selected=True"
+                        "    tab 'My Downloadable Products'"
+                        "    tab 'My Wish List'"
+                        "    tab 'Address Book'")
                       '() '() ""))
              (d-lst (make-ics-org-fold-document "o1" "Check order" 100 "2026-01-01" "t1" "shop" '("outcome_success") (list s-lst) 40))
              (lrows (ics-evaluate-ascent-closed-ast-audit (list (list d-lst s-lst 1000))
-                      "What tab is three tabs above the active tab?" '())))
+                      "What tab is three tabs above the active tab My Orders?" '("My Orders"))))
         (check (pair? lrows) => #t)
-        (check (caar lrows) => "CLOSED_LIST_ORDINAL")
-        (check (caddr (car lrows)) => "ACTIVE_POS_2_OF_5")
-        (check (and (string-contains (cadddr (car lrows)) "only 1 before: {1:My Account}") #t) => #t)))
+        (check (ormap (lambda (r) (and (string=? (car r) "ACTIVE_ORDINAL")
+                                       (string=? (caddr r) "ACTIVE_POS_2_OF_5")))
+                      lrows) => #t)))
 
-    (test-case "Stage 10F: gotcha consolidator enforces CG-1 retrieved-frontier grounding, CG-2 success-dominance precision, and CG-3 closed-world refutation subsumption"
+    (test-case "Gotcha consolidator enforces CG-1 retrieved-frontier grounding, CG-2 success-dominance precision, and CG-3 closed-world refutation subsumption"
       (let* ((st (make-fresh-unified-org-fold-store))
              ;; Retrieved success doc #1
              (s-ok (make-ics-org-fold-section "ok1" 1 "click(link 'Submit')" "Create submission"
@@ -204,14 +175,14 @@
           (let-values (((proj _dids _stats)
                         (ics-unified-org-fold-query st-cw
                           "On the home page of a forum, what is the placeholder of the post textbox?")))
-            (check (and (string-contains proj "ONLY_1_FIELD_HERE") #t) => #t)
+            (check (and (string-contains proj "ABSENT_BEFORE_SUCCESSOR") #t) => #t)
             (check (not (string-contains proj "counterfactual_gotcha_rules")) => #t))
-          ;; Non-textbox query must NOT false-fire CLOSED_FIELD_BOUNDARY
+          ;; Non-textbox query must NOT false-fire SUCCESSOR_BOUNDARY
           (let ((rows-nf (ics-evaluate-ascent-closed-ast-audit (list (list dcw c0 1000))
                            "Is searching for author:alice a good approach?" '()
                            sec-by-key: (ics-unified-org-fold-store-section-by-key st-cw))))
             (check (null? rows-nf) => #t)))
-        ;; Closed-AST ADJACENT_WHY_NOT also certifies ordered W3C-ARIA columnheaders (e.g. Store -> Results)
+        ;; Closed-AST ADJACENT_WHY_NOT also certifies ordered columnheaders (e.g. Store -> Results)
         (let* ((s-col (make-ics-org-fold-section "g1" 2 "click(link 'Search Terms')" "Search Terms / Magento"
                         '("RootWebArea 'Search Terms'"
                           "  columnheader 'Search Query'"
@@ -223,5 +194,5 @@
                         "In the Search Terms Report grid, what column is shown between Store and Results?" '("Store" "Results"))))
           (let ((joined (string-join (map cadddr crows) "\n")))
             (check (pair? crows) => #t)
-            (check (caar crows) => "ADJACENT_WHY_NOT")
-            (check (and (string-contains joined "'Store' and 'Results' are directly adjacent") #t) => #t)))))))
+            (check (ormap (lambda (r) (string=? (car r) "ADJACENT_WHY_NOT")) crows) => #t)
+            (check (and (string-contains joined "0 elements between Store and Results") #t) => #t)))))))

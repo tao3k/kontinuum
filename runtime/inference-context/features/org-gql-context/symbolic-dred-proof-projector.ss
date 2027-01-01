@@ -19,6 +19,8 @@
                  epistemic-extract-multilingual-atoms epistemic-normalize-multilingual-key
                  epistemic-estimate-calibrated-bpe-tokens epistemic-truncate-to-calibrated-bpe)
         (only-in "../../causal-mvcc-ascent.ss" make-ics-ascent-fact-dred-receipt ics-ascent-fact-dred-receipt?)
+        (only-in :orgize/languages/org/modules/org-edit/func
+                 make-org-section-spec format-org-section)
         "./open-ontology-gql-contract.ss"
         "./org-babel-gql-eval.ss" "./memory-reasoning-policy.ss"
         "./epistemic-dred-org-renderer.ss" "./epistemic-dred-ledger.ss" "./org-babel-three-plane-folder.ss")
@@ -276,50 +278,72 @@
                            (c4-stable-sort (hash-keys fg-ht) string<?)))
              (dred    (make-ics-ascent-fact-dred-receipt #t #t (length cdeps0) '()
                         (append (map car rmuts) (map car casc) unc-raw) afun casc '() unc-raw tomb))
-             (s1-lns  (append
-                        (if (pair? tomb) (cons "RETRACTED [AGM_TOMBSTONES]:" (map (lambda (e) (string-append "- " e " = [DELETED FROM MEMORY]")) tomb)) '())
-                        (if (pair? unc-al) (cons "UNCERTAIN [OPEN_DEFEATER_INVALIDATED]:" (map (lambda (p) (string-append "- " (car p) " = UNCERTAIN (" (cdr p) "; no replacement specified)")) unc-al)) '())
-                        (if (or (pair? cas-al) (pair? upd-al))
-                          (cons "AUTHORITATIVE_CURRENT [CASCADED_AND_UPDATED]:"
-                                (append (map (lambda (p) (string-append "- [CASCADED_CURRENT] " (car p) " = " (cadr p))) cas-al)
-                                        (map (lambda (p) (string-append "- [UPDATED_CURRENT] " (car p) " = " (cdr p))) upd-al))) '())
-                        (if (pair? spines) (cons "VERSION_SPINE [EARLIEST_TO_LATEST]:" (map (lambda (p) (string-append "- " (car p) ": " (string-join (cdr p) " -> "))) spines)) '())
-                        (if (pair? fgroups)
-                          (cons "ACTIVE_CURRENT_FACTS:"
-                                (let lp-fg ((fgs fgroups) (acc '()))
-                                  (if (null? fgs) (reverse acc)
-                                      (let* ((fc (caar fgs)) (pfx (if (string=? fc "general") "- " (string-append "- [" fc "] "))))
-                                        (lp-fg (cdr fgs) (append (reverse (map (lambda (kv) (string-append pfx (car kv) " = " (cdr kv))) (cdar fgs))) acc)))))) '())))
+             (s1-rows (append
+                        (map (lambda (e) (list "RETRACTED" e "[DELETED FROM MEMORY]" "agm-tombstone")) tomb)
+                        (map (lambda (p) (list "UNCERTAIN" (car p) "STALE_CASCADE" (string-append (cdr p) "; old value stale — derive new value ONLY if explicit rule in L2, else UNCERTAIN"))) unc-al)
+                        (map (lambda (p) (list "CASCADED_CURRENT" (car p) (cadr p) (cddr p))) cas-al)
+                        (map (lambda (p) (list "UPDATED_CURRENT" (car p) (cdr p) "root-update")) upd-al)
+                        (map (lambda (p) (list "VERSION_SPINE" (car p) (string-join (cdr p) " -> ") "chronological")) spines)
+                        (let lp-fg ((fgs fgroups) (acc '()))
+                          (if (null? fgs) (reverse acc)
+                              (let ((fc (caar fgs)))
+                                (lp-fg (cdr fgs)
+                                       (append (reverse (map (lambda (kv) (list "ACTIVE" (car kv) (cdr kv) fc)) (cdar fgs)))
+                                               acc)))))))
+             (s1-raw  (if (pair? s1-rows)
+                        (string-trim
+                          (format-org-table
+                            (make-org-table-spec
+                              headers: '("status" "entity" "value" "lineage")
+                              rows: s1-rows
+                              name: "epistemic_state_ledger")))
+                        ""))
              (q-ht    (let ((h (make-hash-table))) (for-each (lambda (a) (hash-put! h a #t)) (epistemic-extract-multilingual-atoms question)) h))
              (q-qts   (let ((hit (filter (lambda (q) (or (%atoms-overlap? q-ht (car q)) (%atoms-overlap? q-ht (cdr q))))
                                          (ascent-ontology-closure-receipt-active-quotes crec))))
                         (if (pair? hit) hit (ascent-ontology-closure-receipt-active-quotes crec))))
-             (s2-acts (let ((matched '()) (rest '()))
+             (s2-act-rows
+                      (let ((matched '()) (rest '()))
                         (for-each (lambda (fg)
-                                    (let* ((fc (car fg)) (f-hit? (%atoms-overlap? q-ht fc))
-                                           (pfx (if (string=? fc "general") "- [ACTIVE] " (string-append "- [ACTIVE:" fc "] "))))
+                                    (let* ((fc (car fg)) (f-hit? (%atoms-overlap? q-ht fc)))
                                       (for-each (lambda (kv)
-                                                  (let ((ln (string-append pfx (car kv) " = " (cdr kv))))
+                                                  (let ((row (list "ACTIVE" (car kv) (cdr kv) fc)))
                                                     (if (or f-hit? (%atoms-overlap? q-ht (car kv)) (%atoms-overlap? q-ht (cdr kv)))
-                                                      (set! matched (cons ln matched))
-                                                      (set! rest (cons ln rest))))) (cdr fg)))) fgroups)
+                                                      (set! matched (cons row matched))
+                                                      (set! rest (cons row rest))))) (cdr fg)))) fgroups)
                         (append (reverse matched) (reverse rest))))
-             (s2-lns  (append
-                        (map (lambda (q) (string-append "- [VERBATIM_QUOTE:" (car q) "]\n" (cdr q))) q-qts)
-                        (map (lambda (e) (string-append "- [RETRACTED] " e " = [DELETED FROM MEMORY]")) tomb)
-                        (map (lambda (p) (string-append "- [UNCERTAIN] " (car p) " = UNCERTAIN (" (cdr p) ")")) unc-al)
-                        (map (lambda (p) (string-append "- [CASCADED_CURRENT] " (car p) " = " (cadr p) " (sole current value; " (cddr p) ")")) cas-al)
-                        (map (lambda (p) (string-append "- [UPDATED_CURRENT] " (car p) " = " (cdr p))) upd-al)
-                        (map (lambda (p) (string-append "- [VERSION_SPINE] " (car p) ": " (string-join (cdr p) " -> "))) spines)
-                        s2-acts)))
+             (s2-rows (append
+                        (map (lambda (e) (list "RETRACTED" e "[DELETED FROM MEMORY]" "agm-tombstone")) tomb)
+                        (map (lambda (p) (list "UNCERTAIN" (car p) "STALE_CASCADE" (string-append (cdr p) "; old value stale — derive new value ONLY if explicit rule in L2, else UNCERTAIN"))) unc-al)
+                        (map (lambda (p) (list "CASCADED_CURRENT" (car p) (cadr p) (string-append "sole current value; " (cddr p)))) cas-al)
+                        (map (lambda (p) (list "UPDATED_CURRENT" (car p) (cdr p) "root-update")) upd-al)
+                        (map (lambda (p) (list "VERSION_SPINE" (car p) (string-join (cdr p) " -> ") "chronological")) spines)
+                        s2-act-rows))
+             (s2-tbl  (if (pair? s2-rows)
+                        (string-trim
+                          (format-org-table
+                            (make-org-table-spec
+                              headers: '("status" "entity" "value" "lineage")
+                              rows: s2-rows
+                              results-for: "epistemic_dred_focus")))
+                        ""))
+             (s2-qsec (map (lambda (q)
+                             (string-trim
+                               (format-org-section
+                                 (make-org-section-spec 2 (string-append "Verbatim Quote: " (car q))
+                                   tags: '("verbatim")
+                                   properties: (list (cons "ID" (car q)))
+                                   body: (cdr q)))))
+                           q-qts))
+             (s2-raw  (string-join (filter (lambda (s) (fx> (string-length s) 0)) (append s2-qsec (list s2-tbl))) "\n\n")))
         (ics-blind-dred-store-fact-dred-receipt-set! st dred)
         (ics-blind-dred-store-active-change-names-set! st (map car rmuts))
-        (let-values (((s1-cl _r1 _f1) (epistemic-truncate-to-calibrated-bpe (string-join s1-lns "\n") s1-cap))
-                     ((s2-cl _r2 _f2) (epistemic-truncate-to-calibrated-bpe (string-join s2-lns "\n") s2-cap)))
+        (let-values (((s1-cl _r1 _f1) (epistemic-truncate-to-calibrated-bpe s1-raw s1-cap))
+                     ((s2-cl _r2 _f2) (epistemic-truncate-to-calibrated-bpe s2-raw s2-cap)))
           (values
             (make-ics-symbolic-dred-proof-receipt
               dred crec tomb unc-al cas-al upd-al spines fgroups
-              (pair? unc-al) (fx>= (length s2-acts) 2))
+              (pair? unc-al) (fx>= (length s2-act-rows) 2))
             (ics-symbolic-dred-redact-secrets s1-cl secrets)
             (ics-symbolic-dred-redact-secrets s2-cl secrets)
             secrets))))))

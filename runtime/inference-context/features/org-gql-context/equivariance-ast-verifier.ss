@@ -34,7 +34,8 @@
                  ics-ascent-fact-dred-receipt-active-atoms
                  ics-ascent-fact-dred-receipt-absent-entities
                  ics-ascent-fact-dred-receipt-tombstoned-entities)
-        "./org-babel-gql-eval.ss")
+        "./org-babel-gql-eval.ss"
+        "./open-ontology-gql-contract.ss")
 
 (export
   EquivarianceAntiHardcodingVerifier.
@@ -183,13 +184,22 @@
 
 (def (%is-benchmark-modality-leak-literal? form (source-label : :string)) => :boolean
   (if (and (let ((low (string-downcase source-label)))
-             ;; Enforce strictly inside core `org-gql-context/` modules (adapters live outside core!)
+             ;; Enforce strictly inside core `org-gql-context/` modules (adapters & .org grammars live outside core!)
              (let scan ((i 0) (n (string-length low)))
                (and (fx<= (fx+ i 15) n)
                     (or (string=? (substring low i (fx+ i 15)) "org-gql-context")
                         (scan (fx+ i 1) n)))))
+           (not (let ((low (string-downcase source-label)))
+                  (let scan ((i 0) (n (string-length low)))
+                    (and (fx<= (fx+ i 25) n)
+                         (or (string=? (substring low i (fx+ i 25)) "equivariance-ast-verifier")
+                             (scan (fx+ i 1) n))))))
            (or (and (string? form)
-                    (member form '("AXTREE=" "RootWebArea" "trajectory_meta")))
+                    (member (string-downcase (string-trim form))
+                            '("axtree=" "rootwebarea" "trajectory_meta"
+                              "combobox" "columnheader" "statictext" "menuitem"
+                              "menuitemcheckbox" "menuitemradio" "labeltext"
+                              "alertdialog" "searchbox" "spinbutton" "radiogroup")))
                (and (symbol? form)
                     (memq form '(has-lmev2-trajs? ics-blind-memory-state-has-lmev2-trajs?)))))
     #t #f))
@@ -379,7 +389,42 @@
                              (fx>= (ics-gql-match-unfold-receipt-foreign-tenant-denied mrec) 1)
                              (fx>= (length (ics-gql-match-unfold-receipt-matched-rows mrec)) 2))
                   (set! match-ok? #f)
-                  (set! eq-fails (cons (string-append "MATCH_UNFOLD_FAIL:" (car cs)) eq-fails)))))))
+                  (set! eq-fails (cons (string-append "MATCH_UNFOLD_FAIL:" (car cs)) eq-fails)))))
+            ;; Verify Dynamic Grammar -> `:gerbil-ascent` Closed-Scope Equivariance
+            ;; over custom non-ARIA BNF grammar (`F(pi(S)) == pi(F(S))`)!
+            (let* ((g-org (string-append
+                            "#+BEGIN_SRC bnf :gerbil-parser-grammar custom-eq\n"
+                            "<doc> ::= <grp> | <item>\n"
+                            "<grp> ::= \"" (list-ref cs 11) "\"\n"
+                            "<item> ::= \"Entry\"\n"
+                            "#+END_SRC\n"
+                            "#+BEGIN_SRC scheme :ast-ontology-projection\n"
+                            "(ast-projection-rule \"" (list-ref cs 11) "\" subsumes ordered-children: #t)\n"
+                            "(ast-projection-rule \"Entry\" assert ordered-children: #t)\n"
+                            "#+END_SRC\n"))
+                   (grec  (quarantine-org-dynamic-grammar g-org))
+                   (stxt  (string-append
+                            (list-ref cs 11) " '" (list-ref cs 1) "'\n"
+                            "  Entry '" (list-ref cs 5) "'\n"
+                            "  Entry '" (list-ref cs 6) "', selected=True\n"))
+                   (proj  (and (dynamic-grammar-quarantine-receipt-admitted? grec)
+                               (parse-stream-to-ontology-ast grec "eq_sc" stxt))))
+              (if (not (ontology-ast-projection? proj))
+                (set! eq-fails (cons (string-append "GRAMMAR_EQUIV_FAIL:" (car cs)) eq-fails))
+                (let-values (((cs0 sm0 am0 ns0) (ontology-ast->closed-scope-facts proj scope-prefix: "eq_sc")))
+                  (let* ((sc-hit (and (pair? cs0) (car cs0)))
+                         (crec   (evaluate-ascent-ontology-closure
+                                   (make-base-ascent-ontology-spec)
+                                   ast-closed-scopes: cs0
+                                   ast-scope-members: sm0
+                                   ast-active-members: am0
+                                   ast-req-premises: (if sc-hit (list (cons sc-hit (list-ref cs 9))) '())
+                                   dom-next-siblings: ns0))
+                         (wps    (ascent-ontology-closure-receipt-whynot-proofs crec)))
+                    (unless (and (pair? (filter (lambda (p) (eq? (whynot-nonmembership-proof-kind p) 'WHY_NOT_NONMEMBERSHIP)) wps))
+                                 (pair? (filter (lambda (p) (eq? (whynot-nonmembership-proof-kind p) 'ACTIVE_ORDINAL)) wps))
+                                 (pair? (filter (lambda (p) (eq? (whynot-nonmembership-proof-kind p) 'ADJACENT_WHY_NOT)) wps)))
+                      (set! eq-fails (cons (string-append "CLOSED_AST_EQUIV_FAIL:" (car cs)) eq-fails)))))))))
         cases))
     (let ((ok? (and (null? ast-viols) (null? eq-fails) match-ok? (fx= checked 3))))
       (make-ics-equivariance-audit-receipt

@@ -2,15 +2,15 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; PBT & Unit Tests for Phase 18 (`Theorems 162a, 162b, 162c`):
-;;;   - Theorem 162a: High-Specificity Causal Bridge Guard (`max_atom_bw >= 250`)
+;;; PBT & Unit Tests for High-Specificity Bridges, DReD Citation Consistency & Org Next-State:
+;;;   - High-Specificity Causal Bridge Guard (`max_atom_bw >= 250`)
 ;;;     completely annihilates multi-word boilerplate bundles (`sec_df >= 6`) while
 ;;;     preserving rare causal bridges (`2 <= sec_df <= 5`).
-;;;   - Theorem 162b: DReD Frontier Citation Consistency suppresses phantom challenger
+;;;   - DReD Frontier Citation Consistency suppresses phantom challenger
 ;;;     banners outside L2 while certifying genuine L2-present challengers across multi-seed roots.
-;;;   - Theorem 162c: Strict Non-Adjacent Sibling Cohesion (`|s1 - s2| >= 2`) skips
+;;;   - Strict Non-Adjacent Sibling Cohesion (`|s1 - s2| >= 2`) skips
 ;;;     adjacent `k+1` echo turns to recover distant baseline <-> rule pairs, AND
-;;;     projects `OUTCOME:failure` + `NEXT_STATE:` transitions onto L2 leaves losslessly.
+;;;     projects native Org `:outcome_failure:` tags + `:NEXT_STATE:` transitions onto L2 leaves losslessly.
 
 (import :std/test
         (only-in :std/string/misc string-contains)
@@ -80,6 +80,6 @@
                       '(("click('Back')" "Edit Review Page" "On pending review editor clicking Back button." ("button 'Back'"))
                         ("observe" "All Reviews Page" "Navigated to All Reviews instead of Pending Reviews." ("heading 'All Reviews'")))))
         (let-values (((ctx2 _d2 _m2) (ics-unified-org-fold-query st2 "Should I click Back on review editor?" top-docs: 4 top-secs: 6)))
-          (check (and (string-contains ctx2 "OUTCOME:failure") #t) => #t)
-          (check (and (string-contains ctx2 "NEXT_STATE:") #t) => #t)
+          (check (and (string-contains ctx2 ":outcome_failure:") #t) => #t)
+          (check (and (string-contains ctx2 ":NEXT_STATE:") #t) => #t)
           (check (and (string-contains ctx2 "All Reviews") #t) => #t))))))
