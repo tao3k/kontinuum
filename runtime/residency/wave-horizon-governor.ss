@@ -17,8 +17,8 @@
 ;;; ZERO hardcoded natural-language keyword lists.
 
 (import :std/sync/atomic
-        (only-in :clan/poo/object .def .@ .call .has? object?)
-        (only-in :clan/poo/mop .defgeneric prototype)
+        (only-in :clan/poo/object .def .@ .call .has? object? object-revision)
+        (only-in :clan/poo/mop .defgeneric prototype clos-find-generic-function)
         (only-in :tao3k/kontinuum/std/protocols/objects defmethod/tracked))
 
 (export
@@ -31,6 +31,8 @@
   WaveHorizonBase.
   WaveHorizonPolicy.
   classify-wave-horizon-mode
+  classify-wave-horizon-mode$clos-generic
+  classify-wave-horizon-mode/fast
   wave-horizon-snap-amx-lattice
   wave-horizon-ssm-row-cap
   wave-horizon-vsync-spec-bounds
@@ -103,6 +105,33 @@
        'conservative-no-spec-wave)
       (else
        'full-adaptive-spec-wave))))
+
+(def %gf-wave-horizon-mode   (clos-find-generic-function 'classify-wave-horizon-mode))
+(def %rev0-wave-horizon-mode (object-revision %gf-wave-horizon-mode))
+
+;; Revision-checked O(1) CLOS fast path (`clos_gen_checked_monitor_preserves_zero_stale_bypass`).
+(def (classify-wave-horizon-mode/fast
+       policy zero-gpu-bypass? gpu-admit? shadow-reclaimable? pressure-level)
+  (if (and (eq? policy WaveHorizonPolicy.)
+           (fx= (object-revision %gf-wave-horizon-mode) %rev0-wave-horizon-mode))
+    (let ((pl (if (fixnum? pressure-level) (:- pressure-level :fixnum) 0)))
+      (cond
+        (zero-gpu-bypass?
+         'zero-gpu-causal-bypass)
+        ((or (not gpu-admit?) (fx>= pl 3))
+         (if shadow-reclaimable?
+           'shadow-zero-copy-reclaim
+           'fail-closed-deny))
+        ((fx>= pl 2)
+         (if shadow-reclaimable?
+           'shadow-zero-copy-reclaim
+           'conservative-no-spec-wave))
+        ((fx= pl 1)
+         'conservative-no-spec-wave)
+        (else
+         'full-adaptive-spec-wave)))
+    (classify-wave-horizon-mode
+      policy zero-gpu-bypass? gpu-admit? shadow-reclaimable? pressure-level)))
 
 ;; Canonical downward snap onto the AMX hardware tile row lattice {4, 8, 12, 16, 24, 32}.
 ;; Strictly monotonic in `raw-rows`, zero padding, zero magic MiB cliffs.
@@ -309,9 +338,9 @@
 
   classify-mode:
   (lambda (zero-gpu-bypass? gpu-admit? shadow-reclaimable? pressure-level)
-    (classify-wave-horizon-mode (.@ self policy)
-                                zero-gpu-bypass? gpu-admit?
-                                shadow-reclaimable? pressure-level))
+    (classify-wave-horizon-mode/fast (.@ self policy)
+                                     zero-gpu-bypass? gpu-admit?
+                                     shadow-reclaimable? pressure-level))
 
   metrics-snapshot:
   (lambda ()

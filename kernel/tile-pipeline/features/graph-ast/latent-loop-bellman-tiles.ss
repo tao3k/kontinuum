@@ -119,11 +119,18 @@
          (decl uint cur_acc         (ref bellman_u32 (int 6)))
          (decl uint marg_gain       (ref bellman_u32 (int 7)))
          (decl uint blk_width       (ref bellman_u32 (int 8)))
+         ;; In-kernel step-0 anchor resolution (`step0_eff_anchor_eq_two_cb`):
+         ;; fuses Step 0 from 2 Command Buffers / 2 GPU syncs down to 1 CB / 1 sync
+         ;; with 0-ULP bitwise parity to host anchor initialization.
+         (decl float eff_anchor
+           (?: (> rms_anchor (f 0.0))
+               rms_anchor
+               (?: (> rms_cur (f 0.0)) rms_cur (f 1.0))))
          (decl uint v (u 0))
          (if (and (== trained_adapter (u 0))
                   (or (<= rms_cur (f 0.0))
-                      (> rms_cur (* rms_anchor max_drift_ratio))
-                      (> rms_anchor (* rms_cur max_drift_ratio))))
+                      (> rms_cur (* eff_anchor max_drift_ratio))
+                      (> eff_anchor (* rms_cur max_drift_ratio))))
            ((set! v (u 3)))
            ((if (<= live_h_mbits calm_h_mbits)
               ((set! v (u 1)))

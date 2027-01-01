@@ -25,23 +25,30 @@
 ;;; Strictly ZERO C/FFI, ZERO raw mutexes, ZERO hardcoded machine constants.
 
 (import :std/sync/atomic
-        (only-in :clan/poo/object .def .o .@ .call .has? object?)
+        (only-in :clan/poo/object .def .o .@ .call .has? object? object-revision)
         (only-in :clan/poo/mop
                  .defgeneric .defmethod prototype
-                 clos-find-generic-function clos-generic-generation)
+                 clos-find-generic-function)
         (only-in :tao3k/kontinuum/std/protocols/objects defmethod/tracked))
 
 (export
   WavefrontDispatchPolicy.
   SlicedMoeWavePolicy.
   DeviceTicketWavePolicy.
+  QuiescentWatermarkWavePolicy.
+  GpuLifecycleWavePolicy.
   RoutedAttnWavePolicy.
+  +wavefront-default-ticket-watermark+
   wavefront-sanitize-moe-runs
   wavefront-sanitize-moe-runs/fast
   wavefront-admit-concurrent-routed-bank
   wavefront-admit-concurrent-routed-bank/fast
   wavefront-quiescent-ticket-release?
   wavefront-quiescent-ticket-release?/fast
+  wavefront-watermark-quiesce-needed?
+  wavefront-watermark-quiesce-needed?/fast
+  wavefront-lifecycle-admit-op?
+  wavefront-lifecycle-admit-op?/fast
   wavefront-monitor-enforce-trace
   wavefront-dispatch-mop-stats
   reset-wavefront-dispatch-mop-stats!)
@@ -56,6 +63,10 @@
 (def %mop-before-audits           (make-atomic-fxbox 0))
 (def %mop-after-audits            (make-atomic-fxbox 0))
 (def %mop-fast-cache-hits         (make-atomic-fxbox 0))
+(def %mop-watermark-quiesces      (make-atomic-fxbox 0))
+(def %mop-lifecycle-vetoes        (make-atomic-fxbox 0))
+
+(def +wavefront-default-ticket-watermark+ 64)
 
 (def (wavefront-dispatch-mop-stats) => :list
   `((waw-dedup-suppressed     . ,(atomic-fxbox-ref %mop-waw-dedup-suppressed (memory-order acquire)))
@@ -64,7 +75,9 @@
     (non-quiescent-vetoes     . ,(atomic-fxbox-ref %mop-non-quiescent-vetoes (memory-order acquire)))
     (mop-before-audits        . ,(atomic-fxbox-ref %mop-before-audits (memory-order acquire)))
     (mop-after-audits         . ,(atomic-fxbox-ref %mop-after-audits (memory-order acquire)))
-    (fast-cache-hits          . ,(atomic-fxbox-ref %mop-fast-cache-hits (memory-order acquire)))))
+    (fast-cache-hits          . ,(atomic-fxbox-ref %mop-fast-cache-hits (memory-order acquire)))
+    (watermark-quiesces       . ,(atomic-fxbox-ref %mop-watermark-quiesces (memory-order acquire)))
+    (lifecycle-vetoes         . ,(atomic-fxbox-ref %mop-lifecycle-vetoes (memory-order acquire)))))
 
 (def (reset-wavefront-dispatch-mop-stats!) => :void
   (atomic-fxbox-set! %mop-waw-dedup-suppressed 0 (memory-order release))
@@ -74,6 +87,8 @@
   (atomic-fxbox-set! %mop-before-audits 0 (memory-order release))
   (atomic-fxbox-set! %mop-after-audits 0 (memory-order release))
   (atomic-fxbox-set! %mop-fast-cache-hits 0 (memory-order release))
+  (atomic-fxbox-set! %mop-watermark-quiesces 0 (memory-order release))
+  (atomic-fxbox-set! %mop-lifecycle-vetoes 0 (memory-order release))
   (void))
 
 ;; ---------------------------------------------------------------------------
@@ -94,6 +109,15 @@
 (.def (DeviceTicketWavePolicy. self [WavefrontDispatchPolicy.])
   policy-name: 'device-ticket-wave
   require-quiescent-release?: #t)
+
+(.def (QuiescentWatermarkWavePolicy. self [DeviceTicketWavePolicy.])
+  policy-name: 'quiescent-watermark-wave
+  ticket-watermark-cap: +wavefront-default-ticket-watermark+)
+
+(.def (GpuLifecycleWavePolicy. self [WavefrontDispatchPolicy.])
+  policy-name: 'gpu-lifecycle-wave
+  forbid-overwrite-without-abort?: #t
+  forbid-post-close-dispatch?: #t)
 
 (.def (RoutedAttnWavePolicy. self [WavefrontDispatchPolicy.])
   policy-name: 'routed-attn-wave
@@ -244,23 +268,62 @@
   (atomic-fxbox-fetch-add! %mop-after-audits 1 (memory-order relaxed)))
 
 ;; ---------------------------------------------------------------------------
-;; 5. Generation-Checked O(1) CLOS Hot-Path Dispatchers
-;;    (`LeanPoo.Proof.Gerbil.RuntimeCacheAlignment` & `std/protocols/objects.ss`)
+;; 4b. CLOS-MOP Generics: Ticket Watermark & GPU Lifecycle Guards
 ;; ---------------------------------------------------------------------------
-;; Eliminates ~3.6 ms/call CLOS reflection on steady-state GPU wave hot paths
-;; (`< 50 ns`, single `eq?` + `clos-generic-generation` check), while
-;; automatically falling back to full CLOS effective-method dispatch whenever
-;; a custom child prototype is passed or any downstream module registers a new
-;; `.defmethod` (bumping `clos-generic-generation`)!
+
+(.defgeneric wavefront-watermark-quiesce-needed? (policy unreleased-count))
+
+(defmethod/tracked (wavefront-watermark-quiesce-needed?
+                     (policy (prototype QuiescentWatermarkWavePolicy.))
+                     unreleased-count)
+  (let* ((cap (if (and (.has? policy ticket-watermark-cap)
+                       (fixnum? (.@ policy ticket-watermark-cap)))
+                (:- (.@ policy ticket-watermark-cap) :fixnum)
+                +wavefront-default-ticket-watermark+))
+         (need? (fx>= (:- unreleased-count :fixnum) (fxmax 1 cap))))
+    (when need?
+      (atomic-fxbox-fetch-add! %mop-watermark-quiesces 1 (memory-order relaxed)))
+    need?))
+
+(.defgeneric wavefront-lifecycle-admit-op? (policy closed? slot-occupied? op))
+
+(defmethod/tracked (wavefront-lifecycle-admit-op?
+                     (policy (prototype GpuLifecycleWavePolicy.))
+                     closed? slot-occupied? op)
+  (let ((ok? (cond
+               ((eq? op 'close) #t)
+               (closed? #f)
+               ((and (eq? op 'fork-cone) slot-occupied?) #f)
+               (else #t))))
+    (unless ok?
+      (atomic-fxbox-fetch-add! %mop-lifecycle-vetoes 1 (memory-order relaxed)))
+    ok?))
+
+;; ---------------------------------------------------------------------------
+;; 5. Revision-Checked O(1) CLOS Hot-Path Dispatchers
+;;    (`LeanPoo.Proof.Gerbil.RuntimeCacheAlignment` & `:clan/poo/object`)
+;; ---------------------------------------------------------------------------
+;; Eliminates ~610 us CLOS reflection AND ~76 us `clos-generic-generation`
+;; POO slot-lookup overhead on steady-state GPU wave hot paths via O(1)
+;; `(object-revision gf)` (~15 ns compiled, 0 B/op), while automatically
+;; falling back to full CLOS effective-method dispatch whenever a custom child
+;; prototype is passed or any downstream `.defmethod` / `defmethod/tracked`
+;; mutates the generic binding (incrementing `object-revision`)!
 
 (def %gf-moe-sanitize   (clos-find-generic-function 'wavefront-sanitize-moe-runs))
-(def %gen0-moe-sanitize (clos-generic-generation %gf-moe-sanitize))
+(def %rev0-moe-sanitize (object-revision %gf-moe-sanitize))
 
 (def %gf-routed-admit   (clos-find-generic-function 'wavefront-admit-concurrent-routed-bank))
-(def %gen0-routed-admit (clos-generic-generation %gf-routed-admit))
+(def %rev0-routed-admit (object-revision %gf-routed-admit))
 
 (def %gf-ticket-rel     (clos-find-generic-function 'wavefront-quiescent-ticket-release?))
-(def %gen0-ticket-rel   (clos-generic-generation %gf-ticket-rel))
+(def %rev0-ticket-rel   (object-revision %gf-ticket-rel))
+
+(def %gf-wm-quiesce     (clos-find-generic-function 'wavefront-watermark-quiesce-needed?))
+(def %rev0-wm-quiesce   (object-revision %gf-wm-quiesce))
+
+(def %gf-lifecycle      (clos-find-generic-function 'wavefront-lifecycle-admit-op?))
+(def %rev0-lifecycle    (object-revision %gf-lifecycle))
 
 (def (%sanitize-moe-runs-dedup-fast (B : :fixnum) (K : :fixnum) (ids-u32 : :u32vector))
   (let ((by-exp (make-hash-table-eqv))
@@ -284,7 +347,7 @@
 
 (def (wavefront-sanitize-moe-runs/fast policy (B : :fixnum) (K : :fixnum) (ids-u32 : :u32vector))
   (if (and (eq? policy SlicedMoeWavePolicy.)
-           (fx= (clos-generic-generation %gf-moe-sanitize) %gen0-moe-sanitize))
+           (fx= (object-revision %gf-moe-sanitize) %rev0-moe-sanitize))
     (begin
       (atomic-fxbox-fetch-add! %mop-fast-cache-hits 1 (memory-order relaxed))
       (%sanitize-moe-runs-dedup-fast B K ids-u32))
@@ -292,7 +355,7 @@
 
 (def (wavefront-admit-concurrent-routed-bank/fast policy (layer-buf-specs : :list))
   (if (and (eq? policy RoutedAttnWavePolicy.)
-           (fx= (clos-generic-generation %gf-routed-admit) %gen0-routed-admit))
+           (fx= (object-revision %gf-routed-admit) %rev0-routed-admit))
     (begin
       (atomic-fxbox-fetch-add! %mop-fast-cache-hits 1 (memory-order relaxed))
       (cond
@@ -307,7 +370,7 @@
 
 (def (wavefront-quiescent-ticket-release?/fast policy (async-in-flight : :fixnum)) => :boolean
   (if (and (eq? policy DeviceTicketWavePolicy.)
-           (fx= (clos-generic-generation %gf-ticket-rel) %gen0-ticket-rel))
+           (fx= (object-revision %gf-ticket-rel) %rev0-ticket-rel))
     (begin
       (atomic-fxbox-fetch-add! %mop-fast-cache-hits 1 (memory-order relaxed))
       (atomic-fxbox-fetch-add! %mop-before-audits 1 (memory-order relaxed))
@@ -318,6 +381,33 @@
         (atomic-fxbox-fetch-add! %mop-after-audits 1 (memory-order relaxed))
         ok?))
     (and (wavefront-quiescent-ticket-release? policy async-in-flight) #t)))
+
+(def (wavefront-watermark-quiesce-needed?/fast policy (unreleased-count : :fixnum)) => :boolean
+  (if (and (eq? policy QuiescentWatermarkWavePolicy.)
+           (fx= (object-revision %gf-wm-quiesce) %rev0-wm-quiesce))
+    (begin
+      (atomic-fxbox-fetch-add! %mop-fast-cache-hits 1 (memory-order relaxed))
+      (let ((need? (fx>= unreleased-count +wavefront-default-ticket-watermark+)))
+        (when need?
+          (atomic-fxbox-fetch-add! %mop-watermark-quiesces 1 (memory-order relaxed)))
+        need?))
+    (and (wavefront-watermark-quiesce-needed? policy unreleased-count) #t)))
+
+(def (wavefront-lifecycle-admit-op?/fast policy (closed? : :boolean)
+                                         (slot-occupied? : :boolean) (op : :symbol)) => :boolean
+  (if (and (eq? policy GpuLifecycleWavePolicy.)
+           (fx= (object-revision %gf-lifecycle) %rev0-lifecycle))
+    (begin
+      (atomic-fxbox-fetch-add! %mop-fast-cache-hits 1 (memory-order relaxed))
+      (let ((ok? (cond
+                   ((eq? op 'close) #t)
+                   (closed? #f)
+                   ((and (eq? op 'fork-cone) slot-occupied?) #f)
+                   (else #t))))
+        (unless ok?
+          (atomic-fxbox-fetch-add! %mop-lifecycle-vetoes 1 (memory-order relaxed)))
+        ok?))
+    (and (wavefront-lifecycle-admit-op? policy closed? slot-occupied? op) #t)))
 
 ;; ---------------------------------------------------------------------------
 ;; 6. Executable Business Monitor (`LeanPoo.Business.Monitor.enforceTrace`)

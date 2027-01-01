@@ -41,5 +41,6 @@ roots = [
   "BeyondTransformerEdvm.AcceptancePreservingUnionCapAndSunkCostSpecLaw",
   "BeyondTransformerEdvm.PyramidConservingSwapAndUnbiasedTau16Law",
   "BeyondTransformerEdvm.EntropyBackoffSanctityAndPrunerCoherenceLaw",
+  "BeyondTransformerEdvm.ResidencyLifecycleCacheAndStep0RefutationLaw",
   "BeyondTransformerEdvm.DomainEquivalenceOracle"
 ]

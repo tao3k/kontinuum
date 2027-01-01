@@ -18,7 +18,8 @@
         "graph-dispatch-spec.ss"
         "graph-dispatch-encoder.ss"
         "oopp-graph-scanner.ss"
-        "oopp-wave-planner-core.ss")
+        "oopp-wave-planner-core.ss"
+        "wavefront-dispatch-mop.ss")
 
 (export
   oopp-prefill-enabled?
@@ -262,6 +263,9 @@
                     (stage-oopp-wave-state! prog spine cb c0)
                     (let* ((tk (oopp-submit-prefill-wave! prog enc meta plan cb c0))
                            (r1 (if (>= tk 0) (gpu-prog-wait-ticket! prog tk) -1))
+                           (_rl (when (and (>= tk 0)
+                                           (wavefront-quiescent-ticket-release?/fast DeviceTicketWavePolicy. 0))
+                                  (gpu-prog-release-tickets! prog)))
                            (py? (memq (oopp-wave-plan-mode plan) '(pyramid-moe pyramid-gdn-attn pyramid-hc-gdn-moe)))
                            (r2 (if (= r1 0) (gpu-prog-end-wave! prog cb 0 (if py? 0 1) cout st4) -1)))
                       (if (not (= r2 0))
@@ -294,7 +298,21 @@
              (dl-ms    (current-oopp-prefill-deadline-ms))
              (now-ms   (lambda () (fl* 1000.0 (:- (exact->inexact (host-clock-now-s)) :flonum))))
              (drain!   (lambda (tk) (if (>= tk 0) (gpu-prog-wait-ticket! prog tk) 0)))
-             (live-tk  -1))
+             (live-tk  -1)
+             (unrel-tks 0)
+             (quiesce-if-watermark!
+               (lambda (cur-inf cur-c0 cur-cb)
+                 (if (wavefront-watermark-quiesce-needed?/fast QuiescentWatermarkWavePolicy. unrel-tks)
+                   (let ((dr0 (drain! cur-inf)))
+                     (set! live-tk -1)
+                     (when (wavefront-quiescent-ticket-release?/fast DeviceTicketWavePolicy. 0)
+                       (gpu-prog-release-tickets! prog)
+                       (set! unrel-tks 0))
+                     (when (not (= dr0 0))
+                       (error "oopp-run-prefill-chunks-async!: watermark drain failed" dr0))
+                     (when (and pc-hook (> cur-cb 0)) (pc-hook prog cur-c0 cur-cb total-pf))
+                     #t)
+                   #f))))
         (gpu-prog-ensure-batch-capacity! prog max-cb)
         ;; Helper for 2-slot double-buffered async flat/dense chunk submission (`stage-slot 0 <-> 1`):
         ;; overlaps next chunk's host staging, PLE gather, & tape patching behind `in-flight`
@@ -339,6 +357,10 @@
                                                    (= exec-b cb))))
                              (if async-flat?
                                (begin
+                                 (when (quiesce-if-watermark! in-flight if-c0 if-cb)
+                                   (set! in-flight -1)
+                                   (set! if-cb 0)
+                                   (set! slot 0))
                                  (when (oopp-post-chunk-sync-required? (and pc-hook #t) if-c0 if-cb total-pf pc-win)
                                    (let ((dr0 (drain! in-flight)))
                                      (set! live-tk -1)
@@ -355,7 +377,7 @@
                                      (let ((tk (graph-tape-submit-range! enc 0 nops cb c0 0 0)))
                                        (if (< tk 0)
                                          (begin (drain! in-flight) (set! live-tk -1) (gpu-prog-set-stage-slot! prog 0) (- err-base 2))
-                                         (let ((dr (begin (set! live-tk tk) (drain! in-flight))))
+                                         (let ((dr (begin (set! live-tk tk) (set! unrel-tks (fx+ unrel-tks 1)) (drain! in-flight))))
                                            (if (not (= dr 0))
                                              (begin (drain! tk) (set! live-tk -1) (gpu-prog-set-stage-slot! prog 0) (- err-base 3))
                                              (let ((r2 (gpu-prog-end-wave! prog cb 0 1 cout #f)))
@@ -400,6 +422,10 @@
                         (if (eq? (oopp-wave-plan-mode plan) 'flat)
                           (run-flat! cb -42)
                           (begin
+                            (when (quiesce-if-watermark! in-flight if-c0 if-cb)
+                              (set! in-flight -1)
+                              (set! if-cb 0)
+                              (set! slot 0))
                             (when (or hook?
                                       (not ple-async?)
                                       (oopp-post-chunk-sync-required? (and pc-hook #t) if-c0 if-cb total-pf pc-win))
@@ -422,12 +448,16 @@
                                          (py? (memq (oopp-wave-plan-mode plan) '(pyramid-moe pyramid-gdn-attn pyramid-hc-gdn-moe))))
                                     (if (< tk 0)
                                       (begin (drain! in-flight) (set! live-tk -1) (gpu-prog-set-stage-slot! prog 0) -52)
-                                      (let* ((_st (set! live-tk (if hook? -1 tk)))
+                                      (let* ((_st (begin (set! live-tk (if hook? -1 tk))
+                                                         (set! unrel-tks (fx+ unrel-tks 1))))
                                              (dr  (drain! (if hook? tk in-flight))))
                                         (if (not (= dr 0))
                                           (begin (unless hook? (drain! tk)) (set! live-tk -1) (gpu-prog-set-stage-slot! prog 0) -53)
                                           (begin
-                                            (when hook? (gpu-prog-release-tickets! prog))
+                                            (when (and hook?
+                                                       (wavefront-quiescent-ticket-release?/fast DeviceTicketWavePolicy. 0))
+                                              (gpu-prog-release-tickets! prog)
+                                              (set! unrel-tks 0))
                                             (when (and (not hook?)
                                                        (oopp-post-chunk-sync-required? (and pc-hook #t) if-c0 if-cb total-pf pc-win))
                                               (pc-hook prog if-c0 if-cb total-pf))

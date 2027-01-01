@@ -27,7 +27,7 @@
 (import :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :clan/poo/object
-        (only-in :clan/poo/mop .defgeneric prototype)
+        (only-in :clan/poo/mop .defgeneric prototype clos-find-generic-function)
         (only-in :tao3k/kontinuum/std/protocols/objects defmethod/tracked)
         :tao3k/kontinuum/runtime/residency/features/residency-guard/adaptive-circuit-breaker
         :tao3k/kontinuum/runtime/residency/features/residency-guard/dual-track-residency-plan
@@ -36,6 +36,8 @@
 
 (export DualTrackOrchestratorPolicy.
         classify-dual-track-dispatch
+        classify-dual-track-dispatch$clos-generic
+        classify-dual-track-dispatch/fast
         (struct-out dual-track-dispatch-plan)
         DualTrackHeadroomOrchestratorProto.
         dual-track-headroom-orchestrator?
@@ -68,6 +70,27 @@
     (zero-gpu-hit?                             'zero-gpu-symbolic-rescue)
     ((and single-switch-ok? (not breaker-open?)) 'single-active-shadow-switch)
     (else                                      'fail-closed-deny)))
+
+(def %gf-dual-track-dispatch   (clos-find-generic-function 'classify-dual-track-dispatch))
+(def %rev0-dual-track-dispatch (object-revision %gf-dual-track-dispatch))
+
+;; Revision-checked O(1) CLOS fast path (`clos_gen_checked_monitor_preserves_zero_stale_bypass`).
+(def (%classify-dual-track-dispatch-default
+       co-resident-ok? zero-gpu-hit? single-switch-ok? breaker-open?) => :symbol
+  (cond
+    ((and co-resident-ok? (not breaker-open?)) 'co-resident-dual-track)
+    (zero-gpu-hit?                             'zero-gpu-symbolic-rescue)
+    ((and single-switch-ok? (not breaker-open?)) 'single-active-shadow-switch)
+    (else                                      'fail-closed-deny)))
+
+(def (classify-dual-track-dispatch/fast
+       policy co-resident-ok? zero-gpu-hit? single-switch-ok? breaker-open?)
+  (if (and (eq? policy DualTrackOrchestratorPolicy.)
+           (fx= (object-revision %gf-dual-track-dispatch) %rev0-dual-track-dispatch))
+    (%classify-dual-track-dispatch-default
+      co-resident-ok? zero-gpu-hit? single-switch-ok? breaker-open?)
+    (classify-dual-track-dispatch
+      policy co-resident-ok? zero-gpu-hit? single-switch-ok? breaker-open?)))
 
 (defstruct dual-track-dispatch-plan
   ((tier                    : :symbol)
@@ -146,7 +169,9 @@
                     (else #f))))
         (if (.call self .closed?)
           (make-dual-track-dispatch-plan 'fail-closed-deny 'closed target-track #f bo? gen)
-          (let* ((tier (classify-dual-track-dispatch self co-resident-ok? zero-gpu-hit? single-switch-ok? bo?))
+          (let* ((tier (if (fx= (object-revision %gf-dual-track-dispatch) %rev0-dual-track-dispatch)
+                         (%classify-dual-track-dispatch-default co-resident-ok? zero-gpu-hit? single-switch-ok? bo?)
+                         (classify-dual-track-dispatch self co-resident-ok? zero-gpu-hit? single-switch-ok? bo?)))
                  (rsn  (case tier
                          ((co-resident-dual-track)      'co-resident-admitted)
                          ((zero-gpu-symbolic-rescue)    (if bo? 'breaker-open-zero-gpu-rescue 'pressure-zero-gpu-rescue))

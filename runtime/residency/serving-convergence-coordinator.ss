@@ -16,14 +16,16 @@
 ;;; ZERO hardcoded natural-language keyword lists.
 
 (import :std/sync/atomic
-        (only-in :clan/poo/object .def .@ .call .has? object?)
-        (only-in :clan/poo/mop .defgeneric prototype)
+        (only-in :clan/poo/object .def .@ .call .has? object? object-revision)
+        (only-in :clan/poo/mop .defgeneric prototype clos-find-generic-function)
         (only-in :tao3k/kontinuum/std/protocols/objects defmethod/tracked))
 
 (export
   +serving-convergence-max-seam-drift-bps+
   ServingConvergencePolicy.
   classify-serving-convergence-lane
+  classify-serving-convergence-lane$clos-generic
+  classify-serving-convergence-lane/fast
   ServingConvergenceCoordinatorProto.
   serving-convergence-coordinator?
   make-serving-convergence-coordinator)
@@ -78,6 +80,33 @@
       (else
        'breaker-fenced-gpu-wave))))
 
+(def %gf-serving-conv-lane   (clos-find-generic-function 'classify-serving-convergence-lane))
+(def %rev0-serving-conv-lane (object-revision %gf-serving-conv-lane))
+
+;; Revision-checked O(1) CLOS fast path (`clos_gen_checked_monitor_preserves_zero_stale_bypass`).
+(def (classify-serving-convergence-lane/fast
+       policy zero-gpu-ready? breaker-open? gpu-exact-lcp?
+       shadow-dram-ready? seam-drift-bps pressure-admit?)
+  (if (and (eq? policy ServingConvergencePolicy.)
+           (fx= (object-revision %gf-serving-conv-lane) %rev0-serving-conv-lane))
+    (cond
+      (zero-gpu-ready?
+       'zero-gpu-proof-or-l0)
+      ((or breaker-open? (not pressure-admit?))
+       'fail-closed-pressure-deny)
+      (gpu-exact-lcp?
+       'idwr-gpu-exact-lcp)
+      ((and shadow-dram-ready?
+            (fixnum? seam-drift-bps)
+            (fx>= seam-drift-bps 0)
+            (fx<= seam-drift-bps +serving-convergence-max-seam-drift-bps+))
+       'shadow-dram-preserved-resume)
+      (else
+       'breaker-fenced-gpu-wave))
+    (classify-serving-convergence-lane
+      policy zero-gpu-ready? breaker-open? gpu-exact-lcp?
+      shadow-dram-ready? seam-drift-bps pressure-admit?)))
+
 (def (%tok-prefix? (pref : :list) (xs : :list)) => :boolean
   (let lp ((a pref) (b xs))
     => :boolean
@@ -115,7 +144,7 @@
            shadow-dram-ready? seam-drift-bps pressure-admit?)
     (let* ((st (:- (.@ self state) %serving-conv-state))
            (pol (%serving-conv-state-policy st)))
-      (classify-serving-convergence-lane
+      (classify-serving-convergence-lane/fast
         pol zero-gpu-ready? breaker-open? gpu-exact-lcp?
         shadow-dram-ready? seam-drift-bps pressure-admit?)))
 
@@ -200,7 +229,7 @@
                       (fx> plen 1)
                       (fx< (:- (vector-ref anc 1) :fixnum) plen)
                       (%tok-prefix? (:- (vector-ref anc 2) :list) prompt-toks)))
-           (lane (classify-serving-convergence-lane
+           (lane (classify-serving-convergence-lane/fast
                    (%serving-conv-state-policy st)
                    #f breaker-open? #f ok? seam-drift-bps pressure-admit?)))
       (cond

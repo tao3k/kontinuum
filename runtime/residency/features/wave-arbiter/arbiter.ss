@@ -16,8 +16,8 @@
 ;;; ZERO hardcoded natural-language keyword lists.
 
 (import :std/sync/atomic
-        (only-in :clan/poo/object .def .@ .call .has? object?)
-        (only-in :clan/poo/mop .defgeneric prototype)
+        (only-in :clan/poo/object .def .@ .call .has? object? object-revision)
+        (only-in :clan/poo/mop .defgeneric prototype clos-find-generic-function)
         (only-in :tao3k/kontinuum/std/protocols/objects defmethod/tracked))
 
 (export
@@ -26,6 +26,8 @@
   WaveArbiterBase.
   WaveArbiterPolicy.
   classify-wave-residency-mode
+  classify-wave-residency-mode$clos-generic
+  classify-wave-residency-mode/fast
   wave-arbiter-vsync-pressure-threshold-us
   wave-arbiter-vsync-pressure-flag
   wave-arbiter-coalesce-target
@@ -84,6 +86,29 @@
      'vsync-defer-and-yield)
     (else
      'hardware-adaptive-paced-wave)))
+
+(def %gf-wave-arbiter-mode   (clos-find-generic-function 'classify-wave-residency-mode))
+(def %rev0-wave-arbiter-mode (object-revision %gf-wave-arbiter-mode))
+
+;; Revision-checked O(1) CLOS fast path (`clos_gen_checked_monitor_preserves_zero_stale_bypass`).
+(def (classify-wave-residency-mode/fast
+       policy zero-gpu-ready? gpu-admit? vsync-admit? active-work? pressure-level)
+  (if (and (eq? policy WaveArbiterPolicy.)
+           (fx= (object-revision %gf-wave-arbiter-mode) %rev0-wave-arbiter-mode))
+    (cond
+      (zero-gpu-ready?
+       'zero-gpu-rescue)
+      ((or (not gpu-admit?)
+           (and (fixnum? pressure-level) (fx>= (:- pressure-level :fixnum) 3)))
+       (if active-work?
+         'shadow-dram-shed-and-preempt
+         'fail-closed-503))
+      ((not vsync-admit?)
+       'vsync-defer-and-yield)
+      (else
+       'hardware-adaptive-paced-wave))
+    (classify-wave-residency-mode
+      policy zero-gpu-ready? gpu-admit? vsync-admit? active-work? pressure-level)))
 
 ;; Hardware-adaptive VSync host-pressure threshold (microseconds):
 ;; strictly monotonic in hardware `vsync-cap-us`, clamped at `>= 1500 us`.
@@ -176,7 +201,7 @@
 
   classify:
   (lambda (zero-gpu-ready? gpu-admit? vsync-admit? active-work? pressure-level)
-    (classify-wave-residency-mode
+    (classify-wave-residency-mode/fast
       (.@ self policy)
       zero-gpu-ready? gpu-admit? vsync-admit? active-work? pressure-level))
 

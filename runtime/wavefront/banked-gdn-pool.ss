@@ -17,7 +17,7 @@
 ;;; Strictly pure Gerbil Scheme + native POO/CLOS-MOP (`slot-observation` safe):
 ;;; ZERO C/FFI, ZERO `server/`, ZERO `Any`, ZERO top-level raw `box` globals.
 
-(import (only-in :clan/poo/object .def)
+(import (only-in :clan/poo/object .def object-revision)
         (only-in :clan/poo/object/slot-observation without-observation)
         (only-in :clan/poo/mop .defgeneric .defmethod)
         :tao3k/kontinuum/std/contracts/objects)
@@ -104,15 +104,27 @@
     (.defmethod (gdn-pool-wave-zero-admissible? (pol (prototype BankedGdnPool.)) pool prog req-k)
       (%default-wave-zero-admissible? (:- pool banked-gdn-pool) prog (:- req-k :fixnum)))))
 
+;; Revision-checked O(1) CLOS fast-path anchors (`clos_gen_checked_monitor_preserves_zero_stale_bypass`):
+;; prevents stale fast-path bypass if any runtime `.defmethod` (`:around`/`:before`/`:after`)
+;; extends `gdn-pool-admissible-reuse?` or `gdn-pool-wave-zero-admissible?`.
+(def %rev0-gdn-admissible-reuse
+  (object-revision gdn-pool-admissible-reuse?$clos-generic))
+(def %rev0-gdn-wave-zero-admissible
+  (object-revision gdn-pool-wave-zero-admissible?$clos-generic))
+
 (def (banked-gdn-pool-admissible-reuse? (pool : banked-gdn-pool) prog (req-k : :fixnum)) => :boolean
   (using (p pool :- banked-gdn-pool)
-    (if (eq? p.policy BankedGdnPool.)
+    (if (and (eq? p.policy BankedGdnPool.)
+             (fx= (object-revision gdn-pool-admissible-reuse?$clos-generic)
+                  %rev0-gdn-admissible-reuse))
       (%default-admissible-reuse? p prog req-k)
       (and (gdn-pool-admissible-reuse? p.policy p prog req-k) #t))))
 
 (def (banked-gdn-pool-wave-zero-admissible? (pool : banked-gdn-pool) prog (req-k : :fixnum)) => :boolean
   (using (p pool :- banked-gdn-pool)
-    (if (eq? p.policy BankedGdnPool.)
+    (if (and (eq? p.policy BankedGdnPool.)
+             (fx= (object-revision gdn-pool-wave-zero-admissible?$clos-generic)
+                  %rev0-gdn-wave-zero-admissible))
       (%default-wave-zero-admissible? p prog req-k)
       (and (gdn-pool-wave-zero-admissible? p.policy p prog req-k) #t))))
 

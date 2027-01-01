@@ -27,6 +27,7 @@
         (only-in :tao3k/kontinuum/kernel/s-tile-lang/interface MetalTileLowering.)
         "../../device-program.ss"
         "../../gdn-lineage-pool.ss"
+        "../../wavefront-dispatch-mop.ss"
         "./types.ss"
         "./func.ss")
 
@@ -54,6 +55,17 @@
 ;; Persistent grow-only SGPT device scratch bank keyed by manifold identity (`0` struct ABI break,
 ;; eliminates 7 per-call `MTLBuffer` heap alloc+free roundtrips in `quaternary-gpu-sgpt-eval-gate!`).
 (def +quaternary-sgpt-scratch-banks+ (make-concurrent-table 16 eq? eq?-hash))
+
+;; Zero-ABI-break side table tracking closed manifolds (`gpu_lifecycle_monitor_preserves_zero_leak_and_uaf`).
+(def +quaternary-closed-manifolds+ (make-concurrent-table 16 eq? eq?-hash))
+
+(def (%manifold-closed? mf) => :boolean
+  (if (concurrent-table-ref +quaternary-closed-manifolds+ mf #f) #t #f))
+
+(def (%assert-manifold-open! mf (op : :symbol) (caller : :string)) => :void
+  (unless (wavefront-lifecycle-admit-op?/fast GpuLifecycleWavePolicy. (%manifold-closed? mf) #f op)
+    (error (string-append caller ": quaternary-gpu-manifold is closed") op))
+  (void))
 
 (def (%free-sgpt-bank! prog bank) => :void
   (when (vector? bank)
@@ -144,6 +156,7 @@
        (num-blocks : :fixnum) (d-head : :fixnum) (gram-res : :fixnum) (v-max : :fixnum)
        (delta-tol : :fixnum) (query-rect-epoch : :fixnum) (tau-fault : :flonum) (fault-cap : :fixnum))
   => sgpt-gpu-gate-result
+  (%assert-manifold-open! mf 'dispatch "quaternary-gpu-sgpt-eval-gate!")
   (using (m mf :- quaternary-gpu-manifold)
     (let* ((nb   (fxmax 1 num-blocks)) (dh (fxmax 1 d-head)) (fcap (fxmax 1 fault-cap))
            (bnk  (%ensure-sgpt-scratch-bank! mf m.prog nb dh fcap))
@@ -204,7 +217,12 @@
 (def (quaternary-gpu-fork-cone!
        (mf : quaternary-gpu-manifold) (cone-id : :fixnum) (dim : :fixnum) (rank : :fixnum))
   => si-plasticity-gpu-cone
+  (%assert-manifold-open! mf 'fork-cone "quaternary-gpu-fork-cone!")
   (using (m mf :- quaternary-gpu-manifold)
+    ;; Abort-before-overwrite (`gpu_lifecycle_monitor_preserves_zero_leak_and_uaf`):
+    ;; free any existing cone's 2 `MTLBuffer`s before binding a fresh cone at `cone-id`.
+    (when (hash-key? m.cones-tbl cone-id)
+      (quaternary-gpu-abort-cone! mf cone-id))
     (let* ((rk   (fxmax 1 (fxmin 16 rank)))
            (nflo (fx* (fxmax 1 dim) rk))
            (nbyt (fxmax 64 (fx* nflo 4)))
@@ -220,6 +238,7 @@
 (def (quaternary-gpu-stage-cone!
        (mf : quaternary-gpu-manifold) (cone : si-plasticity-gpu-cone)
        (u-f32 : :f32vector) (v-f32 : :f32vector) (step-delta-q : :fixnum)) => :fixnum
+  (%assert-manifold-open! mf 'dispatch "quaternary-gpu-stage-cone!")
   (using ((m mf :- quaternary-gpu-manifold)
           (c cone :- si-plasticity-gpu-cone))
     (when (or c.aborted? c.committed?)
@@ -238,6 +257,7 @@
 (def (quaternary-gpu-apply-lora-wy!
        (mf : quaternary-gpu-manifold) (cone : si-plasticity-gpu-cone)
        (y-base : :f32vector) (x-in : :f32vector))
+  (%assert-manifold-open! mf 'dispatch "quaternary-gpu-apply-lora-wy!")
   (using ((m mf :- quaternary-gpu-manifold)
           (c cone :- si-plasticity-gpu-cone))
     (let ((d c.dim)
@@ -300,6 +320,7 @@
        (quiescent? : :boolean) (ascent-ok? : :boolean) (base-untouched? : :boolean)
        (risk-mnats : :fixnum)
        recertified-mask: (recert-mask : :fixnum := +quaternary-plasticity-slot-mask+))
+  (%assert-manifold-open! mf 'dispatch "quaternary-gpu-consolidate-cartridge!")
   (using ((m mf :- quaternary-gpu-manifold)
           (c cone :- si-plasticity-gpu-cone))
     (let* ((dsq   (fx* c.accumulated-q c.accumulated-q))
@@ -329,6 +350,7 @@
        (cut-pos : :fixnum) (floor-pos : :fixnum)
        (s-base : :f32vector) (r0 : :f32vector) (r1 : :f32vector) (r2 : :f32vector)
        (decay-a : :flonum) (inject-b : :f32vector) (first-tok : :f32vector) (theta-scale : :flonum))
+  (%assert-manifold-open! mf 'dispatch "quaternary-gpu-surgical-refold!")
   (using (m mf :- quaternary-gpu-manifold)
     (if (not (quaternary-surgery-admissible?
                emuu-disjoint? excised-mutated? suffix-reads-uncommitted? cut-pos floor-pos))
@@ -374,6 +396,7 @@
 (def (quaternary-gpu-capture-pre-think!
        (mf : quaternary-gpu-manifold) (next-in-tok : :fixnum)
        epoch: (ep : :fixnum := 1) unified-floor: (ufloor : :fixnum := 0))
+  (%assert-manifold-open! mf 'dispatch "quaternary-gpu-capture-pre-think!")
   (using (m mf :- quaternary-gpu-manifold)
     (let* ((pool (or m.gdn-pool (make-gdn-lineage-pool m.prog 4)))
            (_    (unless m.gdn-pool (set! m.gdn-pool pool)))
@@ -386,6 +409,7 @@
 (def (quaternary-gpu-restore-pre-think!
        (mf : quaternary-gpu-manifold) (ckpt : cot-pre-think-gpu-checkpoint)
        (body-len : :fixnum) unified-floor: (ufloor : :fixnum := -1))
+  (%assert-manifold-open! mf 'dispatch "quaternary-gpu-restore-pre-think!")
   (using ((m mf :- quaternary-gpu-manifold)
           (ck ckpt :- cot-pre-think-gpu-checkpoint))
     (let* ((eff-floor (if (fx>= ufloor 0) ufloor ck.unified-floor))
@@ -409,18 +433,20 @@
       (cot-compactions . ,m.cot-compactions))))
 
 (def (quaternary-gpu-manifold-close! (mf : quaternary-gpu-manifold)) => :void
-  (using (m mf :- quaternary-gpu-manifold)
-    (for-each (lambda (kv) (quaternary-gpu-abort-cone! mf (car kv))) (hash->list m.cones-tbl))
-    (let ((sbnk (concurrent-table-ref +quaternary-sgpt-scratch-banks+ mf #f)))
-      (when (vector? sbnk)
-        (concurrent-table-delete! +quaternary-sgpt-scratch-banks+ mf)
-        (%free-sgpt-bank! m.prog sbnk)))
-    (when (vector? m.refold-bufs)
-      (%free-bufs! m.prog (vector->list m.refold-bufs))
-      (set! m.refold-bufs #f) (set! m.refold-cap 0))
-    (when (vector? m.lora-bufs)
-      (%free-bufs! m.prog (vector->list m.lora-bufs))
-      (set! m.lora-bufs #f) (set! m.lora-cap 0)))
+  (unless (%manifold-closed? mf)
+    (concurrent-table-set! +quaternary-closed-manifolds+ mf #t)
+    (using (m mf :- quaternary-gpu-manifold)
+      (for-each (lambda (kv) (quaternary-gpu-abort-cone! mf (car kv))) (hash->list m.cones-tbl))
+      (let ((sbnk (concurrent-table-ref +quaternary-sgpt-scratch-banks+ mf #f)))
+        (when (vector? sbnk)
+          (concurrent-table-delete! +quaternary-sgpt-scratch-banks+ mf)
+          (%free-sgpt-bank! m.prog sbnk)))
+      (when (vector? m.refold-bufs)
+        (%free-bufs! m.prog (vector->list m.refold-bufs))
+        (set! m.refold-bufs #f) (set! m.refold-cap 0))
+      (when (vector? m.lora-bufs)
+        (%free-bufs! m.prog (vector->list m.lora-bufs))
+        (set! m.lora-bufs #f) (set! m.lora-cap 0))))
   (void))
 
 (def QuaternaryStateManifoldFeatureExports
