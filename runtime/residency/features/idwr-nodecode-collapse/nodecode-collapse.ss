@@ -403,12 +403,13 @@
                                                       wi n-opts wb rb risk-mn 0 max-risk-mnats min-margin-bp)))
                                       (values #t cert? wi wb (fxmax 0 (fx- wb rb))
                                               (list-ref tails wi) 0 #f))))))
-                            ;; Stage 1: Mid-layer prefix `[0..eop)` + non-destructive head probe `[norm-op..nops)`
+                            ;; Stage 1: Pipelined Mid-Layer prefix `[0..eop)` + non-destructive head probe `[norm-op..nops)`
+                            ;; Submit both CBs back-to-back onto Metal's serial FIFO queue (eliminates mid-layer CPU<->GPU sync stall!).
                             (let* ((r0  (gpu-prog-begin-wave! prog tok1 1 0 #f))
                                    (tk1 (if (fx= r0 0) (graph-tape-submit-range! tenc 0 eop 1 pos0 1 0) -1))
-                                   (w1  (if (fx>= tk1 0) (gpu-prog-wait-ticket! prog tk1) -1))
-                                   (tk2 (if (fx= w1 0) (graph-tape-submit-range! tenc norm-op nops 1 pos0 1 0) -1))
-                                   (w2  (if (fx>= tk2 0) (gpu-prog-wait-ticket! prog tk2) -1)))
+                                   (tk2 (if (fx>= tk1 0) (graph-tape-submit-range! tenc norm-op nops 1 pos0 1 0) -1))
+                                   (w2  (if (fx>= tk2 0) (gpu-prog-wait-ticket! prog tk2) -1))
+                                   (_w1 (when (fx>= tk1 0) (gpu-prog-wait-ticket! prog tk1))))
                               (if (not (fx= w2 0))
                                 (begin (gpu-prog-end-wave! prog 1 1 0 out1 st4)
                                        (values #f #f 0 0 0 '() 0 #f))

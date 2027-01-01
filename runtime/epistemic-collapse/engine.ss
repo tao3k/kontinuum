@@ -193,9 +193,14 @@
          (rrst-rpl-raw (.@ actuator .recur-restore-and-replay!))
          (rrst-rpl-fn (and (procedure? rrst-rpl-raw)
                            (lambda (na) (.call actuator .recur-restore-and-replay! na))))
-         (commit-1cb-fn (and (.has? actuator .commit-wave-1cb!)
-                             (lambda (na inc-rst? plan-u8 ncmp? run-rep?)
-                               (.call actuator .commit-wave-1cb! na inc-rst? plan-u8 ncmp? run-rep?))))
+         (commit-1cb-fn (cond
+                          ((.has? actuator .commit-wave-1cb-async!)
+                           (lambda (na inc-rst? plan-u8 ncmp? run-rep?)
+                             (let-values (((rc _tk) (.call actuator .commit-wave-1cb-async! na inc-rst? plan-u8 ncmp? run-rep?))) rc)))
+                          ((.has? actuator .commit-wave-1cb!)
+                           (lambda (na inc-rst? plan-u8 ncmp? run-rep?)
+                             (.call actuator .commit-wave-1cb! na inc-rst? plan-u8 ncmp? run-rep?)))
+                          (else #f)))
          (adv-ple-fn    (and (.has? actuator .advance-ple-host!)
                              (lambda () (.call actuator .advance-ple-host!))))
          (s32-prefix->list
@@ -465,7 +470,15 @@
                          (allow-stoch-spec? #f)
                          (stop-check-fn #f))
   (decode-engine-reset! eng prompt-toks)
-  (let* ((t0       (%now-ms))
+  (let* ((meta (with-completion-fifo-gate +backend-meta-gate+
+                 (hash-get +backend-meta-table+ (%decode-engine-backend eng))))
+         (act  (and meta (%backend-meta-actuator meta)))
+         (drain-commit! (and act (.has? act .drain-pending-commit!)
+                             (lambda () (.call act .drain-pending-commit!)))))
+    (dynamic-wind
+      void
+      (lambda ()
+        (let* ((t0       (%now-ms))
          (strat    (%decode-engine-strategy eng))
          (bk       (%decode-engine-backend eng))
          (sd       (%decode-engine-suffix eng))
@@ -710,3 +723,5 @@
                                 (let ((l2p (%decode-engine-l2-prop eng)))
                                   (when l2p (latent-propagator-observe-verified! l2p tk #f 0)))
                                 (emit (+ i 1) (+ em 1) tk #f)))))))))))))))))))
+      (lambda ()
+        (when drain-commit! (drain-commit!))))))

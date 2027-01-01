@@ -295,9 +295,10 @@
 (def (expert-slab-coal-ind-clone-pf-cache-slot!
        st (tok0 : :fixnum) (tok1 : :fixnum)
        (plan0 : :fixnum) (plan1 : :fixnum)
-       (oopp0 : :fixnum := -1) (oopp1 : :fixnum := -1)) => :fixnum
+       (oopp0 : :fixnum := -1) (oopp1 : :fixnum := -1)
+       (ple0 : :fixnum := -1) (ple1 : :fixnum := -1)) => :fixnum
   (if (expert-slab-coal-ind-state? st)
-    (%coal-ind-clone-pf-cache-slot-impl! st tok0 tok1 plan0 plan1 oopp0 oopp1)
+    (%coal-ind-clone-pf-cache-slot-impl! st tok0 tok1 plan0 plan1 oopp0 oopp1 ple0 ple1)
     0))
 
 (def (expert-slab-coal-ind-close! st prog) => :void

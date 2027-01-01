@@ -402,6 +402,7 @@
     (vector tape nd povs)))
 
 (def (%compact-emuu-kv-plan-core! prog plan-u8 lo-op hi-op async?)
+  (gpu-prog-drain-pending-commit! prog)
   (if (or (not plan-u8) (< (u8vector-length plan-u8) +emmu-kv-plan-bytes+))
     (values -1 -1)
     (let ((pid (gpu-prog-resolve-pso! prog 1 "mg_kv_compact_tree" -1 0 0 0 0)))
@@ -434,6 +435,7 @@
                     (if use-a?
                       (begin
                         (gpu-prog-invalidate-emuu-kv-from! prog (if (or comp? (<= sp0 0)) 0 sp0))
+                        (gpu-prog-record-pending-commit! prog tk)
                         (values 0 tk))
                       (let ((wrc (gpu-prog-wait-ticket! prog tk)))
                         (when (= wrc 0)
@@ -448,6 +450,7 @@
 ;; into slot-1 `plan-buf-alt` (`[exit-op .. nops)`), compacting ALL attention layers
 ;; concurrently inside ONE barrier-free `MTLDispatchTypeConcurrent` command buffer.
 (def (gpu-prog-compact-emuu-kv-dual-plan! prog prefix-plan-u8 tail-plan-u8 (exit-op : :fixnum))
+  (gpu-prog-drain-pending-commit! prog)
   (let* ((ops (%ensure-ops-vec! prog)) (nops (vector-length ops))
          (b0  (gpu-program-plan-buf prog)) (b1 (gpu-program-plan-buf-alt prog)))
     (cond
@@ -531,6 +534,7 @@
   (void))
 
 (def (gpu-prog-recur-snapshot! prog)
+  (gpu-prog-drain-pending-commit! prog)
   (%ensure-recur-scanned! prog)
   (let ((ple (gpu-program-ple prog)))
     (when ple
@@ -541,12 +545,14 @@
   (%submit-recur-copy! prog #t #f))
 
 (def (gpu-prog-recur-restore! prog)
+  (gpu-prog-drain-pending-commit! prog)
   (%ensure-recur-scanned! prog)
   (%ple-restore-host! prog)
   (let ((ro-m (gpu-program-wave-gdn-readonly? prog)))
     (%submit-recur-copy! prog #f (and ro-m (not (equal? ro-m 0))))))
 
 (def (%run-recur-replay-core! prog n-acc include-restore? (plan-u8-opt #f) (needs-compact? #f) (save-snap? #f) (async? #f))
+  (gpu-prog-drain-pending-commit! prog)
   (%ensure-recur-scanned! prog)
   (when include-restore? (%ple-restore-host! prog))
   (cond
@@ -636,22 +642,18 @@
                  (set! (ple-host-state-x-tm2 ple) (ple-host-state-x-tm1 ple))
                  (set! (ple-host-state-x-tm1 ple) (s32vector-ref wtoks b)))))
            (set! (gpu-program-wave-gdn-readonly? prog) 0))
+         (when (and use-a? (= rc 0) (>= tk 0)) (gpu-prog-record-pending-commit! prog tk))
          (if async? (values rc (if (and use-a? (= rc 0)) tk -1)) rc))))))
 
 (def (gpu-prog-recur-replay! prog n-acc (plan-u8-opt #f) (needs-compact? #f))
   (%run-recur-replay-core! prog n-acc #f plan-u8-opt needs-compact?))
-
 (def (gpu-prog-recur-restore-and-replay! prog n-acc)
   (%run-recur-replay-core! prog n-acc #t #f #f))
 
-;; Single-CB fused tree/partial wave commit: combines `mg_kv_compact_tree` +
-;; recurrent restore/snapshot blits + recurrent replay into ONE submitted tape.
-;; When `async? = #t` and `plan-buf-alt` is distinct from `plan-buf`, stages the
-;; commit plan into `plan-buf-alt`, submits asynchronously onto Metal's serial
-;; FIFO queue, updates host state immediately, and returns `(values 0 tk)` so
-;; host CPU work + next-wave slot-0 staging overlap with GPU commit (`0-ULP`!).
+;; Single-CB fused tree/partial wave commit (`plan-buf-alt` async overlap when `async? = #t`).
 (def (%commit-wave-1cb-core! prog n-acc include-restore? plan-u8-opt needs-compact? run-replay?
                              save-snap-before-replay? async?)
+  (gpu-prog-drain-pending-commit! prog)
   (%ensure-recur-scanned! prog)
   (let* ((do-cmp? (and needs-compact? plan-u8-opt (>= (u8vector-length plan-u8-opt) +emmu-kv-plan-bytes+)))
          (do-rep? (and run-replay? (> n-acc 0) (pair? (gpu-program-recur-entries prog)))))
@@ -778,6 +780,7 @@
                      (set! (ple-host-state-x-tm2 ple) (ple-host-state-x-tm1 ple))
                      (set! (ple-host-state-x-tm1 ple) (s32vector-ref wtoks idx))))))
              (set! (gpu-program-wave-gdn-readonly? prog) 0))
+           (when (and use-a? (= rc 0) (>= tk 0)) (gpu-prog-record-pending-commit! prog tk))
            (values rc (if (and use-a? (= rc 0)) tk -1))))))))
 
 (def (gpu-prog-commit-wave-1cb! prog n-acc include-restore? plan-u8-opt needs-compact? run-replay?

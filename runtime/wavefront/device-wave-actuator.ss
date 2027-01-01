@@ -531,6 +531,7 @@
                              (gpu-prog-commit-wave-1cb! prog na inc-rst? plan-u8 ncmp? run-rep? save-snap?))
         .commit-wave-1cb-async!: (lambda (na inc-rst? plan-u8 ncmp? run-rep? (save-snap? #f))
                                    (gpu-prog-commit-wave-1cb-async! prog na inc-rst? plan-u8 ncmp? run-rep? save-snap?))
+        .drain-pending-commit!:  (lambda () (gpu-prog-drain-pending-commit! prog))
         .advance-ple-host!: (lambda () (gpu-prog-advance-ple-host! prog))
         .step!:            (lambda (tok temp seed meta4)
                              (let ((md (and (atomic-box-ref moe-on?) (fl<= (exact->inexact temp) 0.0) (atomic-box-ref moe-drv))))

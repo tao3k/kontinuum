@@ -15,6 +15,7 @@
                  gpu-program-moe-tmp-buf gpu-program-moe-tmp-buf-set!
                  gpu-prog-alloc-raw-buf! gpu-prog-free-buf!
                  gpu-program-stage-slot gpu-prog-set-stage-slot! gpu-prog-runtime-bufs
+                 gpu-prog-ple-slot-pair
                  gpu-program-last-plan-linear? gpu-program-last-plan-linear?-set!
                  gpu-program-wave-save-recur-in? gpu-program-wave-save-recur-in?-set!
                  gpu-program-wave-gdn-readonly? gpu-program-wave-gdn-readonly?-set!
@@ -85,6 +86,23 @@
       thunk
       (lambda () (graph-tape-run-pre-submit! tenc 0 nops 1 0 #t 0)))
     (thunk)))
+
+(def (%slot-rebind-swaps prog (tok0 : :fixnum) (tok1 : :fixnum)
+                         (plan0 : :fixnum) (plan1 : :fixnum)
+                         (oopp0 : :fixnum) (oopp1 : :fixnum)) => :list
+  (let* ((base  (list (cons tok0 tok1) (cons plan0 plan1)))
+         (witho (if (and (fx>= oopp0 0) (fx>= oopp1 0))
+                  (cons (cons oopp0 oopp1) base)
+                  base))
+         (ple-p (gpu-prog-ple-slot-pair prog)))
+    (if (and (pair? ple-p)
+             (fixnum? (car ple-p)) (fixnum? (cdr ple-p))
+             (fx>= (car ple-p) 0) (fx>= (cdr ple-p) 0)
+             (not (fx= (car ple-p) (cdr ple-p)))
+             (not (or (fx= (car ple-p) tok1) (fx= (car ple-p) plan1) (fx= (car ple-p) oopp1)
+                      (fx= (cdr ple-p) tok0) (fx= (cdr ple-p) plan0) (fx= (cdr ple-p) oopp0))))
+      (cons ple-p witho)
+      witho)))
 
 (def (%prewarm-prewired-moe-tapes-impl! prog (tenc : graph-tape-encoder) drv
                                         with-super32-fn batch-cap-fn clone-eligible?-fn
@@ -256,10 +274,7 @@
                            (plan1 (:- (vector-ref rb1 1) :fixnum))
                            (oopp1 (:- (vector-ref rb1 8) :fixnum))
                            (ht    (graph-tape-encoder-tape-cache tenc))
-                           (swaps (let ((base (list (cons tok0 tok1) (cons plan0 plan1))))
-                                    (if (and (fx>= oopp0 0) (fx>= oopp1 0))
-                                      (cons (cons oopp0 oopp1) base)
-                                      base)))
+                           (swaps (%slot-rebind-swaps prog tok0 tok1 plan0 plan1 oopp0 oopp1))
                            (to-add '()))
                       (hash-for-each
                         (lambda (k tpl)
@@ -271,7 +286,7 @@
                                        tok0 tok1 plan0 plan1 oopp0 oopp1))
                             (let ((k1 (let rep ((xs k) (i 0))
                                         (cond ((null? xs) '())
-                                              ((fx= i 10) (cons tok1 (cdr xs)))
+                                              ((fx= i 12) (cons tok1 (cdr xs)))
                                               (else (cons (car xs) (rep (cdr xs) (fx+ i 1))))))))
                               (unless (hash-get ht k1)
                                 (set! to-add
@@ -351,10 +366,7 @@
                                        (tok1  (:- (vector-ref rb1 0) :fixnum))
                                        (plan1 (:- (vector-ref rb1 1) :fixnum))
                                        (oopp1 (:- (vector-ref rb1 8) :fixnum))
-                                       (swaps (let ((base (list (cons tok0 tok1) (cons plan0 plan1))))
-                                                (if (and (fx>= oopp0 0) (fx>= oopp1 0))
-                                                  (cons (cons oopp0 oopp1) base)
-                                                  base)))
+                                       (swaps (%slot-rebind-swaps prog tok0 tok1 plan0 plan1 oopp0 oopp1))
                                        (to-add '()))
                                   (hash-for-each
                                     (lambda (k ent)
@@ -498,8 +510,7 @@
                          (plan1 (:- (vector-ref rb1 1) :fixnum))
                          (oopp1 (:- (vector-ref rb1 8) :fixnum))
                          (ht    (graph-tape-encoder-tape-cache tenc))
-                         (swaps (let ((base (list (cons tok0 tok1) (cons plan0 plan1))))
-                                  (if (and (fx>= oopp0 0) (fx>= oopp1 0)) (cons (cons oopp0 oopp1) base) base)))
+                         (swaps (%slot-rebind-swaps prog tok0 tok1 plan0 plan1 oopp0 oopp1))
                          (to-add '()))
                     (hash-for-each
                       (lambda (k tpl)
@@ -511,7 +522,7 @@
                                      tok0 tok1 plan0 plan1 oopp0 oopp1))
                           (let ((k1 (let rep ((xs k) (i 0))
                                       (cond ((null? xs) '())
-                                            ((fx= i 10) (cons tok1 (cdr xs)))
+                                            ((fx= i 12) (cons tok1 (cdr xs)))
                                             (else (cons (car xs) (rep (cdr xs) (fx+ i 1))))))))
                             (unless (hash-get ht k1)
                               (set! to-add (cons (cons k1 (graph-tape-clone-template-with-dag! tpl swaps)) to-add))))))

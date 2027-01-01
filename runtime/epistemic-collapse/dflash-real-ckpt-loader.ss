@@ -30,6 +30,7 @@
   dflash-src-read-f32v
   dflash-src-upload-raw-bf16!
   dflash-src-upload-q4gpu!
+  dflash-src-upload-q4gpu-async!
   dflash-pack-any-lmhead-q4gpu!
   dflash-stash-b1-tap-async!
   dflash-sample-tap-hamming-64!
@@ -224,9 +225,10 @@
 
 ;; Fast GPU-side BF16/F16 -> Q4_0 -> Q4_0_GPU uploader (`~10 ms` total for 430M params!).
 ;; Falls back transparently to CPU `Q4_0` on small/F32 synthetic PBT tensors.
-(def (dflash-src-upload-q4gpu! prog (src : dflash-st-source) (entries : :list)
-                               (pk? : :boolean) (p-bf16-q4 : :fixnum) (p-pack : :fixnum)
-                               (bf16-tmp : :fixnum) (q4-tmp : :fixnum) (tape : :u8vector)) => :fixnum
+(def (%dflash-src-upload-q4gpu-core! prog (src : dflash-st-source) (entries : :list)
+                                     (pk? : :boolean) (p-bf16-q4 : :fixnum) (p-pack : :fixnum)
+                                     (bf16-tmp : :fixnum) (q4-tmp : :fixnum) (tape : :u8vector)
+                                     (async? : :boolean))
   (let* ((e0    (:- (car entries) safetensors-tensor-entry))
          (dt    (safetensors-tensor-entry-dtype e0))
          (K     (:- (cadr (safetensors-tensor-entry-shape e0)) :fixnum))
@@ -265,30 +267,45 @@
             `((2 ,(u32s->u8v-le (list N-tot))) (3 ,(u32s->u8v-le (list K)))))
           (set! ci (fx+ ci 1)))
         (let ((tk (gpu-prog-submit-tape! prog tape ci)))
-          (when (fx>= tk 0) (gpu-prog-wait-ticket! prog tk))
-          (gpu-prog-release-tickets! prog))
-        out-b)
+          (if async?
+            (values out-b tk)
+            (begin
+              (when (fx>= tk 0) (gpu-prog-wait-ticket! prog tk))
+              (gpu-prog-release-tickets! prog)
+              (values out-b -1)))))
       ;; Fallback for synthetic in-memory / F32 / small-K PBT buffers
-      (let ((u8 (dflash-st-source-u8-opt src)))
-        (if (u8vector? u8)
-          (if (null? (cdr entries))
-            (dflash-upload-matrix! prog u8 e0 pk? p-pack q4-tmp tape)
-            (dflash-upload-concat! prog u8 entries pk? p-pack q4-tmp tape))
-          (let* ((tot (* N-tot (eagle-qrow-bytes K +eagle-dt-q4-0+)))
-                 (cat (make-u8vector tot 0)))
-            (let lp ((es entries) (o 0))
-              (when (pair? es)
-                (let* ((te (:- (car es) safetensors-tensor-entry))
-                       (sl (dflash-src-read-slice src (safetensors-tensor-entry-data-off te) (safetensors-tensor-entry-byte-len te)))
-                       (e1 (make-safetensors-tensor-entry (safetensors-tensor-entry-name te) (safetensors-tensor-entry-dtype te)
-                             (safetensors-tensor-entry-shape te) 0 (safetensors-tensor-entry-byte-len te))))
-                  (lp (cdr es) (safetensors-quantize-matrix-q4! sl e1 cat o)))))
-            (dflash-alloc-u8! prog cat)))))))
+      (let* ((u8 (dflash-st-source-u8-opt src))
+             (bid
+               (if (u8vector? u8)
+                 (if (null? (cdr entries))
+                   (dflash-upload-matrix! prog u8 e0 pk? p-pack q4-tmp tape)
+                   (dflash-upload-concat! prog u8 entries pk? p-pack q4-tmp tape))
+                 (let* ((tot (* N-tot (eagle-qrow-bytes K +eagle-dt-q4-0+)))
+                        (cat (make-u8vector tot 0)))
+                   (let lp ((es entries) (o 0))
+                     (when (pair? es)
+                       (let* ((te (:- (car es) safetensors-tensor-entry))
+                              (sl (dflash-src-read-slice src (safetensors-tensor-entry-data-off te) (safetensors-tensor-entry-byte-len te)))
+                              (e1 (make-safetensors-tensor-entry (safetensors-tensor-entry-name te) (safetensors-tensor-entry-dtype te)
+                                    (safetensors-tensor-entry-shape te) 0 (safetensors-tensor-entry-byte-len te))))
+                         (lp (cdr es) (safetensors-quantize-matrix-q4! sl e1 cat o)))))
+                   (dflash-alloc-u8! prog cat)))))
+        (values bid -1)))))
 
-;; Universal GGUF-dtype-agnostic ranked shortlist LM-Head -> `Q4_0_GPU` packer (`~12 ms` once!):
-;; Dequantizes chunks of `frspec-ids` from ANY target `W_lm` (`Q6_K`, `Q4_0`, `Q4_K`, `IQ4_XS`,
-;; `Q8_0`, `F16`, `BF16`) via existing `mg_embed_gather_b` (scale `1.0`) -> `mg_dflash_f32_to_q4_0`
-;; -> `mg_pack_q4_gpu_tile`, reusing caller's transient `f32-tmp` & `q4-tmp` buffers!
+(def (dflash-src-upload-q4gpu! prog (src : dflash-st-source) (entries : :list)
+                               (pk? : :boolean) (p-bf16-q4 : :fixnum) (p-pack : :fixnum)
+                               (bf16-tmp : :fixnum) (q4-tmp : :fixnum) (tape : :u8vector)) => :fixnum
+  (let-values (((bid _tk) (%dflash-src-upload-q4gpu-core! prog src entries pk? p-bf16-q4 p-pack bf16-tmp q4-tmp tape #f)))
+    bid))
+
+(def (dflash-src-upload-q4gpu-async! prog (src : dflash-st-source) (entries : :list)
+                                     (pk? : :boolean) (p-bf16-q4 : :fixnum) (p-pack : :fixnum)
+                                     (bf16-tmp : :fixnum) (q4-tmp : :fixnum) (tape : :u8vector))
+  (%dflash-src-upload-q4gpu-core! prog src entries pk? p-bf16-q4 p-pack bf16-tmp q4-tmp tape #t))
+
+;; Universal GGUF-dtype-agnostic ranked shortlist LM-Head -> `Q4_0_GPU` packer (`1 CB`, 0-ULP):
+;; Uploads all `K_fr` shortlist IDs once, then fuses ALL `mg_embed_gather_b` (per-chunk byte-offset
+;; `off*4`) -> `mg_dflash_f32_to_q4_0` chunks PLUS final `mg_pack_q4_gpu_tile` into ONE single CB!
 (def (dflash-pack-any-lmhead-q4gpu! prog (lm-wid : :fixnum) (lm-dtype : :fixnum)
                                     (fr-ids : :u32vector) (K-fr : :fixnum) (H : :fixnum)
                                     (p-embed : :fixnum) (p-f32-q4 : :fixnum) (p-pack : :fixnum)
@@ -298,34 +315,36 @@
          (chunk     (fxmax 64 (fx* (fxquotient chunk-max 64) 64)))
          (out-nb    (* (%cdiv K-fr 32) (fxquotient H 64) 1152))
          (fbid      (gpu-prog-alloc-raw-buf! prog (fxmax 16 out-nb) 0))
-         (tbid      (gpu-prog-alloc-raw-buf! prog (fxmax 16 (fx* chunk 4)) 0))
-         (tbuf      (make-u32vector chunk 0))
+         (tbid      (gpu-prog-alloc-raw-buf! prog (fxmax 16 (fx* K-fr 4)) 0))
          (w-h       (bitwise-ior +dev-buf-weight+ lm-wid)))
     (if (or (fx< fbid 0) (fx< tbid 0))
-      -1
-      (begin
+      (begin (when (fx>= fbid 0) (gpu-prog-free-buf! prog fbid))
+             (when (fx>= tbid 0) (gpu-prog-free-buf! prog tbid))
+             -1)
+      (let* ((n-chunks (%cdiv K-fr chunk))
+             (n-disp   (fx+ (fx* n-chunks 2) 1))
+             (need-nb  (fx* n-disp 256))
+             (sub-tape (if (fx>= (u8vector-length tape) need-nb) tape (make-u8vector need-nb 0)))
+             (ci       0))
+        (gpu-prog-write-u32! prog tbid 0 fr-ids K-fr)
         (let lp ((off 0))
           (when (fx< off K-fr)
             (let ((c (fxmin chunk (fx- K-fr off))))
-              (do ((i 0 (fx+ i 1))) ((fx>= i c))
-                (u32vector-set! tbuf i (u32vector-ref fr-ids (fx+ off i))))
-              (gpu-prog-write-u32! prog tbid 0 tbuf c)
-              (pack-gpu-dispatch-256b! tape 0 +dev-disp-threads+ p-embed H c 1 256 1 1
-                `((0 ,w-h) (1 ,(%h-dev f32-tmp)) (2 ,(%h-dev tbid)))
+              (pack-gpu-dispatch-256b! sub-tape ci +dev-disp-threads+ p-embed H c 1 256 1 1
+                `((0 ,w-h) (1 ,(%h-dev f32-tmp)) (2 ,(%h-dev tbid) ,(fx* off 4)))
                 `((3 ,(u32s->u8v-le (list c))) (4 ,(u32s->u8v-le (list H)))
                   (5 ,(u32s->u8v-le (list lm-dtype))) (6 ,(u32s->u8v-le '(1)))
                   (7 ,(f32->u8v-le 1.0))))
-              (pack-gpu-dispatch-256b! tape 1 +dev-disp-tg+ p-f32-q4 (%cdiv c 4) (fxquotient H 32) 1 128 1 1
+              (pack-gpu-dispatch-256b! sub-tape (fx+ ci 1) +dev-disp-tg+ p-f32-q4 (%cdiv c 4) (fxquotient H 32) 1 128 1 1
                 `((0 ,(%h-dev f32-tmp)) (1 ,(%h-dev q4-tmp)))
                 `((2 ,(u32s->u8v-le (list c))) (3 ,(u32s->u8v-le (list H))) (4 ,(u32s->u8v-le (list off)))))
-              (let ((tk (gpu-prog-submit-tape! prog tape 2)))
-                (when (fx>= tk 0) (gpu-prog-wait-ticket! prog tk))
-                (gpu-prog-release-tickets! prog))
+              (set! ci (fx+ ci 2))
               (lp (fx+ off c)))))
-        (pack-gpu-dispatch-256b! tape 0 +dev-disp-tg+ p-pack (%cdiv K-fr 32) (fxquotient H 64) 1 128 1 1
+        (pack-gpu-dispatch-256b! sub-tape ci +dev-disp-tg+ p-pack (%cdiv K-fr 32) (fxquotient H 64) 1 128 1 1
           `((0 ,(%h-dev q4-tmp)) (1 ,(%h-dev fbid)))
           `((2 ,(u32s->u8v-le (list K-fr))) (3 ,(u32s->u8v-le (list H)))))
-        (let ((tk (gpu-prog-submit-tape! prog tape 1)))
+        (set! ci (fx+ ci 1))
+        (let ((tk (gpu-prog-submit-tape! prog sub-tape ci)))
           (when (fx>= tk 0) (gpu-prog-wait-ticket! prog tk))
           (gpu-prog-release-tickets! prog))
         (gpu-prog-free-buf! prog tbid)

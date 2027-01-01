@@ -84,22 +84,28 @@
         (lp (fx+ i 1) (if (or (fx= k0 0) (fx= k0 1) (fx= k0 2)) (fx+ c 1) c))))))
 
 ;; O(nd) bijective handle-rebind clone across double-buffered `stage-slot = 0 -> 1`:
-;; clones every cached concurrent-DAG AMX prefill template from `(tok0, plan0, oopp0)`
-;; to `(tok1, plan1, oopp1)` so Turn-1/streaming slot flips hit 100% warm cache (< 0.2 ms)
+;; clones every cached concurrent-DAG AMX prefill template from `(tok0, plan0, oopp0, ple0)`
+;; to `(tok1, plan1, oopp1, ple1)` so Turn-1/streaming slot flips hit 100% warm cache (< 0.2 ms)
 ;; instead of paying a ~210 ms cold compile! Returns count of cloned cache entries.
 (def (%coal-ind-clone-pf-cache-slot-impl!
        st (tok0 : :fixnum) (tok1 : :fixnum)
        (plan0 : :fixnum) (plan1 : :fixnum)
-       (oopp0 : :fixnum) (oopp1 : :fixnum)) => :fixnum
+       (oopp0 : :fixnum) (oopp1 : :fixnum)
+       (ple0 : :fixnum := -1) (ple1 : :fixnum := -1)) => :fixnum
   (let ((b (concurrent-table-ref +coal-pf-cache+ st #f)))
     (if (not (vector? b))
       0
       (let* ((box   (:- b :vector))
              (ht    (vector-ref box 0))
-             (swaps (let ((base (list (cons tok0 tok1) (cons plan0 plan1))))
-                      (if (and (fx>= oopp0 0) (fx>= oopp1 0))
-                        (cons (cons oopp0 oopp1) base)
-                        base)))
+             (swaps (let* ((base  (list (cons tok0 tok1) (cons plan0 plan1)))
+                           (witho (if (and (fx>= oopp0 0) (fx>= oopp1 0))
+                                    (cons (cons oopp0 oopp1) base)
+                                    base)))
+                      (if (and (fx>= ple0 0) (fx>= ple1 0) (not (fx= ple0 ple1))
+                               (not (or (fx= ple0 tok1) (fx= ple0 plan1) (fx= ple0 oopp1)
+                                        (fx= ple1 tok0) (fx= ple1 plan0) (fx= ple1 oopp0))))
+                        (cons (cons ple0 ple1) witho)
+                        witho)))
              (to-add '()))
         (hash-for-each
           (lambda (k ent)

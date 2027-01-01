@@ -764,11 +764,14 @@
                       (let* ((rb1   (gpu-prog-runtime-bufs prog))
                              (tok1  (:- (vector-ref rb1 0) :fixnum))
                              (plan1 (:- (vector-ref rb1 1) :fixnum))
-                             (oopp1 (:- (vector-ref rb1 8) :fixnum)))
+                             (oopp1 (:- (vector-ref rb1 8) :fixnum))
+                             (ple-p (gpu-prog-ple-slot-pair prog))
+                             (ple0  (if (and (pair? ple-p) (fixnum? (car ple-p))) (:- (car ple-p) :fixnum) -1))
+                             (ple1  (if (and (pair? ple-p) (fixnum? (cdr ple-p))) (:- (cdr ple-p) :fixnum) -1)))
                         (set! ncmp
                           (fx+ ncmp
                                (expert-slab-coal-ind-clone-pf-cache-slot!
-                                 cs tok0 tok1 plan0 plan1 oopp0 oopp1))))))
+                                 cs tok0 tok1 plan0 plan1 oopp0 oopp1 ple0 ple1))))))
                   ncmp))
               (lambda () (gpu-prog-set-stage-slot! prog old-s)))))))))
 (def (pre-wired-expert-slab-driver-quiescent-promote! drv (max-per-layer : :fixnum := 4)) => :fixnum

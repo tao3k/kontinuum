@@ -208,6 +208,7 @@
         "spec-memo-index"
         "spec-orchestrator"
         "superwave-pure-ops"
+        "tier-disk-store-io"
         "tier-disk-store"
         "transport-single-flight"
         "types"
@@ -227,6 +228,7 @@
               (extra-inputs: ("runtime/emmu-kv/features/tensor-abi/protocols/platform-hardware-catalog.json")))
         "delc-jtms-superposition"
         "lazy-expert-hot-reload"
+        "moe-strata-policy"
         "moe-strata-engine"
         "offheap-tcp-server"
         "features/serving-lifecycle-governor/objects"

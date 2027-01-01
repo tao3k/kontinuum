@@ -62,6 +62,7 @@
   gpu-prog-write-u8! gpu-prog-write-u32! gpu-prog-write-f32!
   gpu-prog-read-u8! gpu-prog-read-u32! gpu-prog-read-f32!
   gpu-prog-submit-tape! gpu-prog-poll-ticket gpu-prog-wait-ticket! gpu-prog-release-tickets!
+  gpu-prog-record-pending-commit! gpu-prog-drain-pending-commit!
   ;; Shader library & PSO registry (100% Scheme-owned)
   gpu-prog-load-library! gpu-prog-register-amx-pso! gpu-prog-compile-pso! gpu-prog-resolve-pso!
   ;; Pure-Scheme wave state, cursors & companion wave-layer hooks
@@ -218,9 +219,16 @@
 (def (gpu-prog-set-suppress-mmap-advise! prog flag?) (%gpu-prog-suppress-advise-set! prog flag?))
 
 (def +ple-alt-target-bufs+ (make-concurrent-table 16 eq? eq?-hash))
+(def +pending-commit-tks+  (make-concurrent-table 16 eq? eq?-hash))
+(def (gpu-prog-record-pending-commit! prog tk)
+  (if (>= tk 0) (concurrent-table-set! +pending-commit-tks+ prog tk) (concurrent-table-delete! +pending-commit-tks+ prog)) tk)
+(def (gpu-prog-drain-pending-commit! prog)
+  (let ((tk (concurrent-table-ref +pending-commit-tks+ prog -1)))
+    (if (< tk 0) 0 (begin (concurrent-table-delete! +pending-commit-tks+ prog) (gpu-prog-wait-ticket! prog tk)))))
 
 (def (gpu-prog-close! prog)
   (when (and prog (gpu-program-dev prog))
+    (gpu-prog-drain-pending-commit! prog)
     (%gpu-prog-clear-tables! prog)
     (%detach-gpu-prog-wake-pipe! prog (gpu-program-dev prog))
     (let ((ple-pair (concurrent-table-ref +ple-alt-target-bufs+ prog #f)))
@@ -484,7 +492,7 @@
 
 (def (gpu-prog-poll-ticket prog tk) (blind-gpu-dev-poll-ticket (gpu-program-dev prog) tk))
 (def (gpu-prog-wait-ticket! prog tk) (%gpu-prog-wake-wait-ticket! prog (gpu-program-dev prog) tk))
-(def (gpu-prog-release-tickets! prog) (blind-gpu-dev-release-tickets! (gpu-program-dev prog)))
+(def (gpu-prog-release-tickets! prog) (gpu-prog-drain-pending-commit! prog) (blind-gpu-dev-release-tickets! (gpu-program-dev prog)))
 
 ;; -------------------------------------------------------------------------
 ;; 3. Pure-Scheme Shader Library & PSO Registry
@@ -533,6 +541,7 @@
 ;; -------------------------------------------------------------------------
 
 (def (gpu-prog-reset! prog)
+  (gpu-prog-drain-pending-commit! prog)
   (set! (gpu-program-pos prog) 0)
   (set! (gpu-program-emuu-kv-valid-prefix-floor prog) 0)
   (gpu-prog-bump-emuu-kv-write-epoch! prog)
@@ -727,9 +736,7 @@
 (def (gpu-prog-vocab-size prog) (gpu-program-vocab-size prog))
 (def (gpu-prog-has-recurrent? prog) (%ensure-recur-scanned! prog) (pair? (gpu-program-recur-entries prog)))
 (def (gpu-prog-has-ple? prog) (and (gpu-program-ple prog) #t))
-
-(def (gpu-prog-ple-slot-pair prog)
-  (concurrent-table-ref +ple-alt-target-bufs+ prog #f))
+(def (gpu-prog-ple-slot-pair prog) (concurrent-table-ref +ple-alt-target-bufs+ prog #f))
 
 (def (gpu-prog-active-ple-buf prog)
   (let ((ple (gpu-program-ple prog)))

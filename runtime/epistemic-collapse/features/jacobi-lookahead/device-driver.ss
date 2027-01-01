@@ -116,6 +116,7 @@
 (def (jacobi-device-driver-reset! (drv : jacobi-device-driver)
                                  (init-budget : :fixnum := 3)) => :void
   (using (d drv :- jacobi-device-driver)
+    (gpu-prog-drain-pending-commit! d.prog)
     (jacobi-planner-reset! d.planner init-budget)
     (emmu-kv-tree-reset! d.kv-tree)
     (do ((i 0 (fx+ i 1))) ((fx>= i 8)) (s32vector-set! d.hist-ring i -1))
@@ -549,13 +550,13 @@
                              (ncmp? (or (emmu-kv-commit-result-needs-compact? cres) (and trunc? (fx> n-acc 1))))
                              (new-p (if trunc? (fx+ pos0 n-acc) (emmu-kv-commit-result-new-spine-len cres)))
                              (need-rep? (and d.has-rec? (fx> eff-n 1) (or ro-gdn? (fx< n-acc eff-n)))))
-                    ;; Single-CB fused commit (`0 CBs` on full linear accept, `1 CB` on partial/tree!)
-                    ;; When open-span rewind is active under `ro-gdn?`, fold GDN `live -> snap` blits
-                    ;; directly into this single commit CB (`3 CB -> 2 CB`, `0-ULP` rewind fidelity!).
+                    ;; Single-CB async fused commit (`plan-buf-alt`): submits KV compact + GDN replay
+                    ;; onto Metal's serial FIFO queue so CPU host work (MoE stats, bigram harvest,
+                    ;; ROI update, DFlash/EAGLE grounding CB submission, FSA, SSE) overlaps GPU commit!
                     (if (or ncmp? need-rep?)
                       (begin
                         (gpu-prog-set-pos! prog pos0)
-                        (gpu-prog-commit-wave-1cb!
+                        (gpu-prog-commit-wave-1cb-async!
                           prog n-acc need-rep?
                           (emmu-kv-tree-state-plan-u8 st) ncmp? need-rep?
                           (and ro-gdn? (jacobi-device-save-snap-on-commit? d))))
