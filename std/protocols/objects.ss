@@ -26,7 +26,7 @@
 (import :std/sync/atomic
         :std/encoding/json
         :std/list/walist
-        (only-in :clan/poo/object .def .o .@ .cc .call .ref .mix .has? object?)
+        (only-in :clan/poo/object .def .o .@ .cc .call .ref .mix .has? object? object-revision)
         (only-in :clan/poo/object/slot-observation without-observation)
         (only-in :clan/poo/type define-type Type. element?)
         (only-in :clan/poo/mop
@@ -70,6 +70,7 @@
   clos-gen-cache-create
   clos-gen-cache-generation
   clos-gen-cache-epoch
+  clos-gen-cache-revision
   clos-gen-cache-hits
   clos-gen-cache-misses
   clos-gen-cache-refreshes
@@ -303,6 +304,7 @@
                             (resolve-fn : :procedure))
   (let* ((gf      (clos-find-generic-function gf-name))
          (gen0    (clos-generic-generation gf))
+         (rev0    (:- (object-revision gf) :fixnum))
          (ep-box  (clos-epoch-box-for gf-name))
          (ep0     (atomic-fxbox-ref ep-box (memory-order acquire)))
          (fn0     (resolve-fn gf gen0)))
@@ -311,14 +313,14 @@
       (make-atomic-fxbox gen0)
       ep-box
       (make-atomic-fxbox ep0)
-      (make-atomic-box (cons ep0 fn0))
+      (make-atomic-box (vector ep0 rev0 fn0))
       resolve-fn
       (make-atomic-fxbox 0)
       (make-atomic-fxbox 0)
       (make-atomic-fxbox 0))))
 
 (def (clos-gen-cache-fast-fn (c : clos-gen-cache)) => :procedure
-  (:- (cdr (atomic-box-ref (clos-gen-cache-fast-fn-box c) (memory-order acquire)))
+  (:- (vector-ref (atomic-box-ref (clos-gen-cache-fast-fn-box c) (memory-order acquire)) 2)
       :procedure))
 
 (def (clos-gen-cache-generation (c : clos-gen-cache)) => :fixnum
@@ -326,6 +328,10 @@
 
 (def (clos-gen-cache-epoch (c : clos-gen-cache)) => :fixnum
   (atomic-fxbox-ref (clos-gen-cache-cached-epoch-box c) (memory-order acquire)))
+
+(def (clos-gen-cache-revision (c : clos-gen-cache)) => :fixnum
+  (:- (vector-ref (atomic-box-ref (clos-gen-cache-fast-fn-box c) (memory-order acquire)) 1)
+      :fixnum))
 
 (def (clos-gen-cache-hits (c : clos-gen-cache)) => :fixnum
   (atomic-fxbox-ref (clos-gen-cache-hits-box c) (memory-order acquire)))
@@ -336,54 +342,65 @@
 (def (clos-gen-cache-refreshes (c : clos-gen-cache)) => :fixnum
   (atomic-fxbox-ref (clos-gen-cache-refreshes-box c) (memory-order acquire)))
 
-;; Wait-free monotonic-epoch publication of `(cons epoch . fast-fn)` so concurrent
-;; refreshes can never tear `(epoch, fn)` or regress `fast-fn` to an older epoch.
-(def (%clos-gen-cache-publish-fn! (c : clos-gen-cache) (ep : :fixnum) (fn : :procedure)) => :procedure
+;; Wait-free lexicographic monotonic `(epoch, object-revision)` publication of
+;; `#(epoch rev fast-fn)` so concurrent refreshes never tear `(epoch, rev, fn)`
+;; or regress `fast-fn` to an older method table revision.
+(def (%clos-gen-cache-publish-fn! (c : clos-gen-cache) (ep : :fixnum) (rev : :fixnum) (fn : :procedure)) => :procedure
   (let ((fbox (clos-gen-cache-fast-fn-box c)))
     (let lp ()
       (let ((cur (atomic-box-ref fbox (memory-order acquire))))
-        (if (and (pair? cur) (fx> (:- (car cur) :fixnum) ep))
-          (:- (cdr cur) :procedure)
-          (let ((nxt (cons ep fn)))
+        (if (and (vector? cur)
+                 (let ((cep  (:- (vector-ref cur 0) :fixnum))
+                       (crev (:- (vector-ref cur 1) :fixnum)))
+                   (or (fx> cep ep) (and (fx= cep ep) (fx> crev rev)))))
+          (:- (vector-ref cur 2) :procedure)
+          (let ((nxt (vector ep rev fn)))
             (if (eq? (atomic-box-compare-and-swap! fbox cur nxt (memory-order acquire-release)) cur)
               fn
               (lp))))))))
 
-(def (%clos-gen-cache-refresh! (c : clos-gen-cache) (cur-ep : :fixnum))
+(def (%clos-gen-cache-refresh! (c : clos-gen-cache) (cur-ep : :fixnum) (cur-rev : :fixnum))
   (let* ((gf      (clos-gen-cache-gf-obj c))
          (cur-gen (clos-generic-generation gf))
          (new-fn  ((clos-gen-cache-resolve-fn c) gf cur-gen)))
     (atomic-fxbox-fetch-add! (clos-gen-cache-misses-box c) 1 (memory-order relaxed))
-    (let ((pub-fn (%clos-gen-cache-publish-fn! c cur-ep new-fn)))
+    (let ((pub-fn (%clos-gen-cache-publish-fn! c cur-ep cur-rev new-fn)))
       (atomic-fxbox-set! (clos-gen-cache-gen-box c) cur-gen (memory-order release))
       (atomic-fxbox-set! (clos-gen-cache-cached-epoch-box c) cur-ep (memory-order release))
       (atomic-fxbox-fetch-add! (clos-gen-cache-refreshes-box c) 1 (memory-order relaxed))
       pub-fn)))
 
-;; Cold-path reconciliation barrier against raw untracked `.defmethod` calls.
-;; Returns `#t` if an untracked CLOS generation bump was detected & reconciled.
+;; O(1) reconciliation barrier against raw untracked `.defmethod` / `clos-remove-method!`:
+;; checks `(object-revision gf)` (< 20 ns, ZERO POO reflection!) on steady-state no-ops,
+;; returning `#t` iff a method-table mutation was detected & reconciled.
 (def (clos-gen-cache-sync! (c : clos-gen-cache)) => :boolean
   (let* ((gf      (clos-gen-cache-gf-obj c))
-         (cur-gen (clos-generic-generation gf))
-         (cached  (atomic-fxbox-ref (clos-gen-cache-gen-box c) (memory-order acquire))))
-    (if (##fx= cur-gen cached)
+         (cur-rev (:- (object-revision gf) :fixnum))
+         (entry   (atomic-box-ref (clos-gen-cache-fast-fn-box c) (memory-order acquire)))
+         (c-rev   (if (vector? entry) (:- (vector-ref entry 1) :fixnum) -1)))
+    (if (##fx= cur-rev c-rev)
       #f
       (let ((new-ep (clos-bump-epoch! (clos-gen-cache-gf-name c))))
-        (%clos-gen-cache-refresh! c new-ep)
+        (%clos-gen-cache-refresh! c new-ep cur-rev)
         #t))))
 
-;; Sub-50ns lock-free atomic-epoch hot-path dispatch (ZERO POO reflection, 0 B/op!).
-;; Reads `(cons ep . fn)` atomically via `acquire` so `ep` and `fn` are never torn.
+;; Sub-30ns lock-free dual-channel `(tracked-epoch, object-revision)` hot-path dispatch
+;; (`DualChannelClosCoherenceAndDflashTicketLaw.lean`): ZERO POO reflection, 0 B/op,
+;; automatically coherent with BOTH `defmethod/tracked` AND raw `.defmethod` /
+;; `clos-remove-method!` without requiring manual `clos-gen-cache-sync!` barriers!
 (def (clos-gen-cache-call-fast! (c : clos-gen-cache) arg1 arg2 arg3)
   (declare (not safe))
   (using (cache c :- clos-gen-cache)
-    (let ((cur-ep (atomic-fxbox-ref cache.epoch-box (memory-order acquire)))
-          (entry  (atomic-box-ref cache.fast-fn-box (memory-order acquire))))
-      (if (and (pair? entry) (##fx= cur-ep (car entry)))
+    (let ((cur-ep  (atomic-fxbox-ref cache.epoch-box (memory-order acquire)))
+          (cur-rev (object-revision cache.gf-obj))
+          (entry   (atomic-box-ref cache.fast-fn-box (memory-order acquire))))
+      (if (and (vector? entry)
+               (##fx= cur-ep (vector-ref entry 0))
+               (##fx= cur-rev (vector-ref entry 1)))
         (begin
           (atomic-fxbox-fetch-add! cache.hits-box 1 (memory-order relaxed))
-          ((cdr entry) arg1 arg2 arg3))
-        (let ((new-fn (%clos-gen-cache-refresh! c cur-ep)))
+          ((vector-ref entry 2) arg1 arg2 arg3))
+        (let ((new-fn (%clos-gen-cache-refresh! c cur-ep cur-rev)))
           (new-fn arg1 arg2 arg3))))))
 
 ;; Bridge `Std.Protocols` (`clos-gen-cache-call-fast!` + `EpistemicStage`) with

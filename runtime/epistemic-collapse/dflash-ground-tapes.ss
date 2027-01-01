@@ -308,7 +308,10 @@
                                      (cur e.clean-ground-ms-ewma))
                                 (set! e.clean-ground-ms-ewma
                                   (if (fl<= cur 0.01) gms (fl+ (fl* 0.75 cur) (fl* 0.25 gms)))))))
-                          (set! e.pending-ground-tk last-tk)))
+                          (begin
+                            (when (fx>= e.pending-ground-tk 0)
+                              (gpu-prog-wait-ticket! e.prog e.pending-ground-tk))
+                            (set! e.pending-ground-tk last-tk))))
                       (unless acc-nodes
                         (set! e.pending-prefill-rows 0)
                         (set! e.pending-prefill-end-pos -1))
@@ -322,7 +325,10 @@
                           (if (fx< tk 0)
                             (begin
                               (when (fx>= last-tk 0)
-                                (gpu-prog-wait-ticket! e.prog last-tk)
+                                (gpu-prog-wait-ticket! e.prog last-tk))
+                              (when (fx>= e.pending-ground-tk 0)
+                                (gpu-prog-wait-ticket! e.prog e.pending-ground-tk))
+                              (when (or (fx>= last-tk 0) (fx>= e.pending-ground-tk 0))
                                 (gpu-prog-release-tickets! e.prog))
                               (set! e.pending-ground-tk -1)
                               #f)

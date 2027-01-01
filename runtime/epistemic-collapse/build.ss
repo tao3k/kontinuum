@@ -117,6 +117,7 @@
         "speculative-draft-engine"
         "features/speculative-draft/objects"
         "features/speculative-draft/interface"
+        "trace-jit-cascade-policy"
         "trace-jit-wave-coupling"
         "epistemic-context-wave-coupling"
         "features/jacobi-lookahead/draft-federation-arbiter"

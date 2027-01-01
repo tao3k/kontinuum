@@ -9,6 +9,7 @@
   defbuild-script:
   (.o spec:
       '("types"
+        "ledger-slab-helpers"
         "ledger"
         "objects"
         "host-os-probe"

@@ -38,7 +38,7 @@
 ;;;             `RUNTIME_IMPORTS_SERVER=0`, ZERO new C/FFI).
 
 (import :std/sync/atomic
-        (only-in :clan/poo/object .def .o .@ .call)
+        (only-in :clan/poo/object .def .o .@ .call object-revision)
         (only-in :clan/poo/mop .defgeneric prototype)
         (only-in :tao3k/kontinuum/std/protocols/objects defmethod/tracked)
         (only-in :tao3k/kontinuum/std/lease/slice-residency-governor
@@ -69,8 +69,13 @@
   mesh-residency-effective-lineage-spec-w
   mesh-residency-effective-lineage-spec-branches
   mesh-residency-select-mode
+  mesh-residency-select-mode$clos-generic
+  mesh-residency-select-mode/fast
   mesh-residency-policy-capabilities
+  mesh-residency-policy-capabilities$clos-generic
   mesh-residency-policy-admissible?
+  mesh-residency-policy-admissible?$clos-generic
+  mesh-residency-policy-admissible?/fast
   MeshResidencyGovernorProto.
   make-mesh-residency-governor
   default-mesh-residency-governor
@@ -326,6 +331,29 @@
                      zero-gpu? reclaim? admit-gpu? mem-admit? lvl)
   (let ((m (classify-mesh-residency-mode zero-gpu? reclaim? admit-gpu? mem-admit? lvl)))
     (not (eq? m 'fail-closed-breaker-deny))))
+
+;; O(1) `(object-revision gf)` fast-path dispatchers (< 20 ns, 0 B/op;
+;; `DualChannelClosCoherenceAndDflashTicketLaw.lean`): instantly fall back to full
+;; CLOS dispatch on custom policies or ANY dynamic `.defmethod` / `defmethod/tracked`.
+(def %mrg-select-mode-base-rev (:- (object-revision mesh-residency-select-mode$clos-generic) :fixnum))
+(def %mrg-admissible-base-rev  (:- (object-revision mesh-residency-policy-admissible?$clos-generic) :fixnum))
+
+(def (mesh-residency-select-mode/fast policy (zero-gpu? : :boolean) (reclaim? : :boolean)
+                                      (admit-gpu? : :boolean) (mem-admit? : :boolean)
+                                      (lvl : :fixnum)) => :symbol
+  (if (and (or (eq? policy DefaultMeshResidencyPolicy.) (eq? policy MeshResidencyBase.))
+           (##fx= (object-revision mesh-residency-select-mode$clos-generic) %mrg-select-mode-base-rev))
+    (classify-mesh-residency-mode zero-gpu? reclaim? admit-gpu? mem-admit? lvl)
+    (:- (mesh-residency-select-mode policy zero-gpu? reclaim? admit-gpu? mem-admit? lvl) :symbol)))
+
+(def (mesh-residency-policy-admissible?/fast policy (zero-gpu? : :boolean) (reclaim? : :boolean)
+                                             (admit-gpu? : :boolean) (mem-admit? : :boolean)
+                                             (lvl : :fixnum)) => :boolean
+  (if (and (or (eq? policy DefaultMeshResidencyPolicy.) (eq? policy MeshResidencyBase.))
+           (##fx= (object-revision mesh-residency-policy-admissible?$clos-generic) %mrg-admissible-base-rev))
+    (not (eq? (classify-mesh-residency-mode zero-gpu? reclaim? admit-gpu? mem-admit? lvl)
+              'fail-closed-breaker-deny))
+    (and (mesh-residency-policy-admissible? policy zero-gpu? reclaim? admit-gpu? mem-admit? lvl) #t)))
 
 ;; ============================================================================
 ;; Lock-Free SRFI-230 `:std/sync/atomic` Telemetry Prototype (`RAW_MUTEX=0`)

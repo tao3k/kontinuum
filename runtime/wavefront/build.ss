@@ -139,6 +139,7 @@
         "oopp-graph-scanner"
         "oopp-wave-planner-core"
         "oopp-wave-planner"
+        "per-expert-sliced-tape-ops"
         "per-expert-sliced-driver"
         "persistent-megakernel-matcher"
         "gpu-weight-arena-plan"

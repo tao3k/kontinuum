@@ -7,9 +7,7 @@
 ;;; Context-Scoped Holographic Turn Trajectories (`trace-jit-wave-coupling.ss`).
 ;;; Pure Gerbil Scheme + POO/CLOS-MOP: ZERO C/FFI, ZERO `server/`, ZERO raw mutexes.
 
-(import (only-in :clan/poo/object .def .@)
-        (only-in :clan/poo/object/slot-observation without-observation)
-        (only-in :clan/poo/mop .defgeneric .defmethod)
+(import (only-in :clan/poo/object .def .@ object-revision)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/lease/holographic-branch-corouting-closure
         (only-in :tao3k/kontinuum/kernel/tile-schedule/ordered-egraph-cps-mimo
@@ -18,16 +16,21 @@
         :tao3k/kontinuum/runtime/wavefront/device-program
         "epistemic-trace-jit.ss"
         "cjk-trace-jit-tier.ss"
-        "holographic-scoped-trace-cache.ss")
+        "holographic-scoped-trace-cache.ss"
+        "trace-jit-cascade-policy.ss")
 
 (export
   +trace-jit-bridge-ring-cap+
   (struct-out trace-jit-wave-bridge)
   TraceJitCascadePolicy.
   trace-jit-maxwell-admit-lo?          trace-jit-maxwell-admit-lo?$clos-generic
+  trace-jit-maxwell-admit-lo?/fast
   trace-jit-select-cascade-proposal    trace-jit-select-cascade-proposal$clos-generic
+  trace-jit-select-cascade-proposal/fast
   trace-jit-canonical-mode?            trace-jit-canonical-mode?$clos-generic
+  trace-jit-canonical-mode?/fast
   trace-jit-normalize-token            trace-jit-normalize-token$clos-generic
+  trace-jit-normalize-token/fast
   trace-jit-model-fingerprint-from-graph
   trace-jit-linear-wave-cap
   trace-jit-tile-aligned-wave-width
@@ -55,131 +58,10 @@
   TraceJitWaveBridge.)
 
 (def +trace-jit-bridge-ring-cap+ 128)
-(def +bridge-fnv-offset+ 1469598103934665603)
-(def +bridge-fnv-mul+    1099511628211)
 
-(def (%fnv63-mix (h : :integer) (v : :integer)) => :integer
-  (bitwise-and (* (bitwise-xor h (bitwise-and v #xFFFFFFFF)) +bridge-fnv-mul+)
-               #x7FFFFFFFFFFFFFFF))
-
-;; Deterministically derive a 63-bit structural model fingerprint from a live
-;; `gpu-program` (op count, vocab size, recurrent/MoE/PLE flags, and first 24 op
-;; metadata headers). Zero hardcoded model names or host paths!
-(def (trace-jit-model-fingerprint-from-graph prog) => :integer
-  (if (not prog)
-    #x4B4F4E5430303031
-    (let* ((nops (gpu-prog-op-count prog))
-           (voc  (gpu-prog-vocab-size prog))
-           (rec  (if (gpu-prog-has-recurrent? prog) 1 0))
-           (moe  (if (gpu-program-has-moe? prog) 1 0))
-           (ple  (if (gpu-prog-has-ple? prog) 1 0))
-           (h0   (%fnv63-mix
-                   (%fnv63-mix
-                     (%fnv63-mix
-                       (%fnv63-mix (%fnv63-mix +bridge-fnv-offset+ nops) voc)
-                       rec)
-                     moe)
-                   ple))
-           (lim  (fxmin 24 nops))
-           (meta (make-u32vector 40 0)))
-      (let lp ((i 0 :- :fixnum) (h h0 :- :integer)) => :integer
-        (if (fx>= i lim)
-          h
-          (begin
-            (gpu-prog-read-op prog i meta)
-            (let lp2 ((j 0 :- :fixnum) (hj h :- :integer)) => :integer
-              (if (fx>= j 8)
-                (lp (fx+ i 1) hj)
-                (lp2 (fx+ j 1) (%fnv63-mix hj (u32vector-ref meta j)))))))))))
-
-;; Exact Lean-proved hardware wave-cap for a promoted linear macro-draft chain:
-;;   - MoE cold: `<= 8`; MoE hot: `<= 16`
-;;   - GDN recurrent linear chain (`save-rec = 1`, zero replay on full accept): `<= 16`
-;;   - Pure-attention dense AMX: `<= 32`
-(def (trace-jit-linear-wave-cap (has-rec? : :boolean)
-                                (has-moe? : :boolean)
-                                (hot? : :boolean)
-                                (room : :fixnum)) => :fixnum
-  (let ((hw (cond
-              (has-moe? (if hot? 16 8))
-              (has-rec? 16)
-              (else 32))))
-    (fxmax 1 (fxmin hw room))))
-
-;; AMX / Simdgroup `8x8` tile-aligned Trace-JIT wave width `B*`
-;; (`TileAlignedTraceJitWarmupSafety.lean` Theorems 2 & 3):
-;;   - Cold MoE: `8` (`mg_qmm_q4gpu_m8`, zero Coupon-Collector blowup)
-;;   - Dense / GDN / Hot MoE: `16` (`mg_qmm_q4gpu_m16`, zero dark-row waste)
-(def (trace-jit-tile-aligned-wave-width (has-rec? : :boolean)
-                                        (has-moe? : :boolean)
-                                        (hot? : :boolean := #f)) => :fixnum
-  (cond
-    (has-moe? (if hot? 16 8))
-    (has-rec? 16)
-    (else 16)))
-
-;; Hardware-derived tile-aligned cartridge span length `L* = B* - 1`:
-;; `15` for dense/GDN (`1 + 15 = B = 16`), `7` for cold MoE (`1 + 7 = B = 8`).
-(def (trace-jit-tile-aligned-span-len (has-rec? : :boolean)
-                                      (has-moe? : :boolean)
-                                      (hot? : :boolean := #f)) => :fixnum
-  (fx- (trace-jit-tile-aligned-wave-width has-rec? has-moe? hot?) 1))
-
-;; ============================================================================
-;; Open POO + CLOS-MOP Hierarchical Cascade Policy (`Lean Theorem 45`)
-;; ============================================================================
-
-(.def (TraceJitCascadePolicy. self [AlgorithmEngineBase. ReactiveConfigLensMixin.])
-  feature-name:           'decode-trace-jit-hierarchical-cascade-policy
-  implementation-name:    'longest-anchor-maxwell-gated-w6-w4-cascade
-  zero-ulp-exact?:        #t
-  hi-anchor-window:       6
-  lo-anchor-window:       4
-  lo-warmup-waves:        4
-  min-lo-accept-per-wave: 1.5
-  moe-allow-cold-lo4?:    #f)
-
-(.defgeneric trace-jit-maxwell-admit-lo? (policy lo-waves-exec lo-draft-acc has-moe? hot?))
-(.defgeneric trace-jit-select-cascade-proposal (policy hi-draft lo-draft maxwell-allow-lo?))
-(.defgeneric trace-jit-canonical-mode? (policy quotient-opt))
-(.defgeneric trace-jit-normalize-token (policy quotient-opt tok))
-
-(without-observation
-  (lambda ()
-    (.defmethod (engine-capabilities (e (prototype TraceJitCascadePolicy.)))
-      (qualifier policy-append)
-      '(non-prefix-relocatable-w6-w4-cascade
-        maxwell-demon-lo4-gate
-        quotient-normalized-anchor-cascade
-        mode-isolated-byzantine-gossip))
-
-    (.defmethod (trace-jit-canonical-mode? (p (prototype TraceJitCascadePolicy.)) quotient-opt)
-      (and (canonical-quotient-session? quotient-opt)
-           (quotient-session-active? (:- quotient-opt canonical-quotient-session))))
-
-    (.defmethod (trace-jit-normalize-token (p (prototype TraceJitCascadePolicy.)) quotient-opt tok)
-      (let ((t (fxmax 0 (:- tok :fixnum))))
-        (if (and (canonical-quotient-session? quotient-opt)
-                 (quotient-session-active? (:- quotient-opt canonical-quotient-session)))
-          (quotient-normalize-token (:- quotient-opt canonical-quotient-session) t)
-          t)))
-
-    (.defmethod (trace-jit-maxwell-admit-lo? (p (prototype TraceJitCascadePolicy.))
-                                             lo-waves-exec lo-draft-acc has-moe? hot?)
-      (if (and has-moe? (not hot?) (not (.@ p moe-allow-cold-lo4?)))
-        #f
-        (let ((warm (:- (.@ p lo-warmup-waves) :fixnum))
-              (min-a (:- (.@ p min-lo-accept-per-wave) :flonum)))
-          (or (fx< (:- lo-waves-exec :fixnum) warm)
-              (fl>= (fl/ (exact->inexact (:- lo-draft-acc :fixnum))
-                         (exact->inexact (fxmax 1 (:- lo-waves-exec :fixnum))))
-                    min-a)))))
-    (.defmethod (trace-jit-select-cascade-proposal (p (prototype TraceJitCascadePolicy.))
-                                                   hi-draft lo-draft maxwell-allow-lo?)
-      (cond
-        ((u32vector? hi-draft) (values hi-draft 'hi6))
-        ((and maxwell-allow-lo? (u32vector? lo-draft)) (values lo-draft 'lo4))
-        (else (values #f 'miss))))))
+;; Cascade policy prototype, CLOS generics, O(1) `(object-revision gf)` fast-path
+;; dispatchers, and hardware wave-cap helpers live in `trace-jit-cascade-policy.ss`
+;; and are re-exported above for 100% interface parity.
 
 (defstruct trace-jit-wave-bridge
   ((jit                    : epistemic-trace-jit)
@@ -253,17 +135,19 @@
     (values #f b.jit b.jit-lo)))
 
 (def (%bridge-norm-tok (b : trace-jit-wave-bridge) (tok : :fixnum)) => :fixnum
-  (if b.fast-default-policy?
+  (if (and b.fast-default-policy?
+           (##fx= (object-revision trace-jit-normalize-token$clos-generic) %trace-jit-norm-base-rev))
     (let ((t (fxmax 0 tok))
           (tbl b.canon-table-opt))
       (if (s32vector? tbl)
         (let ((v (:- tbl :s32vector)))
           (if (fx< t (s32vector-length v)) (s32vector-ref v t) t))
         t))
-    (trace-jit-normalize-token b.cascade-policy (and b.canonical-active? b.quotient-opt) tok)))
+    (:- (trace-jit-normalize-token b.cascade-policy (and b.canonical-active? b.quotient-opt) tok) :fixnum)))
 
 (def (%bridge-admit-lo? (b : trace-jit-wave-bridge) (has-moe? : :boolean) (hot? : :boolean)) => :boolean
-  (if b.fast-default-policy?
+  (if (and b.fast-default-policy?
+           (##fx= (object-revision trace-jit-maxwell-admit-lo?$clos-generic) %trace-jit-admit-lo-base-rev))
     (if (and has-moe? (not hot?) (not b.moe-cold-lo4-cached?))
       #f
       (or (fx< b.lo-waves-exec b.lo-warmup-cached)
@@ -275,7 +159,8 @@
          #t)))
 
 (def (%bridge-select-proposal (b : trace-jit-wave-bridge) hi-d lo-d allow-lo?)
-  (if b.fast-default-policy?
+  (if (and b.fast-default-policy?
+           (##fx= (object-revision trace-jit-select-cascade-proposal$clos-generic) %trace-jit-select-base-rev))
     (cond
       ((u32vector? hi-d) (values hi-d 'hi6))
       ((and allow-lo? (u32vector? lo-d)) (values lo-d 'lo4))
@@ -329,7 +214,7 @@
                       promote-hits:      promote-hits
                       max-entries:       max-entries)))
          (fast? (eq? cascade-policy TraceJitCascadePolicy.))
-         (q-on? (and (trace-jit-canonical-mode? cascade-policy quotient-opt) #t))
+         (q-on? (trace-jit-canonical-mode?/fast cascade-policy quotient-opt))
          (ctbl  (and q-on? (canonical-quotient-session? quotient-opt)
                      (canonical-quotient-session-canon-table (:- quotient-opt canonical-quotient-session))))
          (lwarm (:- (.@ cascade-policy lo-warmup-waves) :fixnum))
@@ -354,7 +239,7 @@
 (def (trace-jit-bridge-set-quotient! (bridge : trace-jit-wave-bridge) quotient-opt) => :void
   (using (b bridge :- trace-jit-wave-bridge)
     (trace-jit-bridge-flush-tail! b)
-    (let* ((q-on? (and (trace-jit-canonical-mode? b.cascade-policy quotient-opt) #t))
+    (let* ((q-on? (trace-jit-canonical-mode?/fast b.cascade-policy quotient-opt))
            (ctbl  (and q-on? (canonical-quotient-session? quotient-opt)
                        (canonical-quotient-session-canon-table (:- quotient-opt canonical-quotient-session)))))
       (set! b.quotient-opt (and q-on? quotient-opt))

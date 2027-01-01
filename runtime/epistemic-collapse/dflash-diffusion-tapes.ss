@@ -434,7 +434,9 @@
 ;; 1-CB executes inside ONE `MTLDispatchTypeConcurrent` Metal encoder with zero CPU packing stall!
 (def (%dflash-submit-fused-ground-and-prefetch!
        (e : dflash-block-engine) (n-acc : :fixnum) acc-nodes (next-anchor : :fixnum)) => :boolean
-  (%dflash-drain-prefetch! e)
+  ;; Drain BOTH prefetch AND any prior live `pending-ground-tk` before overwriting
+  ;; (`DualChannelClosCoherenceAndDflashTicketLaw.lean`: zero leaked Metal tickets!).
+  (%dflash-drain-pending-ground! e)
   (let ((kvp (:- (gpu-prog-pos e.prog) :fixnum)))
     (when (dflash-ground-rebase-needed? e.ctx-len n-acc e.block-size e.max-ctx)
       (set! e.ctx-len 0)

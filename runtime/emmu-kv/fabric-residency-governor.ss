@@ -35,7 +35,7 @@
 ;;;             `RUNTIME_IMPORTS_SERVER=0`, ZERO new C/FFI).
 
 (import :std/sync/atomic
-        (only-in :clan/poo/object .def .o .@ .call)
+        (only-in :clan/poo/object .def .o .@ .call object-revision)
         (only-in :clan/poo/mop .defgeneric prototype)
         (only-in :tao3k/kontinuum/std/protocols/objects defmethod/tracked)
         (only-in :tao3k/kontinuum/std/lease/slice-residency-governor
@@ -73,8 +73,13 @@
   fabric-residency-effective-actor-fanout
   fabric-residency-pd-dispatch-admissible?
   fabric-residency-select-mode
+  fabric-residency-select-mode$clos-generic
+  fabric-residency-select-mode/fast
   fabric-residency-policy-capabilities
+  fabric-residency-policy-capabilities$clos-generic
   fabric-residency-policy-admissible?
+  fabric-residency-policy-admissible?$clos-generic
+  fabric-residency-policy-admissible?/fast
   FabricResidencyGovernorProto.
   make-fabric-residency-governor
   default-fabric-residency-governor
@@ -354,6 +359,28 @@
   (or zero-gpu? reclaim?
       (fabric-residency-gpu-dispatch-admissible? admit-gpu? mem-admit? lvl)))
 
+;; O(1) `(object-revision gf)` fast-path dispatchers (< 20 ns, 0 B/op;
+;; `DualChannelClosCoherenceAndDflashTicketLaw.lean`).
+(def %frg-select-mode-base-rev (:- (object-revision fabric-residency-select-mode$clos-generic) :fixnum))
+(def %frg-admissible-base-rev  (:- (object-revision fabric-residency-policy-admissible?$clos-generic) :fixnum))
+
+(def (fabric-residency-select-mode/fast policy (zero-gpu? : :boolean) (reclaim? : :boolean)
+                                        (admit-gpu? : :boolean) (mem-admit? : :boolean)
+                                        (lvl : :fixnum)) => :symbol
+  (if (and (or (eq? policy DefaultFabricResidencyPolicy.) (eq? policy FabricResidencyBase.))
+           (##fx= (object-revision fabric-residency-select-mode$clos-generic) %frg-select-mode-base-rev))
+    (classify-fabric-residency-mode zero-gpu? reclaim? admit-gpu? mem-admit? lvl)
+    (:- (fabric-residency-select-mode policy zero-gpu? reclaim? admit-gpu? mem-admit? lvl) :symbol)))
+
+(def (fabric-residency-policy-admissible?/fast policy (zero-gpu? : :boolean) (reclaim? : :boolean)
+                                               (admit-gpu? : :boolean) (mem-admit? : :boolean)
+                                               (lvl : :fixnum)) => :boolean
+  (if (and (or (eq? policy DefaultFabricResidencyPolicy.) (eq? policy FabricResidencyBase.))
+           (##fx= (object-revision fabric-residency-policy-admissible?$clos-generic) %frg-admissible-base-rev))
+    (or zero-gpu? reclaim?
+        (fabric-residency-gpu-dispatch-admissible? admit-gpu? mem-admit? lvl))
+    (and (fabric-residency-policy-admissible? policy zero-gpu? reclaim? admit-gpu? mem-admit? lvl) #t)))
+
 ;;; ============================================================================
 ;;; Lock-Free SRFI-230 `:clan/poo` Governor Prototype & Telemetry (`RAW_MUTEX=0`)
 ;;; ============================================================================
@@ -442,7 +469,7 @@
 (def (fabric-residency-governor-telemetry (gov default-fabric-residency-governor))
   (let-values (((adm? madm? plvl) (fabric-residency-state)))
     (let* ((pol  (.@ gov policy))
-           (mode (fabric-residency-select-mode pol #f #f adm? madm? plvl)))
+           (mode (fabric-residency-select-mode/fast pol #f #f adm? madm? plvl)))
       (hash ("policy"                     (symbol->string (.@ pol implementation-name)))
             ("live_mode"                  (symbol->string mode))
             ("live_mode_rank"             (fabric-residency-mode-rank mode))

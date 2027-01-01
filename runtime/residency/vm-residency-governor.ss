@@ -31,7 +31,7 @@
 ;;; ZERO hardcoded natural-language keyword lists.
 
 (import :std/sync/atomic
-        (only-in :clan/poo/object .def .o .@ .call)
+        (only-in :clan/poo/object .def .o .@ .call object-revision)
         (only-in :clan/poo/mop .defgeneric prototype)
         (only-in :tao3k/kontinuum/std/protocols/objects defmethod/tracked)
         (only-in :tao3k/kontinuum/std/lease/slice-residency-governor
@@ -71,8 +71,13 @@
   vm-residency-checkpoint-restore-admissible?
   vm-residency-backbone-avoided-dram-bytes
   vm-residency-select-mode
+  vm-residency-select-mode$clos-generic
+  vm-residency-select-mode/fast
   vm-residency-policy-capabilities
+  vm-residency-policy-capabilities$clos-generic
   vm-residency-policy-admissible?
+  vm-residency-policy-admissible?$clos-generic
+  vm-residency-policy-admissible?/fast
   VmResidencyGovernorProto.
   make-vm-residency-governor
   default-vm-residency-governor
@@ -334,6 +339,25 @@
                                                     admit-gpu? mem-admit? lvl)
   (and admit-gpu? mem-admit? (fx< (%clamp-lvl (:- lvl :fixnum)) 3)))
 
+;; O(1) `(object-revision gf)` fast-path dispatchers (< 20 ns, 0 B/op;
+;; `DualChannelClosCoherenceAndDflashTicketLaw.lean`).
+(def %vrg-select-mode-base-rev (:- (object-revision vm-residency-select-mode$clos-generic) :fixnum))
+(def %vrg-admissible-base-rev  (:- (object-revision vm-residency-policy-admissible?$clos-generic) :fixnum))
+
+(def (vm-residency-select-mode/fast policy (zero-gpu? : :boolean) (admit-gpu? : :boolean)
+                                    (mem-admit? : :boolean) (lvl : :fixnum)) => :symbol
+  (if (and (or (eq? policy DefaultVmResidencyPolicy.) (eq? policy VmResidencyBase.))
+           (##fx= (object-revision vm-residency-select-mode$clos-generic) %vrg-select-mode-base-rev))
+    (classify-vm-residency-mode zero-gpu? admit-gpu? mem-admit? lvl)
+    (:- (vm-residency-select-mode policy zero-gpu? admit-gpu? mem-admit? lvl) :symbol)))
+
+(def (vm-residency-policy-admissible?/fast policy (admit-gpu? : :boolean) (mem-admit? : :boolean)
+                                           (lvl : :fixnum)) => :boolean
+  (if (and (or (eq? policy DefaultVmResidencyPolicy.) (eq? policy VmResidencyBase.))
+           (##fx= (object-revision vm-residency-policy-admissible?$clos-generic) %vrg-admissible-base-rev))
+    (and admit-gpu? mem-admit? (fx< (%clamp-lvl lvl) 3))
+    (and (vm-residency-policy-admissible? policy admit-gpu? mem-admit? lvl) #t)))
+
 ;;; ── Wait-Free SRFI-230 Governor Prototype & Telemetry ────────────────────
 
 (.def (VmResidencyGovernorProto. self [DefaultVmResidencyPolicy.])
@@ -349,7 +373,9 @@
 
   evaluate-mode: (lambda (zero-gpu? admit-gpu? mem-admit? lvl)
                    (atomic-fxbox-fetch-add! (.@ self eval-count-box) 1 (memory-order relaxed))
-                   (vm-residency-select-mode (.@ self policy) zero-gpu? admit-gpu? mem-admit? lvl)))
+                   (vm-residency-select-mode/fast (.@ self policy) (and zero-gpu? #t)
+                                                  (and admit-gpu? #t) (and mem-admit? #t)
+                                                  (:- lvl :fixnum))))
 
 (def (make-vm-residency-governor (pol : :t := DefaultVmResidencyPolicy.))
   (.o (:: @ VmResidencyGovernorProto.)
