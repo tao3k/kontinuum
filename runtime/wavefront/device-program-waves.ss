@@ -35,6 +35,7 @@
   gpu-prog-recur-replay!
   gpu-prog-recur-restore-and-replay!
   gpu-prog-commit-wave-1cb!
+  gpu-prog-commit-wave-1cb-async!
   gpu-prog-advance-ple-host!)
 
 (def +emmu-kv-plan-bytes+     1120)
@@ -71,17 +72,9 @@
        (has-scratch-buf? : :boolean)) => :boolean
   (and has-scratch-buf? (fx> n-gdn 0) (fx>= n-acc 1) (fx<= n-acc max-scratch-b)))
 
-;; Pure Lean-bound adaptive dyadic recurrent scratch-width planner:
-;;   - Derives effective width ceiling `eff-cap = min(plat-cap, floor(byte-budget / (n-gdn * row-bytes)))`
-;;     dynamically from the active `:clan/poo` platform capability & model layer geometry
-;;     (zero hardcoded width constants).
-;;   - Fails closed (`0`) whenever `n-acc > eff-cap` or geometry is invalid.
-;;   - Retains `cur-width` when `n-acc <= cur-width <= eff-cap` (zero reallocation / tape churn).
-;;   - Otherwise grows dyadically (`next-pow2(n-acc)` clamped to `eff-cap`), bounding lifetime
-;;     reallocations to `<= ceil(log2(eff-cap))` and total footprint strictly `<= byte-budget`.
+;; Demand-driven adaptive dyadic recurrent scratch-width planner (zero hardcoded width).
 (def (%next-pow2-fixnum (x : :fixnum)) => :fixnum
-  (let lp ((p 1))
-    (if (fx>= p x) p (lp (fxarithmetic-shift-left p 1)))))
+  (let lp ((p 1)) (if (fx>= p x) p (lp (fxarithmetic-shift-left p 1)))))
 
 (def (recur-replay-adaptive-scratch-width
        (cur-width : :fixnum) (n-acc : :fixnum) (plat-cap : :fixnum)
@@ -109,10 +102,7 @@
        16777216))))
 
 ;; Demand-driven dyadic allocator for disjoint per-layer recurrent `y_out` scratch
-;; stored inside `recur-tape-cache` under `'recur-y-scratch` as `#(handle y-str width bid)`.
-;; Dynamically adapts to `(active-execution-platform)` capabilities, model layer count,
-;; and observed commit width `n-acc`; whenever the scratch grows, stale cached replay tapes
-;; referencing the previous buffer handle are evicted and the old device buffer is freed.
+;; stored in `recur-tape-cache` under `'recur-y-scratch` as `#(handle y-str width bid)`.
 (def (%ensure-recur-replay-y-scratch! prog gdn-rec-ops (n-acc : :fixnum))
   (let* ((cache (gpu-program-recur-tape-cache prog))
          (hit   (hash-get cache 'recur-y-scratch))
@@ -337,15 +327,15 @@
          (set! (gpu-program-recur-snap-pos0 prog) (gpu-program-pos prog))))
      (let ((ple (gpu-program-ple prog)))
        (when ple
-         (let* ((tbuf  (ple-host-state-target-buf-id ple))
+         (let* ((tbuf     (gpu-prog-active-ple-buf prog))
                 (stride-f (quotient (vector-ref (gpu-program-buf-strides prog) tbuf) 4))
-                (need-f (* n stride-f))
-                (out-f (let ((cur (ple-host-state-out-f32 ple)))
-                         (if (>= (f32vector-length cur) need-f)
-                           cur
-                           (let ((nv (make-f32vector need-f 0.0)))
-                             (set! (ple-host-state-out-f32 ple) nv)
-                             nv)))))
+                (need-f   (* n stride-f))
+                (out-f    (let ((cur (ple-host-state-out-f32 ple)))
+                            (if (>= (f32vector-length cur) need-f)
+                              cur
+                              (let ((nv (make-f32vector need-f 0.0)))
+                                (set! (ple-host-state-out-f32 ple) nv)
+                                nv)))))
            (ple-gather-batch! (gpu-program-store prog) ple toks-s32 n out-f stride-f)
            (gpu-prog-write-f32! prog tbuf 0 out-f (* n stride-f)))))
      0)))
@@ -411,14 +401,17 @@
           (lp (cdr xs) (+ i 1)))))
     (vector tape nd povs)))
 
-(def (gpu-prog-compact-emuu-kv-plan! prog plan-u8 (lo-op 0) (hi-op -1))
+(def (%compact-emuu-kv-plan-core! prog plan-u8 lo-op hi-op async?)
   (if (or (not plan-u8) (< (u8vector-length plan-u8) +emmu-kv-plan-bytes+))
-    -1
+    (values -1 -1)
     (let ((pid (gpu-prog-resolve-pso! prog 1 "mg_kv_compact_tree" -1 0 0 0 0)))
-      (if (< pid 0) -6
+      (if (< pid 0) (values -6 -1)
         (let* ((ops   (%ensure-ops-vec! prog)) (nops (vector-length ops))
                (lo    (max 0 lo-op)) (hi (if (< hi-op 0) nops (min nops hi-op)))
-               (plan-b (%active-plan-buf prog)) (comp? (gpu-program-oopp-compacted? prog))
+               (b0    (gpu-program-plan-buf prog)) (b1 (gpu-program-plan-buf-alt prog))
+               (use-a? (and async? (>= b1 0) (not (= b1 b0))))
+               (plan-b (if use-a? b1 (%active-plan-buf prog)))
+               (comp? (gpu-program-oopp-compacted? prog))
                (lkv   (gpu-program-layer-emuu-kv-pos prog)) (alidx (gpu-program-oopp-attn-lidx prog))
                (cache (gpu-program-recur-tape-cache prog))
                (ckey  (list 'kv-compact lo hi comp? plan-b))
@@ -432,16 +425,23 @@
                        (hash-put! cache ckey ent) ent)))
                (tape (vector-ref entry 0)) (nd (vector-ref entry 1)))
           (gpu-prog-write-u8! prog plan-b 0 plan-u8 +emmu-kv-plan-bytes+)
-          (if (or (not tape) (= nd 0)) 0
+          (if (or (not tape) (= nd 0)) (values 0 -1)
             (begin
               (for-each (lambda (pr) (%put-u32! tape (car pr) (u32vector-ref lkv (cdr pr)))) (vector-ref entry 2))
               (let ((tk (blind-gpu-dev-submit-tape! (gpu-program-dev prog) tape nd)))
-                (if (< tk 0) -5
-                  (let ((wrc (gpu-prog-wait-ticket! prog tk)))
-                    (when (= wrc 0)
-                      (let ((sp0 (%get-u32-le plan-u8 +emmu-kv-off-spine-pos0+)))
-                        (gpu-prog-invalidate-emuu-kv-from! prog (if (or comp? (<= sp0 0)) 0 sp0))))
-                    wrc))))))))))
+                (if (< tk 0) (values -5 -1)
+                  (let ((sp0 (%get-u32-le plan-u8 +emmu-kv-off-spine-pos0+)))
+                    (if use-a?
+                      (begin
+                        (gpu-prog-invalidate-emuu-kv-from! prog (if (or comp? (<= sp0 0)) 0 sp0))
+                        (values 0 tk))
+                      (let ((wrc (gpu-prog-wait-ticket! prog tk)))
+                        (when (= wrc 0)
+                          (gpu-prog-invalidate-emuu-kv-from! prog (if (or comp? (<= sp0 0)) 0 sp0)))
+                        (values wrc -1)))))))))))))
+
+(def (gpu-prog-compact-emuu-kv-plan! prog plan-u8 (lo-op 0) (hi-op -1))
+  (let-values (((rc _tk) (%compact-emuu-kv-plan-core! prog plan-u8 lo-op hi-op #f))) rc))
 
 ;; Single-CB dual-plan concurrent mid-layer KV commit (`2 CB -> 1 CB`, 0 barriers):
 ;; stages `prefix-plan-u8` into slot-0 `plan-buf` (`[0 .. exit-op)`) and `tail-plan-u8`
@@ -546,18 +546,20 @@
   (let ((ro-m (gpu-program-wave-gdn-readonly? prog)))
     (%submit-recur-copy! prog #f (and ro-m (not (equal? ro-m 0))))))
 
-(def (%run-recur-replay-core! prog n-acc include-restore? (plan-u8-opt #f) (needs-compact? #f) (save-snap? #f))
+(def (%run-recur-replay-core! prog n-acc include-restore? (plan-u8-opt #f) (needs-compact? #f) (save-snap? #f) (async? #f))
   (%ensure-recur-scanned! prog)
   (when include-restore? (%ple-restore-host! prog))
   (cond
-    ((or (<= n-acc 0) (null? (gpu-program-recur-entries prog))) 0)
-    ((or (not (gpu-program-recur-inputs-saved? prog)) (> n-acc (gpu-program-recur-wave-B prog))) -4)
+    ((or (<= n-acc 0) (null? (gpu-program-recur-entries prog))) (if async? (values 0 -1) 0))
+    ((or (not (gpu-program-recur-inputs-saved? prog)) (> n-acc (gpu-program-recur-wave-B prog))) (if async? (values -4 -1) -4))
     (else
      (let* ((ro-m     (gpu-program-wave-gdn-readonly? prog))
             (ro?      (and ro-m (not (equal? ro-m 0))))
             (do-snap? (and save-snap? ro?))
             (pos0     (gpu-program-recur-snap-pos0 prog))
-            (plan-b   (%active-plan-buf prog))
+            (b0       (gpu-program-plan-buf prog)) (b1 (gpu-program-plan-buf-alt prog))
+            (use-a?   (and async? (>= b1 0) (not (= b1 b0))))
+            (plan-b   (if use-a? b1 (%active-plan-buf prog)))
             (cmp?     (and needs-compact? plan-u8-opt (>= (u8vector-length plan-u8-opt) +emmu-kv-plan-bytes+)))
             (cache    (gpu-program-recur-tape-cache prog))
             (key      (if do-snap?
@@ -626,7 +628,7 @@
        (when cmp? (gpu-prog-write-u8! prog plan-b 0 plan-u8-opt +emmu-kv-plan-bytes+))
        (for-each (lambda (off) (%put-u32! tape off pos0)) (vector-ref entry 2))
        (let* ((tk (blind-gpu-dev-submit-tape! (gpu-program-dev prog) tape nd))
-              (rc (if (>= tk 0) (gpu-prog-wait-ticket! prog tk) -3)))
+              (rc (cond ((< tk 0) -3) (use-a? 0) (else (gpu-prog-wait-ticket! prog tk)))))
          (when (= rc 0)
            (let ((ple (gpu-program-ple prog)) (wtoks (gpu-program-recur-wave-toks prog)))
              (when ple
@@ -634,7 +636,7 @@
                  (set! (ple-host-state-x-tm2 ple) (ple-host-state-x-tm1 ple))
                  (set! (ple-host-state-x-tm1 ple) (s32vector-ref wtoks b)))))
            (set! (gpu-program-wave-gdn-readonly? prog) 0))
-         rc)))))
+         (if async? (values rc (if (and use-a? (= rc 0)) tk -1)) rc))))))
 
 (def (gpu-prog-recur-replay! prog n-acc (plan-u8-opt #f) (needs-compact? #f))
   (%run-recur-replay-core! prog n-acc #f plan-u8-opt needs-compact?))
@@ -643,24 +645,32 @@
   (%run-recur-replay-core! prog n-acc #t #f #f))
 
 ;; Single-CB fused tree/partial wave commit: combines `mg_kv_compact_tree` +
-;; recurrent restore/snapshot blits + recurrent replay into ONE submitted tape & wait.
-(def (gpu-prog-commit-wave-1cb! prog n-acc include-restore? plan-u8-opt needs-compact? run-replay?
-                                (save-snap-before-replay? #f))
+;; recurrent restore/snapshot blits + recurrent replay into ONE submitted tape.
+;; When `async? = #t` and `plan-buf-alt` is distinct from `plan-buf`, stages the
+;; commit plan into `plan-buf-alt`, submits asynchronously onto Metal's serial
+;; FIFO queue, updates host state immediately, and returns `(values 0 tk)` so
+;; host CPU work + next-wave slot-0 staging overlap with GPU commit (`0-ULP`!).
+(def (%commit-wave-1cb-core! prog n-acc include-restore? plan-u8-opt needs-compact? run-replay?
+                             save-snap-before-replay? async?)
   (%ensure-recur-scanned! prog)
   (let* ((do-cmp? (and needs-compact? plan-u8-opt (>= (u8vector-length plan-u8-opt) +emmu-kv-plan-bytes+)))
          (do-rep? (and run-replay? (> n-acc 0) (pair? (gpu-program-recur-entries prog)))))
     (cond
-      ((and (not do-cmp?) (not do-rep?)) 0)
-      ((not do-cmp?) (%run-recur-replay-core! prog n-acc include-restore? #f #f save-snap-before-replay?))
-      ((not do-rep?) (gpu-prog-compact-emuu-kv-plan! prog plan-u8-opt))
-      ((or (not (gpu-program-recur-inputs-saved? prog)) (> n-acc (gpu-program-recur-wave-B prog))) -4)
+      ((and (not do-cmp?) (not do-rep?)) (values 0 -1))
+      ((not do-cmp?) (if async?
+                       (%run-recur-replay-core! prog n-acc include-restore? #f #f save-snap-before-replay? #t)
+                       (values (%run-recur-replay-core! prog n-acc include-restore? #f #f save-snap-before-replay? #f) -1)))
+      ((not do-rep?) (%compact-emuu-kv-plan-core! prog plan-u8-opt 0 -1 async?))
+      ((or (not (gpu-program-recur-inputs-saved? prog)) (> n-acc (gpu-program-recur-wave-B prog))) (values -4 -1))
       (else
        (when include-restore? (%ple-restore-host! prog))
        (let* ((ro-m     (gpu-program-wave-gdn-readonly? prog))
               (ro?      (and ro-m (not (equal? ro-m 0))))
               (do-snap? (and save-snap-before-replay? ro?))
               (pos0     (gpu-program-recur-snap-pos0 prog))
-              (plan-b   (%active-plan-buf prog))
+              (b0       (gpu-program-plan-buf prog)) (b1 (gpu-program-plan-buf-alt prog))
+              (use-a?   (and async? (>= b1 0) (not (= b1 b0))))
+              (plan-b   (if use-a? b1 (%active-plan-buf prog)))
               (comp?    (gpu-program-oopp-compacted? prog))
               (lkv      (gpu-program-layer-emuu-kv-pos prog))
               (alidx    (gpu-program-oopp-attn-lidx prog))
@@ -749,7 +759,7 @@
                         ent))))
               (tape (vector-ref entry 0))
               (nd   (vector-ref entry 1)))
-         (set! (gpu-program-last-plan-linear? prog) #f)
+         (unless use-a? (set! (gpu-program-last-plan-linear? prog) #f))
          (let ((sp0 (%get-u32-le plan-u8-opt +emmu-kv-off-spine-pos0+)))
            (if (or comp? (<= sp0 0))
              (gpu-prog-invalidate-emuu-kv-from! prog 0)
@@ -758,7 +768,7 @@
          (for-each (lambda (off) (%put-u32! tape off pos0)) (vector-ref entry 2))
          (for-each (lambda (pr) (%put-u32! tape (car pr) (u32vector-ref lkv (cdr pr)))) (vector-ref entry 3))
          (let* ((tk (blind-gpu-dev-submit-tape! (gpu-program-dev prog) tape nd))
-                (rc (if (>= tk 0) (gpu-prog-wait-ticket! prog tk) -3)))
+                (rc (cond ((< tk 0) -3) (use-a? 0) (else (gpu-prog-wait-ticket! prog tk)))))
            (when (= rc 0)
              (let ((ple (gpu-program-ple prog)) (wtoks (gpu-program-recur-wave-toks prog)))
                (when ple
@@ -768,4 +778,13 @@
                      (set! (ple-host-state-x-tm2 ple) (ple-host-state-x-tm1 ple))
                      (set! (ple-host-state-x-tm1 ple) (s32vector-ref wtoks idx))))))
              (set! (gpu-program-wave-gdn-readonly? prog) 0))
-           rc))))))
+           (values rc (if (and use-a? (= rc 0)) tk -1))))))))
+
+(def (gpu-prog-commit-wave-1cb! prog n-acc include-restore? plan-u8-opt needs-compact? run-replay?
+                                (save-snap-before-replay? #f))
+  (let-values (((rc _tk) (%commit-wave-1cb-core! prog n-acc include-restore? plan-u8-opt needs-compact? run-replay? save-snap-before-replay? #f)))
+    rc))
+
+(def (gpu-prog-commit-wave-1cb-async! prog n-acc include-restore? plan-u8-opt needs-compact? run-replay?
+                                      (save-snap-before-replay? #f))
+  (%commit-wave-1cb-core! prog n-acc include-restore? plan-u8-opt needs-compact? run-replay? save-snap-before-replay? #t))

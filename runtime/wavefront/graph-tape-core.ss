@@ -42,7 +42,7 @@
   graph-tape-set-moe-rho-buf! graph-tape-clear-moe-rho-buf!
   graph-tape-set-moe-verify-count! graph-tape-clear-moe-verify-count!
   graph-tape-set-oopp-kv-hooks! graph-tape-reset-wave-cursor!
-  %put-u32! %ensure-tape-slot! %h-scratch %h-weight %rt-bufs %rt-slot %rt-vec-slot
+  %put-u32! %ensure-tape-slot! %h-scratch %h-weight %rt-bufs %rt-slot %rt-vec-slot %ple-remap-handle
   %emit-rec! %emit-tg! %emit-th! %emit-indir! %emit-blit!
   %emit-btg! %emit-gxb-tg! %emit-blit-batch! %emit-snap-rec!
   save-recur-compute-copy-admissible?
@@ -319,17 +319,28 @@
 (def (%rt-vec-slot enc vidx idx)
   (let ((rb (%rt-bufs enc)))
     (if rb (let ((v (vector-ref rb vidx))) (if (and (vector? v) (< idx (vector-length v))) (%h-scratch (vector-ref v idx)) +gpu-buf-none+)) +gpu-buf-none+)))
+(def (%ple-remap-handle enc h)
+  (let* ((rb (%rt-bufs enc))
+         (pr (and (vector? rb) (fx> (vector-length rb) 9) (vector-ref rb 9))))
+    (if (and (pair? pr) (fx= h (%h-scratch (car pr))))
+      (%h-scratch (cdr pr))
+      h)))
 
 (def (%emit-rec! (enc : graph-tape-encoder) kind pso gx gy gz bx by bz bufs imms (indir-buf 0) (indir-off 0))
-  (let ((base (%ensure-tape-slot! enc)) (u (graph-tape-encoder-tape-u8 enc)))
+  (let* ((base (%ensure-tape-slot! enc)) (u (graph-tape-encoder-tape-u8 enc))
+         (rb   (%rt-bufs enc))
+         (ppr  (and (vector? rb) (fx> (vector-length rb) 9) (vector-ref rb 9)))
+         (p0h  (if (pair? ppr) (%h-scratch (car ppr)) -1))
+         (p1h  (if (pair? ppr) (%h-scratch (cdr ppr)) -1)))
     (%put-u32! u base kind) (%put-u32! u (fx+ base 4) pso)
     (%put-u32! u (fx+ base 8) gx) (%put-u32! u (fx+ base 12) gy) (%put-u32! u (fx+ base 16) gz)
     (%put-u32! u (fx+ base 20) bx) (%put-u32! u (fx+ base 24) by) (%put-u32! u (fx+ base 28) bz)
     (%put-u32! u (fx+ base 32) indir-buf) (%put-u32! u (fx+ base 36) indir-off)
     (let lp ((xs bufs) (j 0))
       (if (null? xs) (u8vector-set! u (fx+ base 40) j)
-        (let* ((it (car xs)) (bo (if (pair? (cddr it)) (caddr it) 0)))
-          (%put-u32! u (fx+ base 44 (fx* j 4)) (cadr it))
+        (let* ((it (car xs)) (bo (if (pair? (cddr it)) (caddr it) 0))
+               (bh (let ((h (cadr it))) (if (and (pair? ppr) (fx= h p0h)) p1h h))))
+          (%put-u32! u (fx+ base 44 (fx* j 4)) bh)
           (%put-u32! u (fx+ base 92 (fx* j 4)) bo)
           (u8vector-set! u (fx+ base 140 j) (car it))
           (lp (cdr xs) (fx+ j 1)))))

@@ -17,8 +17,8 @@
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-open-input-file)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability
                  host-port-close-input! host-port-read-subu8vector!)
-        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability
-                 host-thread-spawn host-thread-join!)
+        (only-in :tao3k/kontinuum/runtime/concurrency/ws-steal-pool
+                 default-ws-pool-for-each-range!)
         :tao3k/kontinuum/runtime/wavefront/gguf-mmap-store)
 
 (export
@@ -370,35 +370,26 @@
             (s32vector-set! s1v b s1)
             (s32vector-set! s2v b s2)
             (lp (fx+ b 1) tk x1))))
-      ;; Pass 2: Parallel QD=8 gather for prefill (`n >= 32`) or zero-alloc inline for decode (`n < 32`)
+      ;; Pass 2: Zero-spawn SMP `ws-steal-pool` parallel QD=8 gather for prefill (`n >= 32`),
+      ;; or inline for decode (`n < 32`). Each task `w in [0, nw)` has exclusive ownership
+      ;; of `(pts[w], bufs[w])` and disjoint `out-f32` token slice (`0` thread spawns, `0` races).
       (if (ple-parallel-batch-admissible?
             n n-open (ple-host-state-n-heads ple) (ple-host-state-row-bytes ple) (fx= n-open +ple-io-workers+))
         (let* ((nw    (fxmin +ple-io-workers+ (fxmax 1 (fxquotient n 4))))
-               (chunk (fxquotient (fx+ n (fx- nw 1)) nw))
-               (ths   '()))
-          (do ((w 1 (fx+ w 1))) ((fx>= w nw))
-            (let* ((lo (fx* w chunk))
-                   (hi (fxmin n (fx+ lo chunk)))
-                   (pw (vector-ref pts w))
-                   (bw (vector-ref bufs w)))
-              (when (fx< lo hi)
-                (set! ths
-                  (cons (host-thread-spawn
-                          (lambda ()
-                            (do ((b lo (fx+ b 1))) ((fx>= b hi))
-                              (%ple-gather-triple!
-                                store ple (s32vector-ref s0v b) (s32vector-ref s1v b) (s32vector-ref s2v b)
-                                out-f32 (fx* b stride-f) pw bw f16-lut))))
-                        ths)))))
-          ;; Worker 0 runs on caller thread (zero extra spawn latency)
-          (let ((hi0 (fxmin n chunk))
-                (p0  (vector-ref pts 0))
-                (b0  (vector-ref bufs 0)))
-            (do ((b 0 (fx+ b 1))) ((fx>= b hi0))
-              (%ple-gather-triple!
-                store ple (s32vector-ref s0v b) (s32vector-ref s1v b) (s32vector-ref s2v b)
-                out-f32 (fx* b stride-f) p0 b0 f16-lut)))
-          (for-each host-thread-join! ths))
+               (chunk (fxquotient (fx+ n (fx- nw 1)) nw)))
+          (default-ws-pool-for-each-range!
+            nw nw
+            (lambda (_wid _scratch w0 w1)
+              (do ((w w0 (fx+ w 1))) ((fx>= w w1))
+                (let* ((lo (fx* w chunk))
+                       (hi (fxmin n (fx+ lo chunk)))
+                       (pw (vector-ref pts w))
+                       (bw (vector-ref bufs w)))
+                  (do ((b lo (fx+ b 1))) ((fx>= b hi))
+                    (%ple-gather-triple!
+                      store ple (s32vector-ref s0v b) (s32vector-ref s1v b) (s32vector-ref s2v b)
+                      out-f32 (fx* b stride-f) pw bw f16-lut)))))
+            1))
         (let ((p0 (and (vector? pts) (vector-ref pts 0)))
               (b0 (ple-host-state-row-u8 ple)))
           (do ((b 0 (fx+ b 1))) ((fx>= b n))

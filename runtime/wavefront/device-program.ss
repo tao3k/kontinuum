@@ -14,6 +14,7 @@
                  make-gpu-prog-staging-capability
                  register-gpu-prog-staging-capability!)
         :tao3k/kontinuum/std/contracts/blind-gpu-device-capability
+        :std/sync/concurrent
         (only-in :tao3k/kontinuum/runtime/substrate-actuators/blind-gpu-device-adapter
                  dock-blind-gpu-device-capability!)
         (only-in :tao3k/kontinuum/std/lease/actor-staging-dispatch-law
@@ -67,7 +68,7 @@
   %ensure-ops-vec! %ensure-recur-scanned! %active-toks-buf %active-plan-buf %active-oopp-buf
   gpu-prog-pos gpu-prog-set-pos! gpu-prog-max-seq gpu-prog-vocab-size
   gpu-prog-mtp-warm? gpu-prog-mark-mtp-warm!
-  gpu-prog-has-recurrent? gpu-prog-has-ple? gpu-prog-wave-state!
+  gpu-prog-has-recurrent? gpu-prog-has-ple? gpu-prog-ple-slot-pair gpu-prog-active-ple-buf gpu-prog-wave-state!
   gpu-prog-runtime-bufs gpu-prog-buf-byte-size gpu-prog-blit-pairs!
   gpu-prog-shared-encoder-cell
   gpu-prog-shared-tape-encoder!
@@ -216,10 +217,17 @@
 (def (gpu-prog-mark-mtp-warm! prog (flag : :boolean := #t)) => :void (%gpu-prog-mtp-warm-set! prog flag))
 (def (gpu-prog-set-suppress-mmap-advise! prog flag?) (%gpu-prog-suppress-advise-set! prog flag?))
 
+(def +ple-alt-target-bufs+ (make-concurrent-table 16 eq? eq?-hash))
+
 (def (gpu-prog-close! prog)
   (when (and prog (gpu-program-dev prog))
     (%gpu-prog-clear-tables! prog)
     (%detach-gpu-prog-wake-pipe! prog (gpu-program-dev prog))
+    (let ((ple-pair (concurrent-table-ref +ple-alt-target-bufs+ prog #f)))
+      (when (pair? ple-pair)
+        (concurrent-table-delete! +ple-alt-target-bufs+ prog)
+        (when (and (fixnum? (cdr ple-pair)) (>= (cdr ple-pair) 0))
+          (gpu-prog-free-buf! prog (cdr ple-pair)))))
     (ple-host-binding-close! (gpu-program-ple prog))
     (shared-encoder-cell-close! (gpu-program-shared-enc-cell prog))
     (hash-clear! (gpu-program-recur-tape-cache prog))
@@ -397,7 +405,30 @@
                    (gpu-program-store prog) tensor-name target-buf
                    n-heads head-dim eos-id params-u64 (gpu-program-batch-cap prog))))
     (if (not binding) 0
-      (begin (set! (gpu-program-ple prog) binding) 1))))
+      (begin
+        (let ((old-pair (concurrent-table-ref +ple-alt-target-bufs+ prog #f)))
+          (when (pair? old-pair)
+            (concurrent-table-delete! +ple-alt-target-bufs+ prog)
+            (when (and (fixnum? (cdr old-pair)) (>= (cdr old-pair) 0))
+              (gpu-prog-free-buf! prog (cdr old-pair)))))
+        ;; Double-buffered PLE target buffer (`tbuf0 <-> tbuf1`) keyed in a side table
+        ;; (`0` struct ABI break on `gpu-program`/`ple-host-state`) unlocking 2-slot async
+        ;; prefill across ALL PLE models (`Qwen4`, `Gemma-4`, PLE-Hybrid).
+        (let* ((bb     (gpu-program-buf-bytes prog))
+               (bs     (gpu-program-buf-strides prog))
+               (tbytes (if (and (vector? bb) (>= target-buf 0) (< target-buf (vector-length bb)))
+                         (vector-ref bb target-buf) 0))
+               (stride (if (and (vector? bs) (>= target-buf 0) (< target-buf (vector-length bs)))
+                         (vector-ref bs target-buf) 0))
+               (alt-id (if (> tbytes 0)
+                         (let ((id (blind-gpu-dev-alloc-buf! (gpu-program-dev prog) tbytes 0)))
+                           (when (>= id 0) (%record-buf-meta! prog id stride tbytes 0))
+                           id)
+                         -1)))
+          (when (>= alt-id 0)
+            (concurrent-table-set! +ple-alt-target-bufs+ prog (cons target-buf alt-id))))
+        (set! (gpu-program-ple prog) binding)
+        1))))
 
 (def (gpu-prog-append-op! prog op-kind bufs weights u-params f-params)
   (let ((v (%build-op-u32vector
@@ -697,6 +728,19 @@
 (def (gpu-prog-has-recurrent? prog) (%ensure-recur-scanned! prog) (pair? (gpu-program-recur-entries prog)))
 (def (gpu-prog-has-ple? prog) (and (gpu-program-ple prog) #t))
 
+(def (gpu-prog-ple-slot-pair prog)
+  (concurrent-table-ref +ple-alt-target-bufs+ prog #f))
+
+(def (gpu-prog-active-ple-buf prog)
+  (let ((ple (gpu-program-ple prog)))
+    (if (not ple)
+      -1
+      (let ((t0 (ple-host-state-target-buf-id ple))
+            (pr (concurrent-table-ref +ple-alt-target-bufs+ prog #f)))
+        (if (and (= (gpu-program-stage-slot prog) 1) (pair? pr) (>= (cdr pr) 0))
+          (cdr pr)
+          t0)))))
+
 (def (gpu-prog-wave-state! prog out-u32-4)
   (let ((ro-m (gpu-program-wave-gdn-readonly? prog)))
     (u32vector-set! out-u32-4 0 (if (gpu-program-wave-save-recur-in? prog) 1 0))
@@ -707,18 +751,22 @@
 
 (def (gpu-prog-runtime-bufs prog)
   (%ensure-recur-scanned! prog)
-  (vector
-    (%active-toks-buf prog)
-    (%active-plan-buf prog)
-    (gpu-program-moe-buckets-buf prog)
-    (gpu-program-moe-tmp-buf prog)
-    (gpu-program-recur-gdn-qkv prog)
-    (gpu-program-recur-gdn-ba prog)
-    (vector (gpu-program-recur-ple-h4 prog)
-            (gpu-program-recur-ple-k prog)
-            (gpu-program-recur-ple-v prog))
-    (gpu-program-recur-entries prog)
-    (%active-oopp-buf prog)))
+  (let ((ple-pr (concurrent-table-ref +ple-alt-target-bufs+ prog #f)))
+    (vector
+      (%active-toks-buf prog)
+      (%active-plan-buf prog)
+      (gpu-program-moe-buckets-buf prog)
+      (gpu-program-moe-tmp-buf prog)
+      (gpu-program-recur-gdn-qkv prog)
+      (gpu-program-recur-gdn-ba prog)
+      (vector (gpu-program-recur-ple-h4 prog)
+              (gpu-program-recur-ple-k prog)
+              (gpu-program-recur-ple-v prog))
+      (gpu-program-recur-entries prog)
+      (%active-oopp-buf prog)
+      (if (and (= (gpu-program-stage-slot prog) 1) (pair? ple-pr) (>= (cdr ple-pr) 0))
+        ple-pr
+        #f))))
 
 (def (gpu-prog-buf-byte-size prog h)
   (if (and (>= h 0) (< h (gpu-program-n-bufs prog))) (vector-ref (gpu-program-buf-bytes prog) h) 0))

@@ -77,11 +77,11 @@
     (set! s.barriers-saved 0))
   (void))
 
-(def (%dag-acc-list hs)
+(def (%dag-acc-list enc hs)
   (let lp ((xs hs) (out '()))
     (if (null? xs)
       out
-      (let ((h (car xs)))
+      (let ((h (%ple-remap-handle enc (car xs))))
         (lp (cdr xs)
             (if (dag-mutable-device-handle? h)
               (cons (make-dag-access h 'all) out)
@@ -101,7 +101,7 @@
   (graph-tape-dag-set-node! enc r
     (if fence?
       (make-dag-node '() '() #t)
-      (make-dag-node (%dag-acc-list rds) (%dag-acc-list wrs) #f)))
+      (make-dag-node (%dag-acc-list enc rds) (%dag-acc-list enc wrs) #f)))
   (void))
 
 ;; Record exact Coffman-Bernstein `(reads, writes, hard-fence?)` DAG descriptors
@@ -159,7 +159,7 @@
     ((and (fx= k0 4) (fx= rw-n 3) (fx= cnt 2))
      (let* ((h0  (%rec-buf-handles u r0))
             (dst (if (fx>= (length h0) 3) (caddr h0) +gpu-buf-none+))
-            (rds (%dag-acc-list (list b0))))
+            (rds (%dag-acc-list enc (list b0))))
        (if (dag-mutable-device-handle? dst)
          (begin
            (graph-tape-dag-set-node! enc r0 (make-dag-node rds (list (make-dag-access dst 'cold)) #f))

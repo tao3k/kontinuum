@@ -279,8 +279,9 @@
          (chunks (if (oopp-prefill-enabled?) (oopp-split-tail-chunks chunks-in (not hook?)) chunks-in)))
     (if (null? chunks)
       0
-      (let* ((has-rec? (and (gpu-prog-has-recurrent? prog) #t))
-             (has-ple? (and (gpu-prog-has-ple? prog) #t))
+      (let* ((has-rec?   (and (gpu-prog-has-recurrent? prog) #t))
+             (has-ple?   (and (gpu-prog-has-ple? prog) #t))
+             (ple-async? (or (not has-ple?) (pair? (gpu-prog-ple-slot-pair prog))))
              (max-cb   (apply max (map (lambda (c) (causal-padded-prefill-width has-rec? #t c)) chunks)))
              (nops     (gpu-prog-op-count prog))
              (meta     (and (oopp-prefill-enabled?) (scan-gpu-prog-oopp-meta prog)))
@@ -296,9 +297,8 @@
              (live-tk  -1))
         (gpu-prog-ensure-batch-capacity! prog max-cb)
         ;; Helper for 2-slot double-buffered async flat/dense chunk submission (`stage-slot 0 <-> 1`):
-        ;; overlaps next chunk's host staging & tape patching behind `in-flight` GPU execution when
-        ;; `(not hook?)`, `(not has-ple?)`, and `exec-b == cb`, eliminating per-chunk CPU-GPU stalls
-        ;; and skipping unused `moe-buckets-buf` readback (`meta4 = #f`).
+        ;; overlaps next chunk's host staging, PLE gather, & tape patching behind `in-flight`
+        ;; GPU execution whenever `(not hook?)`, `ple-async?`, and `exec-b == cb`.
         (unwind-protect
           (let lp ((cs chunks) (rel 0) (in-flight -1) (if-c0 0) (if-cb 0) (slot 0))
             (set! live-tk in-flight)
@@ -330,7 +330,7 @@
                                                      'flat)))))
                        (run-flat!
                          (lambda (exec-b err-base)
-                           (let ((async-flat? (and (not hook?) (not has-ple?) (= exec-b cb))))
+                           (let ((async-flat? (and (not hook?) ple-async? (= exec-b cb))))
                              (if async-flat?
                                (begin
                                  (when (oopp-post-chunk-sync-required? (and pc-hook #t) if-c0 if-cb total-pf pc-win)
@@ -395,7 +395,7 @@
                           (run-flat! cb -42)
                           (begin
                             (when (or hook?
-                                      has-ple?
+                                      (not ple-async?)
                                       (oopp-post-chunk-sync-required? (and pc-hook #t) if-c0 if-cb total-pf pc-win))
                               (let ((dr0 (drain! in-flight)))
                                 (set! live-tk -1)
@@ -425,6 +425,7 @@
                                             (when (and (not hook?)
                                                        (oopp-post-chunk-sync-required? (and pc-hook #t) if-c0 if-cb total-pf pc-win))
                                               (pc-hook prog if-c0 if-cb total-pf))
+                                            (when has-ple? (gpu-prog-advance-ple-host! prog))
                                             (if py?
                                               (begin
                                                 (gpu-prog-advance-oopp-pos! prog cb (oopp-wave-plan-layer-tokens plan))
@@ -432,10 +433,10 @@
                                               (gpu-prog-set-pos! prog (+ c0 cb)))
                                             (when (and hook? pc-hook) (pc-hook prog c0 cb total-pf))
                                             (lp (cdr cs) (+ rel cb)
-                                                (if (or hook? has-ple?) -1 tk)
-                                                (if (or hook? has-ple?) 0 c0)
-                                                (if (or hook? has-ple?) 0 cb)
-                                                (if (or hook? has-ple?) 0 (- 1 slot)))))))))))))))
+                                                (if (or hook? (not ple-async?)) -1 tk)
+                                                (if (or hook? (not ple-async?)) 0 c0)
+                                                (if (or hook? (not ple-async?)) 0 cb)
+                                                (if (or hook? (not ple-async?)) 0 (- 1 slot)))))))))))))))
                     (let* ((pad-w  (causal-padded-prefill-width has-rec? #t cb))
                            (exec-b (if (and (fx> pad-w cb) (fx<= pad-w max-cb)) pad-w cb)))
                       (when (fx> exec-b cb)

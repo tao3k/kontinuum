@@ -9,6 +9,7 @@
 ;;; Strictly ZERO C/FFI, ZERO `c-ast`/`gpu-dsl` imports, ZERO `Any`, ZERO raw locks.
 
 (import :std/interface
+        :std/sync/concurrent
         (only-in :clan/poo/object .def .@ .call)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  u32s->u8v-le f32->u8v-le pack-gpu-dispatch-256b!)
@@ -215,8 +216,17 @@
   (let ((tk (gpu-prog-submit-tape! prog tape cnt)))
     (gpu-prog-wait-ticket! prog tk) (gpu-prog-release-tickets! prog)))
 
+(def +eagle-ground-scratch+ (make-concurrent-table 16 eq? eq?-hash))
+
+(def (%eagle-ground-scratch-pair (e : eagle-tree-draft-engine))
+  (or (concurrent-table-ref +eagle-ground-scratch+ e #f)
+      (let ((pr (cons (make-u8vector (fx* 128 +dev-disp-bytes+) 0) (make-vector 128 #f))))
+        (concurrent-table-set! +eagle-ground-scratch+ e pr)
+        pr)))
+
 ;; Ground `(tap_row, committed_tok)` pairs into Draft KV cache (1 CB per <=15 pairs,
-;; slice-aware Concurrent-DAG pipelining `kv_write(i-1) ∥ concat(i) ∥ embed(i)`).
+;; slice-aware Concurrent-DAG pipelining `kv_write(i-1) ∥ concat(i) ∥ embed(i)`,
+;; zero per-call heap allocation via persistent scratch, and FIFO-pipelined multi-batch flush).
 (def (%ground-kv-pairs! (e : eagle-tree-draft-engine) (rows : :list) (toks : :list)) => :void
   (when (and e.has-weights? (pair? rows) (pair? toks) (fx>= e.p-kv-write 0))
     (let* ((taps e.taps) (H (eagle-hidden-taps-hidden-dim taps))
@@ -233,19 +243,25 @@
            (lr? (eagle-lowrank-bufs? e.lowrank-bufs))
            (tz  (if lr? (eagle-lowrank-bufs-tmp-z-bid (:- e.lowrank-bufs eagle-lowrank-bufs)) -1))
            (tzn (if lr? (eagle-lowrank-bufs-tmp-zn-bid (:- e.lowrank-bufs eagle-lowrank-bufs)) -1))
-           (tape (make-u8vector (fx* 128 +dev-disp-bytes+) 0))
-           (dnodes (make-vector 128 #f))
-           (flush!
+           (scr (%eagle-ground-scratch-pair e))
+           (tape (car scr))
+           (dnodes (cdr scr))
+           (last-tk -1)
+           (flush-async!
              (lambda (ci)
                (when (fx> ci 0)
                  (let-values (((sub-u8 sub-nd _nb _ns _c?)
                                (eagle-compile-ground-dag-tape! e tape dnodes ci)))
-                   (%submit-wait! e.prog sub-u8 sub-nd))))))
+                   (let ((tk (gpu-prog-submit-tape! e.prog sub-u8 sub-nd)))
+                     (when (fx>= tk 0) (set! last-tk tk))))))))
       (let lp ((rs rows) (ts toks) (ci 0))
         (cond
           ((or (null? rs) (null? ts) (fx>= e.draft-kv-len +eagle-draft-kv-max-seq+))
-           (flush! ci))
-          ((fx>= ci 120) (flush! ci) (lp rs ts 0))
+           (flush-async! ci)
+           (when (fx>= last-tk 0)
+             (gpu-prog-wait-ticket! e.prog last-tk)
+             (gpu-prog-release-tickets! e.prog)))
+          ((fx>= ci 120) (flush-async! ci) (lp rs ts 0))
           (else
            (let* ((row (:- (car rs) :fixnum)) (tid (:- (car ts) :fixnum)) (pos e.draft-kv-len)
                   (dir2h? (not (fx= (fxand e.keg3-flags +eagle-flag-direct-2h-qkv+) 0)))

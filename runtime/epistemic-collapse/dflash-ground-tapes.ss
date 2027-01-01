@@ -277,9 +277,9 @@
     (fx+ ci0 gnd)))
 
 ;; Ground `n-rows` target hidden states into per-layer FP16 `ctx_k/v` (real-ckpt) or shared FP32 `ctx_k/v` (legacy), with RoPE rebase.
-;; When `wait? = #f` and the entire ground fits in a single chunk (`tot <= +dflash-ground-chunk-rows+`),
-;; submits asynchronously onto the serial FIFO Metal command queue without stalling the host
-;; (caller immediately follows with a waited barrier CB on the exact same queue!).
+;; Pipelines all multi-chunk CBs back-to-back onto Metal's serial FIFO command queue
+;; (`0` inter-chunk CPU-GPU wait stalls!), waiting ONLY on the final chunk ticket when
+;; `wait? = #t` (or recording it in `e.pending-ground-tk` when `wait? = #f`).
 (def (dflash-engine-ground-context-rows! (eng : dflash-block-engine) (acc-nodes #f) (n-rows : :fixnum := 1) (row-start : :fixnum := 0) wait?: (wait? : :boolean := #t)) => :boolean
   (using (e eng :- dflash-block-engine)
     (if (not e.real-mtap?) (dflash-engine-ground-context-span! eng row-start n-rows)
@@ -291,37 +291,50 @@
           (set! e.ctx-epoch (fx+ e.ctx-epoch 1)) (set! e.ctx-rebases (fx+ e.ctx-rebases 1)))
         (let* ((avail (fx- (fx- e.max-ctx e.block-size) e.ctx-len)) (tot (fxmin want0 (fxmax 0 avail))))
           (if (or (not e.has-weights?) (fx<= tot 0)) #f
-            (let ((tape e.tape-u8))
+            (begin
               (when (fx= e.ctx-len 0) (set! e.base-pos (fxmax 0 (fx- kvp tot))))
-              (let lp ((off 0))
-                (if (fx>= off tot)
-                  (begin
-                    (unless acc-nodes
-                      (set! e.pending-prefill-rows 0)
-                      (set! e.pending-prefill-end-pos -1))
-                    (set! e.tap-valid? #t)
-                    (set! e.tap-write-epoch (fx+ e.tap-write-epoch 1))
-                    #t)
-                  (let* ((g   (fxmin +dflash-ground-chunk-rows+ (fx- tot off)))
-                         (tg0 (if (and wait? (fx<= g 8)) (%now-ms) 0.0)))
-                    (let-values (((g-u8 g-nd _ghit?)
-                                  (%dflash-prepare-ground-tape! e acc-nodes off g row-start e.ctx-len)))
-                      (let ((tk (gpu-prog-submit-tape! e.prog g-u8 g-nd)))
-                        (if (fx< tk 0) #f
+              (let ((tg0 (if (and wait? (fx<= tot 8)) (%now-ms) 0.0)))
+                (let lp ((off 0) (last-tk -1) (in-flight 0))
+                  (if (fx>= off tot)
+                    (begin
+                      (when (fx>= last-tk 0)
+                        (if wait?
                           (begin
-                            (if (or wait? (fx< (fx+ off g) tot))
-                              (begin
-                                (gpu-prog-wait-ticket! e.prog tk)
-                                (gpu-prog-release-tickets! e.prog)
-                                (set! e.pending-ground-tk -1)
-                                (when (and wait? (fx<= g 8) (fl> tg0 0.0))
-                                  (let* ((gms (flmax 0.2 (flmin 4.0 (fl- (%now-ms) tg0))))
-                                         (cur e.clean-ground-ms-ewma))
-                                    (set! e.clean-ground-ms-ewma
-                                      (if (fl<= cur 0.01) gms (fl+ (fl* 0.75 cur) (fl* 0.25 gms)))))))
-                              (set! e.pending-ground-tk tk))
-                            (set! e.ctx-len (fx+ e.ctx-len g))
-                            (lp (fx+ off g))))))))))))))))
+                            (gpu-prog-wait-ticket! e.prog last-tk)
+                            (gpu-prog-release-tickets! e.prog)
+                            (set! e.pending-ground-tk -1)
+                            (when (fl> tg0 0.0)
+                              (let* ((gms (flmax 0.2 (flmin 4.0 (fl- (%now-ms) tg0))))
+                                     (cur e.clean-ground-ms-ewma))
+                                (set! e.clean-ground-ms-ewma
+                                  (if (fl<= cur 0.01) gms (fl+ (fl* 0.75 cur) (fl* 0.25 gms)))))))
+                          (set! e.pending-ground-tk last-tk)))
+                      (unless acc-nodes
+                        (set! e.pending-prefill-rows 0)
+                        (set! e.pending-prefill-end-pos -1))
+                      (set! e.tap-valid? #t)
+                      (set! e.tap-write-epoch (fx+ e.tap-write-epoch 1))
+                      #t)
+                    (let ((g (fxmin +dflash-ground-chunk-rows+ (fx- tot off))))
+                      (let-values (((g-u8 g-nd _ghit?)
+                                    (%dflash-prepare-ground-tape! e acc-nodes off g row-start e.ctx-len)))
+                        (let ((tk (gpu-prog-submit-tape! e.prog g-u8 g-nd)))
+                          (if (fx< tk 0)
+                            (begin
+                              (when (fx>= last-tk 0)
+                                (gpu-prog-wait-ticket! e.prog last-tk)
+                                (gpu-prog-release-tickets! e.prog))
+                              (set! e.pending-ground-tk -1)
+                              #f)
+                            (let ((nf (fx+ in-flight 1)))
+                              (set! e.ctx-len (fx+ e.ctx-len g))
+                              (if (and (fx>= nf 16) (fx< (fx+ off g) tot))
+                                (begin
+                                  ;; Bounded in-flight ticket window: reap every 16 chunks without losing overlap.
+                                  (gpu-prog-wait-ticket! e.prog tk)
+                                  (gpu-prog-release-tickets! e.prog)
+                                  (lp (fx+ off g) -1 0))
+                                (lp (fx+ off g) tk nf)))))))))))))))))
 
 ;; Legacy 3-tap span grounding with RoPE-coherent sliding epoch rebase.
 (def (dflash-engine-ground-context-span! (eng : dflash-block-engine) (row-start : :fixnum := 0) (n-rows : :fixnum := 1)) => :boolean
