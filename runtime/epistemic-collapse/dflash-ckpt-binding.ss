@@ -30,6 +30,7 @@
 
 (export
   dflash-engine-load-safetensors!
+  %dflash-warm-prime-all-regimes!
   dflash-engine-set-frspec-shortlist!
   dflash-engine-preplan-frspec-async!
   dflash-engine-refresh-frspec!
@@ -298,23 +299,33 @@
       (let ((old-bd  e.block-size)
             (old-ctx e.ctx-len)
             (old-blk e.total-blocks)
-            (bds     (dflash-warm-prime-block-sizes e.block-size e.max-block-size)))
+            (bds     (dflash-warm-prime-block-sizes e.block-size e.max-block-size))
+            (tks     '()))
         (dynamic-wind
           void
           (lambda ()
-            (for-each
-              (lambda (bd)
-                (set! e.block-size bd)
-                (let ((wctx (dflash-warm-splitk-ctx e.real-mtap? e.max-ctx bd)))
-                  (set! e.ctx-len 1)
-                  (%dflash-run-block-diffusion! eng 0)
-                  (when (and e.real-mtap? (fx>= e.max-ctx (fx+ 64 bd)))
-                    (set! e.ctx-len 64)
-                    (%dflash-run-block-diffusion! eng 0))
-                  (when (fx> wctx 1)
-                    (set! e.ctx-len wctx)
-                    (%dflash-run-block-diffusion! eng 0))))
-              bds)
+            ;; Enqueue ALL `(bd, ctx-regime)` warm-prime CBs back-to-back onto Metal's
+            ;; serial FIFO queue (`6` serial sync stalls + `6` discarded readbacks ->
+            ;; `1` pipelined FIFO wave with `1` terminal wait + `0 us` FIFO reap).
+            (let ((enqueue!
+                    (lambda (ctx)
+                      (set! e.ctx-len ctx)
+                      (let ((tk (%dflash-submit-warm-prime-async! eng 0)))
+                        (when (fx>= tk 0) (set! tks (cons tk tks)))))))
+              (for-each
+                (lambda (bd)
+                  (set! e.block-size bd)
+                  (let ((wctx (dflash-warm-splitk-ctx e.real-mtap? e.max-ctx bd)))
+                    (enqueue! 1)
+                    (when (and e.real-mtap? (fx>= e.max-ctx (fx+ 64 bd)))
+                      (enqueue! 64))
+                    (when (fx> wctx 1)
+                      (enqueue! wctx))))
+                bds))
+            ;; Drain FIFO (last ticket first -> earlier tickets already retired -> 0 us reap)
+            (for-each (lambda (tk) (gpu-prog-wait-ticket! e.prog tk)) tks)
+            (set! tks '())
+            (gpu-prog-release-tickets! e.prog)
             (set! e.block-size old-bd)
             (set! e.ctx-len 1)
             (set! e.clean-diff-ms-ewma 0.0)
@@ -323,6 +334,8 @@
                    (p3 (%dflash-run-block-diffusion! eng 0)))
               (set! e.clean-diff-ms-ewma (dflash-warm-calibration-clean-ms p1 p2 p3))))
           (lambda ()
+            (for-each (lambda (tk) (gpu-prog-wait-ticket! e.prog tk)) tks)
+            (when (pair? tks) (gpu-prog-release-tickets! e.prog))
             (set! e.block-size old-bd)
             (set! e.ctx-len old-ctx)
             (set! e.total-blocks old-blk))))))

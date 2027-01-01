@@ -189,7 +189,9 @@
         "device-wave-actuator"
         "topic-sediment-store"
         "topic-sediment-premount"
+        "topic-expert-lifecycle-ops"
         "topic-expert-lifecycle"
         "temporal-scope-choice-engine"
         "temporal-scope-slot-ops"
+        "temporal-scope-footprint-ops"
         "temporal-scope-expert-scheduler")))

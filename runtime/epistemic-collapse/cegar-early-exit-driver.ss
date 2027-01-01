@@ -30,6 +30,7 @@
                  exact-lmhead-pruner?
                  exact-lmhead-pruner-w-dtype
                  exact-lmhead-pruner-submit!
+                 exact-lmhead-pruner-submit-fused-range!
                  exact-lmhead-pruner-last-margin
                  exact-lmhead-pruner-out-tok-buf)
         :tao3k/kontinuum/std/algorithms/lossless-gemv-cegar-planner
@@ -455,10 +456,9 @@
          (nm-op (cegar-exit-session-norm-op ctx))
          (ot1   (cegar-exit-session-ot1 ctx))
          (slk   (flmin 32.0 (flmax 0.5 req-margin)))
-         (tk-n  (graph-tape-submit-range! tenc nm-op (fx+ nm-op 1) 1 pos0 0 0))
-         (tk-p  (if (fx>= tk-n 0) (exact-lmhead-pruner-submit! prn 1 0.0 0 0.0 slk) -1))
-         (rc-p  (if (fx>= tk-p 0) (gpu-prog-wait-ticket! prog tk-p) -1))
-         (_r0   (when (fx>= tk-n 0) (gpu-prog-wait-ticket! prog tk-n))))
+         (tk-p  (exact-lmhead-pruner-submit-fused-range! prn tenc nm-op (fx+ nm-op 1) 1 pos0 0 0.0 0 0.0 slk))
+         (rc-p  (if (fx>= tk-p 0) (gpu-prog-wait-ticket! prog tk-p) -1)))
+    (gpu-prog-release-tickets! prog)
     (if (not (fx= rc-p 0))
       (values -1 0.0 #f)
       (begin

@@ -67,6 +67,7 @@
   dflash-engine-ground-context!
   %dflash-flush-stash!
   %dflash-prepare-diffusion-tape!
+  %dflash-submit-warm-prime-async!
   %dflash-submit-fused-ground-and-prefetch!
   %dflash-launch-prefetch-async!
   %dflash-run-block-diffusion!)
@@ -488,6 +489,13 @@
                     (set! e.prefetch-tk dtk)
                     (set! e.prefetch-bd e.block-size))
                   #t)))))))))
+
+;; Non-blocking warm-prime diffusion submit for FIFO-pipelined multi-regime boot:
+;; compiles/caches the `(bd, ctx-regime)` diffusion tape and commits its Metal CB
+;; onto the serial command queue with ZERO CPU<->GPU wait and ZERO discarded readbacks.
+(def (%dflash-submit-warm-prime-async! (e : dflash-block-engine) (anchor-tok : :fixnum)) => :fixnum
+  (let-values (((sub-tape sub-ci _hit?) (%dflash-prepare-diffusion-tape! e anchor-tok)))
+    (gpu-prog-submit-tape! e.prog sub-tape sub-ci)))
 
 ;; Async post-commit block-diffusion prefetch (`UnifiedDecodeParityAndGovernanceSafety.lean`):
 ;; queues next-wave block diffusion immediately behind async context grounding on Metal's serial

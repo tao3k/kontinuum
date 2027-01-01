@@ -51,6 +51,7 @@
   exact-lmhead-pruner-reset-breaker!
   exact-lmhead-pruner-update-seeds!
   exact-lmhead-pruner-submit!
+  exact-lmhead-pruner-submit-fused-range!
   exact-lmhead-pruner-submit-fused!
   exact-lmhead-pruner-run!
   exact-lmhead-pruner-read-margins!
@@ -375,27 +376,34 @@
             (fx+ (:- (exact-lmhead-pruner-pruner-wave-nonce pruner) :fixnum) 1)))
     tk))
 
-;; Single-CB Fused Body + Exact Bitplane LM-Head Pruner Submit!
+;; Single-CB Fused Op-Subrange `[op-start .. op-end)` + Exact Bitplane LM-Head Pruner!
 ;; Appends the 7 pruner dispatches (including hardware `KONT_GPU_DISP_INDIRECT`) directly
-;; onto the cached `graph-tape-encoder` body tape (`0..nops-1`), eliminating the 2nd
-;; command-buffer submit & inter-CB sync bubble on every `B=1` pure-prose step.
-(def (exact-lmhead-pruner-submit-fused! (pruner : exact-lmhead-pruner) tenc
-                                        (B : :fixnum) (pos0 : :fixnum)
-                                        (akb : :fixnum := 0)
-                                        (temp 0.0) (g-seed 0) (softcap-override #f)
-                                        (margin-slack 0.0) (exact-only? #t))
-  (let* ((prog (exact-lmhead-pruner-prog pruner))
-         (nops (gpu-prog-op-count prog)))
-    ;; When a range-submit hook (per-expert sliced or pre-wired pool) is installed on `tenc`:
-    ;; for `B == 1`, hand the encoded 7-dispatch pruner tail tape to the hook so single-CB
-    ;; indirect dispatch fuses body + pruner into 1 Metal command buffer; on fallback (`60-CB`),
-    ;; enqueue the pruner CB immediately behind `tk0` on the serial queue and reap `tk0`.
-    (if (graph-tape-has-range-submit-hook? tenc)
-      (if (and (fx>= B 1) (fx<= B 16))
+;; onto the cached `graph-tape-encoder` subrange tape via `dag-fuse-adaptive-tapes!`,
+;; eliminating the 2nd command-buffer submit & inter-CB sync bubble on:
+;;   - full body + pruner (`op-start = 0, op-end = nops - 1`, `B = 1..16`), and
+;;   - CEGAR uncapped early-exit probes (`op-start = norm-op, op-end = norm-op + 1`).
+(def (exact-lmhead-pruner-submit-fused-range!
+       (pruner : exact-lmhead-pruner) tenc
+       (op-start : :fixnum) (op-end : :fixnum)
+       (B : :fixnum) (pos0 : :fixnum)
+       (akb : :fixnum := 0)
+       (temp 0.0) (g-seed 0) (softcap-override #f)
+       (margin-slack 0.0) (exact-only? #t))
+  (let* ((prog  (exact-lmhead-pruner-prog pruner))
+         (nops  (gpu-prog-op-count prog))
+         (hook? (graph-tape-has-range-submit-hook? tenc))
+         ;; Single-op non-MoE subranges (e.g. CEGAR final RMSNorm `[norm-op..norm-op+1)`)
+         ;; contain zero MoE experts and bypass MoE range-submit hooks cleanly.
+         (pure-subrange?
+           (and (fx> op-start 0)
+                (fx= op-end (fx+ op-start 1))
+                (fx= (gpu-prog-op-kind prog op-start) +mg-op-rmsnorm+))))
+    (if (and hook? (not pure-subrange?))
+      (if (and (fx= op-start 0) (fx>= B 1) (fx<= B 16))
         (let* ((prn-nd   (%encode-pruner-tape! pruner B temp g-seed softcap-override margin-slack exact-only?))
                (tail-box (vector (exact-lmhead-pruner-tape-u8 pruner) prn-nd #f))
                (tk0      (parameterize ((current-fused-lmhead-tail-tape tail-box))
-                           (graph-tape-submit-range! tenc 0 (fx- nops 1) B pos0 0 akb))))
+                           (graph-tape-submit-range! tenc op-start op-end B pos0 0 akb))))
           (cond
             ((fx< tk0 0) -1)
             ((vector-ref tail-box 2)
@@ -408,7 +416,7 @@
                (if (and (fx= wrc 0) (fx>= tk1 0))
                  tk1
                  (begin (when (fx>= tk1 0) (gpu-prog-wait-ticket! prog tk1)) -1))))))
-        (let ((tk0 (graph-tape-submit-range! tenc 0 (fx- nops 1) B pos0 0 akb)))
+        (let ((tk0 (graph-tape-submit-range! tenc op-start op-end B pos0 0 akb)))
           (if (fx< tk0 0)
             -1
             (let* ((tk1 (exact-lmhead-pruner-submit! pruner B temp g-seed softcap-override margin-slack exact-only?))
@@ -417,20 +425,31 @@
                 tk1
                 (begin (when (fx>= tk1 0) (gpu-prog-wait-ticket! prog tk1)) -1))))))
       (begin
-        (graph-tape-run-pre-submit! tenc 0 nops B pos0 #t akb)
+        (when (fx= op-start 0)
+          (graph-tape-run-pre-submit! tenc 0 nops B pos0 #t akb))
         (let-values (((body-tape body-nd save-r body-conc?)
-                      (graph-tape-compile-or-patch-concurrent-range! tenc 0 (fx- nops 1) B pos0 #f akb)))
+                      (graph-tape-compile-or-patch-concurrent-range! tenc op-start op-end B pos0 #f akb)))
           (let* ((prn-nd  (%encode-pruner-tape! pruner B temp g-seed softcap-override margin-slack exact-only?))
                  (ftape   (%ensure-fused-tape! pruner (fx* (fx+ body-nd prn-nd 2) +dev-disp-bytes+)))
                  (tot-nd  (dag-fuse-adaptive-tapes!
                             ftape body-tape body-nd body-conc?
                             (exact-lmhead-pruner-tape-u8 pruner) prn-nd #f))
-                 (mark    (if (not (fx= save-r 0)) 1 0)))
+                 (mark    (if (and (fx= op-start 0) (not (fx= save-r 0))) 1 0)))
             (let ((tk (gpu-prog-submit-tape! prog ftape tot-nd mark)))
               (when (>= tk 0)
                 (set! (exact-lmhead-pruner-pruner-wave-nonce pruner)
                       (fx+ (:- (exact-lmhead-pruner-pruner-wave-nonce pruner) :fixnum) 1)))
               tk)))))))
+
+;; Single-CB Fused Body `[0 .. nops - 1)` + Exact Bitplane LM-Head Pruner Submit.
+(def (exact-lmhead-pruner-submit-fused! (pruner : exact-lmhead-pruner) tenc
+                                        (B : :fixnum) (pos0 : :fixnum)
+                                        (akb : :fixnum := 0)
+                                        (temp 0.0) (g-seed 0) (softcap-override #f)
+                                        (margin-slack 0.0) (exact-only? #t))
+  (let ((nops (gpu-prog-op-count (exact-lmhead-pruner-prog pruner))))
+    (exact-lmhead-pruner-submit-fused-range!
+      pruner tenc 0 (fx- nops 1) B pos0 akb temp g-seed softcap-override margin-slack exact-only?)))
 
 (def (exact-lmhead-pruner-run! (pruner : exact-lmhead-pruner) (B : :fixnum)
                                (temp 0.0) (g-seed 0) (softcap-override #f)
