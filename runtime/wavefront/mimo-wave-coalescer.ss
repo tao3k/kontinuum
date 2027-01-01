@@ -369,10 +369,9 @@
                                       (s32vector-set! toks b (s32vector-ref (vector-ref rvecs nj) 0))
                                       (rlp (fx+ b 1) (fx+ nj 1) (fx+ rc 1) (cons b rl)))
                                     (rlp (fx+ b 1) nj rc rl))))))
-                  (let* ((rb-ms   (if (and gdn-bank (pair? r-lanes))
-                                    (%mimo-gdn-bank-reset-lanes! prog gdn-bank r-lanes)
-                                    0.0))
-                         (n-blit  (fl+ blit-ms rb-ms))
+                  (let* ((pre-gdn (if (and gdn-bank (pair? r-lanes))
+                                    (%mimo-gdn-bank-make-reset-entries gdn-bank r-lanes)
+                                    '()))
                          (n-rec   (fx+ recycled r-cnt))
                          ;; 2b. Compute active count & trailing-compacted batch width `eff-K` (`<= K`)!
                          (alive-n (let lp ((b 0) (c 0))
@@ -396,7 +395,7 @@
                               (vector-set! outv jid (reverse (vector-ref hist b)))
                               (when (procedure? on-lane-event) (on-lane-event jid -1 #t)))))
                         (make-mimo-queue-report
-                          N K P S min-cap w dec-w tot-gen n-rec compacts mean-a sat n-blit
+                          N K P S min-cap w dec-w tot-gen n-rec compacts mean-a sat blit-ms
                           tot-ms eff-ms atps ptps
                           (:- (cdr (assq 'bpat-gb gs)) :flonum)
                           (:- (cdr (assq 'bpat-reduction-x gs)) :flonum)
@@ -428,16 +427,23 @@
                                (wt0     (%now-ms))
                                (plan-u8 (stage-continuous-batch-plan! emmu eff-K P S min-cap depths active-mask: amask))
                                (rc0     (gpu-prog-begin-wave! prog toks eff-K 0 plan-u8))
-                               (tk      (if (fx= rc0 0) (graph-tape-submit-range! tenc 0 nops eff-K P lm-flag 0) -1))
-                               (_wt     (when (fx>= tk 0) (gpu-prog-wait-ticket! prog tk)))
-                               (_rel    (gpu-prog-release-tickets! prog))
+                               ;; Single-CB zero-bubble fusion (`2 -> 1` CB): prepend recycled-lane GDN
+                               ;; reset blits directly ahead of the compute wave (fail-closed under hooks).
+                               (ok-sub? (and (fx= rc0 0)
+                                             (if (pair? pre-gdn)
+                                               (mimo-submit-fused-compute-and-blits!
+                                                 prog tenc 0 nops eff-K P lm-flag pre-gdn '() '() '())
+                                               (let* ((tk (graph-tape-submit-range! tenc 0 nops eff-K P lm-flag 0))
+                                                      (r1 (if (fx>= tk 0) (gpu-prog-wait-ticket! prog tk) -1)))
+                                                 (gpu-prog-release-tickets! prog)
+                                                 (fx= r1 0)))))
                                ;; `advance-pos = 0`: shared prefix `P` stays immutable; `depths[b]` tracks lanes!
-                               (rc2     (if (fx>= tk 0) (gpu-prog-end-wave! prog eff-K lm-flag 0 outs meta4) -1))
+                               (rc2     (if ok-sub? (gpu-prog-end-wave! prog eff-K lm-flag 0 outs meta4) -1))
                                (wms     (flmax 0.01 (fl- (%now-ms) wt0)))
                                (nf      (if (fx= rc2 0) (u32vector-ref meta4 0) 1)))
                           (if (or (not (fx= rc2 0)) (fx> nf 0))
                             (loop w-lim dec-w tot-gen dec-ms (fx+ nan-c (fxmax 1 nf))
-                                  nj n-rec n-cmp act-sum n-blit)
+                                  nj n-rec n-cmp act-sum blit-ms)
                             (let ((w-gen 0))
                               (do ((b 0 (fx+ b 1))) ((fx>= b eff-K))
                                 (unless (vector-ref done? b)
@@ -475,10 +481,10 @@
                                               (begin
                                                 (u32vector-set! depths b ndp)
                                                 (s32vector-set! toks b nt))))))))))
-                              ;; Observe honest `BPAT` (including any single-lane GDN recycle blit time!)
+                              ;; Observe honest `BPAT` (`wms` includes fused recycle blit time!)
                               (when (fx> w-gen 0)
                                 (entropy-governor-observe-wave!
-                                  gov eff-K w-gen (fl+ wms rb-ms) 0.0
+                                  gov eff-K w-gen wms 0.0
                                   (if (gpu-program-has-moe? prog) -1.0 (entropy-tree-governor-b1-bytes gov))
                                   0.0))
                               (when (procedure? on-wave-complete)
@@ -486,8 +492,8 @@
                               (loop (fx+ w 1)
                                     (if (fx> w-gen 0) (fx+ dec-w 1) dec-w)
                                     (fx+ tot-gen w-gen)
-                                    (if (fx> w-gen 0) (fl+ dec-ms wms rb-ms) dec-ms)
-                                    nan-c nj n-rec n-cmp (fx+ act-sum alive-n) n-blit))))))))))))
+                                    (if (fx> w-gen 0) (fl+ dec-ms wms) dec-ms)
+                                    nan-c nj n-rec n-cmp (fx+ act-sum alive-n) blit-ms))))))))))))
             (when installed? (%mimo-gdn-bank-restore-rewriter! tenc prev-rw))
             (if pooled?
               (banked-gdn-pool-mark-dirty! (:- gdn-pool-opt banked-gdn-pool))

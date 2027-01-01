@@ -64,6 +64,7 @@
   apply-tape-batch-patches!
   apply-tape-template-patches!
   clone-raw-tape-u8-rebind-handles
+  build-slot-rebind-pairs
   clone-compiled-tape-template-rebind-handles
   ;; 5. Single-authority wait-free shared encoder cell
   (struct-out shared-encoder-cell)
@@ -397,6 +398,39 @@
                    (nh   (map-handle (u8-ref-u32-le u ioff))))
               (when nh (u8-put-u32-le! u ioff nh)))))))
     u))
+
+;; Build bijective non-colliding `(old-handle . new-handle)` swap pairs between
+;; two equal-length runtime buffer ID lists (`h-fn` maps buffer ID -> 32-bit device handle).
+;; Fails closed (`#f`) on mismatched missing IDs, conflicting mappings, or target aliasing.
+(def (build-slot-rebind-pairs (old-rbs : :list) (new-rbs : :list) (h-fn : :procedure))
+  (let lp ((os old-rbs) (ns new-rbs) (swaps '()))
+    (cond
+      ((and (null? os) (null? ns))
+       (let ((ok? (let chk ((ps swaps))
+                    (if (null? ps) #t
+                      (let ((nh (cdar ps)))
+                        (let inner ((xs old-rbs))
+                          (cond
+                            ((null? xs) (chk (cdr ps)))
+                            ((and (fx>= (car xs) 0)
+                                  (fx= (:- (h-fn (car xs)) :fixnum) nh)
+                                  (not (assoc (:- (h-fn (car xs)) :fixnum) swaps)))
+                             #f)
+                            (else (inner (cdr xs))))))))))
+         (and ok? (pair? swaps) swaps)))
+      ((or (null? os) (null? ns)) #f)
+      (else
+       (let ((o (:- (car os) :fixnum)) (n (:- (car ns) :fixnum)))
+         (cond
+           ((and (fx< o 0) (fx< n 0)) (lp (cdr os) (cdr ns) swaps))
+           ((or (fx< o 0) (fx< n 0)) #f)
+           ((fx= o n) (lp (cdr os) (cdr ns) swaps))
+           (else
+            (let* ((oh (:- (h-fn o) :fixnum)) (nh (:- (h-fn n) :fixnum)) (ex (assoc oh swaps)))
+              (cond
+                ((and ex (fx= (cdr ex) nh)) (lp (cdr os) (cdr ns) swaps))
+                (ex #f)
+                (else (lp (cdr os) (cdr ns) (cons (cons oh nh) swaps))))))))))))
 
 ;; Pure O(1)-per-dispatch bijective handle rebind clone (`SAC-23`):
 ;; clones `tpl`'s 256B POD dispatch tape into a fresh `u8vector` (source template

@@ -24,6 +24,7 @@
   %mimo-discover-min-kv-cap-impl
   %mimo-gdn-bank-alloc
   %mimo-gdn-bank-free!
+  %mimo-gdn-bank-make-reset-entries
   %mimo-gdn-bank-reset-lanes!
   %mimo-gdn-bank-broadcast-prefix!
   %mimo-gdn-bank-sig
@@ -106,6 +107,25 @@
     (for-each (lambda (e) (gpu-prog-free-buf! prog (vector-ref e 1)))
               (vector-ref bank 5)))
   (void))
+
+;; Build pure `#(lh bh esz lane-b #t)` blit descriptors for fusing GDN lane resets
+;; ahead of a MIMO compute wave inside ONE Metal Command Buffer (`2 -> 1` CB).
+(def (%mimo-gdn-bank-make-reset-entries bank (lanes : :list)) => :list
+  (if (or (not bank) (null? lanes))
+    '()
+    (let ((ents (vector-ref bank 5))
+          (acc  '()))
+      (for-each
+        (lambda (e)
+          (let ((lh  (vector-ref e 0))
+                (bh  (vector-ref e 1))
+                (esz (vector-ref e 2)))
+            (for-each
+              (lambda (b)
+                (set! acc (cons (vector lh bh esz (:- b :fixnum) #t) acc)))
+              lanes)))
+        ents)
+      (reverse acc))))
 
 ;; Broadcast frozen shared-prefix GPU GDN states (`conv_state` + `S_all`) into
 ;; selected physical lanes `lanes` (`0 <= b < K`) in ONE zero-CPU async GPU blit tape.

@@ -278,6 +278,7 @@
         "int-matmul-kv-executor"
         "mixed-kv-tier-executor"
         "pipeline-compiler"
+        "resumable-silicon-bank-policy"
         "resumable-silicon-bank"
         "tiered-pyramid-ring"
         "unified-end-to-end-wave"

@@ -3,7 +3,8 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;; Orchestrator module (expert-slab-split-ind.ss).
 
-(import (only-in :clan/poo/object .@ .call)
+(import :std/sync/concurrent
+        (only-in :clan/poo/object .@ .call)
         (only-in :clan/poo/object/state object-state-revision)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  pack-gpu-dispatch-256b! pack-gpu-barrier-256b!
@@ -88,6 +89,7 @@
 
 (declare (block) (standard-bindings) (extended-bindings))
 (def current-bt-mcde-active? (make-parameter #f))
+(def +split-ind-sb-slot-clones+ (make-concurrent-table 16 eq? eq?-hash))
 (def (split-ind-plan-admit-floor (is-root? : :boolean) (fl : :fixnum)) => :fixnum
   (cond
     ((fx>= fl 52429) fl)
@@ -330,16 +332,35 @@
                               (values og u n #f su cc cm))
                             (let* ((rw (graph-tape-encoder-op-rewriter enc)) (ph (graph-tape-encoder-post-op-hook enc))
                                    (rb-fn (graph-tape-encoder-runtime-bufs-fn enc)) (rb (and rb-fn (rb-fn)))
-                                   (tokb  (if (and (vector? rb) (fx> (vector-length rb) 0)) (vector-ref rb 0) -1))
-                                   (planb (if (and (vector? rb) (fx> (vector-length rb) 1)) (vector-ref rb 1) -1))
+                                   (rb-at (lambda (i) (if (and (vector? rb) (fx> (vector-length rb) i)) (vector-ref rb i) -1)))
+                                   (tokb  (rb-at 0))
+                                   (planb (rb-at 1))
                                    (lm-t  (if blk-lm? (fp-lmhead-row-offset B) 0))
+                                   ;; Track all 4 stage-slot runtime buffers (`toks`, `plan`, `moe-tmp`, `oopp`)
+                                   ;; so `stage-slot 0 -> 1` rebinds every QKV_PREP/EMBED/MOE handle (`0-ULP`!).
+                                   (slot-rbs (list tokb planb (rb-at 3) (rb-at 8)))
                                    ;; `fl-root-q16`, `fl-spec-q16`, `kmin-root` patched in-place (`< 1 us`) — omitted from key!
-                                   (key   (list s e B blk-lo blk-hi blk-lm? lm-t akb root-b save-r gdn-ro comp?
+                                   (skey  (list s e B blk-lo blk-hi blk-lm? lm-t akb root-b save-r gdn-ro comp?
                                                 (and rw (car rw)) (and ph (car ph)) (graph-tape-rewriter-subtags enc)
-                                                (graph-tape-encoder-shortlist-buf-id enc) (graph-tape-encoder-shortlist-len enc)
-                                                tokb planb))
+                                                (graph-tape-encoder-shortlist-buf-id enc) (graph-tape-encoder-shortlist-len enc)))
+                                   (key   (cons slot-rbs skey))
+                                   (bkey  (cons 'slot-base skey))
                                    (ht    (expert-slab-split-ind-table-sb-cache tbl))
-                                   (ent   (hash-get ht key)))
+                                   (ent   (or (hash-get ht key)
+                                              (let* ((base  (hash-get ht bkey))
+                                                     (swaps (and (vector? base)
+                                                                 (build-slot-rebind-pairs (vector-ref base 0) slot-rbs %h-dev))))
+                                                (and swaps
+                                                     (let* ((be (vector-ref base 1))
+                                                            (nC (vector-ref be 1))
+                                                            (uC (clone-raw-tape-u8-rebind-handles (vector-ref be 0) nC swaps))
+                                                            (ce (vector uC nC (vector-ref be 2) (vector-ref be 3)
+                                                                        (vector-ref be 4) (vector-ref be 5) (vector-ref be 6)
+                                                                        (vector-ref be 7) (vector-ref be 8) (vector-ref be 9))))
+                                                       (hash-put! ht key ce)
+                                                       (concurrent-table-set! +split-ind-sb-slot-clones+ tbl
+                                                         (fx+ (:- (concurrent-table-ref +split-ind-sb-slot-clones+ tbl 0) :fixnum) 1))
+                                                       ce))))))
                               (if ent
                                 (let ((u (vector-ref ent 0)) (n (vector-ref ent 1)) (sdv (vector-ref ent 4))
                                       (su (vector-ref ent 7)) (cc (vector-ref ent 8)) (cm (vector-ref ent 9)))
@@ -364,9 +385,12 @@
                                   (if (and og ok-tpl?
                                            (or (not comp?)
                                                (graph-tape-patch-oopp-kv-pos! enc tA p0v p1v)))
-                                    (let ((uA (make-u8vector (fx* (fx+ nA 32) +dev-disp-bytes+) 0)))
+                                    (let* ((uA  (make-u8vector (fx* (fx+ nA 32) +dev-disp-bytes+) 0))
+                                           (ce  (vector uA nA p0v p1v sdv flv ugg? su cc cm)))
                                       (subu8vector-move! tA 0 (fx* nA +dev-disp-bytes+) uA 0)
-                                      (hash-put! ht key (vector uA nA p0v p1v sdv flv ugg? su cc cm))
+                                      (hash-put! ht key ce)
+                                      (unless (hash-get ht bkey)
+                                        (hash-put! ht bkey (vector slot-rbs ce)))
                                       (when (split-ind-batch-cold-compile-observed? B og #t cm0 (graph-tape-encoder-cache-misses enc))
                                         (set! (expert-slab-split-ind-table-batch-sb-compiles tbl)
                                           (fx+ (expert-slab-split-ind-table-batch-sb-compiles tbl) 1)))
@@ -739,4 +763,5 @@
             (cons 'split-ind-compact-plan-waves (expert-slab-split-ind-table-compact-plan-waves t))
             (cons 'split-ind-plan-resumes  (expert-slab-split-ind-table-in-place-plan-resumes t))
             (cons 'split-ind-conc-dag-tapes (expert-slab-split-ind-table-conc-dag-tapes t))
-            (cons 'split-ind-conc-dag-bars-saved (expert-slab-split-ind-table-conc-dag-bars-saved t))))))
+            (cons 'split-ind-conc-dag-bars-saved (expert-slab-split-ind-table-conc-dag-bars-saved t))
+            (cons 'split-ind-sb-slot-clones (concurrent-table-ref +split-ind-sb-slot-clones+ tbl 0))))))

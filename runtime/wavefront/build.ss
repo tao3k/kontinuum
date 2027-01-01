@@ -172,6 +172,7 @@
         "entropy-certificate-sync"
         "expert-overlay-loader"
         "expert-residency-handoff"
+        "lineage-expert-hot-reloader-trigger"
         "lineage-expert-hot-reloader"
         "prewarm-egraph-autolock"
         "routed-attention-driver"

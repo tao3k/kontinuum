@@ -274,6 +274,7 @@ int32_t kont_gpu_dev_submit_tape(kont_gpu_device_t *d,
             err = -7;
         } else {
             id<MTLComputeCommandEncoder> enc = nil;
+            id<MTLBlitCommandEncoder> bl = nil;
             int enc_conc = 0;
             /* Lean/Quint-verified blind encoder state-shadow cache (`policy_bits == 0`):
              * Strictly reset on encoder creation/switch, and `cur_buf_mask` bit `slot` is
@@ -285,6 +286,7 @@ int32_t kont_gpu_dev_submit_tape(kont_gpu_device_t *d,
             for (uint32_t i = 0u; i < n_dispatches; ++i) {
                 const kont_gpu_dispatch_t *c = &ds[i];
                 if (c->kind == KONT_GPU_DISP_BARRIER) {
+                    if (bl) { [bl endEncoding]; bl = nil; }
                     if (enc && enc_conc) {
                         [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
                     }
@@ -302,9 +304,9 @@ int32_t kont_gpu_dev_submit_tape(kont_gpu_device_t *d,
                         ? ((sb.length - so < db.length - doff) ? (sb.length - so) : (db.length - doff)) : 0u;
                     NSUInteger sz = (c->grid[0] == 0u) ? max_sz : (NSUInteger)c->grid[0];
                     if (sz > 0u && sz <= max_sz) {
-                        id<MTLBlitCommandEncoder> bl = [cb blitCommandEncoder];
+                        /* Coalesce contiguous blits into one strictly-serial MTLBlitCommandEncoder. */
+                        if (!bl) bl = [cb blitCommandEncoder];
                         [bl copyFromBuffer:sb sourceOffset:so toBuffer:db destinationOffset:doff size:sz];
-                        [bl endEncoding];
                     }
                     continue;
                 }
@@ -317,12 +319,12 @@ int32_t kont_gpu_dev_submit_tape(kont_gpu_device_t *d,
                     NSUInteger max_sz = (doff < db.length) ? (db.length - doff) : 0u;
                     NSUInteger sz = (c->grid[0] == 0u) ? max_sz : (NSUInteger)c->grid[0];
                     if (sz > 0u && sz <= max_sz) {
-                        id<MTLBlitCommandEncoder> bl = [cb blitCommandEncoder];
+                        if (!bl) bl = [cb blitCommandEncoder];
                         [bl fillBuffer:db range:NSMakeRange(doff, sz) value:0];
-                        [bl endEncoding];
                     }
                     continue;
                 }
+                if (bl) { [bl endEncoding]; bl = nil; }
                 if (c->kind == KONT_GPU_DISP_USE_WEIGHTS) {
                     if (d->weight_res_enabled) {
                         continue;
@@ -414,6 +416,7 @@ int32_t kont_gpu_dev_submit_tape(kont_gpu_device_t *d,
                     [enc dispatchThreadgroups:MTLSizeMake(c->grid[0], c->grid[1], c->grid[2]) threadsPerThreadgroup:blk];
                 }
             }
+            if (bl) [bl endEncoding];
             if (enc) [enc endEncoding];
             if (err == 0) {
                 if (d->poll_state && (uint32_t)slot < KONT_WAITFREE_TICKET_SLOTS) {
