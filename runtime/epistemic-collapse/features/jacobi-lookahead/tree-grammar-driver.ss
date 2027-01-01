@@ -520,7 +520,7 @@
                                                                (fx>= q4-bid 0)
                                                                (fx>= k-drf 65536)
                                                                (fx>= eff-vn 2)
-                                                               (fx<= eff-vn 16))))
+                                                               (fx<= eff-vn 32))))
                                          (dynamic-wind
                                            (lambda ()
                                              (if use-q4-sl?

@@ -224,10 +224,19 @@
                              (and (pre-wired-expert-slab-driver? pd)
                                   (or (pre-wired-expert-slab-driver-inram-strided? pd)
                                       (pre-wired-expert-slab-driver-surge-dflash-fastpath? pd))))))
+           (sw-rdy?    (and df-ir?
+                            (or (not has-m?)
+                                (let ((pd (and prog (pre-wired-expert-slab-driver-for-prog prog))))
+                                  (and (pre-wired-expert-slab-driver? pd)
+                                       (pre-wired-expert-slab-driver-inram-strided? pd)
+                                       (fx< (pre-wired-expert-slab-driver-res-mass-floor-q16 pd) 65536))))))
            (df-cap     (dflash-decoupled-verify-cap
                          df-ir?
                          (dflash-block-engine-block-size s.dflash-opt)
                          raw-df-cap cliff-cap))
+           (sw-cap     (if sw-rdy?
+                         (fxmin (s32vector-length s.v-toks-buf) (fxmin 32 room))
+                         df-cap))
            (soft-gram-aux
              (if (and s.grammar-opt (not s.grammar-hard-r1?) (fx> df-cap 2))
                (let* ((lim (fxmin 15 (fx- df-cap 1)))
@@ -297,7 +306,7 @@
                (copy-aux! ast-aux pre-w)
                (values pre-w 0 pre-w 'other))
               (else
-               (let-values (((dn dbr del) (dflash-engine-propose-tree! s.dflash-opt cur-tok s.v-toks-buf s.v-pars-buf df-cap df-br? #f)))
+               (let-values (((dn dbr del) (dflash-engine-propose-tree! s.dflash-opt cur-tok s.v-toks-buf s.v-pars-buf df-cap df-br? #f sw-cap)))
                  (set! s.last-eagle-el del)
                  (set! s.last-eagle-obs (dflash-block-engine-last-obs-ms s.dflash-opt))
                  (if (fx<= dn 1)
@@ -367,13 +376,23 @@
                                              (values dn 0)))
                                          (values dn 0)))
                                      (values dn 0)))))
-                     (if (and (pair? aux-branches) (fx< en0 df-cap))
-                       (let-values (((hn hbr _gn)
-                                     (collapse-frontier-graft-multi-aux!
-                                       s.frontier-cache s.v-toks-buf s.v-pars-buf
-                                       en0 dbr aux-branches df-cap)))
-                         (values hn hbr 0 'dflash))
-                       (values en0 dbr 0 'dflash)))))))))))))
+                     (let* ((aux-extra
+                              (let alp ((bs aux-branches) (acc 0))
+                                (if (null? bs) acc
+                                  (alp (cdr bs) (fx+ acc (fxmax 0 (fx- (collapse-aux-branch-len (car bs)) 1)))))))
+                            (graft-cap
+                              (if (and (pair? aux-branches) sw-rdy? (fx> aux-extra 0))
+                                (fxmax df-cap
+                                       (fxmin (s32vector-length s.v-toks-buf)
+                                              (ewm.superwave-hybrid-tree-cap #t #t en0 aux-extra room)))
+                                df-cap)))
+                       (if (and (pair? aux-branches) (fx< en0 graft-cap))
+                         (let-values (((hn hbr _gn)
+                                       (collapse-frontier-graft-multi-aux!
+                                         s.frontier-cache s.v-toks-buf s.v-pars-buf
+                                         en0 dbr aux-branches graft-cap)))
+                           (values hn hbr 0 'dflash))
+                         (values en0 dbr 0 'dflash))))))))))))))
 
 ;; Neural MTP + Zero-GPU `StreamingAst`/`Episode`/`Suffix`/`Frontier` unification.
 (def (pb-step-propose-mtp-wave! (s : epistemic-wave-session)

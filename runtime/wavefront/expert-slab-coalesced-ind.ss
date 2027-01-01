@@ -21,6 +21,8 @@
                  wavefront-coal-hot-reg-dn-q8-admissible?)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/tri-tier-pyramid-policy
                  ttp-q3q2-kmajor-mma-admissible?)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/superwave-roofline-policy
+                 superwave-coalesced-moe-admissible?)
         "device-program.ss"
         "graph-dispatch-encoder.ss"
         "expert-slab-coalesced-ind-pf-cache.ss")
@@ -123,7 +125,7 @@
          (p-q3cdn (gpu-prog-resolve-pso! prog 1 "mg_moe_down_ind_coal_cold_q3q2" -1 0 0 0 0))
          (p-bkt  (gpu-prog-resolve-pso! prog 1 "mg_moe_coalesce_buckets" -1 0 0 0 0))
          (p-redh (gpu-prog-resolve-pso! prog 1 "mg_moe_down_reduce_h" -1 0 0 0 0))
-         (ym-nb  (* 128 H 4))
+         (ym-nb  (* 256 H 4))
          (gv     (make-s32vector nl -1))
          (gv16   (make-s32vector nl -1))
          (dv     (make-s32vector nl -1))
@@ -266,7 +268,7 @@
     (if (not ok?)
       #f
       (let ((cm (gpu-prog-alloc-raw-buf! prog 16384 0))
-            (bv (gpu-prog-alloc-raw-buf! prog 512 0))
+            (bv (gpu-prog-alloc-raw-buf! prog 1024 0))
             (ym (gpu-prog-alloc-raw-buf! prog ym-nb 0)))
         (if (and (fx>= cm 0) (fx>= bv 0) (fx>= ym 0))
           (make-expert-slab-coal-ind-state
@@ -322,11 +324,9 @@
 (def (expert-slab-coal-ind-admissible? st (B : :fixnum) (H : :fixnum) (K : :fixnum)) => :boolean
   (and (expert-slab-coal-ind-state? st)
        (let ((s (:- st expert-slab-coal-ind-state)))
-         (and (expert-slab-coal-ind-state-ready? s)
-              (fx>= B 2)
-              (fx<= B 16)
-              (fx<= (fx* B K) 128)
-              (>= (expert-slab-coal-ind-state-ym-tmp-bytes s) (* B K H 4))))))
+         (superwave-coalesced-moe-admissible?
+           (expert-slab-coal-ind-state-ready? s) B H K
+           (expert-slab-coal-ind-state-ym-tmp-bytes s)))))
 
 ;; Pack 4 dispatches (`coalesce` -> `INDIRECT gu_coal` -> `INDIRECT down_coal` -> `reduce_k`)
 ;; into `tape` starting at `cur`, returning `cur + 4`.
@@ -357,26 +357,27 @@
                      (wavefront-coal-hot-pk-w4-admissible? B H ff-e)
                      (fx>= (s32vector-ref (expert-slab-coal-ind-state-pso-hot-pk-w4-gu-v s) li) 0)
                      (fx>= (s32vector-ref (expert-slab-coal-ind-state-pso-hot-pk-w4-dn-v s) li) 0)))
+         (chunk-B (fxmin 16 B))
          (km-w8-v16-gu-p (and (not w4?)
                               (or (eq? hm 'w4) (eq? hm 'reg))
-                              (wavefront-coal-hot-km-w8-v16-admissible? B H ff-e)
+                              (wavefront-coal-hot-km-w8-v16-admissible? chunk-B H ff-e)
                               (let ((p (s32vector-ref (expert-slab-coal-ind-state-pso-hot-km-w8-v16-gu-v s) li)))
                                 (and (fx>= p 0) p))))
          (w4-b128-v16-p (and (not w4?) (not km-w8-v16-gu-p)
                              (or (eq? hm 'w4) (eq? hm 'reg))
-                             (wavefront-coal-hot-pk-w4-bk128-v16-admissible? B H ff-e)
+                             (wavefront-coal-hot-pk-w4-bk128-v16-admissible? chunk-B H ff-e)
                              (let ((p (s32vector-ref (expert-slab-coal-ind-state-pso-hot-pk-w4-bk128-v16-gu-v s) li)))
                                (and (fx>= p 0) p))))
          (w4-v16-gu-p (or km-w8-v16-gu-p
                           w4-b128-v16-p
                           (and (not w4?)
                                (or (eq? hm 'w4) (eq? hm 'reg))
-                               (wavefront-coal-hot-pk-w4-v16-admissible? B H ff-e)
+                               (wavefront-coal-hot-pk-w4-v16-admissible? chunk-B H ff-e)
                                (let ((p (s32vector-ref (expert-slab-coal-ind-state-pso-hot-pk-w4-v16-gu-v s) li)))
                                  (and (fx>= p 0) p)))))
          (w4-v16-dn-p (and (not w4?)
                            (or (eq? hm 'w4) (eq? hm 'reg))
-                           (wavefront-coal-hot-pk-w4-v16-admissible? B H ff-e)
+                           (wavefront-coal-hot-pk-w4-v16-admissible? chunk-B H ff-e)
                            (let ((p (s32vector-ref (expert-slab-coal-ind-state-pso-hot-pk-w4-v16-dn-v s) li)))
                              (and (fx>= p 0) p))))
          (w4-v16? (and w4-v16-gu-p w4-v16-dn-p #t))
@@ -389,7 +390,7 @@
          (mrg?  (and (or reg-gu-p w4? w4-v16? pk?) (expert-slab-coal-ind-state-merge-cold? s)))
          (q3mma? (and emit-q2?
                       (%q3q2-mma-psos-ready? s)
-                      (ttp-q3q2-kmajor-mma-admissible? B H ff-e)))
+                      (ttp-q3q2-kmajor-mma-admissible? chunk-B H ff-e)))
          ;; Route ALL Q3/Q2 active experts (`cnt = 1..16`) directly into the unified
          ;; `BN=32` K-Major SIMDGROUP MMA bucket (`split_q2 = 0`, 8 dispatches/layer),
          ;; eliminating Q3/Q2 cold-bucket kernel launch overhead (`-12.4 ms` at `B=8`!).

@@ -22,7 +22,8 @@
         "./acceptance-preserving-union-cap-policy.ss"
         "./pyramid-conserving-swap-policy.ss"
         "./entropy-backoff-sanctity-policy.ss"
-        "./control-plane-safety-policy.ss")
+        "./control-plane-safety-policy.ss"
+        "./superwave-roofline-policy.ss")
 
 (export Feature
         (import: "./types.ss" "./objects.ss" "./coexistent-spacetime-policy.ss"
@@ -40,7 +41,8 @@
                  "./acceptance-preserving-union-cap-policy.ss"
                  "./pyramid-conserving-swap-policy.ss"
                  "./entropy-backoff-sanctity-policy.ss"
-                 "./control-plane-safety-policy.ss"))
+                 "./control-plane-safety-policy.ss"
+                 "./superwave-roofline-policy.ss"))
 
 (.def Feature
   requires: '(wavefront/expert-planner wavefront/wavefront-runtime wavefront/spine-lda-wavefront)

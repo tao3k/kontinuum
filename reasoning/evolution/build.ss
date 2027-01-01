@@ -40,6 +40,7 @@
         "types"
         "features/event-driven-wire-guard/objects"
         "features/event-driven-wire-guard/interface"
+        "ensemble-wire-policy"
         "ensemble-wire"
         "disagg-cluster"
         "capacity-rebalance"

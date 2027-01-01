@@ -230,6 +230,7 @@
                                 (string-append core-dir "/counterfactual-gotcha-consolidator.ss")
                                 (string-append core-dir "/star-causal-org-kv-projector.ss")
                                 (string-append core-dir "/memory-reasoning-policy.ss")
+                                (string-append core-dir "/org-babel-three-plane-overlay.ss")
                                 (string-append core-dir "/org-babel-three-plane-folder.ss")
                                 (string-append core-dir "/symbolic-dred-proof-projector.ss")
                                 (string-append core-dir "/swa-envelope-policy.ss")

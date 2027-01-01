@@ -25,7 +25,8 @@
         "./acceptance-preserving-union-cap-policy.ss"
         "./pyramid-conserving-swap-policy.ss"
         "./entropy-backoff-sanctity-policy.ss"
-        "./control-plane-safety-policy.ss")
+        "./control-plane-safety-policy.ss"
+        "./superwave-roofline-policy.ss")
 
 (export DecodeElasticWavefrontMoeExports
         EnableDecodeElasticWavefrontMoe)
@@ -60,7 +61,8 @@
       (AcceptancePreservingUnionCapPolicy. := AcceptancePreservingUnionCapPolicy.)
       (PyramidConservingSwapPolicy. := PyramidConservingSwapPolicy.)
       (EntropyBackoffSanctityPolicy. := EntropyBackoffSanctityPolicy.)
-      (ControlPlaneSafetyPolicy. := ControlPlaneSafetyPolicy.)))
+      (ControlPlaneSafetyPolicy. := ControlPlaneSafetyPolicy.)
+      (SingleStreamSuperwaveRooflinePolicy. := SingleStreamSuperwaveRooflinePolicy.)))
 
 (def (EnableDecodeElasticWavefrontMoe (inherited :~ object?))
   (.o (:: self inherited)

@@ -24,6 +24,7 @@
         "features/continuation-session/continuation-vm-prefill"
         "features/continuation-session/continuation-vm-branches"
         "features/continuation-session/continuation-vm"
+        "features/continuation-session/device-graph-span-state"
         "features/continuation-session/device-graph-span-actuator"
         "features/continuation-session/device-span-wave-actuator"
         "features/continuation-session/prefill-coalescer"

@@ -19,6 +19,8 @@
         :tao3k/kontinuum/std/algorithms/entropy-tree-governor
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver-for-prog)
+        (prefix-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/superwave-roofline-policy
+                   ewm.)
         "dflash-tree-builder.ss"
         "dflash-real-ckpt-loader.ss"
         (only-in "dflash-config-and-taps.ss" dflash-effective-step-obs-ms)
@@ -161,7 +163,84 @@
                 (begin (do ((s 0 (fx+ s 1))) ((fx>= s k-star)) (s32vector-set! out-toks s (u32vector-ref e.host-toks (fx* (fx+ s 1) 2))))
                        (set! e.total-proposed (fx+ e.total-proposed k-star)) k-star)))))))))
 
-(def (dflash-engine-propose-tree! (eng : dflash-block-engine) (anchor-tok : :fixnum) (out-toks : :s32vector) (out-pars : :s32vector) (cap : :fixnum) (allow-branch? : :boolean := #t) (force-unthrottled? : :boolean := #f))
+(def (%dflash-maybe-graft-bimodal-pass2! (e : dflash-block-engine)
+                                         (anchor-tok : :fixnum)
+                                         (out-toks : :s32vector) (out-pars : :s32vector)
+                                         (vn : :fixnum) (br : :fixnum) (el : :flonum)
+                                         (cap2 : :fixnum) (res-zm? : :boolean) (em-m : :fixnum))
+  (let ((bd e.block-size))
+    (if (or (not res-zm?) (fx< vn 2) (fx>= vn cap2) (fx< bd 8)
+            (fx> cap2 (s32vector-length out-toks)) (fx> cap2 (s32vector-length out-pars)))
+      (values vn br el)
+      (let* ((max-d (fxmin 5 (fx- bd 2)))
+             (best-d -1) (best-fi -1) (best-t2 -1) (best-p1m 0) (best-p2m 0))
+        ;; Locate earliest genuine bimodal fork (depth 1..5) already present as a child of spine[d-1].
+        (let lp-d ((d 1))
+          (when (and (fx<= d max-d) (fx< best-d 0))
+            (let* ((p1  (flmax 0.0 (flmin 1.0 (f32vector-ref e.host-meta (fx* d 4)))))
+                   (p2  (flmax 0.0 (flmin 1.0 (f32vector-ref e.host-meta (fx+ (fx* d 4) 1)))))
+                   (p1m (inexact->exact (round (fl* p1 1000.0))))
+                   (p2m (inexact->exact (round (fl* p2 1000.0))))
+                   (t2  (u32vector-ref e.host-toks (fx+ (fx* d 2) 1))))
+              (if (and (fx>= p2m 250) (fx<= (fx- p1m p2m) 200) (fx>= t2 0))
+                (let ((parent-idx (fx- d 1)))
+                  ;; Verify spine 0..d-1 is intact and runner-up `t2` sits as a child of `parent-idx`.
+                  (let ((spine-ok?
+                          (and (fx< parent-idx vn)
+                               (let sp ((j 1))
+                                 (cond ((fx> j parent-idx) #t)
+                                       ((and (fx= (s32vector-ref out-pars j) (fx- j 1))
+                                             (fx= (s32vector-ref out-toks j) (u32vector-ref e.host-toks (fx* j 2))))
+                                        (sp (fx+ j 1)))
+                                       (else #f)))))
+                        (fi (let fnd ((i 1))
+                              (cond ((fx>= i vn) -1)
+                                    ((and (fx= (s32vector-ref out-pars i) parent-idx)
+                                          (fx= (s32vector-ref out-toks i) t2)) i)
+                                    (else (fnd (fx+ i 1)))))))
+                    (if (and spine-ok? (fx>= fi 1))
+                      (begin (set! best-d d) (set! best-fi fi) (set! best-t2 t2)
+                             (set! best-p1m p1m) (set! best-p2m p2m))
+                      (lp-d (fx+ d 1)))))
+                (lp-d (fx+ d 1))))))
+        (if (fx< best-d 1)
+          (values vn br el)
+          (let* ((tail-p1m (inexact->exact (round (fl* (flmax 0.0 (flmin 1.0 (f32vector-ref e.host-meta (fx* (fx- bd 1) 4)))) 1000.0))))
+                 (t1-ms    (flmax 1.0 (entropy-tree-governor-t1-ms-ewma e.governor)))
+                 (cdiff-ms (if (fl> e.clean-diff-ms-ewma 0.01) e.clean-diff-ms-ewma (flmax 1.0 e.last-draft-ms)))
+                 (t1-m     (inexact->exact (round (fl* t1-ms 1000.0))))
+                 (cdiff-m  (inexact->exact (round (fl* cdiff-ms 1000.0))))
+                 (ext-w    (fxmin cap2 (fx+ vn (fx- bd (fx+ best-d 1)))))
+                 (tau-cur  (inexact->exact (round (fl* (flmax 1.0 (%dflash-tau-for-width e vn)) 1000.0))))
+                 (tau-ext  (inexact->exact (round (fl* (flmax 1.0 (%dflash-tau-for-width e ext-w)) 1000.0))))
+                 (mode     (ewm.dual-block-pass-mode res-zm? bd best-d best-p1m best-p2m tail-p1m em-m cdiff-m t1-m cap2 tau-cur tau-ext)))
+            (if (not (fx= mode 1))
+              (values vn br el)
+              (let* ((p-len (fx+ best-d 1))
+                     (pfx   (make-s32vector p-len 0)))
+                (s32vector-set! pfx 0 anchor-tok)
+                (do ((j 1 (fx+ j 1))) ((fx>= j best-d))
+                  (s32vector-set! pfx j (s32vector-ref out-toks j)))
+                (s32vector-set! pfx best-d best-t2)
+                (let-values (((dt2 p2-toks p2-meta) (%dflash-run-prefix-seeded-diffusion! e pfx p-len)))
+                  (if (or (fl< dt2 0.0) (not p2-toks) (not p2-meta))
+                    (values vn br el)
+                    (begin
+                      (set! e.last-obs-ms (fl+ e.last-obs-ms dt2))
+                      ;; Graft surviving conditioned continuation chain onto fork node `best-fi`.
+                      (let lp-g ((k p-len) (cur-n vn) (par best-fi) (surv (fl/ (exact->inexact best-p2m) 1000.0)) (add-el 0.0))
+                        (if (or (fx>= k bd) (fx>= cur-n cap2))
+                          (values cur-n br (fl+ el add-el))
+                          (let ((pk (flmax 0.0 (flmin 1.0 (f32vector-ref p2-meta (fx* k 4)))))
+                                (tk (u32vector-ref p2-toks (fx* k 2))))
+                            (if (or (fl< pk 0.25) (fx< tk 0))
+                              (values cur-n br (fl+ el add-el))
+                              (let ((ns (fl* surv pk)))
+                                (s32vector-set! out-toks cur-n tk)
+                                (s32vector-set! out-pars cur-n par)
+                                (lp-g (fx+ k 1) (fx+ cur-n 1) cur-n ns (fl+ add-el ns))))))))))))))))))
+
+(def (dflash-engine-propose-tree! (eng : dflash-block-engine) (anchor-tok : :fixnum) (out-toks : :s32vector) (out-pars : :s32vector) (cap : :fixnum) (allow-branch? : :boolean := #t) (force-unthrottled? : :boolean := #f) (superwave-cap : :fixnum := 0))
   (using (e eng :- dflash-block-engine)
     (set! e.last-obs-ms (dflash-effective-step-obs-ms #f 0.0))
     (set! e.last-flush-ms 0.0)
@@ -236,7 +315,8 @@
                                   (dflash-build-entropy-tree! anchor-tok e.host-toks e.host-meta e.block-size out-toks out-pars cap dt-ms
                                     (entropy-tree-governor-t1-ms-ewma e.governor) (lambda (B) (%dflash-tau-for-width e B))
                                     allow-branch? force-unthrottled? 0.02 e.max-obs-frac cal e.diff-cal-q16 cold-fn #t e.tree-scratch e.emp-p-ewma e.diff-cal-b2-q16
-                                    (and (pre-wired-expert-slab-driver-for-prog e.prog) #t))))
+                                    (and (pre-wired-expert-slab-driver-for-prog e.prog) #t)
+                                    res-zm?)))
                       ;; Calibrated sunk-cost post-diffusion `B = 2` algebraic dominance rescue
                       ;; on `100%` resident zero-miss regimes.
                       (let-values (((vn br el)
@@ -263,6 +343,14 @@
                                             (values 2 0 (fl+ 1.0 e.last-p1-prob)))
                                           (values vn0 br0 el0)))
                                       (values vn0 br0 el0))))
+                        ;; Prefix-seeded bimodal fork continuation (`dual_block_pass_mode == 1`):
+                        ;; strictly gated on resident zero-miss topologies (`Over-RAM` fail-closed `0`).
+                        (let-values (((vn br el)
+                                      (if (and (fx> vn 1) (not force-unthrottled?) res-zm? allow-branch?)
+                                        (%dflash-maybe-graft-bimodal-pass2!
+                                          e anchor-tok out-toks out-pars vn br el
+                                          (fxmin 32 (fxmax cap superwave-cap)) res-zm? em-m)
+                                        (values vn br el))))
                         (set! e.last-el el)
                         (if (fx<= vn 1)
                         ;; Single-Authority Governance: never decay `emp-p-ewma` on unverified
@@ -301,7 +389,7 @@
                           (set! e.last-prop-n vn)
                           (set! e.last-prop-br br)
                           (set! e.total-proposed (fx+ e.total-proposed (fx- vn 1)))
-                          (set! e.total-tree-forks (fx+ e.total-tree-forks br)) (values vn br el)))))))))))))))
+                          (set! e.total-tree-forks (fx+ e.total-tree-forks br)) (values vn br el))))))))))))))))
 
 (def (dflash-engine-commit-wave! (eng : dflash-block-engine) (n-acc : :fixnum)
                                  (acc-nodes #f) (next-anchor : :fixnum := -1)

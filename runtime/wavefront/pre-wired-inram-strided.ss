@@ -43,6 +43,9 @@
                  acp-spec-union-cap-pct
                  acp-speculative-union-cap
                  acp-resident-spec-floor-q16)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/superwave-roofline-policy
+                 superwave-saturating-union-cap-pct
+                 superwave-speculative-union-cap)
         "device-program.ss"
         "graph-dispatch-encoder.ss"
         "expert-slab-coalesced-ind.ss"
@@ -322,12 +325,13 @@
         (lambda (pos0)
           (for-each
             (lambda (B)
-              (when (and (fx>= B 1) (fx<= B 16))
+              (when (and (fx>= B 1) (fx<= B 32))
                 (let ()
                   (def coal? (and (not sp?) tf
                                   (expert-slab-coal-ind-admissible? (expert-slab-ind-table-coal-st tf) B H K)))
                   (def certs (cond ((pair? certs-opt) certs-opt)
                                    ((or (not lm?) (fx= B 1)) '(zero-ulp-exact))
+                                   ((fx> B 16) '(argmax-invariant bounded-kl))
                                    (else '(zero-ulp-exact argmax-invariant bounded-kl))))
                   (for-each
                     (lambda (ck)
@@ -338,8 +342,8 @@
                         (def kmin     (if (fx>= fl-spec 65536) K (ect-moe-shannon-k-min K fl-spec)))
                         (def base-pct (wavefront-inram-effective-union-cap-pct))
                         (def (cap-for armed? h-mb)
-                          (acp-speculative-union-cap wu? fl-spec B K E0
-                            (acp-spec-union-cap-pct B ck-rank armed? h-mb base-pct)))
+                          (superwave-speculative-union-cap wu? fl-spec B K E0
+                            (superwave-saturating-union-cap-pct B ck-rank armed? h-mb base-pct)))
                         (def u-hi (cap-for #f 0))
                         (def u-md (cap-for #t 2000))
                         (def u-lo (cap-for #t 500))
@@ -347,7 +351,9 @@
                                       (if (memv u-lo b) b (cons u-lo b))))
                         (def use-coal-b?
                           (and (not sp?) coal?
-                               (if wu? (and (fx>= B 2) (fx<= B 16))
+                               (if wu?
+                                 (or (and (fx>= B 2) (fx<= B 16))
+                                     (and (fx> B 16) (fx<= B 32) (fx< fl-spec 65536) (fx> u-hi 0) (fx<= u-hi 40)))
                                  (wavefront-inram-zero-ulp-coal-ind-admissible? coal? B 2))))
                         (for-each
                           (lambda (u-cap)
@@ -381,7 +387,7 @@
   (def su     (and sp? (:- (pre-wired-inram-strided-ctx-stg-up ctx) pre-wired-split-up-staging)))
   (def ts     (and sp? (:- (pre-wired-split-up-staging-ind-table su) expert-slab-split-ind-table)))
   (def tf     (and (not sp?) (:- (pre-wired-transient-staging-ind-table stg) expert-slab-ind-table)))
-  (def tb     (and (fx>= B 1) (fx<= B 16) (current-fused-lmhead-tail-tape)))
+  (def tb     (and (fx>= B 1) (fx<= B 32) (current-fused-lmhead-tail-tape)))
   (def tpair  (and (vector? tb) (not (vector-ref tb 2)) (cons (vector-ref tb 0) (vector-ref tb 1))))
   (def ext-nd (if (pair? tpair) (:- (cdr tpair) :fixnum) 0))
   (let-values (((tape base-nd)
@@ -462,15 +468,17 @@
         (def ck-rk   (match ck ('zero-ulp-exact 2) ('argmax-invariant 1) (_ 0)))
         (def fl-spec (acp-resident-spec-floor-q16 #t ck-rk B fl-spec0))
         (def kmin    (if (fx>= fl-spec 65536) K (ect-moe-shannon-k-min K fl-spec)))
-        (def ad-pct  (acp-spec-union-cap-pct
+        (def ad-pct  (superwave-saturating-union-cap-pct
                        B ck-rk (fx>= live-h-mbits 0) (fxmax 0 live-h-mbits)
                        (wavefront-inram-effective-union-cap-pct)))
-        (def u-cap   (acp-speculative-union-cap wu? fl-spec B K E0 ad-pct))
+        (def u-cap   (superwave-speculative-union-cap wu? fl-spec B K E0 ad-pct))
         (def min-gb (wavefront-inram-coal-aware-min-verify-gg-batch
                       coal? wu? E0 K (:- (.@ WavefrontInRamStridedPolicy. min-verify-grouped-gemm-batch) :fixnum)))
         (def use-coal-b?
           (and (not sp?) coal?
-               (if wu? (and (fx>= B 2) (fx<= B 16))
+               (if wu?
+                 (or (and (fx>= B 2) (fx<= B 16))
+                     (and (fx> B 16) (fx<= B 32) (fx< fl-spec 65536) (fx> u-cap 0) (fx<= u-cap 40)))
                  (wavefront-inram-zero-ulp-coal-ind-admissible? coal? B 2))))
         (when (and (not use-coal-b?) (fx>= B min-gb) (> need-b (gpu-program-moe-tmp-bytes prog)))
           (gpu-prog-ensure-moe-tmp-bytes! prog need-b))

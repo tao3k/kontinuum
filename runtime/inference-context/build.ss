@@ -63,6 +63,7 @@
         "features/org-gql-context/org-gql-delta-ast-parser"
         "features/org-gql-context/epistemic-dred-org-renderer"
         "features/org-gql-context/epistemic-dred-ledger"
+        "features/org-gql-context/org-babel-three-plane-overlay"
         "features/org-gql-context/org-babel-three-plane-folder"
         "features/org-gql-context/symbolic-dred-proof-projector"
         "features/org-gql-context/memory-math-kernel"

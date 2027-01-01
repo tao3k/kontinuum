@@ -473,9 +473,10 @@
                 (_nd    (when (fx> lm-off 0) (tape-patch-collector-mark-non-dyadic! col)))
                 (sl-buf (graph-tape-encoder-shortlist-buf-id enc)) (sl-len (graph-tape-encoder-shortlist-len enc))
                 (sl-q4-buf (graph-tape-shortlist-q4gpu-buf-id enc)) (sl-q4-len (graph-tape-shortlist-q4gpu-len enc))
-                (sl-q4-ok? (lmhead-shortlist-q4gpu-admissible?
-                             (dispatch-policy-snapshot-enable-shortlist? ps)
-                             sl-buf sl-len sl-q4-buf sl-q4-len V tt H lmB))
+                (sl-q4-ok? (and (fx>= lmB 2) (fx<= lmB 32)
+                                (lmhead-shortlist-q4gpu-admissible?
+                                  (dispatch-policy-snapshot-enable-shortlist? ps)
+                                  sl-buf sl-len sl-q4-buf sl-q4-len V tt H (fxmin 16 lmB))))
                 (sl-q4-v16 (and sl-q4-ok? (fx>= lmB 9) (%pso enc 1 "mg_lmhead_q4gpu_frspec_m16")))
                 (sl-q4-pid (or sl-q4-v16 (and sl-q4-ok? (%pso enc 1 "mg_lmhead_q4gpu_frspec_m8"))))
                 (sl-amx-ok? (and (not sl-q4-pid)

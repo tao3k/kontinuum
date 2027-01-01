@@ -70,27 +70,42 @@
   %dflash-submit-warm-prime-async!
   %dflash-submit-fused-ground-and-prefetch!
   %dflash-launch-prefetch-async!
-  %dflash-run-block-diffusion!)
+  %dflash-run-block-diffusion!
+  %dflash-run-prefix-seeded-diffusion!)
 
 ;; Linear dispatch emitters and cached context grounding live in `dflash-ground-tapes.ss`
 ;; and are re-exported above for 100% interface parity.
 
 ;; Shared cached diffusion tape builder/patcher (`dflash_cached_tape_patch_exact_sound`):
-;; writes `anchor-tok` into `tok1-bid` and returns `(values sub-tape sub-ci hit?)`.
-(def (%dflash-prepare-diffusion-tape! (e : dflash-block-engine) (anchor-tok : :fixnum))
+;; writes `anchor-tok` (or `prefix-len` seeded tokens when `prefix-toks-opt` is supplied)
+;; into `tok1-bid` and returns `(values sub-tape sub-ci hit?)`.
+(def (%dflash-prepare-diffusion-tape! (e : dflash-block-engine) (anchor-tok : :fixnum)
+                                      (prefix-toks-opt #f) (prefix-len : :fixnum := 0))
   (using (tp e.taps :- eagle-hidden-taps)
     (let* ((bd e.block-size) (H e.H) (qdim (fx* e.n-q e.hd)) (kvdim (fx* e.n-kv e.hd))
            (qkv-d (fx+ qdim (fx* 2 kvdim))) (use-q4? e.packed-q4gpu?)
+           (pfx-n  (if (and (s32vector? prefix-toks-opt) (fx> prefix-len 1) (fx< prefix-len bd))
+                     (fxmin 15 prefix-len)
+                     0))
            (has-sk? (and (fx>= e.p-bidir-sw-amx-sk 0) (fx>= e.p-bidir-sw-sk-red 0)
                          (fx>= e.split-o-bid 0) (fx>= e.split-ml-bid 0)
                          (fx= e.hd 128) (fx> e.n-kv 0) (fx= (fxmodulo e.n-q e.n-kv) 0) (fx<= bd 16)))
            (reg    (dflash-attn-regime-bucket e.real-mtap? has-sk? e.ctx-len))
            (dag?   (wavefront-inram-concurrent-dag-enabled?))
-           (ckey   (list bd reg use-q4? e.use-full-vocab? e.fr-q4gpu-bid e.K-fr-draft dag?))
+           (ckey   (if (fx> pfx-n 1)
+                     (list 'pfx bd pfx-n reg use-q4? e.use-full-vocab? e.fr-q4gpu-bid e.K-fr-draft dag?)
+                     (list bd reg use-q4? e.use-full-vocab? e.fr-q4gpu-bid e.K-fr-draft dag?)))
            (ht     e.diff-tape-cache)
            (hit    (and (hash-table? ht) (hash-get ht ckey))))
-      (u32vector-set! e.host-tok1 0 (fxmax 0 (fxmin (fx- tp.vocab-size 1) anchor-tok)))
-      (gpu-prog-write-u32! e.prog e.tok1-bid 0 e.host-tok1 1)
+      (if (fx> pfx-n 1)
+        (let ((ptv (:- prefix-toks-opt :s32vector))
+              (vmax (fx- tp.vocab-size 1)))
+          (do ((i 0 (fx+ i 1))) ((fx>= i pfx-n))
+            (u32vector-set! e.host-tok1 i (fxmax 0 (fxmin vmax (s32vector-ref ptv i)))))
+          (gpu-prog-write-u32! e.prog e.tok1-bid 0 e.host-tok1 pfx-n))
+        (begin
+          (u32vector-set! e.host-tok1 0 (fxmax 0 (fxmin (fx- tp.vocab-size 1) anchor-tok)))
+          (gpu-prog-write-u32! e.prog e.tok1-bid 0 e.host-tok1 1)))
       (if hit
         (let* ((u    (:- (vector-ref hit 0) :u8vector))
                (ci   (:- (vector-ref hit 1) :fixnum))
@@ -132,21 +147,41 @@
                            (make-dag-node (cons (make-dag-access h-x 'all) y-rd)
                                           (list (make-dag-access h-y 'all)) #f)))))))
                (ci 0) (ctx-offs '()))
-          (pack-gpu-dispatch-256b! tape ci +dev-disp-threads+ e.p-embed H 1 1 256 1 1
-            `((0 ,(%h-w tp.embed-wid)) (1 ,h-emb) (2 ,h-tok1))
-            `((3 ,(u32s->u8v-le '(1))) (4 ,(u32s->u8v-le (list H))) (5 ,(u32s->u8v-le (list tp.embed-dtype)))
-              (6 ,(u32s->u8v-le '(1))) (7 ,(u32s->u8v-le (list tp.embed-scale)))))
-          (vector-set! dnodes ci
-            (make-dag-node (list (make-dag-access h-tok1 'all))
-                           (list (make-dag-access h-emb 'all)) #f))
-          (set! ci (fx+ ci 1))
-          (%pack2d! tape ci e.p-seed bd 1 256
-                    `((0 ,h-emb) (1 ,h-mask) (2 ,h-blkh))
-                    `((3 ,(u32s->u8v-le (list H))) (4 ,(u32s->u8v-le (list bd))) (5 ,(u32s->u8v-le (list e.mask-stride)))))
-          (vector-set! dnodes ci
-            (make-dag-node (list (make-dag-access h-emb 'all) (make-dag-access h-mask 'all))
-                           (list (make-dag-access h-blkh 'all)) #f))
-          (set! ci (fx+ ci 1))
+          (if (fx> pfx-n 1)
+            (begin
+              ;; Prefix-seeded Pass-2: fill `blk_h[0..bd-1]` with mask embeddings first,
+              ;; then overwrite rows `0..pfx-n-1` directly via multi-row `mg_embed_gather_b`.
+              (%pack2d! tape ci e.p-seed bd 1 256
+                        `((0 ,h-emb) (1 ,h-mask) (2 ,h-blkh))
+                        `((3 ,(u32s->u8v-le (list H))) (4 ,(u32s->u8v-le (list bd))) (5 ,(u32s->u8v-le (list e.mask-stride)))))
+              (vector-set! dnodes ci
+                (make-dag-node (list (make-dag-access h-emb 'all) (make-dag-access h-mask 'all))
+                               (list (make-dag-access h-blkh 'all)) #f))
+              (set! ci (fx+ ci 1))
+              (pack-gpu-dispatch-256b! tape ci +dev-disp-threads+ e.p-embed H pfx-n 1 256 1 1
+                `((0 ,(%h-w tp.embed-wid)) (1 ,h-blkh) (2 ,h-tok1))
+                `((3 ,(u32s->u8v-le (list pfx-n))) (4 ,(u32s->u8v-le (list H))) (5 ,(u32s->u8v-le (list tp.embed-dtype)))
+                  (6 ,(u32s->u8v-le '(1))) (7 ,(u32s->u8v-le (list tp.embed-scale)))))
+              (vector-set! dnodes ci
+                (make-dag-node (list (make-dag-access h-tok1 'all) (make-dag-access h-blkh 'all))
+                               (list (make-dag-access h-blkh 'all)) #f))
+              (set! ci (fx+ ci 1)))
+            (begin
+              (pack-gpu-dispatch-256b! tape ci +dev-disp-threads+ e.p-embed H 1 1 256 1 1
+                `((0 ,(%h-w tp.embed-wid)) (1 ,h-emb) (2 ,h-tok1))
+                `((3 ,(u32s->u8v-le '(1))) (4 ,(u32s->u8v-le (list H))) (5 ,(u32s->u8v-le (list tp.embed-dtype)))
+                  (6 ,(u32s->u8v-le '(1))) (7 ,(u32s->u8v-le (list tp.embed-scale)))))
+              (vector-set! dnodes ci
+                (make-dag-node (list (make-dag-access h-tok1 'all))
+                               (list (make-dag-access h-emb 'all)) #f))
+              (set! ci (fx+ ci 1))
+              (%pack2d! tape ci e.p-seed bd 1 256
+                        `((0 ,h-emb) (1 ,h-mask) (2 ,h-blkh))
+                        `((3 ,(u32s->u8v-le (list H))) (4 ,(u32s->u8v-le (list bd))) (5 ,(u32s->u8v-le (list e.mask-stride)))))
+              (vector-set! dnodes ci
+                (make-dag-node (list (make-dag-access h-emb 'all) (make-dag-access h-mask 'all))
+                               (list (make-dag-access h-blkh 'all)) #f))
+              (set! ci (fx+ ci 1))))
           (do ((l 0 (fx+ l 1))) ((fx>= l e.n-layers))
             (using (lb (vector-ref e.layers l) :- dflash-layer-bufs)
               (%pack2d! tape ci e.p-norm bd 1 256
@@ -567,4 +602,28 @@
                   (set! e.last-draft-ms dt-ms)
                   (set! e.total-blocks (fx+ e.total-blocks 1))
                   dt-ms)))))))))
+
+;; Prefix-seeded Pass-2 diffusion for bimodal fork continuation (`dual_block_pass_mode == 1`).
+;; Reuses the exact same grounded target KV cache (`ctx-len`), never mutates Pass-1 host buffers
+;; or prefetch state, and returns `(values dt2-ms p2-toks p2-meta)`.
+(def (%dflash-run-prefix-seeded-diffusion! (e : dflash-block-engine)
+                                           (prefix-toks : :s32vector)
+                                           (prefix-len : :fixnum))
+  (let* ((t0 (%now-ms))
+         (bd e.block-size))
+    (if (or (fx<= prefix-len 1) (fx>= prefix-len bd))
+      (values -1.0 #f #f)
+      (let-values (((sub-tape sub-ci _hit?)
+                    (%dflash-prepare-diffusion-tape! e (s32vector-ref prefix-toks 0) prefix-toks prefix-len)))
+        (let ((tk (gpu-prog-submit-tape! e.prog sub-tape sub-ci)))
+          (if (fx< tk 0)
+            (values -1.0 #f #f)
+            (let ((p2-toks (make-u32vector (fx* bd 2) 0))
+                  (p2-meta (make-f32vector (fx* bd 4) 0.0)))
+              (gpu-prog-wait-ticket! e.prog tk)
+              (gpu-prog-release-tickets! e.prog)
+              (gpu-prog-read-u32! e.prog e.out-toks-bid 0 p2-toks (fx* bd 2))
+              (gpu-prog-read-f32! e.prog e.out-meta-bid 0 p2-meta (fx* bd 4))
+              (set! e.total-blocks (fx+ e.total-blocks 1))
+              (values (flmax 0.01 (fl- (%now-ms) t0)) p2-toks p2-meta))))))))
 

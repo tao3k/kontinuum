@@ -26,6 +26,7 @@ import BeyondTransformerEdvm.AcceptancePreservingUnionCapAndSunkCostSpecLaw
 import BeyondTransformerEdvm.PyramidConservingSwapAndUnbiasedTau16Law
 import BeyondTransformerEdvm.EntropyBackoffSanctityAndPrunerCoherenceLaw
 import BeyondTransformerEdvm.EdvmControlPlaneSafetyAndRefutationLaw
+import BeyondTransformerEdvm.SingleStreamSuperwaveRooflineLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -71,6 +72,7 @@ open BeyondTransformerEdvm.AcceptancePreservingUnionCapAndSunkCostSpecLaw
 open BeyondTransformerEdvm.PyramidConservingSwapAndUnbiasedTau16Law
 open BeyondTransformerEdvm.EntropyBackoffSanctityAndPrunerCoherenceLaw
 open BeyondTransformerEdvm.EdvmControlPlaneSafetyAndRefutationLaw
+open BeyondTransformerEdvm.SingleStreamSuperwaveRooflineLaw
 
 /-- Canonical 2-bit C-ABI encoding of `ResyncAction`:
     `0 = noop`, `1 = syncPrefill`, `2 = rollbackPrefix`, `3 = purgeReset`. -/
@@ -1054,6 +1056,60 @@ def kontEqCpsShortlistTauPriorActive
 def kontEqCpsSlabCertKindFloorRank
     (certKindCode floorQ16 : UInt64) : UInt64 :=
   UInt64.ofNat (slabCertKindAndFloorRank certKindCode.toNat floorQ16.toNat)
+
+@[export kont_eq_ssw_kmajor_db_admissible]
+def kontEqSswKmajorDbAdmissible
+    (bm stagedWeights maxSramBytes : UInt64) : UInt8 :=
+  if kmajorDoubleBufferAdmissible bm.toNat stagedWeights.toNat maxSramBytes.toNat then 1 else 0
+
+@[export kont_eq_ssw_kmajor_q40_narrow_admissible]
+def kontEqSswKmajorQ40NarrowAdmissible
+    (B H N : UInt64) : UInt8 :=
+  if kmajorQ40NarrowBatchAdmissible B.toNat H.toNat N.toNat then 1 else 0
+
+@[export kont_eq_ssw_superwave_coal_admissible]
+def kontEqSswSuperwaveCoalAdmissible
+    (coalReady : UInt8) (B H K ymTmpBytes : UInt64) : UInt8 :=
+  if superwaveCoalescedMoeAdmissible (coalReady != 0) B.toNat H.toNat K.toNat ymTmpBytes.toNat then 1 else 0
+
+@[export kont_eq_ssw_saturating_union_cap_pct]
+def kontEqSswSaturatingUnionCapPct
+    (B certRank : UInt64) (liveHValid : UInt8) (liveHMbits basePct : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (superwaveSaturatingUnionCapPct B.toNat certRank.toNat (liveHValid != 0) liveHMbits.toNat basePct.toNat)
+
+@[export kont_eq_ssw_speculative_union_cap]
+def kontEqSswSpeculativeUnionCap
+    (resFull : UInt8) (flSpec B K E capPct : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (superwaveSpeculativeUnionCap (resFull != 0) flSpec.toNat B.toNat K.toNat E.toNat capPct.toNat)
+
+@[export kont_eq_ssw_conditional_survival_step]
+def kontEqSswConditionalSurvivalStep
+    (piPrev p0 p1 empP depth : UInt64) (resZm : UInt8) : UInt64 :=
+  UInt64.ofNat
+    (conditionalDiffusionStepMilli piPrev.toNat p0.toNat p1.toNat empP.toNat depth.toNat (resZm != 0))
+
+@[export kont_eq_ssw_flat_tile_fill_width]
+def kontEqSswFlatTileFillWidth
+    (resZm : UInt8) (bestK added tauBase tauCeil elBase elCeil cObs : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (sunkCostFlatTileFillWidth (resZm != 0) bestK.toNat added.toNat tauBase.toNat tauCeil.toNat elBase.toNat elCeil.toNat cObs.toNat)
+
+@[export kont_eq_ssw_dual_block_pass_mode]
+def kontEqSswDualBlockPassMode
+    (resZm : UInt8)
+    (added forkD p1F p2F tipS empP tDf tVer maxCap t16 t32 : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (dualBlockPassMode (resZm != 0)
+      added.toNat forkD.toNat p1F.toNat p2F.toNat tipS.toNat empP.toNat
+      tDf.toNat tVer.toNat maxCap.toNat t16.toNat t32.toNat)
+
+@[export kont_eq_ssw_hybrid_tree_cap]
+def kontEqSswHybridTreeCap
+    (resZm swReady : UInt8) (dfN auxLen room : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (superwaveHybridTreeCap (resZm != 0) (swReady != 0) dfN.toNat auxLen.toNat room.toNat)
 
 /-- `encodeResyncAction` is injective across all 4 `ResyncAction` constructors. -/
 theorem encode_resync_action_injective (a b : ResyncAction)

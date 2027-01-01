@@ -257,7 +257,7 @@
                 -1 +dflash-tap-max-rows+ 0 (gpu-prog-alloc-raw-buf! prog 256 0)
                 (gpu-prog-alloc-raw-buf! prog (fx* (fx* +dflash-tap-max-rows+ (fx* 3 H)) 4) 0)
                 (gpu-prog-alloc-raw-buf! prog (fx* (fx* +dflash-tap-max-rows+ H) 4) 0) -1 -1 -1
-                (gpu-prog-alloc-raw-buf! prog 16 0) (gpu-prog-alloc-raw-buf! prog (fx* H 4) 0)
+                (gpu-prog-alloc-raw-buf! prog 64 0) (gpu-prog-alloc-raw-buf! prog (fx* H 4) 0)
                 (gpu-prog-alloc-raw-buf! prog (fx* (fx* bd H) 4) 0) (gpu-prog-alloc-raw-buf! prog (fx* (fx* bd H) 4) 0)
                 -1 -1 (gpu-prog-alloc-raw-buf! prog (fx* (fx* bd H) 4) 0) -1 -1 -1 fr-bid -1
                 (if use-cbn? -1 (gpu-prog-alloc-raw-buf! prog (dflash-logits-buf-bytes bd kfr-draft) 0))
@@ -276,7 +276,7 @@
                 p-tap p-cat p-ccat p-emb p-seed p-norm p-qkn p-lin p-glu p-pk4 p-ql8 p-ql16 p-qg8 p-qg16
                 p-ckv p-att p-fr p-frb p-frpk p-top p-tsk p-tmg p-b2q p-f2q p-tsc p-gth p-ck16 p-asw p-aswa p-aswsk p-aswred p-cb8 p-cb16 p-cbr
                 p-sk8 p-sk16 p-skr p-qknd p-bf16m8
-                (make-u8vector (fx* 256 +dev-disp-bytes+) 0) (make-u32vector 4 0) (make-u32vector 64 0)
+                (make-u8vector (fx* 256 +dev-disp-bytes+) 0) (make-u32vector 16 0) (make-u32vector 64 0)
                 (make-u32vector (fx* bd 2) 0) (make-f32vector (fx* bd 4) 0.0) (make-f32vector bd 0.0)
                 0 0 0 0 0 0 0 0 0 0 0.72 78643 +dflash-cal-b2-q16-init+ 0.5
                 (let* ((ir? (%dflash-inram-strided? prog)) (cr? (%dflash-coal-ready? prog))

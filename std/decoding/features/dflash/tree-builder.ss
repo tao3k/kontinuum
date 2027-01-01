@@ -58,6 +58,8 @@
   update-decoupled-b2-cal-q16
   update-decoupled-frechet-cal-q16
   frechet-coupled-step
+  conditional-diffusion-step
+  flat-tile-sunk-cost-fill-width
   (struct-out tree-scratch)
   create-tree-scratch
   tree-scratch-admissible?
@@ -131,7 +133,8 @@
                           (scratch-opt #f)
                           (emp-p : :flonum := 0.0)
                           (diff-cal-b2-q16 : :fixnum := -1)
-                          (is-moe? : :boolean := #f))
+                          (is-moe? : :boolean := #f)
+                          (resident-zero-miss? : :boolean := #f))
   (let* ((lim   (fxmax 1 (fxmin cap (fxmin (s32vector-length out-toks)
                                            (s32vector-length out-pars)))))
          (t1    (flmax 0.5 t1-ms))
@@ -171,9 +174,12 @@
         (u8vector-set! sp-used 0 1)
         (do ((r 1 (fx+ r 1))) ((fx>= r bd))
           (let* ((p0   (flmax 0.0 (flmin 1.0 (f32vector-ref host-meta (fx* r 4)))))
+                 (p1   (flmax 0.0 (flmin 1.0 (f32vector-ref host-meta (fx+ (fx* r 4) 1)))))
                  (prev (f64vector-ref pi-sp (fx- r 1)))
                  (nxt  (if (fl> emp-p 0.0)
-                         (frechet-coupled-step prev p0 emp-p)
+                         (if resident-zero-miss?
+                           (conditional-diffusion-step prev p0 p1 emp-p r #t)
+                           (frechet-coupled-step prev p0 emp-p))
                          (fl* prev p0))))
             (f64vector-set! pi-sp r nxt)))
         (let* ((p0-1-m    (inexact->exact (round (fl* (flmax 0.0 (flmin 1.0 (f32vector-ref host-meta 4))) 1000.0))))
@@ -282,7 +288,18 @@
                                                                   (fl* el-b (fl+ tau-e (flmax 0.0 c-obs)))))
                                                       (values eq-ceil (s32vector-ref node-br (fx- eq-ceil 1)) el-er)
                                                       (values best-k best-br best-el)))
-                                                  (values best-k best-br best-el)))))
+                                                  (let* ((ft-w (if resident-zero-miss?
+                                                                 (flat-tile-sunk-cost-fill-width
+                                                                   #t best-k added
+                                                                   (inexact->exact (round (fl* tau-b 1000.0)))
+                                                                   (inexact->exact (round (fl* tau-c 1000.0)))
+                                                                   (inexact->exact (round (fl* el-b 1000.0)))
+                                                                   (inexact->exact (round (fl* el-c 1000.0)))
+                                                                   (inexact->exact (round (fl* (flmax 0.0 c-obs) 1000.0))))
+                                                                 best-k)))
+                                                    (if (fx> ft-w best-k)
+                                                      (values ft-w (s32vector-ref node-br (fx- ft-w 1)) (f64vector-ref node-el (fx- ft-w 1)))
+                                                      (values best-k best-br best-el)))))))
                                           (values best-k best-br best-el))))))
                                 (let ((k (:- (car ks) :fixnum)))
                                   (if (or (fx<= k 1) (fx> k added))

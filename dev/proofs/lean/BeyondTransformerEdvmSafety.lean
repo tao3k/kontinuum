@@ -134,6 +134,7 @@ import BeyondTransformerEdvm.AcceptancePreservingUnionCapAndSunkCostSpecLaw
 import BeyondTransformerEdvm.PyramidConservingSwapAndUnbiasedTau16Law
 import BeyondTransformerEdvm.EntropyBackoffSanctityAndPrunerCoherenceLaw
 import BeyondTransformerEdvm.EdvmControlPlaneSafetyAndRefutationLaw
+import BeyondTransformerEdvm.SingleStreamSuperwaveRooflineLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors

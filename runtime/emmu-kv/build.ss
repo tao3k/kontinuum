@@ -327,6 +327,7 @@
         "durable-streaming-checkpoint"
         "features/streaming-silicon-fabric/objects"
         "features/streaming-silicon-fabric/types"
+        "delc-graph-session-arena"
         "delc-graph-session"
         "device-async-ffn"
         "features/merkle-hybrid/objects"

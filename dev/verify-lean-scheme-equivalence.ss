@@ -156,7 +156,16 @@
         %lean-cps-cd-skip-inc
         %lean-cps-q2-guard
         %lean-cps-sl-tau-prior
-        %lean-cps-slab-cert-rk)
+        %lean-cps-slab-cert-rk
+        %lean-ssw-kmajor-db
+        %lean-ssw-kmajor-q40
+        %lean-ssw-coal-admit
+        %lean-ssw-ucap-pct
+        %lean-ssw-spec-ucap
+        %lean-ssw-cond-surv
+        %lean-ssw-flat-fill
+        %lean-ssw-dual-mode
+        %lean-ssw-hybrid-cap)
 
 (begin-foreign
   (namespace ("tao3k/kontinuum/dev/verify-lean-scheme-equivalence#"
@@ -286,7 +295,16 @@
               %lean-cps-cd-skip-inc
               %lean-cps-q2-guard
               %lean-cps-sl-tau-prior
-              %lean-cps-slab-cert-rk))
+              %lean-cps-slab-cert-rk
+              %lean-ssw-kmajor-db
+              %lean-ssw-kmajor-q40
+              %lean-ssw-coal-admit
+              %lean-ssw-ucap-pct
+              %lean-ssw-spec-ucap
+              %lean-ssw-cond-surv
+              %lean-ssw-flat-fill
+              %lean-ssw-dual-mode
+              %lean-ssw-hybrid-cap))
   (c-declare #<<END-C
 #include <dlfcn.h>
 #include <stdint.h>
@@ -423,6 +441,15 @@ static uint8_t  (*g_fn_cps_cd_skip_inc)(uint8_t, uint8_t, uint8_t, uint8_t, uint
 static uint64_t (*g_fn_cps_q2_guard)(uint8_t, uint64_t, uint64_t, uint64_t, uint8_t, uint8_t) = NULL;
 static uint8_t  (*g_fn_cps_sl_tau_prior)(uint64_t, uint8_t, uint64_t, uint64_t) = NULL;
 static uint64_t (*g_fn_cps_slab_cert_rk)(uint64_t, uint64_t) = NULL;
+static uint8_t  (*g_fn_ssw_kmajor_db)(uint64_t, uint64_t, uint64_t) = NULL;
+static uint8_t  (*g_fn_ssw_kmajor_q40)(uint64_t, uint64_t, uint64_t) = NULL;
+static uint8_t  (*g_fn_ssw_coal_admit)(uint8_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_ssw_ucap_pct)(uint64_t, uint64_t, uint8_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_ssw_spec_ucap)(uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_ssw_cond_surv)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint8_t) = NULL;
+static uint64_t (*g_fn_ssw_flat_fill)(uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_ssw_dual_mode)(uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_ssw_hybrid_cap)(uint8_t, uint8_t, uint64_t, uint64_t, uint64_t) = NULL;
 
 static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     if (g_fn_resync != NULL) return 1;
@@ -576,6 +603,15 @@ static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     g_fn_cps_q2_guard    = dlsym(h, "kont_eq_cps_q2_slab_mutation_guard");
     g_fn_cps_sl_tau_prior = dlsym(h, "kont_eq_cps_shortlist_tau_prior_active");
     g_fn_cps_slab_cert_rk = dlsym(h, "kont_eq_cps_slab_cert_kind_floor_rank");
+    g_fn_ssw_kmajor_db    = dlsym(h, "kont_eq_ssw_kmajor_db_admissible");
+    g_fn_ssw_kmajor_q40   = dlsym(h, "kont_eq_ssw_kmajor_q40_narrow_admissible");
+    g_fn_ssw_coal_admit   = dlsym(h, "kont_eq_ssw_superwave_coal_admissible");
+    g_fn_ssw_ucap_pct     = dlsym(h, "kont_eq_ssw_saturating_union_cap_pct");
+    g_fn_ssw_spec_ucap    = dlsym(h, "kont_eq_ssw_speculative_union_cap");
+    g_fn_ssw_cond_surv    = dlsym(h, "kont_eq_ssw_conditional_survival_step");
+    g_fn_ssw_flat_fill    = dlsym(h, "kont_eq_ssw_flat_tile_fill_width");
+    g_fn_ssw_dual_mode    = dlsym(h, "kont_eq_ssw_dual_block_pass_mode");
+    g_fn_ssw_hybrid_cap   = dlsym(h, "kont_eq_ssw_hybrid_tree_cap");
     return (g_fn_resync && g_fn_root_w && g_fn_horizon &&
             g_fn_scratch && g_fn_ewma && g_fn_regime &&
             g_fn_sc3_ucap && g_fn_quot_acc && g_fn_coexist && g_fn_latent &&
@@ -613,7 +649,10 @@ static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
             g_fn_ebc_sunk_b2 && g_fn_ebc_res_pause &&
             g_fn_cps_smooth_bud && g_fn_cps_smooth_fcov && g_fn_cps_smooth_part &&
             g_fn_cps_runner_bkl && g_fn_cps_cd_skip_inc && g_fn_cps_q2_guard &&
-            g_fn_cps_sl_tau_prior && g_fn_cps_slab_cert_rk) ? 1 : 0;
+            g_fn_cps_sl_tau_prior && g_fn_cps_slab_cert_rk &&
+            g_fn_ssw_kmajor_db && g_fn_ssw_kmajor_q40 && g_fn_ssw_coal_admit &&
+            g_fn_ssw_ucap_pct && g_fn_ssw_spec_ucap && g_fn_ssw_cond_surv &&
+            g_fn_ssw_flat_fill && g_fn_ssw_dual_mode && g_fn_ssw_hybrid_cap) ? 1 : 0;
 }
 
 static int64_t kont_call_resync(int so, int es, int cg, int64_t db, int64_t da, int64_t tp) {
@@ -1095,6 +1134,33 @@ static int64_t kont_call_cps_sl_tau_prior(int64_t lane, int slv, int64_t kfr, in
 static int64_t kont_call_cps_slab_cert_rk(int64_t ckc, int64_t flq) {
     return (int64_t)g_fn_cps_slab_cert_rk((uint64_t)ckc, (uint64_t)flq);
 }
+static int64_t kont_call_ssw_kmajor_db(int64_t bm, int64_t sw, int64_t ms) {
+    return (int64_t)g_fn_ssw_kmajor_db((uint64_t)bm, (uint64_t)sw, (uint64_t)ms);
+}
+static int64_t kont_call_ssw_kmajor_q40(int64_t b, int64_t h, int64_t n) {
+    return (int64_t)g_fn_ssw_kmajor_q40((uint64_t)b, (uint64_t)h, (uint64_t)n);
+}
+static int64_t kont_call_ssw_coal_admit(int cr, int64_t b, int64_t h, int64_t k, int64_t ym) {
+    return (int64_t)g_fn_ssw_coal_admit((uint8_t)cr, (uint64_t)b, (uint64_t)h, (uint64_t)k, (uint64_t)ym);
+}
+static int64_t kont_call_ssw_ucap_pct(int64_t b, int64_t rk, int lhv, int64_t lhm, int64_t bp) {
+    return (int64_t)g_fn_ssw_ucap_pct((uint64_t)b, (uint64_t)rk, (uint8_t)lhv, (uint64_t)lhm, (uint64_t)bp);
+}
+static int64_t kont_call_ssw_spec_ucap(int rf, int64_t fl, int64_t b, int64_t k, int64_t e, int64_t cp) {
+    return (int64_t)g_fn_ssw_spec_ucap((uint8_t)rf, (uint64_t)fl, (uint64_t)b, (uint64_t)k, (uint64_t)e, (uint64_t)cp);
+}
+static int64_t kont_call_ssw_cond_surv(int64_t pp, int64_t p0, int64_t p1, int64_t ep, int64_t d, int zm) {
+    return (int64_t)g_fn_ssw_cond_surv((uint64_t)pp, (uint64_t)p0, (uint64_t)p1, (uint64_t)ep, (uint64_t)d, (uint8_t)zm);
+}
+static int64_t kont_call_ssw_flat_fill(int zm, int64_t bk, int64_t ad, int64_t tb, int64_t tc, int64_t eb, int64_t ec, int64_t co) {
+    return (int64_t)g_fn_ssw_flat_fill((uint8_t)zm, (uint64_t)bk, (uint64_t)ad, (uint64_t)tb, (uint64_t)tc, (uint64_t)eb, (uint64_t)ec, (uint64_t)co);
+}
+static int64_t kont_call_ssw_dual_mode(int zm, int64_t ad, int64_t fd, int64_t p1f, int64_t p2f, int64_t ts, int64_t ep, int64_t tdf, int64_t tv, int64_t mc, int64_t t16, int64_t t32) {
+    return (int64_t)g_fn_ssw_dual_mode((uint8_t)zm, (uint64_t)ad, (uint64_t)fd, (uint64_t)p1f, (uint64_t)p2f, (uint64_t)ts, (uint64_t)ep, (uint64_t)tdf, (uint64_t)tv, (uint64_t)mc, (uint64_t)t16, (uint64_t)t32);
+}
+static int64_t kont_call_ssw_hybrid_cap(int zm, int sw, int64_t dn, int64_t al, int64_t rm) {
+    return (int64_t)g_fn_ssw_hybrid_cap((uint8_t)zm, (uint8_t)sw, (uint64_t)dn, (uint64_t)al, (uint64_t)rm);
+}
 END-C
 )
   (define %oracle-load! (c-lambda (UTF-8-string UTF-8-string) int "kont_oracle_load"))
@@ -1223,7 +1289,16 @@ END-C
   (define %lean-cps-cd-skip-inc (c-lambda (int int int int int int64 int64) int64 "kont_call_cps_cd_skip_inc"))
   (define %lean-cps-q2-guard (c-lambda (int int64 int64 int64 int int) int64 "kont_call_cps_q2_guard"))
   (define %lean-cps-sl-tau-prior (c-lambda (int64 int int64 int64) int64 "kont_call_cps_sl_tau_prior"))
-  (define %lean-cps-slab-cert-rk (c-lambda (int64 int64) int64 "kont_call_cps_slab_cert_rk")))
+  (define %lean-cps-slab-cert-rk (c-lambda (int64 int64) int64 "kont_call_cps_slab_cert_rk"))
+  (define %lean-ssw-kmajor-db (c-lambda (int64 int64 int64) int64 "kont_call_ssw_kmajor_db"))
+  (define %lean-ssw-kmajor-q40 (c-lambda (int64 int64 int64) int64 "kont_call_ssw_kmajor_q40"))
+  (define %lean-ssw-coal-admit (c-lambda (int int64 int64 int64 int64) int64 "kont_call_ssw_coal_admit"))
+  (define %lean-ssw-ucap-pct (c-lambda (int64 int64 int int64 int64) int64 "kont_call_ssw_ucap_pct"))
+  (define %lean-ssw-spec-ucap (c-lambda (int int64 int64 int64 int64 int64) int64 "kont_call_ssw_spec_ucap"))
+  (define %lean-ssw-cond-surv (c-lambda (int64 int64 int64 int64 int64 int) int64 "kont_call_ssw_cond_surv"))
+  (define %lean-ssw-flat-fill (c-lambda (int int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_ssw_flat_fill"))
+  (define %lean-ssw-dual-mode (c-lambda (int int64 int64 int64 int64 int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_ssw_dual_mode"))
+  (define %lean-ssw-hybrid-cap (c-lambda (int int int64 int64 int64) int64 "kont_call_ssw_hybrid_cap")))
 
 (def (%lcg-next (s : :fixnum)) => :fixnum
   (fxand (fx+ (fx* (fxand s #x7fffff) 1103515245) 12345) #x3fffffff))
@@ -2681,8 +2756,106 @@ END-C
                   (ewm.slab-cert-kind-and-floor->rank cks flq)
                   (%lean-cps-slab-cert-rk ckc flq)
                   (list cks flq)))
+          ;; 127. `kmajorDoubleBufferAdmissible`
+          (let* ((bm   (vector-ref '#(4 8 12 16 32) (next-r! 5)))
+                 (sw   (next-r! 4))
+                 (ms   (vector-ref '#(4096 6784 8192 8960 11392 13568 16384 32768) (next-r! 8))))
+            (chk! "ssw-kmajor-double-buffer-admissible"
+                  (if (ewm.kmajor-double-buffer-admissible? bm sw ms) 1 0)
+                  (%lean-ssw-kmajor-db bm sw ms)
+                  (list bm sw ms)))
+          ;; 128. `kmajorQ40NarrowBatchAdmissible`
+          (let* ((b    (next-r! 24))
+                 (h    (vector-ref '#(0 32 64 128 2816 9728 2817) (next-r! 7)))
+                 (n    (vector-ref '#(0 16 32 2816 9728) (next-r! 5))))
+            (chk! "ssw-kmajor-q40-narrow-batch-admissible"
+                  (if (ewm.kmajor-q40-narrow-batch-admissible? b h n) 1 0)
+                  (%lean-ssw-kmajor-q40 b h n)
+                  (list b h n)))
+          ;; 129. `superwaveCoalescedMoeAdmissible`
+          (let* ((cr?  (fx= (next-r! 2) 1))
+                 (b    (next-r! 40))
+                 (h    (vector-ref '#(0 128 2048 2816) (next-r! 4)))
+                 (k    (vector-ref '#(0 2 4 8 12) (next-r! 5)))
+                 (ym   (vector-ref '#(0 100000 1441792 2883584 4000000) (next-r! 5))))
+            (chk! "ssw-superwave-coalesced-moe-admissible"
+                  (if (ewm.superwave-coalesced-moe-admissible? cr? b h k ym) 1 0)
+                  (%lean-ssw-coal-admit (if cr? 1 0) b h k ym)
+                  (list cr? b h k ym)))
+          ;; 130. `superwaveSaturatingUnionCapPct`
+          (let* ((b    (next-r! 36))
+                 (rk   (next-r! 4))
+                 (lhv? (fx= (next-r! 2) 1))
+                 (lhm  (next-r! 4000))
+                 (bp   (vector-ref '#(0 150 250 325 400 450 500 550) (next-r! 8))))
+            (chk! "ssw-saturating-union-cap-pct"
+                  (ewm.superwave-saturating-union-cap-pct b rk lhv? lhm bp)
+                  (%lean-ssw-ucap-pct b rk (if lhv? 1 0) lhm bp)
+                  (list b rk lhv? lhm bp)))
+          ;; 131. `superwaveSpeculativeUnionCap`
+          (let* ((rf?  (fx= (next-r! 2) 1))
+                 (fl   (vector-ref '#(0 45430 52429 65535 65536 70000) (next-r! 6)))
+                 (b    (next-r! 36))
+                 (k    (vector-ref '#(0 2 4 8 16) (next-r! 5)))
+                 (e    (vector-ref '#(0 16 64 128 256 300) (next-r! 6)))
+                 (cp   (vector-ref '#(0 100 225 350 450 500 600) (next-r! 7))))
+            (chk! "ssw-speculative-union-cap"
+                  (ewm.superwave-speculative-union-cap rf? fl b k e cp)
+                  (%lean-ssw-spec-ucap (if rf? 1 0) fl b k e cp)
+                  (list rf? fl b k e cp)))
+          ;; 132. `conditionalDiffusionStepMilli`
+          (let* ((pp   (next-r! 1100))
+                 (p0   (next-r! 1100))
+                 (p1   (next-r! 1100))
+                 (ep   (vector-ref '#(0 150 400 700 840 920 980) (next-r! 7)))
+                 (dep  (next-r! 16))
+                 (zm?  (fx= (next-r! 2) 1)))
+            (chk! "ssw-conditional-diffusion-step-milli"
+                  (ewm.conditional-diffusion-step-milli pp p0 p1 ep dep zm?)
+                  (%lean-ssw-cond-surv pp p0 p1 ep dep (if zm? 1 0))
+                  (list pp p0 p1 ep dep zm?)))
+          ;; 133. `sunkCostFlatTileFillWidth`
+          (let* ((zm?  (fx= (next-r! 2) 1))
+                 (bk   (next-r! 17))
+                 (ad   (fx+ bk (next-r! (fxmax 1 (fx- 17 bk)))))
+                 (tb   (fx+ 1000 (next-r! 3000)))
+                 (tc   (fx+ tb (next-r! 400)))
+                 (eb   (fx+ 1000 (next-r! 8000)))
+                 (ec   (fx+ eb (next-r! 4000)))
+                 (co   (next-r! 1000)))
+            (chk! "ssw-flat-tile-fill-width"
+                  (ewm.sunk-cost-flat-tile-fill-width zm? bk ad tb tc eb ec co)
+                  (%lean-ssw-flat-fill (if zm? 1 0) bk ad tb tc eb ec co)
+                  (list zm? bk ad tb tc eb ec co)))
+          ;; 134. `dualBlockPassMode`
+          (let* ((zm?  (fx= (next-r! 2) 1))
+                 (ad   (next-r! 18))
+                 (fd   (next-r! 8))
+                 (p1f  (next-r! 1000))
+                 (p2f  (next-r! 600))
+                 (ts   (next-r! 1000))
+                 (ep   (next-r! 950))
+                 (tdf  (next-r! 600))
+                 (tv   (next-r! 4000))
+                 (mc   (vector-ref '#(8 16 24 32) (next-r! 4)))
+                 (t16  (fx+ 1500 (next-r! 2000)))
+                 (t32  (fx+ t16 (next-r! 1500))))
+            (chk! "ssw-dual-block-pass-mode"
+                  (ewm.dual-block-pass-mode zm? ad fd p1f p2f ts ep tdf tv mc t16 t32)
+                  (%lean-ssw-dual-mode (if zm? 1 0) ad fd p1f p2f ts ep tdf tv mc t16 t32)
+                  (list zm? ad fd p1f p2f ts ep tdf tv mc t16 t32)))
+          ;; 135. `superwaveHybridTreeCap`
+          (let* ((zm?  (fx= (next-r! 2) 1))
+                 (sw?  (fx= (next-r! 2) 1))
+                 (dn   (next-r! 20))
+                 (al   (next-r! 20))
+                 (rm   (next-r! 40)))
+            (chk! "ssw-hybrid-tree-cap"
+                  (ewm.superwave-hybrid-tree-cap zm? sw? dn al rm)
+                  (%lean-ssw-hybrid-cap (if zm? 1 0) (if sw? 1 0) dn al rm)
+                  (list zm? sw? dn al rm)))
           (lp (fx+ i 1))))
-      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=126 samples_per_law=" samples
+      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=135 samples_per_law=" samples
                  " total_checks=" total " mismatches=" mismatches)
       total)))
 

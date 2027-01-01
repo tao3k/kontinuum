@@ -57,7 +57,9 @@
   decoupled-cal-select
   update-decoupled-b2-cal-q16
   update-decoupled-frechet-cal-q16
-  frechet-coupled-step)
+  frechet-coupled-step
+  conditional-diffusion-step
+  flat-tile-sunk-cost-fill-width)
 
 ;; Exact Shannon linear-expectation truncation & Maxwell's Demon guard:
 ;; Given parallel per-slot top-1 probabilities `probs[0..n-1]` for draft slots `1..n`,
@@ -244,6 +246,51 @@
          (ind (fl* pp ps))
          (cnd (flmin (fl* pp ep) ps)))
     (flmin pp (flmax ind cnd))))
+
+;; Margin-Aware Conditional Diffusion Survival (`SingleStreamSuperwaveRooflineLaw.lean`):
+;; on `depth >= 2` resident zero-miss regimes, distinguishes clear greedy separation
+;; (`p0 >= 0.12 && p0 >= 2 * p1`) from bimodal slots (`p0 < 2 * p1`), preventing
+;; over-dispersed marginal clamping from truncating sunk-cost `B_d = 16` spines.
+;; Strictly invariant to `frechet-coupled-step` on Over-RAM and bimodal slots.
+(def (conditional-diffusion-step
+       (pi-prev : :flonum) (p0 : :flonum) (p1 : :flonum)
+       (emp-p : :flonum) (depth : :fixnum) (resident-zero-miss? : :boolean)) => :flonum
+  (let* ((pp (flmax 0.0 (flmin 1.0 pi-prev)))
+         (q0 (flmax 0.0 (flmin 1.0 p0)))
+         (q1 (flmax 0.0 (flmin 1.0 p1))))
+    (cond
+      ((fl<= emp-p 0.0) (fl* pp q0))
+      ((or (not resident-zero-miss?) (fx<= depth 1))
+       (frechet-coupled-step pp q0 emp-p))
+      (else
+       (let* ((ep (flmax 0.25 (flmin 0.92 emp-p)))
+              (clear-margin? (and (fl>= q0 0.12) (fl>= q0 (fl* 2.0 q1)))))
+         (if (and clear-margin? (fl> ep q0))
+           (let ((blend-p (flmin ep (flmax q0 (fl/ (fl+ (fl* 2.0 ep) q0) 3.0)))))
+             (flmin pp (fl* pp blend-p)))
+           (frechet-coupled-step pp q0 emp-p)))))))
+
+;; Flat-Tile Sunk-Cost Quantum Fill (`SingleStreamSuperwaveRooflineLaw.lean`):
+;; promotes across `BM=8` and `B=16` on resident zero-miss regimes when marginal
+;; verify latency is `<= 6%` AND calibrated renewal reward strictly improves.
+(def (flat-tile-sunk-cost-fill-width
+       (resident-zero-miss? : :boolean)
+       (best-k : :fixnum) (added : :fixnum)
+       (tau-base-m : :fixnum) (tau-ceil-m : :fixnum)
+       (el-base-m : :fixnum) (el-ceil-m : :fixnum) (c-obs-m : :fixnum)) => :fixnum
+  (if (or (not resident-zero-miss?) (fx< best-k 3) (fx<= added best-k))
+    best-k
+    (let ((q-ceil (cond
+                    ((and (fx< best-k 8) (fx>= added 8)) 8)
+                    ((and (fx< best-k 16) (fx>= added 16)) 16)
+                    (else best-k))))
+      (if (and (fx> q-ceil best-k)
+               (fx> tau-base-m 0) (fx> tau-ceil-m 0)
+               (<= (* tau-ceil-m 1000) (* tau-base-m 1060))
+               (> (* el-ceil-m (+ tau-base-m c-obs-m))
+                  (* el-base-m (+ tau-ceil-m c-obs-m))))
+        q-ceil
+        best-k))))
 
 (def (calibrated-diffusion-el (raw-el : :flonum) (p1 : :flonum)
                               (width : :fixnum) (cal-q16 : :fixnum)

@@ -56,6 +56,7 @@
         "features/elastic-wavefront-moe/pyramid-conserving-swap-policy"
         "features/elastic-wavefront-moe/entropy-backoff-sanctity-policy"
         "features/elastic-wavefront-moe/control-plane-safety-policy"
+        "features/elastic-wavefront-moe/superwave-roofline-policy"
         "features/epistemic-wave-governor/types"
         "features/expert-planner/types"
         "features/expert-planner/planner"
