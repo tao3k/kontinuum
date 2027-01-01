@@ -15,8 +15,11 @@
 ;;;     `unwind-protect` GPU buffer cleanup (`0 B` GPU leak).
 
 (import :std/sync/atomic
+        :std/sync/concurrent
         (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops
                  atomic-box-update! atomic-box-try-set-once! atomic-box-get-or-init!)
+        (only-in :tao3k/kontinuum/std/lease/actor-staging-dispatch-law
+                 persistent-shortlist-buf-reusable?)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
         (only-in :tao3k/kontinuum/std/algorithms/epistemic-collapse-continuum-policy
                  +ecc-max-closed-options+
@@ -41,7 +44,7 @@
                  gpu-prog-pos gpu-prog-set-pos! gpu-prog-max-seq
                  gpu-prog-read-op gpu-prog-alloc-raw-buf! gpu-prog-free-buf!
                  gpu-prog-write-u32! gpu-prog-read-f32!
-                 gpu-prog-wait-ticket!)
+                 gpu-prog-wait-ticket! gpu-prog-release-tickets!)
         (only-in :tao3k/kontinuum/runtime/wavefront/device-program-waves
                  gpu-prog-begin-wave! gpu-prog-end-wave!)
         (only-in :tao3k/kontinuum/runtime/wavefront/device-wave-actuator
@@ -71,6 +74,7 @@
   slot-collapse-encode-holedag-strategy
   slot-collapse-parse-hole-template
   slot-collapse-score-options-locked!
+  slot-collapse-release-shortlist-buf!
   slot-collapse-run-stream!
   slot-dfa-prewarm-shortlist-tapes!
   slot-collapse-depth-exit-stats
@@ -312,6 +316,29 @@
             ((fx> bp rb) (lp (fx+ i 1) wi wb bp))
             (else        (lp (fx+ i 1) wi wb rb))))))))
 
+(def +nodecode-shortlist-buf-cache+ (make-concurrent-table 8 eq? eq?-hash))
+
+(def (%nodecode-ensure-shortlist-buf! prog (sl-cap : :fixnum)) => :fixnum
+  (let* ((cur  (concurrent-table-ref +nodecode-shortlist-buf-cache+ prog #f))
+         (bid0 (if (pair? cur) (:- (car cur) :fixnum) -1))
+         (cap0 (if (pair? cur) (:- (cdr cur) :fixnum) 0)))
+    (if (persistent-shortlist-buf-reusable? bid0 cap0 sl-cap)
+      bid0
+      (let* ((nc  (fxmax 64 sl-cap))
+             (bid (gpu-prog-alloc-raw-buf! prog (fx* nc 4) 0)))
+        (when (fx>= bid 0)
+          (concurrent-table-set! +nodecode-shortlist-buf-cache+ prog (cons bid nc))
+          (when (fx>= bid0 0) (gpu-prog-free-buf! prog bid0)))
+        bid))))
+
+(def (slot-collapse-release-shortlist-buf! prog) => :void
+  (let ((cur (concurrent-table-ref +nodecode-shortlist-buf-cache+ prog #f)))
+    (when (pair? cur)
+      (concurrent-table-delete! +nodecode-shortlist-buf-cache+ prog)
+      (let ((bid (:- (car cur) :fixnum)))
+        (when (fx>= bid 0) (gpu-prog-free-buf! prog bid)))))
+  (void))
+
 ;; Execute ONE frozen-weight `mg_lmhead_shortlist` GPU forward pass (`K = 0` decode waves!)
 ;; with optional Certified Mid-Layer Depth Early-Exit + `0L` SRFI-226 Tail-Resume.
 ;; Returns `(values ok? certified? winner-idx winner-bp margin-bp win-rem-toks layers-saved resumed?)`.
@@ -361,7 +388,7 @@
              (out1      (make-s32vector 1 -1))
              (st4       (make-u32vector 4 0))
              (logits    (make-f32vector n-opts 0.0))
-             (sl-buf    (gpu-prog-alloc-raw-buf! prog (fx* v-sh 4) 0)))
+             (sl-buf    (%nodecode-ensure-shortlist-buf! prog v-sh)))
         (if (fx< sl-buf 0)
           (values #f #f 0 0 0 '() 0 #f)
           (begin
@@ -374,78 +401,79 @@
             (gpu-prog-write-u32! prog sl-buf 0 sl-u32 v-sh)
             (let ((old-sl-b (graph-tape-encoder-shortlist-buf-id tenc))
                   (old-sl-l (graph-tape-encoder-shortlist-len tenc)))
-              (unwind-protect
-                (dynamic-wind
-                  (lambda () (graph-tape-set-shortlist! tenc sl-buf v-sh))
-                  (lambda ()
-                    (let* ((pos0 (:- (gpu-prog-pos prog) :fixnum))
-                           (try-de? (not (fx= depth-layer 0))))
-                      (let-values (((eop eff-l tot-l norm-op bx bn sc)
-                                    (if try-de?
-                                      (%find-mid-layer-cut prog depth-layer)
-                                      (values -1 0 0 -1 -1 -1 1))))
-                        (let ((de-ok? (and try-de? (fx> eop 0) (fx< eop norm-op)
-                                           (dewc-depth-exit-admissible?
-                                             eff-l tot-l bx bn sc
-                                             (gpu-prog-has-recurrent? prog) #f has-later-hole?))))
-                          (if (not de-ok?)
-                            (let* ((r0 (gpu-prog-begin-wave! prog tok1 1 0 #f))
-                                   (tk (if (fx= r0 0) (graph-tape-submit-range! tenc 0 nops 1 pos0 1 0) -1))
-                                   (r1 (if (fx>= tk 0) (gpu-prog-wait-ticket! prog tk) -1))
-                                   (r2 (if (fx= r1 0) (gpu-prog-end-wave! prog 1 1 1 out1 st4) -1)))
-                              (if (not (fx= r2 0))
-                                (values #f #f 0 0 0 '() 0 #f)
-                                (begin
-                                  (gpu-prog-read-f32! prog b2 0 logits n-opts)
-                                  (let-values (((wi wb rb _gm) (%logits->softmax-bp-and-gap logits n-opts)))
-                                    (let* ((risk-mn (ecc-prob-bp->risk-lcb-mnats wb))
-                                           (cert?   (ecc-closed-set-dpi-certified?
-                                                      wi n-opts wb rb risk-mn 0 max-risk-mnats min-margin-bp)))
-                                      (values #t cert? wi wb (fxmax 0 (fx- wb rb))
-                                              (list-ref tails wi) 0 #f))))))
-                            ;; Stage 1: Pipelined Mid-Layer prefix `[0..eop)` + non-destructive head probe `[norm-op..nops)`
-                            ;; Submit both CBs back-to-back onto Metal's serial FIFO queue (eliminates mid-layer CPU<->GPU sync stall!).
-                            (let* ((r0  (gpu-prog-begin-wave! prog tok1 1 0 #f))
-                                   (tk1 (if (fx= r0 0) (graph-tape-submit-range! tenc 0 eop 1 pos0 1 0) -1))
-                                   (tk2 (if (fx>= tk1 0) (graph-tape-submit-range! tenc norm-op nops 1 pos0 1 0) -1))
-                                   (w2  (if (fx>= tk2 0) (gpu-prog-wait-ticket! prog tk2) -1))
-                                   (_w1 (when (fx>= tk1 0) (gpu-prog-wait-ticket! prog tk1))))
-                              (if (not (fx= w2 0))
-                                (begin (gpu-prog-end-wave! prog 1 1 0 out1 st4)
-                                       (values #f #f 0 0 0 '() 0 #f))
-                                (begin
-                                  (gpu-prog-read-f32! prog b2 0 logits n-opts)
-                                  (let-values (((m-wi m-wb m-rb m-gap) (%logits->softmax-bp-and-gap logits n-opts)))
-                                    (let* ((m-risk (ecc-prob-bp->risk-lcb-mnats m-wb))
-                                           (m-cert? (dewc-depth-exit-certified?
-                                                      eff-l tot-l tail-lip-milli m-gap m-wb m-rb
-                                                      m-risk 0 max-risk-mnats min-margin-bp #t)))
-                                      (if (and m-cert?
-                                               (dewc-depth-exit-zero-recompute-resume-valid? 0 0 eff-l tot-l #t))
-                                        ;; Stage 2A: Lipschitz + DPI Certified Mid-Layer Exit (`0` tail layers!)
-                                        (let ((saved (fx- tot-l eff-l)))
-                                          (gpu-prog-end-wave! prog 1 1 0 out1 st4)
-                                          (atomic-fxbox-fetch-add! *slot-collapse-depth-exits* 1 (memory-order relaxed))
-                                          (atomic-fxbox-fetch-add! *slot-collapse-layers-saved* saved (memory-order relaxed))
-                                          (values #t #t m-wi m-wb (fxmax 0 (fx- m-wb m-rb))
-                                                  (list-ref tails m-wi) saved #f))
-                                        ;; Stage 2B: Fail-closed `0L` SRFI-226 Tail-Resume over `[eop..nops)`!
-                                        (let* ((tk3 (graph-tape-submit-range! tenc eop nops 1 pos0 1 0))
-                                               (w3  (if (fx>= tk3 0) (gpu-prog-wait-ticket! prog tk3) -1))
-                                               (r2  (if (fx= w3 0) (gpu-prog-end-wave! prog 1 1 1 out1 st4) -1)))
-                                          (atomic-fxbox-fetch-add! *slot-collapse-depth-resumes* 1 (memory-order relaxed))
-                                          (if (not (fx= r2 0))
-                                            (values #f #f 0 0 0 '() 0 #t)
-                                            (begin
-                                              (gpu-prog-read-f32! prog b2 0 logits n-opts)
-                                              (let-values (((wi wb rb _gm) (%logits->softmax-bp-and-gap logits n-opts)))
-                                                (let* ((risk-mn (ecc-prob-bp->risk-lcb-mnats wb))
-                                                       (cert?   (ecc-closed-set-dpi-certified?
-                                                                  wi n-opts wb rb risk-mn 0 max-risk-mnats min-margin-bp)))
-                                                  (values #t cert? wi wb (fxmax 0 (fx- wb rb))
-                                                          (list-ref tails wi) 0 #t)))))))))))))))))
-                  (lambda () (graph-tape-set-shortlist! tenc old-sl-b old-sl-l)))
-                (gpu-prog-free-buf! prog sl-buf)))))))))
+              (dynamic-wind
+                (lambda () (graph-tape-set-shortlist! tenc sl-buf v-sh))
+                (lambda ()
+                  (let* ((pos0 (:- (gpu-prog-pos prog) :fixnum))
+                         (try-de? (not (fx= depth-layer 0))))
+                    (let-values (((eop eff-l tot-l norm-op bx bn sc)
+                                  (if try-de?
+                                    (%find-mid-layer-cut prog depth-layer)
+                                    (values -1 0 0 -1 -1 -1 1))))
+                      (let ((de-ok? (and try-de? (fx> eop 0) (fx< eop norm-op)
+                                         (dewc-depth-exit-admissible?
+                                           eff-l tot-l bx bn sc
+                                           (gpu-prog-has-recurrent? prog) #f has-later-hole?))))
+                        (if (not de-ok?)
+                          (let* ((r0 (gpu-prog-begin-wave! prog tok1 1 0 #f))
+                                 (tk (if (fx= r0 0) (graph-tape-submit-range! tenc 0 nops 1 pos0 1 0) -1))
+                                 (r1 (if (fx>= tk 0) (gpu-prog-wait-ticket! prog tk) -1))
+                                 (_rt (when (fx>= tk 0) (gpu-prog-release-tickets! prog)))
+                                 (r2 (if (fx= r1 0) (gpu-prog-end-wave! prog 1 1 1 out1 st4) -1)))
+                            (if (not (fx= r2 0))
+                              (values #f #f 0 0 0 '() 0 #f)
+                              (begin
+                                (gpu-prog-read-f32! prog b2 0 logits n-opts)
+                                (let-values (((wi wb rb _gm) (%logits->softmax-bp-and-gap logits n-opts)))
+                                  (let* ((risk-mn (ecc-prob-bp->risk-lcb-mnats wb))
+                                         (cert?   (ecc-closed-set-dpi-certified?
+                                                    wi n-opts wb rb risk-mn 0 max-risk-mnats min-margin-bp)))
+                                    (values #t cert? wi wb (fxmax 0 (fx- wb rb))
+                                            (list-ref tails wi) 0 #f))))))
+                          ;; Stage 1: Pipelined Mid-Layer prefix `[0..eop)` + non-destructive head probe `[norm-op..nops)`
+                          ;; Submit both CBs back-to-back onto Metal's serial FIFO queue (eliminates mid-layer CPU<->GPU sync stall!).
+                          (let* ((r0  (gpu-prog-begin-wave! prog tok1 1 0 #f))
+                                 (tk1 (if (fx= r0 0) (graph-tape-submit-range! tenc 0 eop 1 pos0 1 0) -1))
+                                 (tk2 (if (fx>= tk1 0) (graph-tape-submit-range! tenc norm-op nops 1 pos0 1 0) -1))
+                                 (w2  (if (fx>= tk2 0) (gpu-prog-wait-ticket! prog tk2) -1))
+                                 (_w1 (when (fx>= tk1 0) (gpu-prog-wait-ticket! prog tk1)))
+                                 (_rt (when (or (fx>= tk1 0) (fx>= tk2 0)) (gpu-prog-release-tickets! prog))))
+                            (if (not (fx= w2 0))
+                              (begin (gpu-prog-end-wave! prog 1 1 0 out1 st4)
+                                     (values #f #f 0 0 0 '() 0 #f))
+                              (begin
+                                (gpu-prog-read-f32! prog b2 0 logits n-opts)
+                                (let-values (((m-wi m-wb m-rb m-gap) (%logits->softmax-bp-and-gap logits n-opts)))
+                                  (let* ((m-risk (ecc-prob-bp->risk-lcb-mnats m-wb))
+                                         (m-cert? (dewc-depth-exit-certified?
+                                                    eff-l tot-l tail-lip-milli m-gap m-wb m-rb
+                                                    m-risk 0 max-risk-mnats min-margin-bp #t)))
+                                    (if (and m-cert?
+                                             (dewc-depth-exit-zero-recompute-resume-valid? 0 0 eff-l tot-l #t))
+                                      ;; Stage 2A: Lipschitz + DPI Certified Mid-Layer Exit (`0` tail layers!)
+                                      (let ((saved (fx- tot-l eff-l)))
+                                        (gpu-prog-end-wave! prog 1 1 0 out1 st4)
+                                        (atomic-fxbox-fetch-add! *slot-collapse-depth-exits* 1 (memory-order relaxed))
+                                        (atomic-fxbox-fetch-add! *slot-collapse-layers-saved* saved (memory-order relaxed))
+                                        (values #t #t m-wi m-wb (fxmax 0 (fx- m-wb m-rb))
+                                                (list-ref tails m-wi) saved #f))
+                                      ;; Stage 2B: Fail-closed `0L` SRFI-226 Tail-Resume over `[eop..nops)`!
+                                      (let* ((tk3 (graph-tape-submit-range! tenc eop nops 1 pos0 1 0))
+                                             (w3  (if (fx>= tk3 0) (gpu-prog-wait-ticket! prog tk3) -1))
+                                             (_r3 (when (fx>= tk3 0) (gpu-prog-release-tickets! prog)))
+                                             (r2  (if (fx= w3 0) (gpu-prog-end-wave! prog 1 1 1 out1 st4) -1)))
+                                        (atomic-fxbox-fetch-add! *slot-collapse-depth-resumes* 1 (memory-order relaxed))
+                                        (if (not (fx= r2 0))
+                                          (values #f #f 0 0 0 '() 0 #t)
+                                          (begin
+                                            (gpu-prog-read-f32! prog b2 0 logits n-opts)
+                                            (let-values (((wi wb rb _gm) (%logits->softmax-bp-and-gap logits n-opts)))
+                                              (let* ((risk-mn (ecc-prob-bp->risk-lcb-mnats wb))
+                                                     (cert?   (ecc-closed-set-dpi-certified?
+                                                                wi n-opts wb rb risk-mn 0 max-risk-mnats min-margin-bp)))
+                                                (values #t cert? wi wb (fxmax 0 (fx- wb rb))
+                                                        (list-ref tails wi) 0 #t)))))))))))))))))
+                (lambda () (graph-tape-set-shortlist! tenc old-sl-b old-sl-l))))))))))
 
 ;; Run bounded Tier 4 open-span decode for a single `{{span:max-toks}}` hole,
 ;; stopping cleanly at EOS or the next skeleton's delimiter character.

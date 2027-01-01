@@ -20,8 +20,11 @@
 ;;;     strictly fails closed to exact native attention without disturbing sibling Global layers.
 ;;;   - Strictly ZERO C/FFI imports, ZERO raw OS mutexes, ZERO new CLI flags or env vars.
 
-(import (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
-                 u32s->u8v-le pack-gpu-dispatch-256b!)
+(import :std/sync/concurrent
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
+                 u32s->u8v-le pack-gpu-dispatch-256b! tape-record-set-concurrent!)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy
+                 wavefront-inram-concurrent-dag-enabled?)
         "device-program.ss"
         "graph-dispatch-encoder.ss"
         "device-cps-annihilation-driver.ss")
@@ -38,6 +41,7 @@
   super32-layer-bank-discover!
   super32-layer-bank-free!
   super32-layer-bank-sync-layer!
+  super32-layer-bank-pack-sync-tape!
   super32-layer-bank-sync-all!
   super32-layer-bank-has-admissible-layer?
   super32-layer-bank-effective-cutoff
@@ -316,10 +320,22 @@
       sink-blocks: sink-blks
       local-blocks: local-blks)))
 
+(def +super32-sync-tape-cache+ (make-concurrent-table 16 eq? eq?-hash))
+
+(def (%ensure-super32-sync-tape! (b : super32-layer-bank) (dcnt : :fixnum)) => :u8vector
+  (let* ((need (fx* (fxmax 1 dcnt) +dev-disp-bytes+))
+         (cur  (concurrent-table-ref +super32-sync-tape-cache+ b #f)))
+    (if (and (u8vector? cur) (fx>= (u8vector-length cur) need))
+      cur
+      (let ((nv (make-u8vector need 0)))
+        (concurrent-table-set! +super32-sync-tape-cache+ b nv)
+        nv))))
+
 (def (super32-layer-bank-free! (bank : super32-layer-bank)) => :void
   (using (b bank :- super32-layer-bank)
     (unless b.freed?
       (set! b.freed? #t)
+      (concurrent-table-delete! +super32-sync-tape-cache+ b)
       (let ((n (vector-length b.layers)))
         (do ((i 0 (fx+ i 1))) ((fx>= i n))
           (let ((slot (vector-ref b.layers i)))
@@ -479,79 +495,94 @@
            #t)
           (else (lp (fx+ i 1))))))))
 
+;; Pack all dirty per-layer `[K_min, K_max]` envelope dispatches into a reusable
+;; per-bank tape. Every layer writes disjoint device buffers, so `MTLDispatchTypeConcurrent`
+;; eliminates `dcnt - 1` GPU pipeline barriers when `allow-conc?` is active.
+(def (super32-layer-bank-pack-sync-tape!
+       (bank : super32-layer-bank) (seq-len : :fixnum) (dirty-rev : :list)
+       (allow-conc? : :boolean := #t))
+  (using (b bank :- super32-layer-bank)
+    (let* ((drv     (:- b.driver device-gqa-super32-driver))
+           (cut-u32 (f32->u32-bits (super32-layer-bank-effective-cutoff b seq-len)))
+           (dcnt    (length dirty-rev))
+           (tape    (%ensure-super32-sync-tape! b dcnt))
+           (conc?   (and allow-conc?
+                         (wavefront-inram-concurrent-dag-enabled?)
+                         (fx>= dcnt 2))))
+      (using (d drv :- device-gqa-super32-driver)
+        (let pack-lp ((ds dirty-rev) (ci 0))
+          (when (pair? ds)
+            (let* ((item      (car ds))
+                   (s         (:- (vector-ref item 0) super32-layer-slot))
+                   (n-blocks  (:- (vector-ref item 2) :fixnum))
+                   (start-blk (:- (vector-ref item 3) :fixnum))
+                   (cnt       (:- (vector-ref item 4) :fixnum)))
+              (if (eq? (super32-layer-slot-kv-dtype s) 'f16)
+                (%pack-tg! tape ci d.p-f16-env cnt (super32-layer-slot-h-kv s) 128
+                           (%layer-f16-env-bufs s)
+                           (%layer-f16-env-imms s seq-len n-blocks start-blk b.sink-blocks b.local-blocks))
+                (%pack-tg! tape ci d.p-env-strided cnt (super32-layer-slot-h-kv s) 128
+                           (%layer-bufs s d.stats-buf-id)
+                           (%layer-pack-imms s seq-len n-blocks cut-u32 start-blk b.sink-blocks b.local-blocks)))
+              (when conc? (tape-record-set-concurrent! tape ci #t))
+              (pack-lp (cdr ds) (fx+ ci 1))))))
+      (values tape dcnt conc? (if conc? (fxmax 0 (fx- dcnt 1)) 0)))))
+
 ;; Synchronize every layer in the bank independently at `seq-len` using AT MOST ONE
-;; batched Metal command buffer (`Lean Theorem 41`: eliminates `O(L)` per-layer CB waits!).
+;; barrier-free concurrent Metal CB (`Lean Theorem 41`: eliminates `O(L)` per-layer CB waits!).
 ;; Returns an alist of `(layer-idx . action)`.
 (def (super32-layer-bank-sync-all! (bank : super32-layer-bank) (seq-len : :fixnum)) => :list
   (using (b bank :- super32-layer-bank)
     (set! b.active-seq-len seq-len)
     (let* ((n       (vector-length b.layers))
-           (drv     (:- b.driver device-gqa-super32-driver))
            (cur-ep  (gpu-prog-emuu-kv-write-epoch b.prog))
-           (cur-cep (gpu-prog-emuu-kv-compaction-epoch b.prog))
-           (cut-u32 (f32->u32-bits (super32-layer-bank-effective-cutoff b seq-len))))
-      (using (d drv :- device-gqa-super32-driver)
-        ;; Pass 1 (pure CPU): classify all layers and collect dirty GPU envelope dispatches
-        (let lp ((i 0) (acts '()) (dirty '()))
-          (if (fx>= i n)
-            (let ((dirty-rev (reverse dirty))
-                  (acts-rev  (reverse acts)))
-              ;; Pass 2: submit ALL dirty layers in ONE SINGLE batched Metal command buffer!
-              (when (pair? dirty-rev)
-                (let* ((dcnt (length dirty-rev))
-                       (tape (make-u8vector (fx* dcnt +dev-disp-bytes+) 0)))
-                  (let pack-lp ((ds dirty-rev) (ci 0))
-                    (when (pair? ds)
-                      (let* ((item      (car ds))
-                             (s         (:- (vector-ref item 0) super32-layer-slot))
-                             (n-blocks  (:- (vector-ref item 2) :fixnum))
-                             (start-blk (:- (vector-ref item 3) :fixnum))
-                             (cnt       (:- (vector-ref item 4) :fixnum)))
-                        (if (eq? (super32-layer-slot-kv-dtype s) 'f16)
-                          (%pack-tg! tape ci d.p-f16-env cnt (super32-layer-slot-h-kv s) 128
-                                     (%layer-f16-env-bufs s)
-                                     (%layer-f16-env-imms s seq-len n-blocks start-blk b.sink-blocks b.local-blocks))
-                          (%pack-tg! tape ci d.p-env-strided cnt (super32-layer-slot-h-kv s) 128
-                                     (%layer-bufs s d.stats-buf-id)
-                                     (%layer-pack-imms s seq-len n-blocks cut-u32 start-blk b.sink-blocks b.local-blocks)))
-                        (pack-lp (cdr ds) (fx+ ci 1)))))
-                  (unless (%submit-and-wait! b.prog tape dcnt)
-                    (error "super32-layer-bank-sync-all!: batched GPU envelope sync failed" dcnt seq-len))
-                  ;; Atomically commit epoch/stats for every synced layer
-                  (for-each
-                    (lambda (item)
-                      (using (s (vector-ref item 0) :- super32-layer-slot)
-                        (let ((kind (vector-ref item 1))
-                              (cnt  (:- (vector-ref item 4) :fixnum)))
-                          (set! s.bounds-epoch cur-ep)
-                          (set! s.indexed-n-kv seq-len)
-                          (set! s.blocks-rebuilt (fx+ s.blocks-rebuilt (fx* cnt s.h-kv)))
-                          (if (eq? kind 'incremental)
-                            (set! s.incremental-rebuilds (fx+ s.incremental-rebuilds 1))
-                            (begin
-                              (set! s.bounds-compaction-epoch cur-cep)
-                              (set! s.full-rebuilds (fx+ s.full-rebuilds 1)))))))
-                    dirty-rev)))
-              acts-rev)
-            (using (s (vector-ref b.layers i) :- super32-layer-slot)
-              (cond
-                ((not (super32-layer-linear-unwrapped? seq-len s.kv-cap s.swa-window))
-                 (set! s.swa-wrap-skips (fx+ s.swa-wrap-skips 1))
-                 (lp (fx+ i 1) (cons (cons i 'swa-wrapped) acts) dirty))
-                ((and (fx= s.bounds-epoch cur-ep)
-                      (fx= s.bounds-compaction-epoch cur-cep)
-                      (fx= s.indexed-n-kv seq-len))
-                 (lp (fx+ i 1) (cons (cons i 'fresh) acts) dirty))
-                ((super32-layer-incremental-admit? s cur-cep seq-len)
-                 (let* ((n-blocks  (fxquotient (fx+ seq-len 31) 32))
-                        (start-blk (fxarithmetic-shift-right (fxmax 0 (fx- s.indexed-n-kv 1)) 5))
-                        (dirty-cnt (fx- n-blocks start-blk)))
-                   (lp (fx+ i 1) (cons (cons i 'incremental) acts)
-                       (cons (vector s 'incremental n-blocks start-blk dirty-cnt) dirty))))
-                (else
-                 (let ((n-blocks (fxquotient (fx+ seq-len 31) 32)))
-                   (lp (fx+ i 1) (cons (cons i 'full) acts)
-                       (cons (vector s 'full n-blocks 0 n-blocks) dirty))))))))))))
+           (cur-cep (gpu-prog-emuu-kv-compaction-epoch b.prog)))
+      ;; Pass 1 (pure CPU): classify all layers and collect dirty GPU envelope dispatches
+      (let lp ((i 0) (acts '()) (dirty '()))
+        (if (fx>= i n)
+          (let ((dirty-rev (reverse dirty))
+                (acts-rev  (reverse acts)))
+            ;; Pass 2: submit ALL dirty layers in ONE SINGLE concurrent Metal command buffer!
+            (when (pair? dirty-rev)
+              (let-values (((tape dcnt _conc? _bsav)
+                            (super32-layer-bank-pack-sync-tape! bank seq-len dirty-rev #t)))
+                (unless (%submit-and-wait! b.prog tape dcnt)
+                  (error "super32-layer-bank-sync-all!: batched GPU envelope sync failed" dcnt seq-len)))
+              ;; Atomically commit epoch/stats for every synced layer
+              (for-each
+                (lambda (item)
+                  (using (s (vector-ref item 0) :- super32-layer-slot)
+                    (let ((kind (vector-ref item 1))
+                          (cnt  (:- (vector-ref item 4) :fixnum)))
+                      (set! s.bounds-epoch cur-ep)
+                      (set! s.indexed-n-kv seq-len)
+                      (set! s.blocks-rebuilt (fx+ s.blocks-rebuilt (fx* cnt s.h-kv)))
+                      (if (eq? kind 'incremental)
+                        (set! s.incremental-rebuilds (fx+ s.incremental-rebuilds 1))
+                        (begin
+                          (set! s.bounds-compaction-epoch cur-cep)
+                          (set! s.full-rebuilds (fx+ s.full-rebuilds 1)))))))
+                dirty-rev))
+            acts-rev)
+          (using (s (vector-ref b.layers i) :- super32-layer-slot)
+            (cond
+              ((not (super32-layer-linear-unwrapped? seq-len s.kv-cap s.swa-window))
+               (set! s.swa-wrap-skips (fx+ s.swa-wrap-skips 1))
+               (lp (fx+ i 1) (cons (cons i 'swa-wrapped) acts) dirty))
+              ((and (fx= s.bounds-epoch cur-ep)
+                    (fx= s.bounds-compaction-epoch cur-cep)
+                    (fx= s.indexed-n-kv seq-len))
+               (lp (fx+ i 1) (cons (cons i 'fresh) acts) dirty))
+              ((super32-layer-incremental-admit? s cur-cep seq-len)
+               (let* ((n-blocks  (fxquotient (fx+ seq-len 31) 32))
+                      (start-blk (fxarithmetic-shift-right (fxmax 0 (fx- s.indexed-n-kv 1)) 5))
+                      (dirty-cnt (fx- n-blocks start-blk)))
+                 (lp (fx+ i 1) (cons (cons i 'incremental) acts)
+                     (cons (vector s 'incremental n-blocks start-blk dirty-cnt) dirty))))
+              (else
+               (let ((n-blocks (fxquotient (fx+ seq-len 31) 32)))
+                 (lp (fx+ i 1) (cons (cons i 'full) acts)
+                     (cons (vector s 'full n-blocks 0 n-blocks) dirty)))))))))))
 
 ;; Composable speculative-decode wave coordinator (Lean 4 Theorems 39 & 41):
 ;;   - When `batch > 1` (speculative verify wave): leaves all per-layer envelopes

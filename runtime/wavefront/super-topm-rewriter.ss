@@ -23,10 +23,14 @@
 ;;;     Water-Filling + Zero-Waste Budget Recycling conserving `sum_l M_l == M_total`.
 ;;;   - Strictly ZERO C/FFI, ZERO raw OS mutexes, ZERO new CLI flags or env vars.
 
-(import (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
-                 u32s->u8v-le pack-gpu-dispatch-256b! f32->u32-bits)
+(import :std/sync/concurrent
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
+                 u32s->u8v-le pack-gpu-dispatch-256b! f32->u32-bits
+                 tape-record-set-concurrent!)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/super-block-topm-ast
                  emit-gqa-super-topm-f16-msl)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy
+                 wavefront-inram-concurrent-dag-enabled?)
         "device-program.ss"
         "graph-dispatch-encoder.ss"
         "device-cps-annihilation-driver.ss"
@@ -52,6 +56,7 @@
   super-topm-bank-apply-sublinear-budget!
   super-topm-bank-set-layer-budgets!
   super-topm-bank-reset-stats!
+  super-topm-bank-pack-sync-tape!
   super-topm-bank-sync-all!
   super-topm-bank-prepare-wave!
   super-topm-bank-rebalance-waterfill!
@@ -252,10 +257,22 @@
           (fx* nl (fxmin default-top-m max-top-m))
           0 1 tot-eb #f (fxmin default-top-m max-top-m) -1 0 0 #f)))))
 
+(def +super-topm-sync-tape-cache+ (make-concurrent-table 16 eq? eq?-hash))
+
+(def (%ensure-topm-sync-tape! (b : super-topm-bank) (dcnt : :fixnum)) => :u8vector
+  (let* ((need (fx* (fxmax 1 dcnt) +dev-disp-bytes+))
+         (cur  (concurrent-table-ref +super-topm-sync-tape-cache+ b #f)))
+    (if (and (u8vector? cur) (fx>= (u8vector-length cur) need))
+      cur
+      (let ((nv (make-u8vector need 0)))
+        (concurrent-table-set! +super-topm-sync-tape-cache+ b nv)
+        nv))))
+
 (def (super-topm-bank-free! (bank : super-topm-bank)) => :void
   (using (b bank :- super-topm-bank)
     (unless b.freed?
       (set! b.freed? #t)
+      (concurrent-table-delete! +super-topm-sync-tape-cache+ b)
       (when (fx>= b.stats-bid 0) (gpu-prog-free-buf! b.prog b.stats-bid))
       (when (fx>= b.wave-ctrl-bid 0) (gpu-prog-free-buf! b.prog b.wave-ctrl-bid))
       (let ((n (vector-length b.layers)))
@@ -371,8 +388,46 @@
       (gpu-prog-write-u32! b.prog b.stats-bid 0 b.zero-u32 4)))
   (void))
 
+;; Pack all dirty per-layer `[K_min, K_max, K_mean, block_radii]` envelope sync
+;; dispatches into a reusable per-bank scratch tape. Each layer writes strictly
+;; disjoint device buffers, so `MTLDispatchTypeConcurrent` eliminates `dcnt - 1`
+;; GPU pipeline barriers when `allow-conc?` and `wavefront-inram-concurrent-dag-enabled?` hold.
+(def (super-topm-bank-pack-sync-tape!
+       (bank : super-topm-bank) (seq-len : :fixnum) (dirty-rev : :list)
+       (allow-conc? : :boolean := #t))
+  (using (b bank :- super-topm-bank)
+    (let* ((dcnt  (length dirty-rev))
+           (tape  (%ensure-topm-sync-tape! b dcnt))
+           (conc? (and allow-conc?
+                       (wavefront-inram-concurrent-dag-enabled?)
+                       (fx>= dcnt 2))))
+      (let pack-lp ((ds dirty-rev) (ci 0))
+        (when (pair? ds)
+          (let* ((item      (car ds))
+                 (s         (:- (vector-ref item 0) super-topm-layer-slot))
+                 (n-blocks  (:- (vector-ref item 2) :fixnum))
+                 (start-blk (:- (vector-ref item 3) :fixnum))
+                 (cnt       (:- (vector-ref item 4) :fixnum))
+                 (cap-blks  (fxquotient (fx+ (super-topm-layer-slot-kv-cap s) 31) 32)))
+            (%pack-tg! tape ci b.p-env-mean cnt (super-topm-layer-slot-h-kv s) 128
+                       `((0 ,(%h-dev (super-topm-layer-slot-k-bid s)))
+                         (1 ,(%h-dev (super-topm-layer-slot-kmin-bid s)))
+                         (2 ,(%h-dev (super-topm-layer-slot-kmax-bid s)))
+                         (3 ,(%h-dev (super-topm-layer-slot-kmean-bid s)))
+                         (6 ,(%h-dev b.wave-ctrl-bid))
+                         (7 ,(%h-dev (super-topm-layer-slot-radii-bid s))))
+                       `((4 ,(u32s->u8v-le (list (super-topm-layer-slot-h-q s)
+                                                (super-topm-layer-slot-h-kv s)
+                                                seq-len
+                                                (super-topm-layer-slot-head-dim s))))
+                         (5 ,(u32s->u8v-le (list n-blocks cap-blks start-blk
+                                                (super-topm-layer-slot-split-pack s))))))
+            (when conc? (tape-record-set-concurrent! tape ci #t))
+            (pack-lp (cdr ds) (fx+ ci 1)))))
+      (values tape dcnt conc? (if conc? (fxmax 0 (fx- dcnt 1)) 0)))))
+
 ;; Synchronize all Global FP16 layers' `[K_min, K_max, K_mean]` envelopes in ONE
-;; single batched Metal CB (O(1) dirty tail block per decode step!).
+;; single barrier-free concurrent Metal CB (O(1) dirty tail block per decode step!).
 (def (super-topm-bank-sync-all! (bank : super-topm-bank) (seq-len : :fixnum)) => :list
   (using (b bank :- super-topm-bank)
     (set! b.active-seq-len seq-len)
@@ -384,33 +439,11 @@
           (let ((dirty-rev (reverse dirty))
                 (acts-rev  (reverse acts)))
             (when (pair? dirty-rev)
-              (let* ((dcnt (length dirty-rev))
-                     (tape (make-u8vector (fx* dcnt +dev-disp-bytes+) 0)))
-                (let pack-lp ((ds dirty-rev) (ci 0))
-                  (when (pair? ds)
-                    (let* ((item      (car ds))
-                           (s         (:- (vector-ref item 0) super-topm-layer-slot))
-                           (n-blocks  (:- (vector-ref item 2) :fixnum))
-                           (start-blk (:- (vector-ref item 3) :fixnum))
-                           (cnt       (:- (vector-ref item 4) :fixnum))
-                           (cap-blks  (fxquotient (fx+ (super-topm-layer-slot-kv-cap s) 31) 32)))
-                      (%pack-tg! tape ci b.p-env-mean cnt (super-topm-layer-slot-h-kv s) 128
-                                 `((0 ,(%h-dev (super-topm-layer-slot-k-bid s)))
-                                   (1 ,(%h-dev (super-topm-layer-slot-kmin-bid s)))
-                                   (2 ,(%h-dev (super-topm-layer-slot-kmax-bid s)))
-                                   (3 ,(%h-dev (super-topm-layer-slot-kmean-bid s)))
-                                   (6 ,(%h-dev b.wave-ctrl-bid))
-                                   (7 ,(%h-dev (super-topm-layer-slot-radii-bid s))))
-                                 `((4 ,(u32s->u8v-le (list (super-topm-layer-slot-h-q s)
-                                                          (super-topm-layer-slot-h-kv s)
-                                                          seq-len
-                                                          (super-topm-layer-slot-head-dim s))))
-                                   (5 ,(u32s->u8v-le (list n-blocks cap-blks start-blk
-                                                          (super-topm-layer-slot-split-pack s))))))
-                      (pack-lp (cdr ds) (fx+ ci 1)))))
+              (let-values (((tape dcnt _conc? _bsav)
+                            (super-topm-bank-pack-sync-tape! bank seq-len dirty-rev #t)))
                 (unless (%submit-and-wait! b.prog tape dcnt)
-                  (error "super-topm-bank-sync-all!: batched GPU envelope sync failed" dcnt seq-len))
-                (for-each
+                  (error "super-topm-bank-sync-all!: batched GPU envelope sync failed" dcnt seq-len)))
+              (for-each
                   (lambda (item)
                     (using (s (vector-ref item 0) :- super-topm-layer-slot)
                       (let ((kind (vector-ref item 1)))
@@ -421,7 +454,7 @@
                           (begin
                             (set! s.bounds-compaction-epoch cur-cep)
                             (set! s.full-rebuilds (fx+ s.full-rebuilds 1)))))))
-                  dirty-rev)))
+                  dirty-rev))
             acts-rev)
           (using (s (vector-ref b.layers i) :- super-topm-layer-slot)
             (cond
@@ -592,16 +625,12 @@
                         acc)))))))))
 
 (def (super-topm-bank-auto-pre-submit!
-       (bank : super-topm-bank)
-       (tenc : graph-tape-encoder)
-       (B : :fixnum)
-       (pos0 : :fixnum)
-       (run-lm? : :boolean)) => :void
+       (bank : super-topm-bank) (tenc : graph-tape-encoder)
+       (B : :fixnum) (pos0 : :fixnum) (run-lm? : :boolean)) => :void
   (using (b bank :- super-topm-bank)
     (when (and (not b.freed?) run-lm? (fx>= B 1) (fx<= B +super-topm-max-batch+))
       (let ((seq-len (fx+ pos0 B)))
-        (when (and (fx> b.waterfill-interval 0)
-                   (fx> b.auto-waves 0)
+        (when (and (fx> b.waterfill-interval 0) (fx> b.auto-waves 0)
                    (fx= (fxmodulo b.auto-waves b.waterfill-interval) 0)
                    (eq? b.routing-track 'star-causal-routed-top-m))
           (super-topm-bank-rebalance-waterfill! bank tenc: tenc))
@@ -724,50 +753,31 @@
 
 (def (super-topm-bank-restore-rewriter! (tenc : graph-tape-encoder) prev) => :void
   (graph-tape-clear-pre-submit-hook! tenc)
-  (if prev
-    (graph-tape-set-op-rewriter! tenc (car prev) (cdr prev))
-    (graph-tape-clear-op-rewriter! tenc))
-  (graph-tape-invalidate-tapes! tenc)
-  (void))
+  (if prev (graph-tape-set-op-rewriter! tenc (car prev) (cdr prev)) (graph-tape-clear-op-rewriter! tenc))
+  (graph-tape-invalidate-tapes! tenc) (void))
 
 (def (with-super-topm-rewriter (tenc : graph-tape-encoder) (bank : super-topm-bank) thunk)
   (let ((prev (super-topm-bank-install-rewriter! tenc bank)))
-    (try
-      (thunk)
-      (finally
-        (super-topm-bank-restore-rewriter! tenc prev)))))
+    (try (thunk) (finally (super-topm-bank-restore-rewriter! tenc prev)))))
 
 (def (super-topm-bank-stats (bank : super-topm-bank)) => :list
   (using (b bank :- super-topm-bank)
     (when (and (not b.freed?) (fx>= b.stats-bid 0))
       (gpu-prog-read-u32! b.prog b.stats-bid 0 b.stats-u32 4))
-    (let* ((sk   (u32vector-ref b.stats-u32 0))
-           (ev   (u32vector-ref b.stats-u32 1))
-           (spw  (u32vector-ref b.stats-u32 2))
-           (fbw  (u32vector-ref b.stats-u32 3))
-           (tot  (fx+ sk ev))
-           (srat (if (fx> tot 0) (fl/ (exact->inexact sk) (exact->inexact tot)) 0.0))
-           (nl   (vector-length b.layers))
+    (let* ((sk (u32vector-ref b.stats-u32 0)) (ev (u32vector-ref b.stats-u32 1))
+           (spw (u32vector-ref b.stats-u32 2)) (fbw (u32vector-ref b.stats-u32 3))
+           (tot (fx+ sk ev)) (srat (if (fx> tot 0) (fl/ (exact->inexact sk) (exact->inexact tot)) 0.0))
+           (nl (vector-length b.layers))
            (lstats
              (let lp ((i 0) (acc '()))
-               (if (fx>= i nl)
-                 (reverse acc)
+               (if (fx>= i nl) (reverse acc)
                  (using (s (vector-ref b.layers i) :- super-topm-layer-slot)
                    (lp (fx+ i 1)
-                       (cons `((layer-idx . ,s.layer-idx)
-                               (top-m     . ,s.top-m)
-                               (kept-mass . ,s.last-kept-mass)
-                               (est-l1    . ,s.last-est-l1)
-                               (waves     . ,s.rewritten-waves))
+                       (cons `((layer-idx . ,s.layer-idx) (top-m . ,s.top-m)
+                               (kept-mass . ,s.last-kept-mass) (est-l1 . ,s.last-est-l1)
+                               (waves . ,s.rewritten-waves))
                              acc)))))))
-      `((routing-track   . ,b.routing-track)
-        (tau-l1          . ,b.tau-l1)
-        (ucb-beta        . ,b.ucb-beta)
-        (global-layers   . ,nl)
-        (env-bytes       . ,b.total-env-bytes)
-        (blocks-skipped  . ,sk)
-        (blocks-eval     . ,ev)
-        (kv-skip-ratio   . ,srat)
-        (sparse-waves    . ,spw)
-        (fallback-waves  . ,fbw)
-        (layers          . ,lstats)))))
+      `((routing-track . ,b.routing-track) (tau-l1 . ,b.tau-l1) (ucb-beta . ,b.ucb-beta)
+        (global-layers . ,nl) (env-bytes . ,b.total-env-bytes)
+        (blocks-skipped . ,sk) (blocks-eval . ,ev) (kv-skip-ratio . ,srat)
+        (sparse-waves . ,spw) (fallback-waves . ,fbw) (layers . ,lstats)))))

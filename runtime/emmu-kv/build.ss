@@ -311,6 +311,7 @@
         "features/pipeline/objects"
         "features/resumable-silicon-bank/objects"
         "features/resumable-silicon-bank/types"
+        "streaming-silicon-planner"
         "streaming-silicon-fabric"
         "features/tiered-pyramid-ring/objects"
         "features/unified-end-to-end-wave/objects"

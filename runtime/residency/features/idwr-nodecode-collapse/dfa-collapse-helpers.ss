@@ -64,7 +64,8 @@
                  gpu-prog-oopp-compacted?
                  gpu-prog-ensure-batch-capacity!
                  gpu-prog-alloc-raw-buf! gpu-prog-free-buf!
-                 gpu-prog-write-u32! gpu-prog-read-f32! gpu-prog-wait-ticket!)
+                 gpu-prog-write-u32! gpu-prog-read-f32! gpu-prog-wait-ticket!
+                 gpu-prog-release-tickets!)
         (only-in :tao3k/kontinuum/runtime/wavefront/device-program-waves
                  gpu-prog-begin-wave! gpu-prog-end-wave!
                  gpu-prog-recur-snapshot! gpu-prog-recur-restore!
@@ -482,6 +483,7 @@
                                    (graph-tape-submit-range! tenc 0 nops 1 pos0 1 0))
                                  -1))
                          (r1   (if (fx>= tk 0) (gpu-prog-wait-ticket! prog tk) -1))
+                         (_rt  (when (fx>= tk 0) (gpu-prog-release-tickets! prog)))
                          (r2   (if (fx= r1 0) (gpu-prog-end-wave! prog B 1 1 outB st4) -1)))
                     (if (not (fx= r2 0))
                       (values #f -1 0 0)

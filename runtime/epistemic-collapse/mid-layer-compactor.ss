@@ -219,7 +219,9 @@
           (%write-cmd! tape 1 +dev-disp-blit-copy+ 0 (* m lstride 4) 0 0 0 0 0
                        `((0 ,h-t) (1 ,h-l)) '())
           (let ((tkc (gpu-prog-submit-tape! prog tape 2)))
-            (gpu-prog-wait-ticket! prog tkc))))
+            (when (fx>= tkc 0)
+              (gpu-prog-wait-ticket! prog tkc)
+              (gpu-prog-release-tickets! prog)))))
       ;; If tree plan was active and m < W, upload exact compacted EMMU-KV plan for tail layers!
       (when (and orig-plan-u8 (< m W))
         (let ((tail-plan (build-compacted-tree-plan

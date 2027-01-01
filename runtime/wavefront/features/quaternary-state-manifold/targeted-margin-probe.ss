@@ -12,7 +12,8 @@
 ;;; quantization (`Q4_0`, `Q6_K`, `Q8_0`, `FP16`) and `softcap` parity, plus `unwind-protect`
 ;;; zero-leak UMA scratch cleanup.
 
-(import (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops pack-gpu-dispatch-256b!)
+(import :std/sync/concurrent
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops pack-gpu-dispatch-256b!)
         "../../device-program.ss"
         "./func.ss")
 
@@ -20,6 +21,7 @@
   (struct-out targeted-margin-probe-result)
   (struct-out cross-vocab-seq-verify-result)
   gpu-prog-find-lmhead-op-info
+  gpu-prog-targeted-margin-release-bank!
   gpu-prog-pack-sibling-shortlist!
   gpu-prog-targeted-token-margin!
   gpu-prog-verify-cross-vocab-sequence!
@@ -97,11 +99,77 @@
           (u32vector-set! sl-u32 j pad-tok))
         (values cnt pad-len)))))
 
+;; Persistent grow-only scratch bank keyed by `prog` identity (zero struct ABI break).
+;; Eliminates 3 per-call `MTLBuffer` alloc+free roundtrips, `O(nops)` op-info rescans,
+;; host vector allocations, and ticket accumulation on repeated targeted margin probes.
+;; Layout: `#(cap-pad cap-nb b-sl b-bv b-bi tape vals ot-v ov-v bvals bidxs sl-buf cached-nops cached-info cached-pso sl16)`.
+(def +targeted-margin-scratch-banks+ (make-concurrent-table 16 eq? eq?-hash))
+
+(def (gpu-prog-targeted-margin-release-bank! prog) => :void
+  (let ((bnk (concurrent-table-ref +targeted-margin-scratch-banks+ prog #f)))
+    (when (vector? bnk)
+      (concurrent-table-delete! +targeted-margin-scratch-banks+ prog)
+      (let ((bsl (:- (vector-ref bnk 2) :fixnum))
+            (bbv (:- (vector-ref bnk 3) :fixnum))
+            (bbi (:- (vector-ref bnk 4) :fixnum)))
+        (when (fx>= bsl 0) (gpu-prog-free-buf! prog bsl))
+        (when (fx>= bbv 0) (gpu-prog-free-buf! prog bbv))
+        (when (fx>= bbi 0) (gpu-prog-free-buf! prog bbi)))))
+  (void))
+
+(def (%ensure-margin-bank! prog)
+  (or (concurrent-table-ref +targeted-margin-scratch-banks+ prog #f)
+      (let ((bnk (vector 0 0 -1 -1 -1
+                         (make-u8vector 256 0) (make-f32vector 4 -1.0e30)
+                         (make-u32vector 1 0) (make-f32vector 1 -1.0e30)
+                         #f #f #f -1 #f -1 (make-u32vector 16 0))))
+        (concurrent-table-set! +targeted-margin-scratch-banks+ prog bnk)
+        bnk)))
+
+(def (%cached-lmhead-op-info prog (bnk : :vector))
+  (let ((nops (:- (gpu-prog-op-count prog) :fixnum)))
+    (if (and (fx= nops (:- (vector-ref bnk 12) :fixnum))
+             (vector? (vector-ref bnk 13)))
+      (vector-ref bnk 13)
+      (let ((info (gpu-prog-find-lmhead-op-info prog)))
+        (vector-set! bnk 12 nops)
+        (vector-set! bnk 13 info)
+        info))))
+
+(def (%ensure-margin-dev-bufs! prog (bnk : :vector) (need-pad : :fixnum) (need-nb : :fixnum)) => :boolean
+  (let ((cp (:- (vector-ref bnk 0) :fixnum))
+        (cn (:- (vector-ref bnk 1) :fixnum)))
+    (when (or (fx< cp need-pad) (fx< (:- (vector-ref bnk 2) :fixnum) 0))
+      (let* ((old (:- (vector-ref bnk 2) :fixnum))
+             (nc  (fxmax 64 need-pad))
+             (nb  (gpu-prog-alloc-raw-buf! prog (fxmax 64 (fx* nc 4)) 0)))
+        (when (fx>= old 0) (gpu-prog-free-buf! prog old))
+        (vector-set! bnk 2 nb)
+        (vector-set! bnk 0 (if (fx>= nb 0) nc 0))))
+    (when (or (fx< cn need-nb)
+              (fx< (:- (vector-ref bnk 3) :fixnum) 0)
+              (fx< (:- (vector-ref bnk 4) :fixnum) 0))
+      (let* ((obv (:- (vector-ref bnk 3) :fixnum))
+             (obi (:- (vector-ref bnk 4) :fixnum))
+             (nc  (fxmax 4 need-nb))
+             (nbv (gpu-prog-alloc-raw-buf! prog (fxmax 64 (fx* nc 4)) 0))
+             (nbi (if (fx>= nbv 0) (gpu-prog-alloc-raw-buf! prog (fxmax 64 (fx* nc 4)) 0) -1)))
+        (when (fx>= obv 0) (gpu-prog-free-buf! prog obv))
+        (when (fx>= obi 0) (gpu-prog-free-buf! prog obi))
+        (vector-set! bnk 3 nbv)
+        (vector-set! bnk 4 nbi)
+        (vector-set! bnk 1 (if (and (fx>= nbv 0) (fx>= nbi 0)) nc 0))
+        (when (fx> nc (f32vector-length (:- (vector-ref bnk 6) :f32vector)))
+          (vector-set! bnk 6 (make-f32vector nc -1.0e30)))))
+    (and (fx>= (:- (vector-ref bnk 2) :fixnum) 0)
+         (fx>= (:- (vector-ref bnk 3) :fixnum) 0)
+         (fx>= (:- (vector-ref bnk 4) :fixnum) 0))))
+
 ;; Dispatch `mg_lmhead_shortlist` (`lib_slot 1`) on `nb = padded-len / 16` threadgroups
 ;; (typically `nb = 1`!) without touching `prog`'s main `b-blk-val`/`b-blk-idx` buffers,
 ;; returning the maximum logit across all tokens in `sl-u32[0 .. padded-len-1]`.
 (def (%dispatch-shortlist-max!
-       prog (info : :vector) (sl-u32 : :u32vector) (padded-len : :fixnum))
+       prog (bnk : :vector) (info : :vector) (sl-u32 : :u32vector) (padded-len : :fixnum))
   (let* ((b-h  (:- (vector-ref info 0) :fixnum))
          (w0   (:- (vector-ref info 6) :fixnum))
          (tt   (:- (vector-ref info 7) :fixnum))
@@ -109,43 +177,40 @@
          (H    (:- (vector-ref info 9) :fixnum))
          (f0   (:- (vector-ref info 10) :fixnum))
          (nb   (fxmax 1 (fxquotient padded-len 16)))
-         (pso  (:- (gpu-prog-resolve-pso! prog 1 "mg_lmhead_shortlist" -1 0 0 0 0) :fixnum)))
-    (if (fx< pso 0)
+         (pso0 (:- (vector-ref bnk 14) :fixnum))
+         (pso  (if (fx>= pso0 0) pso0
+                 (let ((p (:- (gpu-prog-resolve-pso! prog 1 "mg_lmhead_shortlist" -1 0 0 0 0) :fixnum)))
+                   (when (fx>= p 0) (vector-set! bnk 14 p))
+                   p))))
+    (if (or (fx< pso 0) (not (%ensure-margin-dev-bufs! prog bnk padded-len nb)))
       (values #f -1.0e30 0)
-      (let ((b-sl  (gpu-prog-alloc-raw-buf! prog (fxmax 64 (fx* padded-len 4)) 0))
-            (b-bv  (gpu-prog-alloc-raw-buf! prog (fxmax 64 (fx* nb 4)) 0))
-            (b-bi  (gpu-prog-alloc-raw-buf! prog (fxmax 64 (fx* nb 4)) 0))
-            (tape  (make-u8vector 256 0))
-            (vals  (make-f32vector nb -1.0e30)))
-        (unwind-protect
-          (if (or (fx< b-sl 0) (fx< b-bv 0) (fx< b-bi 0))
+      (let ((b-sl (:- (vector-ref bnk 2) :fixnum))
+            (b-bv (:- (vector-ref bnk 3) :fixnum))
+            (b-bi (:- (vector-ref bnk 4) :fixnum))
+            (tape (:- (vector-ref bnk 5) :u8vector))
+            (vals (:- (vector-ref bnk 6) :f32vector)))
+        (gpu-prog-write-u32! prog b-sl 0 sl-u32 padded-len)
+        (pack-gpu-dispatch-256b!
+          tape 0 +dev-disp-tg+ pso nb 1 1 128 1 1
+          (list (list 0 (bitwise-ior +dev-buf-weight+ w0))
+                (list 1 (bitwise-ior +dev-buf-device+ b-h))
+                (list 2 (bitwise-ior +dev-buf-device+ b-sl))
+                (list 3 (bitwise-ior +dev-buf-device+ b-bv))
+                (list 4 (bitwise-ior +dev-buf-device+ b-bi)))
+          (list (list 5 padded-len) (list 6 V) (list 7 H)
+                (list 8 1) (list 9 f0) (list 10 nb) (list 11 tt)))
+        (let* ((tk (gpu-prog-submit-tape! prog tape 1 0))
+               (wr (if (fx>= tk 0) (gpu-prog-wait-ticket! prog tk) -1)))
+          (when (fx>= tk 0) (gpu-prog-release-tickets! prog))
+          (if (not (fx= wr 0))
             (values #f -1.0e30 0)
             (begin
-              (gpu-prog-write-u32! prog b-sl 0 sl-u32 padded-len)
-              (pack-gpu-dispatch-256b!
-                tape 0 +dev-disp-tg+ pso nb 1 1 128 1 1
-                (list (list 0 (bitwise-ior +dev-buf-weight+ w0))
-                      (list 1 (bitwise-ior +dev-buf-device+ b-h))
-                      (list 2 (bitwise-ior +dev-buf-device+ b-sl))
-                      (list 3 (bitwise-ior +dev-buf-device+ b-bv))
-                      (list 4 (bitwise-ior +dev-buf-device+ b-bi)))
-                (list (list 5 padded-len) (list 6 V) (list 7 H)
-                      (list 8 1) (list 9 f0) (list 10 nb) (list 11 tt)))
-              (let* ((tk (gpu-prog-submit-tape! prog tape 1 0))
-                     (wr (if (fx>= tk 0) (gpu-prog-wait-ticket! prog tk) -1)))
-                (if (not (fx= wr 0))
-                  (values #f -1.0e30 0)
-                  (begin
-                    (gpu-prog-read-f32! prog b-bv 0 vals nb)
-                    (let lp ((i 0) (mx -1.0e30))
-                      (if (fx>= i nb)
-                        (values #t mx nb)
-                        (let ((v (f32vector-ref vals i)))
-                          (lp (fx+ i 1) (if (fl> v mx) v mx))))))))))
-          (begin
-            (when (fx>= b-sl 0) (gpu-prog-free-buf! prog b-sl))
-            (when (fx>= b-bv 0) (gpu-prog-free-buf! prog b-bv))
-            (when (fx>= b-bi 0) (gpu-prog-free-buf! prog b-bi))))))))
+              (gpu-prog-read-f32! prog b-bv 0 vals nb)
+              (let lp ((i 0) (mx -1.0e30))
+                (if (fx>= i nb)
+                  (values #t mx nb)
+                  (let ((v (f32vector-ref vals i)))
+                    (lp (fx+ i 1) (if (fl> v mx) v mx))))))))))))
 
 ;; Exact `1`-Threadgroup (`O(1)` LM-head workgroups!) targeted margin probe after a `B=1`
 ;; greedy forward wave (`mg_lmhead_argmax`, `write_l = 0`). Computes bit-exact
@@ -156,7 +221,8 @@
 (def (gpu-prog-targeted-token-margin!
        prog (target-tok : :fixnum)
        last-lm-nb: (last-nb-opt : :fixnum := 0)) => targeted-margin-probe-result
-  (let ((info (gpu-prog-find-lmhead-op-info prog)))
+  (let* ((bnk  (%ensure-margin-bank! prog))
+         (info (%cached-lmhead-op-info prog bnk)))
     (if (not (vector? info))
       (make-targeted-margin-probe-result #f 0 target-tok -1 0 0.0 0.0 0 0)
       (let* ((V       (:- (vector-ref info 8) :fixnum))
@@ -168,8 +234,8 @@
              ;; Strictly adaptive block width matching whatever LM-head kernel populated `blk_val`
              ;; (e.g. `W = 8` for `mg_lmhead_q6k_nr2`, `W = 16` for `mg_lmhead_project`, `W = 64` for AMX).
              (block-w (fxmax 1 (fxquotient (fx+ V (fx- nb 1)) nb)))
-             (ot-v    (make-u32vector 1 0))
-             (ov-v    (make-f32vector 1 -1.0e30)))
+             (ot-v    (:- (vector-ref bnk 7) :u32vector))
+             (ov-v    (:- (vector-ref bnk 8) :f32vector)))
         (gpu-prog-read-u32! prog b-otok 0 ot-v 1)
         (gpu-prog-read-f32! prog b-oval 0 ov-v 1)
         (let* ((top1-tok (:- (u32vector-ref ot-v 0) :fixnum))
@@ -180,8 +246,10 @@
              (make-targeted-margin-probe-result #f 0 target-tok top1-tok 0 0.0 0.0 0 8))
             ((fx= mode 1)
              ;; Non-Top-1: `max_{v != target} z[v] == top1-val`. Evaluate ONLY `[target x 16]` (1 TG!).
-             (let ((sl (make-u32vector 16 target-tok)))
-               (let-values (((ok? zt tgs) (%dispatch-shortlist-max! prog info sl 16)))
+             (let ((sl (:- (vector-ref bnk 15) :u32vector)))
+               (do ((i 0 (fx+ i 1))) ((fx>= i 16))
+                 (u32vector-set! sl i target-tok))
+               (let-values (((ok? zt tgs) (%dispatch-shortlist-max! prog bnk info sl 16)))
                  (if (not ok?)
                    (make-targeted-margin-probe-result #f 1 target-tok top1-tok 0 0.0 top1-val 0 8)
                    (let ((milli (inexact->exact (round (fl* 1000.0 (fl- zt top1-val))))))
@@ -192,8 +260,14 @@
              ;; (double-guarded by `blk_idx[b] != target-tok`) with intra-block sibling shortlist
              ;; `Block(b*) \ {target-tok}` (`1` TG whenever `block-w <= 16`).
              (let* ((b-star (fxquotient target-tok block-w))
-                    (bvals  (make-f32vector nb -1.0e30))
-                    (bidxs  (make-u32vector nb 0))
+                    (bvals0 (vector-ref bnk 9))
+                    (bvals  (if (and (f32vector? bvals0) (fx>= (f32vector-length bvals0) nb))
+                              bvals0
+                              (let ((v (make-f32vector nb -1.0e30))) (vector-set! bnk 9 v) v)))
+                    (bidxs0 (vector-ref bnk 10))
+                    (bidxs  (if (and (u32vector? bidxs0) (fx>= (u32vector-length bidxs0) nb))
+                              bidxs0
+                              (let ((v (make-u32vector nb 0))) (vector-set! bnk 10 v) v)))
                     (_rdv   (gpu-prog-read-f32! prog b-bv 0 bvals nb))
                     (_rdi   (gpu-prog-read-u32! prog b-bi 0 bidxs nb))
                     (m-out  (let lp ((b 0) (mx -1.0e30))
@@ -206,15 +280,18 @@
                                                (not (fx= t target-tok))
                                                (fl> v mx))
                                         v mx))))))
-                    (sl-cap (fx* (fxquotient (fx+ block-w 15) 16) 16))
-                    (sl     (make-u32vector (fxmax 16 sl-cap) 0))
+                    (sl-cap (fxmax 16 (fx* (fxquotient (fx+ block-w 15) 16) 16)))
+                    (sl0    (vector-ref bnk 11))
+                    (sl     (if (and (u32vector? sl0) (fx>= (u32vector-length sl0) sl-cap))
+                              sl0
+                              (let ((v (make-u32vector sl-cap 0))) (vector-set! bnk 11 v) v)))
                     (rd-blk (fx* nb 8)))
                (let-values (((n-sib pad-len) (gpu-prog-pack-sibling-shortlist! sl target-tok V block-w)))
                  (if (fx<= n-sib 0)
                    (let ((milli (inexact->exact (round (fl* 1000.0 (fl- top1-val m-out))))))
                      (make-targeted-margin-probe-result
                        #t 2 target-tok top1-tok milli top1-val m-out 0 (fx+ 8 rd-blk)))
-                   (let-values (((ok? m-sib tgs) (%dispatch-shortlist-max! prog info sl pad-len)))
+                   (let-values (((ok? m-sib tgs) (%dispatch-shortlist-max! prog bnk info sl pad-len)))
                      (if (not ok?)
                        (make-targeted-margin-probe-result #f 2 target-tok top1-tok 0 top1-val m-out 0 (fx+ 8 rd-blk))
                        (let* ((runner (if (fl> m-sib m-out) m-sib m-out))
