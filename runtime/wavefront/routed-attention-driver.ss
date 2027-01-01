@@ -23,9 +23,11 @@
 ;;;   - Explicit leak-free `routed-attn-bank-free!` (`remaining_bytes = 0`).
 ;;;   - Strictly ZERO C/FFI imports, ZERO raw OS mutexes, ZERO mutable globals.
 
-(import (only-in :clan/poo/object .def)
+(import :std/sync/concurrent
+        (only-in :clan/poo/object .def)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
-                 u32s->u8v-le pack-gpu-dispatch-256b!)
+                 u32s->u8v-le pack-gpu-dispatch-256b!
+                 tape-record-set-concurrent!)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/super-block-routed-attn-ast
                  emit-gqa-routed-super32-f16-msl)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/six-law-routing
@@ -50,6 +52,7 @@
   routed-attn-bank-clear-routes!
   routed-attn-bank-read-layer-gqa-queries!
   routed-attn-bank-exec-layer!
+  routed-attn-bank-exec-all-layers!
   routed-attn-bank-install-rewriter!
   routed-attn-bank-restore-rewriter!
   with-routed-attention-rewriter
@@ -128,6 +131,46 @@
   transparent: #t
   final: #t
   id: tao3k/kontinuum#routed-attn-bank)
+
+(def +routed-attn-bank-scratch+ (make-concurrent-table 16 eq? eq?-hash))
+
+(def (%routed-get-scratch! (bank : routed-attn-bank)) => :vector
+  (let ((cur (concurrent-table-ref +routed-attn-bank-scratch+ bank #f)))
+    (if (vector? cur)
+      cur
+      (let ((v (vector (make-u8vector (fx* 8 +dev-disp-bytes+) 0)
+                       (make-u32vector 256 0)
+                       (make-f32vector 2048 0.0))))
+        (concurrent-table-set! +routed-attn-bank-scratch+ bank v)
+        v))))
+
+(def (%routed-ensure-tape! (bank : routed-attn-bank) (nd : :fixnum)) => :u8vector
+  (let* ((sc   (%routed-get-scratch! bank))
+         (cur  (:- (vector-ref sc 0) :u8vector))
+         (need (fx* (fxmax 1 nd) +dev-disp-bytes+)))
+    (if (fx>= (u8vector-length cur) need)
+      cur
+      (let ((nt (make-u8vector (fxmax need (fx* 2 (u8vector-length cur))) 0)))
+        (vector-set! sc 0 nt)
+        nt))))
+
+(def (%routed-ensure-kept-u32! (bank : routed-attn-bank) (klen : :fixnum)) => :u32vector
+  (let* ((sc  (%routed-get-scratch! bank))
+         (cur (:- (vector-ref sc 1) :u32vector)))
+    (if (fx>= (u32vector-length cur) klen)
+      cur
+      (let ((nu (make-u32vector (fxmax klen (fx* 2 (u32vector-length cur))) 0)))
+        (vector-set! sc 1 nu)
+        nu))))
+
+(def (%routed-ensure-q-f32! (bank : routed-attn-bank) (nfloats : :fixnum)) => :f32vector
+  (let* ((sc  (%routed-get-scratch! bank))
+         (cur (:- (vector-ref sc 2) :f32vector)))
+    (if (fx>= (f32vector-length cur) nfloats)
+      cur
+      (let ((nf (make-f32vector (fxmax nfloats (fx* 2 (f32vector-length cur))) 0.0)))
+        (vector-set! sc 2 nf)
+        nf))))
 
 (def (%select-routed-pso (b : routed-attn-bank) (head-dim : :fixnum))
   (cond
@@ -254,7 +297,8 @@
               (when (fx>= sl.q-snap-bid 0) (gpu-prog-free-buf! b.prog sl.q-snap-bid))
               (when (fx>= sl.o-snap-bid 0) (gpu-prog-free-buf! b.prog sl.o-snap-bid))))))
       (when (fx>= b.stats-buf-id 0)
-        (gpu-prog-free-buf! b.prog b.stats-buf-id))))
+        (gpu-prog-free-buf! b.prog b.stats-buf-id))
+      (concurrent-table-delete! +routed-attn-bank-scratch+ bank)))
   (void))
 
 (def (routed-attn-bank-set-track! (bank : routed-attn-bank) (track : :symbol)) => :symbol
@@ -309,7 +353,7 @@
                      (fx<= klen n-blocks)
                      (fx<= klen s.cap-blocks)
                      (six-law-all-blocks-in-bounds? n-blocks kept-blocks))
-              (let ((u32 (make-u32vector klen 0)))
+              (let ((u32 (%routed-ensure-kept-u32! bank klen)))
                 (let lp ((xs kept-blocks) (i 0))
                   (when (pair? xs)
                     (u32vector-set! u32 i (:- (car xs) :fixnum))
@@ -326,7 +370,8 @@
               #f)))))))
 
 ;; Read ALL `G = h_q / h_kv` per-layer true live FP32 Query vectors captured by
-;; the 1-CB `post-op-hook` (`q-snap-bid`), eliminating shared-scratch `q-bid` aliasing!
+;; the 1-CB `post-op-hook` (`q-snap-bid`) in ONE contiguous UMA read (eliminating
+;; `G - 1` FFI roundtrips and shared-scratch `q-bid` aliasing!).
 (def (routed-attn-bank-read-layer-gqa-queries!
        (bank : routed-attn-bank)
        (op-idx : :fixnum)
@@ -338,16 +383,23 @@
         (using (s slot :- routed-attn-layer-slot)
           (if (fx< s.q-tap-epoch 0)
             #f
-            (let* ((d     s.head-dim)
-                   (g     (fxmax 1 (fxquotient s.h-q (fxmax 1 s.h-kv))))
-                   (q0    (fx* kv-head g))
-                   (st-el (if (fx> s.gated-q 0) (fx* 2 d) d)))
+            (let* ((d      s.head-dim)
+                   (g      (fxmax 1 (fxquotient s.h-q (fxmax 1 s.h-kv))))
+                   (q0     (fxmin (fx- s.h-q 1) (fx* kv-head g)))
+                   (q-last (fxmin (fx- s.h-q 1) (fx+ (fx* kv-head g) (fx- g 1))))
+                   (st-el  (if (fx> s.gated-q 0) (fx* 2 d) d))
+                   (span-h (fx+ (fx- q-last q0) 1))
+                   (span-f (fx+ (fx* (fx- span-h 1) st-el) d))
+                   (flat   (%routed-ensure-q-f32! bank span-f)))
+              (gpu-prog-read-f32! b.prog s.q-snap-bid (fx* q0 st-el 4) flat span-f)
               (let lp ((k (fx- g 1)) (acc '()))
                 (if (fx< k 0)
                   acc
-                  (let* ((qh   (fxmin (fx- s.h-q 1) (fx+ q0 k)))
+                  (let* ((qh   (fxmin (fx- s.h-q 1) (fx+ (fx* kv-head g) k)))
+                         (base (fx* (fx- qh q0) st-el))
                          (qvec (make-f32vector d 0.0)))
-                    (gpu-prog-read-f32! b.prog s.q-snap-bid (fx* qh st-el 4) qvec d)
+                    (do ((j 0 (fx+ j 1))) ((fx>= j d))
+                      (f32vector-set! qvec j (f32vector-ref flat (fx+ base j))))
                     (lp (fx- k 1) (cons qvec acc))))))))))))
 
 ;; Direct single-layer live Metal 3 execution helper for parity & silicon verification.
@@ -376,7 +428,7 @@
           (if (not adm?)
             (values 'rejected-fail-closed 0 0 #f)
             (let-values (((pso tg-sz) (%select-routed-pso b s.head-dim)))
-              (let* ((tape  (make-u8vector +dev-disp-bytes+ 0))
+              (let* ((tape  (%routed-ensure-tape! bank 1))
                      (q-use (if (and allow-full? (fx>= s.q-tap-epoch 0)) s.q-snap-bid s.q-bid))
                      (bufs  `((0 ,(%h-dev q-use))
                               (1 ,(%h-dev s.k-bid))
@@ -391,6 +443,73 @@
                   (let-values (((sk ev) (routed-attn-bank-read-silicon-stats! b)))
                     (values (if allow-full? 'full-parity 'routed-super32-silicon) sk ev #t))
                   (values 'gpu-submit-failed 0 0 #f))))))))))
+
+;; Execute ALL admitted global FP16 layers in ONE single Metal 3 CommandBuffer (`L CB -> 1 CB`).
+;; Automatically enables barrier-free `MTLDispatchTypeConcurrent` when every admitted layer
+;; writes a strictly disjoint output buffer (`use-o-snap?: #t` or distinct `o-bid`s; `stats-buf-id`
+;; uses `atomic_fetch_add_explicit`), falling back to in-CB serial order if outputs alias!
+(def (routed-attn-bank-exec-all-layers!
+       (bank : routed-attn-bank)
+       allow-full-parity?: (allow-full? : :boolean := #f)
+       use-o-snap?: (use-o-snap? : :boolean := #f))
+  (using (b bank :- routed-attn-bank)
+    (let ((n (vector-length b.layers)))
+      (if (or b.freed? (fx<= n 0))
+        (values 'invalid-bank 0 0 0 (make-vector 0 'rejected-fail-closed))
+        (let* ((cur-ep  (gpu-prog-emuu-kv-write-epoch b.prog))
+               (cur-cep (gpu-prog-emuu-kv-compaction-epoch b.prog))
+               (st-vec  (make-vector n 'rejected-fail-closed))
+               (seen-o  (make-hash-table-eqv))
+               (disj?   #t)
+               (adms    '()))
+          (do ((i 0 (fx+ i 1))) ((fx>= i n))
+            (using (s (vector-ref b.layers i) :- routed-attn-layer-slot)
+              (let ((adm? (or (and allow-full?
+                                   (fx> s.routed-kept-count 0)
+                                   (fx= s.routed-kept-count s.routed-n-blocks)
+                                   (fx= cur-ep s.route-epoch)
+                                   (fx= cur-cep s.route-compaction-epoch))
+                              (six-law-routed-blocklist-admit?
+                                b.routing-track s.swa-window 1 0
+                                cur-ep s.route-epoch cur-cep s.route-compaction-epoch
+                                s.routed-n-blocks s.routed-kept-blocks
+                                s.kv-bytes-per-block s.observer-bytes))))
+                (when adm?
+                  (let ((o-use (if (and use-o-snap? (fx>= s.o-snap-bid 0)) s.o-snap-bid s.o-bid)))
+                    (if (hash-key? seen-o o-use)
+                      (set! disj? #f)
+                      (hash-put! seen-o o-use #t))
+                    (set! adms (cons (vector i s o-use) adms)))))))
+          (let* ((ordered (reverse adms))
+                 (m       (length ordered)))
+            (if (fx<= m 0)
+              (values 'rejected-fail-closed 0 0 0 st-vec)
+              (let ((tape  (%routed-ensure-tape! bank m))
+                    (conc? (and disj? (fx>= m 2)))
+                    (ok-st (if allow-full? 'full-parity 'routed-super32-silicon)))
+                (let lp ((xs ordered) (ci 0))
+                  (when (pair? xs)
+                    (let* ((it    (car xs))
+                           (o-use (:- (vector-ref it 2) :fixnum)))
+                      (using (s (vector-ref it 1) :- routed-attn-layer-slot)
+                        (let* ((q-use (if (and allow-full? (fx>= s.q-tap-epoch 0)) s.q-snap-bid s.q-bid))
+                               (bufs  `((0 ,(%h-dev q-use))
+                                        (1 ,(%h-dev s.k-bid))
+                                        (2 ,(%h-dev s.v-bid))
+                                        (3 ,(%h-dev o-use))
+                                        (4 ,(%h-dev s.kept-bid))
+                                        (5 ,(%h-dev b.stats-buf-id)))))
+                          (let-values (((pso tg-sz) (%select-routed-pso b s.head-dim)))
+                            (%pack-tg! tape ci pso s.h-q 1 tg-sz bufs
+                                       (%routed-layer-imms-u8 s s.routed-seq-len s.routed-kept-count s.routed-n-blocks))
+                            (when conc? (tape-record-set-concurrent! tape ci #t)))))
+                      (lp (cdr xs) (fx+ ci 1)))))
+                (routed-attn-bank-reset-silicon-stats! b)
+                (if (%submit-and-wait! b.prog tape m)
+                  (let-values (((sk ev) (routed-attn-bank-read-silicon-stats! b)))
+                    (for-each (lambda (it) (vector-set! st-vec (vector-ref it 0) ok-st)) ordered)
+                    (values ok-st sk ev m st-vec))
+                  (values 'gpu-submit-failed 0 0 0 st-vec))))))))))
 
 ;; Install track-gated Six-Law Routed Attention `op-rewriter` on `graph-tape-encoder`.
 (def (routed-attn-bank-install-rewriter!

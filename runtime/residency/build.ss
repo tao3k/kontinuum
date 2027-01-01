@@ -275,6 +275,7 @@
         "lane-actuators"
         "emmu-slab-quant-codecs"
         "features/oopp-effect-handlers/handlers"
+        "peft-adapter-manifest"
         "peft-adapter-bundle"
         "policy-device-async-sync"
         (gxc: "serving-manifest-proto"

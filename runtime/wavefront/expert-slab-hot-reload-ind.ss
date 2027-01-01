@@ -9,33 +9,23 @@
 ;;; `Concurrent-DAG` Superblock Assembler & Runner (`RUNTIME_IMPORTS_SERVER=0`).
 
 (import :std/sync/concurrent
-        (only-in :clan/poo/object .@)
         (only-in :clan/poo/object/state object-state-revision)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  pack-gpu-dispatch-256b! pack-gpu-barrier-256b!)
         (only-in :tao3k/kontinuum/std/algorithms/concurrent-tape-dag
                  make-dag-access make-dag-node
                  dag-extract-conservative-node
-                 dag-tape-concurrent?
-                 dag-concurrent-profitable?
-                 dag-compile-segmented-concurrent-tape!)
-        (only-in :tao3k/kontinuum/runtime/concurrency/ws-steal-pool
-                 default-ws-pool-for-each-range!)
+                 dag-tape-concurrent?)
         (only-in :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
                  pre-wired-pool-state? pre-wired-pool-lookup-slot)
         (only-in :tao3k/kontinuum/std/algorithms/expert-slab-single-cb-and-cold-boot-policy
-                 +single-cb-max-batch+ bounded-kl-b1-effective-floor-q16 single-cb-preseed-slot-count)
-        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy
-                 wavefront-inram-concurrent-dag-enabled?)
-        (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp
-                 current-epistemic-collapse-think-oopp-spec)
-        (only-in :tao3k/kontinuum/runtime/config/active-snapshot
-                 active-headroom-bkl-single-cb-min-cap-pct)
+                 +single-cb-max-batch+ single-cb-preseed-slot-count)
         "device-program.ss"
         "unified-wave-compiler.ss"
         "graph-dispatch-encoder.ss"
         "wavefront-residency-algebra.ss"
-        "expert-slab-coalesced-ind.ss")
+        "expert-slab-coalesced-ind.ss"
+        "expert-slab-hot-reload-ind-dag.ss")
 
 (export
   current-fused-ind-live-h-mbits
@@ -90,57 +80,9 @@
    (dag-tapes : :fixnum) (dag-bars-emit : :fixnum) (dag-bars-saved : :fixnum))
   transparent: #t final: #t id: tao3k/kontinuum#expert-slab-ind-table)
 
-(def (%ind-ceil-div (a : :fixnum) (b : :fixnum)) => :fixnum
-  (if (or (fx<= a 0) (fx<= b 0)) 0 (fxquotient (fx+ a (fx- b 1)) b)))
-
-(def (%ind-h-dev (bid : :fixnum)) => :fixnum (bitwise-ior +dev-buf-device+ bid))
 (def current-fused-ind-live-h-mbits (make-parameter -1))
 (def current-fused-ind-miss-promote-hook (make-parameter #f))
 (def +ind-sb-slot-clones+ (make-concurrent-table 16 eq? eq?-hash))
-
-;; Exact disjoint-region DAG descriptors for Coalesced MoE (`COLD || HOT [|| Q2]` overlap).
-(def (%ind-record-coal-dag! (dnodes : :vector) (c0 : :fixnum) (mnd : :fixnum)
-                            (h-ids : :fixnum) (h-tw : :fixnum) (h-hm : :fixnum)
-                            (h-ma : :fixnum) (h-ym : :fixnum) (h-wb : :fixnum)
-                            (h-mf : :fixnum) (h-cm : :fixnum) (h-bv : :fixnum) (h-yp : :fixnum)) => :void
-  (vector-set! dnodes c0
-    (make-dag-node [(make-dag-access h-ids 'all) (make-dag-access h-tw 'all)]
-                   [(make-dag-access h-wb 'all) (make-dag-access h-bv 'all)
-                    (make-dag-access h-cm 'all) (make-dag-access h-mf 'all)] #f))
-  (vector-set! dnodes (fx+ c0 1)
-    (make-dag-node [(make-dag-access h-cm 'all) (make-dag-access h-hm 'all)]
-                   [(make-dag-access h-ma 'cold)] #f))
-  (vector-set! dnodes (fx+ c0 2)
-    (make-dag-node [(make-dag-access h-cm 'all) (make-dag-access h-hm 'all)]
-                   [(make-dag-access h-ma 'hot)] #f))
-  (if (fx= mnd 8)
-    (begin
-      (vector-set! dnodes (fx+ c0 3)
-        (make-dag-node [(make-dag-access h-cm 'all) (make-dag-access h-hm 'all)]
-                       [(make-dag-access h-ma 'q2)] #f))
-      (vector-set! dnodes (fx+ c0 4)
-        (make-dag-node [(make-dag-access h-cm 'all) (make-dag-access h-ma 'cold)]
-                       [(make-dag-access h-yp 'cold)] #f))
-      (vector-set! dnodes (fx+ c0 5)
-        (make-dag-node [(make-dag-access h-cm 'all) (make-dag-access h-ma 'hot)]
-                       [(make-dag-access h-yp 'hot)] #f))
-      (vector-set! dnodes (fx+ c0 6)
-        (make-dag-node [(make-dag-access h-cm 'all) (make-dag-access h-ma 'q2)]
-                       [(make-dag-access h-yp 'q2)] #f))
-      (vector-set! dnodes (fx+ c0 7)
-        (make-dag-node [(make-dag-access h-yp 'all) (make-dag-access h-wb 'all) (make-dag-access h-bv 'all)]
-                       [(make-dag-access h-ym 'all)] #f)))
-    (begin
-      (vector-set! dnodes (fx+ c0 3)
-        (make-dag-node [(make-dag-access h-cm 'all) (make-dag-access h-ma 'cold)]
-                       [(make-dag-access h-yp 'cold)] #f))
-      (vector-set! dnodes (fx+ c0 4)
-        (make-dag-node [(make-dag-access h-cm 'all) (make-dag-access h-ma 'hot)]
-                       [(make-dag-access h-yp 'hot)] #f))
-      (vector-set! dnodes (fx+ c0 5)
-        (make-dag-node [(make-dag-access h-yp 'all) (make-dag-access h-wb 'all) (make-dag-access h-bv 'all)]
-                       [(make-dag-access h-ym 'all)] #f))))
-  (void))
 
 (def (%ind-ensure-tape! (tbl : expert-slab-ind-table) (need : :fixnum)) => :u8vector
   (if (fx<= need (expert-slab-ind-table-tape-cap tbl))
@@ -152,51 +94,6 @@
       (set! (expert-slab-ind-table-tape-u8 tbl) nt)
       (set! (expert-slab-ind-table-tape-cap tbl) nc)
       nt)))
-
-;; Model-blind discovery of the residual stream buffer `b-x` and each layer's post-merge end-op.
-(def (%ind-discover-layer-ends prog (lays : :vector) (lay-router-fn : :procedure) (lay-merge-fn : :procedure))
-  (let* ((nl   (vector-length lays))
-         (nops (gpu-prog-op-count prog))
-         (meta (make-u32vector 40 0))
-         (r0   (:- (lay-router-fn (vector-ref lays 0)) :fixnum))
-         (_    (gpu-prog-read-op prog r0 meta))
-         (bx   (:- (u32vector-ref meta 1) :fixnum))
-         (ends (make-s32vector nl -1)))
-    (do ((l 0 (fx+ l 1))) ((fx>= l nl) (values bx ends))
-      (let ((mlo (:- (lay-merge-fn (vector-ref lays l)) :fixnum))
-            (lim (if (fx< (fx+ l 1) nl) (:- (lay-router-fn (vector-ref lays (fx+ l 1))) :fixnum) nops)))
-        (let scan ((op mlo))
-          (if (fx>= op lim)
-            (s32vector-set! ends l -1)
-            (begin
-              (gpu-prog-read-op prog op meta)
-              (let* ((k (u32vector-ref meta 0))
-                     (w (cond ((or (fx= k +mg-op-merge-norm-scale+) (fx= k +mg-op-residual-add+)) (u32vector-ref meta 3))
-                              ((fx= k +mg-op-rmsnorm-add+) (u32vector-ref meta 2))
-                              (else -1))))
-                (if (fx= w bx)
-                  (s32vector-set! ends l (fx+ op 1))
-                  (scan (fx+ op 1)))))))))))
-
-(def (%ind-resolve-layer-psos prog (nl : :fixnum) (lays : :vector) gu-type-fn dn-type-fn)
-  (def gv (make-s32vector nl -1))
-  (def dv (make-s32vector nl -1))
-  (def ok? #t)
-  (do ((l 0 (fx+ l 1))) ((or (not ok?) (fx>= l nl)))
-    (let* ((ly (vector-ref lays l))
-           (gt (if (procedure? gu-type-fn) (:- (gu-type-fn ly) :fixnum) 2))
-           (dt (if (procedure? dn-type-fn) (:- (dn-type-fn ly) :fixnum) 2))
-           (gn (case gt ((2) "mg_moe_gu_ind_q4_0") ((12) "mg_moe_gu_ind_q4_k") (else #f)))
-           (dn (case dt
-                 ((2) "mg_moe_down_ind_q4_0") ((6) "mg_moe_down_ind_q5_0") ((8) "mg_moe_down_ind_q8_0")
-                 ((12) "mg_moe_down_ind_q4_k") ((13) "mg_moe_down_ind_q5_k") ((14) "mg_moe_down_ind_q6_k")
-                 ((23) "mg_moe_down_ind_iq4xs") (else #f)))
-           (pg (if gn (gpu-prog-resolve-pso! prog 1 gn -1 0 0 0 0) -1))
-           (pd (if dn (gpu-prog-resolve-pso! prog 1 dn -1 0 0 0 0) -1)))
-      (if (and (fx>= pg 0) (fx>= pd 0))
-        (begin (s32vector-set! gv l pg) (s32vector-set! dv l pd))
-        (set! ok? #f))))
-  (values ok? gv dv))
 
 (def (expert-slab-ind-create! prog (nl : :fixnum) (E : :fixnum) (K : :fixnum) (H : :fixnum) (cap : :fixnum)
                               (lays : :vector) (lay-router-fn : :procedure) (lay-merge-fn : :procedure)
@@ -288,12 +185,6 @@
       (gpu-prog-write-handle-gpu-addr! prog (s32vector-ref t.e2addr-dn-bufs li) eid (bitwise-ior +dev-buf-weight+ dwid))
       (when (and (fx>= slot 0) (fx< slot (s32vector-length sev)))
         (s32vector-set! sev slot eid))))
-  (void))
-
-(def (%ind-write-u64-addr! prog (bid : :fixnum) (eid : :fixnum) (addr : :integer) (tmp2 : :u32vector)) => :void
-  (u32vector-set! tmp2 0 (bitwise-and addr #xFFFFFFFF))
-  (u32vector-set! tmp2 1 (bitwise-and (arithmetic-shift addr -32) #xFFFFFFFF))
-  (gpu-prog-write-u32! prog bid (fx* eid 8) tmp2 2)
   (void))
 
 (def (%ind-clear-t2-match! (t : expert-slab-ind-table) (li : :fixnum) (eid : :fixnum)) => :void
@@ -436,23 +327,6 @@
         (s32vector-set! t.t2-slot-eid s eid)
         (set! t.t2-binds (fx+ t.t2-binds 1)))))
   (void))
-
-(def (%ind-find-seg-tpl (enc : graph-tape-encoder) tu8)
-  (let ((found #f))
-    (hash-for-each
-      (lambda (_k v)
-        (when (and (not found) (compiled-tape-template? v)
-                   (eq? (compiled-tape-template-tape-u8 (:- v compiled-tape-template)) tu8))
-          (set! found v)))
-      (graph-tape-encoder-tape-cache enc))
-    found))
-
-(def (%ind-count-compute-records (tape : :u8vector) (nd : :fixnum)) => :fixnum
-  (let lp ((i 0) (c 0))
-    (if (fx>= i nd)
-      c
-      (let ((k0 (##u8vector-ref tape (fxarithmetic-shift-left i 8))))
-        (lp (fx+ i 1) (if (or (fx= k0 0) (fx= k0 1) (fx= k0 2)) (fx+ c 1) c))))))
 
 ;; Assemble contiguous fused-GU super-block `[s .. e]` with per-layer `save-x[li]`
 ;; checkpoints, Shannon Wave-Union `u-cap`, and UNIVERSAL profitability-gated
@@ -600,35 +474,13 @@
         (reverse segs))
       (let ((p0v (list->u32vector (reverse p0-acc)))
             (p1v (list->u32vector (reverse p1-acc))))
-        ;; Universal Profitability-Gated Concurrent-DAG across ALL fused-GU Over-RAM regimes
-        ;; (`Mode-A`, `Mode-B`, `Surge-1CB`, `coal? = #t/#f`, `B = 1..16`): removes the legacy
-        ;; `surge-1cb?` serialization ceiling while enforcing the canonical `10%` barrier-savings gate.
-        (if (and (wavefront-inram-concurrent-dag-enabled?) (fx> cur 2))
-          (let* ((nv    (make-vector cur #f))
-                 (n-cmp (%ind-count-compute-records tape cur))
-                 (par   (and (fx>= cur 48)
-                             (lambda (fn items)
-                               (let* ((v   (list->vector items))
-                                      (ln  (vector-length v))
-                                      (out (make-vector ln #f)))
-                                 (default-ws-pool-for-each-range! 4 ln
-                                   (lambda (_wid _scratch lo hi)
-                                     (do ((i lo (fx+ i 1))) ((fx>= i hi))
-                                       (vector-set! out i (fn (vector-ref v i))))))
-                                 (vector->list out))))))
-            (do ((k 0 (fx+ k 1))) ((fx>= k cur))
-              (vector-set! nv k (or (vector-ref dnodes k) (dag-extract-conservative-node tape k))))
-            (let-values (((du8 dnd dp0 dp1 nbars nsav)
-                          (dag-compile-segmented-concurrent-tape! tape nv p0v p1v par)))
-              ;; Use exact intra-block `nsav` (never counting `svx` blit encoder switches as saved barriers!).
-              (if (dag-concurrent-profitable? n-cmp (fxmax 0 (fx- (fxmax 0 (fx- n-cmp 1)) nsav)) 10)
-                (begin
-                  (set! t.dag-tapes (fx+ t.dag-tapes 1))
-                  (set! t.dag-bars-emit (fx+ t.dag-bars-emit nbars))
-                  (set! t.dag-bars-saved (fx+ t.dag-bars-saved nsav))
-                  (values du8 dnd dp0 dp1 ok-tpl? #t))
-                (values tape cur p0v p1v ok-tpl? #f))))
-          (values tape cur p0v p1v ok-tpl? #f))))))
+        (let-values (((ou8 ond op0 op1 c? nbars nsav)
+                      (%ind-try-compile-concurrent-dag! tape dnodes cur p0v p1v)))
+          (when c?
+            (set! t.dag-tapes (fx+ t.dag-tapes 1))
+            (set! t.dag-bars-emit (fx+ t.dag-bars-emit nbars))
+            (set! t.dag-bars-saved (fx+ t.dag-bars-saved nsav)))
+          (values ou8 ond op0 op1 ok-tpl? c?))))))
 
 (def (%ind-resolve-cached-sb!
        (tbl : expert-slab-ind-table) (enc : graph-tape-encoder)
@@ -758,18 +610,11 @@
       (let ((tk (gpu-prog-submit-tape! prog tape sub-nd 0)))
         (if (fx< tk 0) -1
           (let ((wrc (gpu-prog-wait-ticket! prog tk)))
+            (gpu-prog-release-tickets! prog)
             (if (not (fx= wrc 0)) -1
               (begin
                 (gpu-prog-read-u32! prog t.miss-flag-buf 0 t.miss-u32 1)
                 (u32vector-ref t.miss-u32 0)))))))))
-
-(def (expert-slab-b1-safe-floor-q16 cert-kind (floor-q16 : :fixnum) (cap : :fixnum) (E : :fixnum)
-                                    (sg-ext : :fixnum := 0) (K : :fixnum := 0)) => :fixnum
-  (def fl (bounded-kl-b1-effective-floor-q16 cert-kind floor-q16))
-  (def mp (fxmin (:- (.@ (current-epistemic-collapse-think-oopp-spec) think-bkl-min-cap-pct) :fixnum)
-                 (fxmax 25 (fxmin 75 (active-headroom-bkl-single-cb-min-cap-pct)))))
-  (def sg-ok? (and (fx> sg-ext 0) (fx> K 0) (fx>= sg-ext K) (fx>= cap (fx* K 2))))
-  (if (and (not sg-ok?) (fx> E 0) (fx< fl 52429) (fx< (fx* (fxmax 0 cap) 100) (fx* E mp))) 52429 fl))
 
 (def (expert-slab-ind-close! tbl prog) => :void
   (when (and (expert-slab-ind-table? tbl) (not (expert-slab-ind-table-closed? tbl)))

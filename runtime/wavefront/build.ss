@@ -124,6 +124,7 @@
         "wavefront-residency-algebra"
         "expert-slab-coalesced-ind-pf-cache"
         "expert-slab-coalesced-ind"
+        "expert-slab-hot-reload-ind-dag"
         "expert-slab-hot-reload-ind"
         "expert-slab-hot-reload"
         "holographic-moe-corouter"

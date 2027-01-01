@@ -28,7 +28,8 @@
 
 (import :std/sync/concurrent
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
-                 pack-gpu-dispatch-256b! pack-gpu-blit-zero-256b!)
+                 pack-gpu-dispatch-256b! pack-gpu-blit-zero-256b!
+                 pack-gpu-barrier-256b! tape-record-set-concurrent!)
         (only-in :tao3k/kontinuum/std/lease/host-uma-weight-profile
                  host-uma-probe-gguf-header-moe)
         :tao3k/kontinuum/std/lease/per-expert-sliced-residency
@@ -49,7 +50,8 @@
   per-expert-sliced-driver-finalize!
   per-expert-sliced-driver-for-prog
   per-expert-sliced-driver-close!
-  per-expert-sliced-driver-stats)
+  per-expert-sliced-driver-stats
+  per-expert-sliced-pack-microwave-tape!)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -353,6 +355,78 @@
                              tape (fx* moe-nd +dev-disp-bytes+)))
         (gpu-prog-submit-tape! prog tape tot-nd 0)))))
 
+;; Pack one `B > 1` prefill micro-wave into `tape`:
+;;   - When `concurrent-gu? = #t` and `n-runs >= 2`: emits ALL `n-runs` `p-gu` dispatches FIRST
+;;     with `tape-record-set-concurrent!` (`MTLDispatchTypeConcurrent`, 0 inter-expert barriers
+;;     because every `(b, k)` row in `h-ma` is strictly disjoint across experts!), followed by
+;;     ONE explicit `pack-gpu-barrier-256b!` and deterministic ascending-order serial `p-dn` fold
+;;     (`0-ULP` identical `h-ym` accumulation on shared tokens!).
+;;   - Returns total record count written (`moe-nd`).
+(def (per-expert-sliced-pack-microwave-tape!
+       (tape : :u8vector) (wi : :fixnum) (runs-ord : :list)
+       (gu-wids : :vector) (dn-wids : :vector)
+       (p-gu : :fixnum) (p-dn : :fixnum) (gx-gu : :fixnum) (gx-dn : :fixnum)
+       (B : :fixnum) (H : :fixnum) (ff-e : :fixnum) (K : :fixnum) (act : :fixnum)
+       (h-hm : :fixnum) (h-ma : :fixnum) (h-tw : :fixnum) (h-ym : :fixnum) (pbuf : :fixnum)
+       concurrent-gu?: (conc-gu? : :boolean := #t)) => :fixnum
+  (let* ((n-runs (length runs-ord))
+         (ri     0)
+         (use-c? (and conc-gu? (fx>= n-runs 2))))
+    (when (fx= wi 0)
+      (pack-gpu-blit-zero-256b! tape 0 h-ym (fx* B H 4) 0)
+      (set! ri 1))
+    (if use-c?
+      (begin
+        ;; Phase 1: barrier-free concurrent `p-gu` fanout across disjoint `(b, k)` rows in `h-ma`
+        (let lp ((xs runs-ord) (idx 0))
+          (when (pair? xs)
+            (let* ((rn  (car xs))
+                   (st  (:- (vector-ref rn 1) :fixnum))
+                   (cnt (:- (vector-ref rn 2) :fixnum)))
+              (pack-gpu-dispatch-256b!
+                tape ri +dev-disp-tg+ p-gu gx-gu cnt 1 64 1 1
+                (list (list 0 (%h-w (:- (vector-ref gu-wids idx) :fixnum)))
+                      (list 1 h-hm) (list 2 h-ma) (list 3 pbuf (fx* st 4)))
+                (list (list 4 H) (list 5 ff-e) (list 6 K) (list 7 act)))
+              (tape-record-set-concurrent! tape ri #t)
+              (set! ri (fx+ ri 1))
+              (lp (cdr xs) (fx+ idx 1)))))
+        ;; Phase 2: single explicit barrier before deterministic serial `p-dn` fold into `h-ym`
+        (pack-gpu-barrier-256b! tape ri)
+        (set! ri (fx+ ri 1))
+        ;; Phase 3: ascending `runs-ord` serial `p-dn` fold (`0-ULP` FP32 order preservation)
+        (let lp ((xs runs-ord) (idx 0))
+          (when (pair? xs)
+            (let* ((rn  (car xs))
+                   (st  (:- (vector-ref rn 1) :fixnum))
+                   (cnt (:- (vector-ref rn 2) :fixnum)))
+              (pack-gpu-dispatch-256b!
+                tape ri +dev-disp-tg+ p-dn gx-dn cnt 1 32 1 1
+                (list (list 0 (%h-w (:- (vector-ref dn-wids idx) :fixnum)))
+                      (list 1 h-ma) (list 2 h-tw) (list 3 h-ym) (list 4 pbuf (fx* st 4)))
+                (list (list 5 H) (list 6 ff-e) (list 7 K) (list 8 1)))
+              (set! ri (fx+ ri 1))
+              (lp (cdr xs) (fx+ idx 1))))))
+      (let lp ((xs runs-ord) (idx 0))
+        (when (pair? xs)
+          (let* ((rn  (car xs))
+                 (st  (:- (vector-ref rn 1) :fixnum))
+                 (cnt (:- (vector-ref rn 2) :fixnum)))
+            (pack-gpu-dispatch-256b!
+              tape ri +dev-disp-tg+ p-gu gx-gu cnt 1 64 1 1
+              (list (list 0 (%h-w (:- (vector-ref gu-wids idx) :fixnum)))
+                    (list 1 h-hm) (list 2 h-ma) (list 3 pbuf (fx* st 4)))
+              (list (list 4 H) (list 5 ff-e) (list 6 K) (list 7 act)))
+            (set! ri (fx+ ri 1))
+            (pack-gpu-dispatch-256b!
+              tape ri +dev-disp-tg+ p-dn gx-dn cnt 1 32 1 1
+              (list (list 0 (%h-w (:- (vector-ref dn-wids idx) :fixnum)))
+                    (list 1 h-ma) (list 2 h-tw) (list 3 h-ym) (list 4 pbuf (fx* st 4)))
+              (list (list 5 H) (list 6 ff-e) (list 7 K) (list 8 1)))
+            (set! ri (fx+ ri 1))
+            (lp (cdr xs) (fx+ idx 1))))))
+    ri))
+
 ;; Execute arbitrary `B > 1` prefill layer in bounded micro-waves (`<= C_cap` experts/wave)
 ;; so even `B = 64` touching all 128 experts NEVER exceeds `C_cap` live wired slices!
 (def (%submit-layer-batch-microwaves!
@@ -432,38 +506,27 @@
             (let* ((runs-ord (reverse runs))
                    (n-runs   (length runs-ord))
                    (z-nd     (if (fx= wi 0) 1 0))
-                   (moe-nd   (fx+ z-nd (fx* 2 n-runs))))
+                   (bar-nd   (if (fx>= n-runs 2) 1 0))
+                   (moe-nd   (fx+ z-nd (fx+ (fx* 2 n-runs) bar-nd)))
+                   (gu-wids  (make-vector n-runs -1))
+                   (dn-wids  (make-vector n-runs -1)))
+              (let lp ((xs runs-ord) (idx 0))
+                (when (pair? xs)
+                  (let ((ent (:- (per-expert-sliced-cache-lookup cache li (vector-ref (car xs) 0))
+                                 per-expert-slice-entry)))
+                    (vector-set! gu-wids idx (per-expert-slice-entry-gu-wid ent))
+                    (vector-set! dn-wids idx (per-expert-slice-entry-dn-wid ent))
+                    (lp (cdr xs) (fx+ idx 1)))))
               (let-values (((tail-u8 tail-nd _sr _tail-c?)
                             (if last?
                               (graph-tape-compile-or-patch-concurrent-range!
                                 enc (per-expert-sliced-layer-merge-lo lay) tail-end B pos0 lm? akb)
                               (values #f 0 0 #f))))
                 (let* ((tot-nd (fx+ moe-nd tail-nd))
-                       (tape   (%ensure-work-tape! drv tot-nd))
-                       (ri     0))
-                  (when (fx= wi 0)
-                    (pack-gpu-blit-zero-256b! tape 0 h-ym (fx* B H 4) 0)
-                    (set! ri 1))
-                  (for-each
-                    (lambda (rn)
-                      (let* ((eid (vector-ref rn 0))
-                             (st  (vector-ref rn 1))
-                             (cnt (vector-ref rn 2))
-                             (ent (:- (per-expert-sliced-cache-lookup cache li eid)
-                                      per-expert-slice-entry)))
-                        (pack-gpu-dispatch-256b!
-                          tape ri +dev-disp-tg+ p-gu gx-gu cnt 1 64 1 1
-                          (list (list 0 (%h-w (per-expert-slice-entry-gu-wid ent)))
-                                (list 1 h-hm) (list 2 h-ma) (list 3 pbuf (fx* st 4)))
-                          (list (list 4 H) (list 5 ff-e) (list 6 K) (list 7 act)))
-                        (set! ri (fx+ ri 1))
-                        (pack-gpu-dispatch-256b!
-                          tape ri +dev-disp-tg+ p-dn gx-dn cnt 1 32 1 1
-                          (list (list 0 (%h-w (per-expert-slice-entry-dn-wid ent)))
-                                (list 1 h-ma) (list 2 h-tw) (list 3 h-ym) (list 4 pbuf (fx* st 4)))
-                          (list (list 5 H) (list 6 ff-e) (list 7 K) (list 8 1)))
-                        (set! ri (fx+ ri 1))))
-                    runs-ord)
+                       (tape   (%ensure-work-tape! drv tot-nd)))
+                  (per-expert-sliced-pack-microwave-tape!
+                    tape wi runs-ord gu-wids dn-wids p-gu p-dn gx-gu gx-dn
+                    B H ff-e K act h-hm h-ma h-tw h-ym pbuf concurrent-gu?: #t)
                   (when (and last? (fx> tail-nd 0))
                     (subu8vector-move! tail-u8 0 (fx* tail-nd +dev-disp-bytes+)
                                        tape (fx* moe-nd +dev-disp-bytes+)))
@@ -473,8 +536,10 @@
                       (begin
                         ;; Drain immediately before next micro-wave so cold slices unwire;
                         ;; `pend-B` already retired before `tk` on Metal's serial queue -> 0 us reap!
+                        ;; Both tickets are retired (0 in flight) -> safe quiescent ticket release!
                         (when (fx>= tk 0) (gpu-prog-wait-ticket! prog tk))
                         (when (fx>= pend-B 0) (gpu-prog-wait-ticket! prog pend-B))
+                        (gpu-prog-release-tickets! prog)
                         (per-expert-sliced-cache-complete-epoch! cache ep)
                         (lp (cdr ws) (fx+ wi 1) -1))))))))))))))
 

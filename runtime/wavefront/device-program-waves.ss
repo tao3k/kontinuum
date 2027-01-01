@@ -49,6 +49,7 @@
     (arithmetic-shift (u8vector-ref u (+ off 2)) 16)
     (arithmetic-shift (u8vector-ref u (+ off 3)) 24)))
 (def (%put-u32! u off val) (u8-put-u32-le! u off val))
+(def (%sync-wait-release! prog tk) (let ((rc (gpu-prog-wait-ticket! prog tk))) (gpu-prog-release-tickets! prog) rc))
 (def (%write-blit-copy! tape idx src-h dst-h (sz 0) (src-off 0) (dst-off 0))
   (pack-gpu-blit-copy-256b! tape idx src-h dst-h sz src-off dst-off))
 (def (%write-compute-rec! tape idx kind pso gx gy gz bx by bz bufs imms)
@@ -437,7 +438,7 @@
                         (gpu-prog-invalidate-emuu-kv-from! prog (if (or comp? (<= sp0 0)) 0 sp0))
                         (gpu-prog-record-pending-commit! prog tk)
                         (values 0 tk))
-                      (let ((wrc (gpu-prog-wait-ticket! prog tk)))
+                      (let ((wrc (%sync-wait-release! prog tk)))
                         (when (= wrc 0)
                           (gpu-prog-invalidate-emuu-kv-from! prog (if (or comp? (<= sp0 0)) 0 sp0)))
                         (values wrc -1)))))))))))))
@@ -486,7 +487,7 @@
                  (for-each (lambda (pr) (%put-u32! tape (car pr) (u32vector-ref lkv (cdr pr)))) (vector-ref entry 2))
                  (let ((tk (blind-gpu-dev-submit-tape! (gpu-program-dev prog) tape nd)))
                    (if (< tk 0) -5
-                     (let ((wrc (gpu-prog-wait-ticket! prog tk)))
+                     (let ((wrc (%sync-wait-release! prog tk)))
                        (when (= wrc 0)
                          (let ((sp0 (min (%get-u32-le prefix-plan-u8 +emmu-kv-off-spine-pos0+)
                                          (%get-u32-le tail-plan-u8 +emmu-kv-off-spine-pos0+))))
@@ -501,7 +502,7 @@
       (let ((nd (cdr hit)))
         (if (= nd 0) 0
           (let ((tk (blind-gpu-dev-submit-tape! (gpu-program-dev prog) (car hit) nd)))
-            (if (< tk 0) -2 (begin (gpu-prog-wait-ticket! prog tk) 0)))))
+            (if (< tk 0) -2 (begin (%sync-wait-release! prog tk) 0)))))
       (let* ((entries (gpu-program-recur-entries prog))
              (pairs   (let lp ((xs entries) (acc '()))
                         (if (null? xs) (reverse acc)
@@ -518,7 +519,7 @@
         (hash-put! cache key (cons tape nd))
         (if (= nd 0) 0
           (let ((tk (blind-gpu-dev-submit-tape! (gpu-program-dev prog) tape nd)))
-            (if (< tk 0) -2 (begin (gpu-prog-wait-ticket! prog tk) 0))))))))
+            (if (< tk 0) -2 (begin (%sync-wait-release! prog tk) 0))))))))
 
 (def (%ple-restore-host! prog)
   (let ((ple (gpu-program-ple prog)))
@@ -634,7 +635,7 @@
        (when cmp? (gpu-prog-write-u8! prog plan-b 0 plan-u8-opt +emmu-kv-plan-bytes+))
        (for-each (lambda (off) (%put-u32! tape off pos0)) (vector-ref entry 2))
        (let* ((tk (blind-gpu-dev-submit-tape! (gpu-program-dev prog) tape nd))
-              (rc (cond ((< tk 0) -3) (use-a? 0) (else (gpu-prog-wait-ticket! prog tk)))))
+              (rc (cond ((< tk 0) -3) (use-a? 0) (else (%sync-wait-release! prog tk)))))
          (when (= rc 0)
            (let ((ple (gpu-program-ple prog)) (wtoks (gpu-program-recur-wave-toks prog)))
              (when ple
@@ -770,7 +771,7 @@
          (for-each (lambda (off) (%put-u32! tape off pos0)) (vector-ref entry 2))
          (for-each (lambda (pr) (%put-u32! tape (car pr) (u32vector-ref lkv (cdr pr)))) (vector-ref entry 3))
          (let* ((tk (blind-gpu-dev-submit-tape! (gpu-program-dev prog) tape nd))
-                (rc (cond ((< tk 0) -3) (use-a? 0) (else (gpu-prog-wait-ticket! prog tk)))))
+                (rc (cond ((< tk 0) -3) (use-a? 0) (else (%sync-wait-release! prog tk)))))
            (when (= rc 0)
              (let ((ple (gpu-program-ple prog)) (wtoks (gpu-program-recur-wave-toks prog)))
                (when ple
