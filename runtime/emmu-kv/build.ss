@@ -229,6 +229,7 @@
         "offheap-tcp-server"
         "features/serving-lifecycle-governor/objects"
         "mesh-serving-sync-governor"
+        "epistemic-arena-escape"
         "epistemic-arena"
         "features/packstore-integrity-guard/guard"
         "delc-zero-trust-ensemble"

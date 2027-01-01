@@ -10,6 +10,7 @@
   (.o spec:
       '("actor-coordination"
         "continuation-core"
+        "continuation-registry-dred"
         "continuation-registry"
         "continuation-watch-index"
         "credit-takeover-flight"

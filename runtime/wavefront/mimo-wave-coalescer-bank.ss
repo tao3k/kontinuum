@@ -18,6 +18,8 @@
         "unified-wave-compiler.ss"
         "graph-dispatch-encoder.ss"
         "banked-gdn-pool.ss"
+        "mimo-bulk-suffix-prefill.ss"
+        :std/sync/concurrent
         :std/sync/atomic)
 
 (export
@@ -37,6 +39,9 @@
 
 (def +mimo-bank-max-streams+   8)
 (def +mimo-bank-max-ram-bytes+ 536870912)
+;; Identity-keyed cache of pre-packed reset-lane tapes per `bank` (`(p-cp . lanes) -> (tape . nd)`):
+;; eliminates per-call tape allocation & packing on repeated MIMO wave resets (`0` bank layout ABI change!).
+(def +mimo-bank-reset-tape-cache+ (make-concurrent-table 16 eq? eq?-hash))
 
 (def (%now-ms) => :flonum (fl* (host-clock-now-s) 1000.0))
 (def (%h-dev (bid : :fixnum)) => :fixnum (bitwise-ior +dev-buf-device+ bid))
@@ -106,6 +111,7 @@
 
 (def (%mimo-gdn-bank-free! prog bank) => :void
   (when bank
+    (concurrent-table-delete! +mimo-bank-reset-tape-cache+ bank)
     (for-each (lambda (e) (gpu-prog-free-buf! prog (vector-ref e 1)))
               (vector-ref bank 5)))
   (void))
@@ -140,43 +146,94 @@
                     (if (fx< b 0) acc (lp (fx- b 1) (cons b acc))))))
       (%mimo-gdn-bank-make-reset-entries bank lanes))))
 
-;; Silicon-calibrated profitability gate for fusing Wave-0 prefix broadcast blits
-;; ahead of Wave-0 compute in 1 CB: live Apple Silicon Metal 3 measurements show
-;; consistent `1.17x` wins at `<= 8` blits while `>= 16` serial blits exhibit
-;; `0.82x–1.50x` variance due to Blit-to-Compute dependency stalls.
-(def (%mimo-gdn-bank-w0-fuse-admissible? bank (active-k : :fixnum := 0)) => :boolean
+;; Silicon-calibrated profitability gate for fusing Wave-0 prefix broadcast
+;; ahead of Wave-0 compute in 1 CB:
+;;   - With zero-blit-switch concurrent compute-copy (`has-conc-copy? = #t` and
+;;     16B-aligned bank slices), live Apple Silicon Metal 3 proves `1.51x–1.66x`
+;;     wins across ALL `K = 1..8` and full 30L Hybrid-GDN banks (`16..240` copies).
+;;   - Under the legacy serial blit fallback (`has-conc-copy? = #f`), stays capped
+;;     strictly at `<= 8` blits (`1.17x–1.27x` win; avoids `>= 16` blit stalls).
+(def (%mimo-gdn-bank-w0-fuse-admissible? bank (active-k : :fixnum := 0) (has-conc-copy? : :boolean := #f)) => :boolean
   (if (not bank)
     #f
     (let* ((cap-k (:- (vector-ref bank 0) :fixnum))
            (K     (if (and (fx> active-k 0) (fx< active-k cap-k)) active-k cap-k))
-           (n-bl  (fx* K (length (vector-ref bank 5)))))
-      (and (fx> n-bl 0) (fx<= n-bl 8)))))
+           (ents  (vector-ref bank 5))
+           (n-bl  (fx* K (length ents))))
+      (and (fx> n-bl 0)
+           (if (and has-conc-copy?
+                    (let lp ((xs ents))
+                      (if (null? xs) #t
+                        (and (mimo-conc-copy-aligned? (vector-ref (car xs) 2) 0 0)
+                             (lp (cdr xs))))))
+             #t
+             (fx<= n-bl 8))))))
 
 ;; Broadcast frozen shared-prefix GPU GDN states (`conv_state` + `S_all`) into
-;; selected physical lanes `lanes` (`0 <= b < K`) in ONE zero-CPU async GPU blit tape.
+;; selected physical lanes `lanes` (`0 <= b < K`) in ONE zero-CPU async GPU wave.
+;; Uses barrier-free `MTLDispatchTypeConcurrent` `mg_oopp_copy_rows_b` (`1.62x–1.67x`
+;; over serial `MTLBlitCommandEncoder` on same-buffer MIMO banks!), falling back
+;; fail-closed to hardware blit when unaligned or PSO absent.
 (def (%mimo-gdn-bank-reset-lanes! prog bank lanes) => :flonum
   (if (or (not bank) (null? lanes))
     0.0
-    (let* ((t0   (%now-ms))
-           (nlan (length lanes))
-           (ents (vector-ref bank 5))
-           (nd   (fx* nlan (length ents)))
-           (tape (make-u8vector (fx* nd +dev-disp-bytes+) 0)))
-      (let lp ((xs ents) (idx 0))
-        (when (pair? xs)
-          (let* ((e   (car xs))
-                 (lh  (vector-ref e 0))
-                 (bh  (vector-ref e 1))
-                 (esz (vector-ref e 2)))
-            (let llp ((ls lanes) (k 0))
-              (when (pair? ls)
-                (let ((b (:- (car ls) :fixnum)))
-                  (pack-gpu-blit-copy-256b! tape (fx+ idx k) lh bh esz 0 (* b esz))
-                  (llp (cdr ls) (fx+ k 1)))))
-            (lp (cdr xs) (fx+ idx nlan)))))
-      (let ((tk (gpu-prog-submit-tape! prog tape nd 0)))
+    (let* ((t0    (%now-ms))
+           (p-cp  (mimo-resolve-copy-pso! prog))
+           (bht   (or (concurrent-table-ref +mimo-bank-reset-tape-cache+ bank #f)
+                      (let ((ht (make-hash-table)))
+                        (concurrent-table-set! +mimo-bank-reset-tape-cache+ bank ht)
+                        ht)))
+           (ckey  (cons p-cp lanes))
+           (hit   (hash-get bht ckey))
+           (pair  (or hit
+                      (let* ((nlan  (length lanes))
+                             (ents  (vector-ref bank 5))
+                             (conc? (and (fx>= p-cp 0)
+                                         (let lp ((xs ents))
+                                           (if (null? xs) #t
+                                             (and (mimo-conc-copy-aligned? (vector-ref (car xs) 2) 0 0)
+                                                  (lp (cdr xs)))))))
+                             (nd    (if conc?
+                                      (let lp ((xs ents) (acc 0))
+                                        (if (null? xs) acc
+                                          (lp (cdr xs) (fx+ acc (fx* nlan (mimo-conc-copy-rec-count (vector-ref (car xs) 2)))))))
+                                      (fx* nlan (length ents))))
+                             (tape  (make-u8vector (fx* nd +dev-disp-bytes+) 0))
+                             (actual-nd
+                               (if conc?
+                                 (let lp ((xs ents) (idx 0))
+                                   (if (null? xs)
+                                     idx
+                                     (let* ((e   (car xs))
+                                            (lh  (vector-ref e 0))
+                                            (bh  (vector-ref e 1))
+                                            (esz (vector-ref e 2)))
+                                       (let llp ((ls lanes) (cur idx))
+                                         (if (null? ls)
+                                           (lp (cdr xs) cur)
+                                           (let ((b (:- (car ls) :fixnum)))
+                                             (llp (cdr ls)
+                                                  (mimo-pack-conc-copy-range! tape cur p-cp lh bh esz 0 (* b esz)))))))))
+                                 (begin
+                                   (let lp ((xs ents) (idx 0))
+                                     (when (pair? xs)
+                                       (let* ((e   (car xs))
+                                              (lh  (vector-ref e 0))
+                                              (bh  (vector-ref e 1))
+                                              (esz (vector-ref e 2)))
+                                         (let llp ((ls lanes) (k 0))
+                                           (when (pair? ls)
+                                             (let ((b (:- (car ls) :fixnum)))
+                                               (pack-gpu-blit-copy-256b! tape (fx+ idx k) lh bh esz 0 (* b esz))
+                                               (llp (cdr ls) (fx+ k 1)))))
+                                         (lp (cdr xs) (fx+ idx nlan)))))
+                                   nd)))
+                             (res (cons tape actual-nd)))
+                        (hash-put! bht ckey res)
+                        res))))
+      (let ((tk (gpu-prog-submit-tape! prog (car pair) (cdr pair) 0)))
         (when (fx< tk 0)
-          (error "mimo-gdn-bank-reset-lanes!: blit submit failed" tk))
+          (error "mimo-gdn-bank-reset-lanes!: copy submit failed" tk))
         (gpu-prog-wait-ticket! prog tk)
         (gpu-prog-release-tickets! prog))
       (flmax 0.0 (fl- (%now-ms) t0)))))

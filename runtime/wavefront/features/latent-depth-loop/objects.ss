@@ -103,7 +103,8 @@
   (using (c ctx :- latent-depth-loop-gpu-ctx)
     (let* ((pre-pos  (gpu-prog-pos c.prog))
            (prev-ro  (gpu-program-wave-gdn-readonly? c.prog))
-           (tape     c.tape-u8))
+           (tape     c.tape-u8)
+           (anchored? (or (fx> c.step-idx 0) (fl> c.rms-anchor 0.0))))
       (set! (gpu-program-wave-gdn-readonly? c.prog) 1)
       ;; Dispatch 0: Tap + RMS norm + period-(1,2,3) L2^2 distances
       (pack-gpu-dispatch-256b!
@@ -112,49 +113,75 @@
               (list 1 (bitwise-ior +dev-buf-device+ c.b-tap-ring))
               (list 2 (bitwise-ior +dev-buf-device+ c.b-metrics)))
         (list (list 3 c.hidden-dim) (list 4 c.tap-dim) (list 5 c.step-idx)))
-      (let* ((tk0 (gpu-prog-submit-tape! c.prog tape 1))
-             (_w0 (when (fx>= tk0 0) (gpu-prog-wait-ticket! c.prog tk0))))
-        (gpu-prog-read-f32! c.prog c.b-metrics 0 c.metrics-f32 4))
+      (if anchored?
+        ;; Fused 1-CB path (`2 CB -> 1 CB`, `2 syncs -> 1 sync`): `rms-anchor` is
+        ;; already fixed from step 0 and `b-bellman` has zero dependency on `b-metrics`,
+        ;; so both `pso-tap` (rec 0) and `pso-gate` (rec 1) execute sequentially in ONE CB!
+        (begin
+          (latent-depth-pack-bellman-u32!
+            c.bellman-u32 c.step-idx c.max-steps live-h-mbits c.calm-floor-mbits
+            total-cost step-cost cur-acc marg-gain blk-width)
+          (gpu-prog-write-u32! c.prog c.b-bellman 0 c.bellman-u32 9)
+          (pack-gpu-dispatch-256b!
+            tape 1 +dev-disp-tg+ c.pso-gate 1 1 1 32 1 1
+            (list (list 0 (bitwise-ior +dev-buf-device+ c.b-metrics))
+                  (list 1 (bitwise-ior +dev-buf-device+ c.b-bellman))
+                  (list 2 (bitwise-ior +dev-buf-device+ c.b-verdict))
+                  (list 3 (bitwise-ior +dev-buf-device+ c.b-indir)))
+            (list (list 4 (f32->u32-bits c.rms-anchor))
+                  (list 5 (f32->u32-bits c.max-drift-ratio))
+                  (list 6 (f32->u32-bits c.cycle-eps-sq))
+                  (list 7 (if c.trained-adapter? 1 0))))
+          (let* ((tk (gpu-prog-submit-tape! c.prog tape 2))
+                 (_w (when (fx>= tk 0) (gpu-prog-wait-ticket! c.prog tk))))
+            (gpu-prog-read-f32! c.prog c.b-metrics 0 c.metrics-f32 4)
+            (gpu-prog-read-u32! c.prog c.b-verdict 0 c.verdict-u32 1)
+            (gpu-prog-read-u32! c.prog c.b-indir   0 c.indir-u32   3)))
+        ;; Step-0 anchor capture path: must observe `rms-cur` to initialize `rms-anchor`.
+        (begin
+          (let* ((tk0 (gpu-prog-submit-tape! c.prog tape 1))
+                 (_w0 (when (fx>= tk0 0) (gpu-prog-wait-ticket! c.prog tk0))))
+            (gpu-prog-read-f32! c.prog c.b-metrics 0 c.metrics-f32 4))
+          (let ((rms0 (f32vector-ref c.metrics-f32 0)))
+            (set! c.rms-anchor (if (fl> rms0 0.0) rms0 1.0)))
+          (latent-depth-pack-bellman-u32!
+            c.bellman-u32 c.step-idx c.max-steps live-h-mbits c.calm-floor-mbits
+            total-cost step-cost cur-acc marg-gain blk-width)
+          (gpu-prog-write-u32! c.prog c.b-bellman 0 c.bellman-u32 9)
+          ;; Dispatch 1: Bellman + Lyapunov period-(1,2,3) + Mode-A sphere indirect gate
+          (pack-gpu-dispatch-256b!
+            tape 0 +dev-disp-tg+ c.pso-gate 1 1 1 32 1 1
+            (list (list 0 (bitwise-ior +dev-buf-device+ c.b-metrics))
+                  (list 1 (bitwise-ior +dev-buf-device+ c.b-bellman))
+                  (list 2 (bitwise-ior +dev-buf-device+ c.b-verdict))
+                  (list 3 (bitwise-ior +dev-buf-device+ c.b-indir)))
+            (list (list 4 (f32->u32-bits c.rms-anchor))
+                  (list 5 (f32->u32-bits c.max-drift-ratio))
+                  (list 6 (f32->u32-bits c.cycle-eps-sq))
+                  (list 7 (if c.trained-adapter? 1 0))))
+          (let* ((tk1 (gpu-prog-submit-tape! c.prog tape 1))
+                 (_w1 (when (fx>= tk1 0) (gpu-prog-wait-ticket! c.prog tk1))))
+            (gpu-prog-read-u32! c.prog c.b-verdict 0 c.verdict-u32 1)
+            (gpu-prog-read-u32! c.prog c.b-indir   0 c.indir-u32   3))))
       (let* ((rms-cur (f32vector-ref c.metrics-f32 0))
              (d1-sq   (f32vector-ref c.metrics-f32 1))
              (d2-sq   (f32vector-ref c.metrics-f32 2))
-             (d3-sq   (f32vector-ref c.metrics-f32 3)))
-        (when (and (fx= c.step-idx 0) (fl<= c.rms-anchor 0.0))
-          (set! c.rms-anchor (if (fl> rms-cur 0.0) rms-cur 1.0)))
-        (latent-depth-pack-bellman-u32!
-          c.bellman-u32 c.step-idx c.max-steps live-h-mbits c.calm-floor-mbits
-          total-cost step-cost cur-acc marg-gain blk-width)
-        (gpu-prog-write-u32! c.prog c.b-bellman 0 c.bellman-u32 9)
-        ;; Dispatch 1: Bellman + Lyapunov period-(1,2,3) + Mode-A sphere indirect gate
-        (pack-gpu-dispatch-256b!
-          tape 0 +dev-disp-tg+ c.pso-gate 1 1 1 32 1 1
-          (list (list 0 (bitwise-ior +dev-buf-device+ c.b-metrics))
-                (list 1 (bitwise-ior +dev-buf-device+ c.b-bellman))
-                (list 2 (bitwise-ior +dev-buf-device+ c.b-verdict))
-                (list 3 (bitwise-ior +dev-buf-device+ c.b-indir)))
-          (list (list 4 (f32->u32-bits c.rms-anchor))
-                (list 5 (f32->u32-bits c.max-drift-ratio))
-                (list 6 (f32->u32-bits c.cycle-eps-sq))
-                (list 7 (if c.trained-adapter? 1 0))))
-        (let* ((tk1 (gpu-prog-submit-tape! c.prog tape 1))
-               (_w1 (when (fx>= tk1 0) (gpu-prog-wait-ticket! c.prog tk1))))
-          (gpu-prog-read-u32! c.prog c.b-verdict 0 c.verdict-u32 1)
-          (gpu-prog-read-u32! c.prog c.b-indir   0 c.indir-u32   3))
-        (let* ((vcode   (u32vector-ref c.verdict-u32 0))
-               (icnt    (u32vector-ref c.indir-u32 0))
-               (post-pos (gpu-prog-pos c.prog))
-               (frozen? (fx= pre-pos post-pos)))
-          (set! (gpu-program-wave-gdn-readonly? c.prog) prev-ro)
-          (set! c.step-idx (fx+ c.step-idx 1))
-          (set! c.total-steps (fx+ c.total-steps 1))
-          (cond
-            ((fx= vcode +latent-verdict-mcone-bifurc+)    (set! c.mcone-bifurcs (fx+ c.mcone-bifurcs 1)))
-            ((fx= vcode +latent-verdict-dflash-exit+)     (set! c.dflash-exits  (fx+ c.dflash-exits 1)))
-            ((fx= vcode +latent-verdict-sphere-fallback+) (set! c.sphere-fallbacks (fx+ c.sphere-fallbacks 1))))
-          (make-latent-depth-loop-receipt
-            c.step-idx vcode (latent-verdict-code->symbol vcode)
-            (fx= vcode +latent-verdict-mcone-bifurc+)
-            frozen? 1 c.rms-anchor rms-cur d1-sq d2-sq d3-sq icnt))))))
+             (d3-sq   (f32vector-ref c.metrics-f32 3))
+             (vcode   (u32vector-ref c.verdict-u32 0))
+             (icnt    (u32vector-ref c.indir-u32 0))
+             (post-pos (gpu-prog-pos c.prog))
+             (frozen? (fx= pre-pos post-pos)))
+        (set! (gpu-program-wave-gdn-readonly? c.prog) prev-ro)
+        (set! c.step-idx (fx+ c.step-idx 1))
+        (set! c.total-steps (fx+ c.total-steps 1))
+        (cond
+          ((fx= vcode +latent-verdict-mcone-bifurc+)    (set! c.mcone-bifurcs (fx+ c.mcone-bifurcs 1)))
+          ((fx= vcode +latent-verdict-dflash-exit+)     (set! c.dflash-exits  (fx+ c.dflash-exits 1)))
+          ((fx= vcode +latent-verdict-sphere-fallback+) (set! c.sphere-fallbacks (fx+ c.sphere-fallbacks 1))))
+        (make-latent-depth-loop-receipt
+          c.step-idx vcode (latent-verdict-code->symbol vcode)
+          (fx= vcode +latent-verdict-mcone-bifurc+)
+          frozen? 1 c.rms-anchor rms-cur d1-sq d2-sq d3-sq icnt)))))
 
 ;; Run bounded coordinate-frozen GPU latent refinement loop until Bellman stop,
 ;; entropy collapse (`MCDE`), sphere guard, or period `p <= 3` `M-Cone` bifurcation.
