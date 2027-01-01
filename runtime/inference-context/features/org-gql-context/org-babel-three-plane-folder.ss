@@ -149,12 +149,42 @@
          (uni (fx- (fx+ (length as) (length bs)) cap)))
     (and (fx> cap 0) (fx> uni 0) (fx>= (fx* 2 cap) uni))))
 
+(def (%strip-outer-backticks (raw : :string)) => :string
+  (let* ((t (string-trim raw)) (n (string-length t)))
+    (if (and (fx>= n 3)
+             (char=? (string-ref t 0) #\`)
+             (char=? (string-ref t (fx- n 1)) #\`)
+             (let no-mid ((i 1))
+               (or (fx>= i (fx- n 1))
+                   (and (not (char=? (string-ref t i) #\`)) (no-mid (fx+ i 1))))))
+      (string-trim (substring t 1 (fx- n 1)))
+      t)))
+
+(def (%quote-wrapped-in-outer-dquotes? (raw : :string)) => :boolean
+  (let* ((t (string-trim raw)) (n (string-length t)))
+    (and (fx>= n 6)
+         (char=? (string-ref t 0) #\")
+         (or (char=? (string-ref t (fx- n 1)) #\")
+             (and (char=? (string-ref t (fx- n 1)) #\.)
+                  (char=? (string-ref t (fx- n 2)) #\"))))))
+
 ;;; Pure Ontology + Information-Theoretic + Dusa Finite-Choice Slot Resolver
+;;; Optionally incorporates an intra-session batch overlay (`extra-known-ht`,
+;;; `extra-val->name-ht`) so multi-hop edges emitted in the same batch unify cleanly.
 (def (ics-three-plane-resolve-canonical-slot
-       (st : ics-blind-dred-store) (ov : ics-three-plane-ontology-overlay) (raw : :string)) => :string
+       (st : ics-blind-dred-store) (ov : ics-three-plane-ontology-overlay) (raw : :string)
+       extra-known-ht:     (ekht : :t := #f)
+       extra-val->name-ht: (evht : :t := #f)) => :string
   (let* ((aht (ics-three-plane-ontology-overlay-alias->canonical ov))
          (kht (ics-blind-dred-store-known-entities st))
          (vht (ics-blind-dred-store-entity-value->name st))
+         (known? (lambda (k) (or (hash-key? kht k) (and (hash-table? ekht) (hash-key? ekht k)))))
+         (all-k  (if (and (hash-table? ekht) (fx> (hash-length ekht) 0))
+                   (let ((seen (make-hash-table)) (out '()))
+                     (for-each (lambda (k) (unless (hash-key? seen k) (hash-put! seen k #t) (set! out (cons k out))))
+                               (append (hash-keys kht) (hash-keys ekht)))
+                     out)
+                   (hash-keys kht)))
          (k0  (%norm-k raw))
          (chase (lambda (k)
                   (let lp ((cur k) (d 0))
@@ -162,9 +192,12 @@
                       (if (and (string? nxt) (not (string=? nxt cur)) (fx< d 6))
                         (lp nxt (fx+ d 1)) cur)))))
          (k1  (chase k0)))
-    (if (hash-key? kht k1)
+    (if (known? k1)
       k1
-      (let ((fv (hash-ref vht (string-downcase (string-trim raw)) #f)))
+      (let* ((r-lc (string-downcase (string-trim raw)))
+             (fv   (or (hash-ref vht r-lc #f)
+                       (and (hash-table? evht) (hash-ref evht r-lc #f))
+                       (and (hash-table? evht) (hash-ref evht k0 #f)))))
         (if (string? fv)
           (chase fv)
           (let ((qa (epistemic-extract-multilingual-atoms k1)))
@@ -184,7 +217,7 @@
                                   (and (fx= (length qa) 2) (fx= (length ka) 2)
                                        (fx= (length (filter (lambda (x) (member x ka)) qa)) 1)))
                           (set! ovl-hits (cons kk ovl-hits))))))
-                  (hash-keys kht))
+                  all-k)
                 (cond
                   ((and (pair? sub-hits) (null? (cdr sub-hits))) (chase (car sub-hits)))
                   ((and (null? sub-hits) (pair? ovl-hits) (null? (cdr ovl-hits))) (chase (car ovl-hits)))
@@ -499,6 +532,20 @@
               (let ((qn (string-trim (or (.ref qb 'name) "")))
                     (qb-body (string-trim (or (.ref qb 'raw-body) ""))))
                 (cond
+                  ((and (fx>= (string-length qn) 2) (fx>= (string-length qb-body) 4)
+                        (fx= round 0) (pair? turns) (%quote-wrapped-in-outer-dquotes? qb-body))
+                   (set! doc-blks (fx+ doc-blks 1))
+                   (set! open-obs
+                     (cons (make-ics-ast-open-obligation
+                             (string-append "ob_quote_wrap_" (%norm-k qn)) "ORG-QUOTE-OUTER-WRAPPER"
+                             (make-ics-gql-ast-diagnostic
+                               "ORG-QUOTE-OUTER-WRAPPER" 'semantic-rejected 'outer-quote-wrapper
+                               (string-append "[ORG-QUOTE-OUTER-WRAPPER] Native #+BEGIN_QUOTE block '" qn
+                                              "' starts/ends with outer framing quotation marks from the request sentence. Re-emit #+NAME: " qn
+                                              " + #+BEGIN_QUOTE ... #+END_QUOTE containing ONLY the exact inner payload text (remove outer framing quotes and any sentence period outside them, keeping the payload's own exact final punctuation verbatim).")
+                               (or (.ref qb 'start) 0) 'quote qn '("#+BEGIN_QUOTE") qb-body)
+                             qb-body #f)
+                           open-obs)))
                   ((and (fx>= (string-length qn) 2) (fx>= (string-length qb-body) 4))
                    (set! doc-blks (fx+ doc-blks 1))
                    (set! cur-quotes (append cur-quotes (list (list (%norm-k qn) qb-body ts sid)))))
@@ -716,18 +763,35 @@
         (for-each
           (lambda (f)
             (let* ((ec (ics-three-plane-resolve-canonical-slot st ov (%norm-k (car f))))
-                   (ex (and (%specific-structured-value? (cadr f))
-                            (hash-ref vht (string-downcase (string-trim (cadr f))) #f))))
+                   (bv (%strip-outer-backticks (cadr f)))
+                   (ex (and (%specific-structured-value? bv)
+                            (hash-ref vht (string-downcase bv) #f))))
               (when (and (string? ex) (not (hash-key? kht ec)) (not (string=? ec ex)))
                 (hash-put! aht ec ex))))
           lf)
-        (let* ((res-id (lambda (x) (ics-three-plane-resolve-canonical-slot st ov x)))
+        ;; Intra-session batch overlay: index current-batch entities and values so
+        ;; same-session multi-hop `DEPENDS_ON` / `CASCADES_TO` edges unify cleanly!
+        (let* ((batch-kht (make-hash-table))
+               (batch-vht (make-hash-table))
+               (_         (for-each
+                            (lambda (f)
+                              (let* ((ck (ics-three-plane-resolve-canonical-slot st ov (%norm-k (car f))))
+                                     (bv (%strip-outer-backticks (cadr f))))
+                                (when (fx>= (string-length ck) 2)
+                                  (hash-put! batch-kht ck #t)
+                                  (when (fx>= (string-length bv) 2)
+                                    (hash-put! batch-vht (string-downcase bv) ck)
+                                    (hash-put! batch-vht (%norm-k bv) ck)))))
+                            lf))
+               (res-id    (lambda (x)
+                            (ics-three-plane-resolve-canonical-slot
+                              st ov x extra-known-ht: batch-kht extra-val->name-ht: batch-vht)))
                (crules0 (filter (lambda (r)
                                   (let ((nv-k (%norm-k (caddr r))) (nv-l (string-downcase (string-trim (caddr r)))))
                                     (and (not (string=? (car r) (cadr r)))
                                          (not (string=? nv-k (cadr r))) (not (string=? nv-k (car r)))
                                          (not (member nv-l '("unknown" "tbd" "uncertain" "?" "none" "null"))))))
-                                (map (lambda (r) (list (res-id (car r)) (res-id (cadr r)) (caddr r))) lr)))
+                                (map (lambda (r) (list (res-id (car r)) (res-id (cadr r)) (%strip-outer-backticks (caddr r)))) lr)))
                (rdir-ht (let ((h (make-hash-table)))
                           (for-each (lambda (r) (hash-put! h (string-append (res-id (car r)) "\t" (res-id (cadr r))) #t))
                                     (ics-blind-dred-store-cond-rules st))
@@ -755,10 +819,10 @@
                            (for-each (lambda (d) (hash-put! h (res-id (cdr d)) (res-id (car d)))) (ics-blind-dred-store-dep-edges st))
                            (for-each (lambda (d) (hash-put! h (cdr d) (car d))) cdeps)
                            (for-each (lambda (r) (hash-put! h (cadr r) (car r))) crules0) h))
-               (cchgs0   (map (lambda (c) (cons (res-id (car c)) (cdr c))) lc))
+               (cchgs0   (map (lambda (c) (cons (res-id (car c)) (cons (%strip-outer-backticks (cadr c)) (cddr c)))) lc))
                (cdels0   (map (lambda (d) (cons (res-id (car d)) (cdr d))) ldel))
                (del-ht   (let ((h (make-hash-table))) (for-each (lambda (d) (hash-put! h (car d) #t)) cdels0) h))
-               (cfacts0  (map (lambda (f) (list (res-id (car f)) (cadr f) (caddr f) (cadddr f))) lf))
+               (cfacts0  (map (lambda (f) (list (res-id (car f)) (%strip-outer-backticks (cadr f)) (caddr f) (cadddr f))) lf))
                (first-f  (let ((h (make-hash-table)))
                            (for-each (lambda (f) (unless (hash-key? h (car f)) (hash-put! h (car f) (string-trim (cadr f))))) cfacts0) h))
                (raw-ch   (let ((h (make-hash-table)))
@@ -909,7 +973,7 @@
 (def (ics-three-plane-ingest-session!
        (st : ics-blind-dred-store) (sess : ics-memory-bench-session)
        ingest-llm-fn: (llm-fn : :t := #f) gate-llm-fn: (gate-fn : :t := #f)
-       max-turns: (max-t : :fixnum := 8) max-bpe: (max-b : :fixnum := 2200)
+       max-turns: (max-t : :fixnum := 12) max-bpe: (max-b : :fixnum := 3000)
        max-repair-rounds: (max-r : :fixnum := 2))
   (let ((ts  (ics-memory-bench-session-valid-from-ts sess))
         (sid (ics-memory-bench-session-session-id sess))

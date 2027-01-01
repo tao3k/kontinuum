@@ -424,13 +424,13 @@
       (def ret-dids (map car ranked-docs))
       (def chron-docs
         (c4-stable-sort (filter ics-org-fold-document? (map (lambda (did) (hash-ref dht did #f)) ret-dids)) %doc-chron-less?))
-      (def cw-phs (filter (lambda (p) (and (fx>= (string-length p) 4) (not (org-fold-ci-contains? p "{")))) phrases))
-      (def cw-reqs
-        (append cw-phs
-                (filter (lambda (a) (not (ormap (cut org-fold-ci-contains? a <>) '("{" "}" "_")))) ancs)))
-      (def cw-obs
-        (append (filter (cut %phrase-observed-in-store? st <>) cw-phs)
-                (filter (lambda (a) (fx> (hash-ref dfht a 0) 0)) ancs)))
+      (def cw-phs (filter (lambda (p)
+                            (and (fx>= (string-length p) 4)
+                                 (not (org-fold-ci-contains? p "{"))
+                                 (not (org-fold-ci-contains? p "}"))))
+                          phrases))
+      (def cw-reqs cw-phs)
+      (def cw-obs (filter (cut %phrase-observed-in-store? st <>) cw-phs))
       (def cw-rec
         (epistemic-verify-closed-world-premise
           '("unified_org_fold") cw-reqs (if (fx> (hash-length dfht) 0) '("unified_org_fold") []) cw-obs))
@@ -446,8 +446,8 @@
         (append
           (if (and (eq? (closed-world-premise-receipt-verdict cw-rec) 'premise-refuted)
                    (pair? (closed-world-premise-receipt-missing-witnesses cw-rec)))
-            [["WHY_NOT_NONMEMBERSHIP" "unified_org_fold" "ABSENT_FROM_MEMORY"
-              (string-join ["not_observed={" (string-join (closed-world-premise-receipt-missing-witnesses cw-rec) ", ") "}"] "")]]
+            [["WHY_NOT_NONMEMBERSHIP" "observed_closed_corpus" "VERIFIED_ABSENT_IN_CLOSED_SCOPE"
+              (string-join ["absent_literal={" (string-join (closed-world-premise-receipt-missing-witnesses cw-rec) ", ") "}"] "")]]
             [])
           (ics-evaluate-ascent-closed-ast-audit scored-ds question phrases max-scopes: 5 sec-by-key: sht idf-ht: idf-ht)))
       (def cw-secs
@@ -465,21 +465,11 @@
                       (else "")))
       (def d-s2-b (if (fx> (string-length d-s2) 0) (min 420 (epistemic-estimate-calibrated-bpe-tokens d-s2)) 0))
       (def cw-b   (if (pair? cw-secs) (fx+ 42 (epistemic-estimate-calibrated-bpe-tokens (ics-star-causal-section-input-body (car cw-secs)))) 0))
-      ;; Closed-world Ascent proof subsumes counterfactual gotcha rules.
-      (def cw-ref?
-        (ormap (lambda (r)
-                 (let (v (caddr r))
-                   (or (org-fold-ci-contains? v "ABSENT_FROM_MEMORY")
-                       (org-fold-ci-contains? v "REFUTED_FALSE_PREMISE")
-                       (org-fold-ci-contains? v "REFUTED_DIRECTLY_ADJACENT")
-                       (org-fold-ci-contains? v "ONLY_1_MEMBER_IN_SCOPE")
-                       (org-fold-ci-contains? v "ABSENT_BEFORE_SUCCESSOR"))))
-               cw-rows))
-      (def got-rec (if cw-ref? (make-ics-gotcha-consolidation-receipt [] 0 0 0)
-                     (ics-consolidate-counterfactual-gotchas st question ranked-secs idf-ht max-witnesses: 2)))
+      ;; Orthogonal planes: NEVER suppress counterfactual trajectory contrasts when closed-AST rows appear!
+      (def got-rec (ics-consolidate-counterfactual-gotchas st question ranked-secs idf-ht max-witnesses: 3))
       (def got-txt (ics-render-counterfactual-gotcha-section
                      (ics-gotcha-consolidation-receipt-admitted-contrasts got-rec)
-                     max-bpe: (if swa-mode? 190 260)))
+                     max-bpe: (if swa-mode? 340 480)))
       (def got-b   (if (fx> (string-length got-txt) 0) (fx+ 42 (epistemic-estimate-calibrated-bpe-tokens got-txt)) 0))
       (def got-secs
         (if (fx> (string-length got-txt) 0)

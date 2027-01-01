@@ -330,7 +330,13 @@
                                                      'flat)))))
                        (run-flat!
                          (lambda (exec-b err-base)
-                           (let ((async-flat? (and (not hook?) ple-async? (= exec-b cb))))
+                           ;; `run-flat!` dispatches through `graph-tape-submit-range!`, which invokes
+                           ;; any installed `range-submit-hook` (including MoE slab drivers that manage
+                           ;; and retire their own tickets even when `oopp-moe-hook` is also set).
+                           ;; Only overlap 2-slot async flat chunks when NO `range-submit-hook` is active!
+                           (let ((async-flat? (and (not (graph-tape-has-range-submit-hook? enc))
+                                                   ple-async?
+                                                   (= exec-b cb))))
                              (if async-flat?
                                (begin
                                  (when (oopp-post-chunk-sync-required? (and pc-hook #t) if-c0 if-cb total-pf pc-win)

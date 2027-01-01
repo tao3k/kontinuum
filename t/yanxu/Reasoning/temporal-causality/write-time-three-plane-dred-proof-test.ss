@@ -27,6 +27,8 @@
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/symbolic-dred-proof-projector
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/memory-architecture-contract
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/abductive-multiwave-gql-controller
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/ascent-closed-ast-auditor
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/unified-org-fold-memory
         :tao3k/kontinuum/runtime/inference-context/features/memory-bench/interface)
 
 (export write-time-three-plane-dred-proof-test)
@@ -350,6 +352,98 @@
         (check (fx= calls 2) => #t)
         (check (length (ics-blind-dred-store-base-facts st)) => 1)
         (check (cadar (ics-blind-dred-store-base-facts st)) => "8443")))
+
+    (test-case "Write-Time CST Quote Outer-Wrapper Escalation, Backtick Normalization & Intra-Session 2-Hop Unification"
+      (let* ((repaired-wrap? (box #f))
+             (ingest-fn
+              (lambda (prompt)
+                (cond
+                  ((and (string-contains prompt "AST_REPAIR_DIAGNOSTIC")
+                        (string-contains prompt "ORG-QUOTE-OUTER-WRAPPER"))
+                   (set-box! repaired-wrap? #t)
+                   "#+NAME: segfault_log\n#+BEGIN_QUOTE\nSegmentationFault at 0x7fff.\nBisect against recent migrations.\n#+END_QUOTE")
+                  ((string-contains prompt "t1_init")
+                   "#+NAME: mem_eval_delta\n#+BEGIN_SRC gql\nINSERT (:Entity {id: 'deploy_target', value: 'Narvex Cloud'});\n#+END_SRC")
+                  ((string-contains prompt "t2_chain")
+                   ;; Same-session 2-hop chain: `docker_image` inserted here, `dockerfile_path` references
+                   ;; shortened `image` (or value) in DEPENDS_ON + CASCADES_TO, backtick value normalized,
+                   ;; AND quote wrapped in outer `"..."` + period triggers `ORG-QUOTE-OUTER-WRAPPER`!
+                   (string-append
+                     "#+NAME: mem_eval_delta\n#+BEGIN_SRC gql\n"
+                     "INSERT (:Entity {id: 'docker_image', value: '`korinth-repo/aurora:stable`'});\n"
+                     "INSERT (:Entity {id: 'docker_image'})-[:DEPENDS_ON]->(:Entity {id: 'deploy_target'});\n"
+                     "INSERT (:Entity {id: 'dockerfile_path', value: '`deploy/Dockerfile.korinth`'});\n"
+                     "INSERT (:Entity {id: 'dockerfile_path'})-[:DEPENDS_ON]->(:Entity {id: 'image'});\n"
+                     "INSERT (:Entity {id: 'deploy_target'})-[:CASCADES_TO {new_value: 'zephyra-hub/aurora:prod'}]->(:Entity {id: 'docker_image'});\n"
+                     "INSERT (:Entity {id: 'image'})-[:CASCADES_TO {new_value: '`deploy/Dockerfile.zephyra`'}]->(:Entity {id: 'dockerfile_path'});\n"
+                     "#+END_SRC\n\n"
+                     "#+NAME: segfault_log\n#+BEGIN_QUOTE\n\"SegmentationFault at 0x7fff.\nBisect against recent migrations\".\n#+END_QUOTE"))
+                  ((string-contains prompt "t3_move")
+                   "#+NAME: mem_eval_delta\n#+BEGIN_SRC gql\nMATCH (n:Entity {id: 'deploy_target'}) SET n.value = 'Thandrel Infra';\n#+END_SRC")
+                  (else "NONE"))))
+             (sys (make-kontinuum-blind-memory-system ingest-llm-fn: ingest-fn l0-cap-bpe: 400 ctx-budget: 3200)))
+        (mem-sys-insert! sys (make-ics-memory-bench-session "t1" "2025/07/01" 202507011000 3 "tenant_primary" '() "t1"
+                               '(("user" . "t1_init: we deploy to Narvex Cloud.")) #f 'none))
+        (mem-sys-insert! sys (make-ics-memory-bench-session "t2" "2025/07/02" 202507021000 3 "tenant_primary" '() "t2"
+                               '(("user" . "t2_chain: docker image + dockerfile + quote")) #f 'none))
+        (mem-sys-insert! sys (make-ics-memory-bench-session "t3" "2025/07/03" 202507031000 3 "tenant_primary" '() "t3"
+                               '(("user" . "t3_move: moved deploy target to Thandrel Infra.")) #f 'none))
+        (let-values (((ctx _r _t) (mem-sys-query sys "Where is the Dockerfile and what is the segfault log?" '((ctx-budget . 3200)))))
+          (check (unbox repaired-wrap?) => #t)
+          (check (and (string-contains ctx "| CASCADED_CURRENT | dockerfile path | deploy/Dockerfile.zephyra |") #t) => #t)
+          (check (and (string-contains ctx "`deploy/Dockerfile.zephyra`") #t) => #f)
+          (check (and (string-contains ctx "Bisect against recent migrations.") #t) => #t)
+          (check (and (string-contains ctx "migrations\".") #t) => #f))))
+
+    (test-case "Closed Atomic Container Witnesses, Strict Positional Adjacency & Unblocked Counterfactual Gotchas"
+      (let* ((sys (make-kontinuum-blind-memory-system l0-cap-bpe: 400 top-docs: 4 top-secs: 6 ctx-budget: 3600))
+             (s-sort
+              (make-ics-memory-bench-session
+                "shop_sort" "2025/08/01" 202508011000 2 "tenant_primary" '("outcome_success") "Search items"
+                (list (cons "trajectory_meta" "environment=webarena | outcome=success | goal=Sort search results")
+                      (cons "step_0"
+                            (string-append
+                              "URL=https://shop.test/search | ACTION=click('Search') | THOUGHT=check sort options | "
+                              "AXTREE=RootWebArea 'Search results'\n"
+                              "  link 'Home'\n"
+                              "  link 'Dashboard'\n"
+                              "  combobox 'Sort By'\n"
+                              "    option 'Position' selected=true\n"
+                              "    option 'Product Name'\n"
+                              "    option 'Price'\n")))
+                #f 'none))
+             (s-back
+              (make-ics-memory-bench-session
+                "cms_back" "2025/08/02" 202508021000 2 "tenant_primary" '("outcome_failure") "Review editor"
+                (list (cons "trajectory_meta" "environment=webarena | outcome=failure | goal=Return to Pending Reviews")
+                      (cons "step_0"
+                            (string-append
+                              "URL=https://cms.test/review/42 | ACTION=click('Back') | THOUGHT=click Back expecting Pending Reviews | "
+                              "AXTREE=RootWebArea 'Edit Review'\n"
+                              "  link 'Dashboard'\n"
+                              "  button 'Back'\n"))
+                      (cons "step_1"
+                            (string-append
+                              "URL=https://cms.test/reviews/all | ACTION=noop() | THOUGHT=Back landed on All Reviews instead of Pending Reviews | "
+                              "AXTREE=RootWebArea 'All Reviews'\n"
+                              "  heading 'All Reviews'\n")))
+                #f 'none)))
+        (mem-sys-insert! sys s-sort)
+        (mem-sys-insert! sys s-back)
+        ;; 1. Query about nonexistent sort option -> emits CLOSED_ATOMIC_CONTAINER with complete members
+        ;;    and ZERO spurious ADJACENT_WHY_NOT noise for unrelated `Home`/`Dashboard`!
+        (let-values (((ctx1 _r1 _t1)
+                      (mem-sys-query sys "On the Search results page, how do I sort by highest rating? Also is there a blue banner?" '((ctx-budget . 3600)))))
+          (check (and (string-contains ctx1 "CLOSED_ATOMIC_CONTAINER") #t) => #t)
+          (check (and (string-contains ctx1 "Position, Product Name, Price") #t) => #t)
+          ;; Unquoted visual adjective `"blue banner"` MUST NOT trigger false `REFUTED_FALSE_PREMISE`!
+          (check (and (string-contains ctx1 "blue banner") #t) => #f)
+          (check (and (string-contains ctx1 "Home .. Dashboard") #t) => #f))
+        ;; 2. Query about clicking `Back` -> emits OBSERVED_ACTION_TRANSITION / counterfactual witness (NEVER suppressed!)
+        (let-values (((ctx2 _r2 _t2)
+                      (mem-sys-query sys "On Edit Review, will clicking `Back` return me to `Pending Reviews`?" '((ctx-budget . 3600)))))
+          (check (and (string-contains ctx2 "COUNTERFACTUAL GOTCHA") #t) => #t)
+          (check (and (string-contains ctx2 "All Reviews") #t) => #t))))
 
     (test-case "6-Bit Memory Architecture & Multilingual Equivariance Contract (cert = 63/63)"
       (let* ((bdir "/Users/guangtao/ghq/github.com/tao3k/gerbil-bazel/.data/gambit-SMP/.data/worktrees/kontinuum-oopp-emmu/runtime/inference-context/features/memory-bench")

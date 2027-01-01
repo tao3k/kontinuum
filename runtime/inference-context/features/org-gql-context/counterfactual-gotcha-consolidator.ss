@@ -476,7 +476,7 @@
         (let take ((xs ord) (k 0) (acc []))
           (if (or (null? xs) (fx>= k max-w))
             (reverse acc)
-            (with ([sc . [doc sec nxt]] (car xs))
+            (with ([sc doc sec nxt] (car xs))
               (using ((d doc :- ics-org-fold-document) (s sec :- ics-org-fold-section) (ns nxt :- ics-org-fold-section))
                 (def sk (org-fold-sec-key d.doc-id s.sec-idx))
                 (def pre-a (org-fold-clip-str (%anchor-page-title s.anchor) 44))
@@ -584,7 +584,7 @@
                                             (if (ics-org-fold-section? nxt2) (ics-org-fold-section-note nxt2) "")]))
                 (def pnote0 (string-trim (string-join notes " -> ")))
                 (def ap     (if (ics-org-fold-section? nxt1) (ics-org-fold-section-appeared nxt1) fs.appeared))
-                (def pdiff  (if (pair? ap) (org-fold-clip-str (string-join ap " ; ") 140) ""))
+                (def pdiff  (if (pair? ap) (org-fold-clip-str (string-join ap " ; ") 180) ""))
                 (def afreq  (make-hash-table))
                 (for-each (lambda (s) (def k (string-downcase (string-trim (ics-org-fold-section-heading s))))
                                       (hash-put! afreq k (fx1+ (hash-ref afreq k 0)))) fd.sections)
@@ -598,7 +598,7 @@
                   (def pact (if psec (ics-org-fold-section-heading psec) ""))
                   (def ok0? (and pdoc psec (ics-is-admitted-gotcha-contrast? fd.doc-id pdid #f #t #t (not (string-ci=? fs.heading pact)))))
                   (def ok?  (and ok0? (not (and loop-trap? piv))))
-                  (def nclip (if (or ok? piv) 140 220))
+                  (def nclip (if (or ok? piv) 200 280))
                   (def comp-pact (if ok? (%compose-verified-recovery-action sht pdoc psec pact idf-ht) ""))
                   (def w (make-ics-gotcha-contrast-witness
                            fd.doc-id fsk (org-fold-clip-str fd.title 96) (org-fold-clip-str fs.heading 96)
@@ -655,11 +655,25 @@
                         (take-w (cdr xs) k acc)
                         (begin (when (fx> (string-length pk) 0) (hash-put! seen-p pk #t))
                                (take-w (cdr xs) (fx1+ k) (cons it acc)))))))))
-            (def wlist (map caddr chosen))
+            (def wlist0 (map caddr chosen))
+            ;; Always augment with direct quoted-action `(pre_anchor, action) -> landed_post_anchor`
+            ;; transition witnesses when not already covered by `wlist0`!
+            (def trans-w (%find-action-transition-witnesses st question ranked-secs idf-ht 1))
+            (def wlist
+              (if (and (pair? trans-w)
+                       (not (ormap (lambda (w)
+                                     (string-ci=? (ics-gotcha-contrast-witness-fail-sec-key w)
+                                                  (ics-gotcha-contrast-witness-fail-sec-key (car trans-w))))
+                                   wlist0)))
+                (let ((cap-n (fxmax 1 (fx1- max-w))))
+                  (cons (car trans-w)
+                        (let take ((xs wlist0) (k 0) (a []))
+                          (if (or (null? xs) (fx>= k cap-n)) (reverse a) (take (cdr xs) (fx1+ k) (cons (car xs) a))))))
+                wlist0))
             (def n-pairs (length (filter car chosen)))
-            (def txt (ics-render-counterfactual-gotcha-section wlist max-bpe: 300))
+            (def txt (ics-render-counterfactual-gotcha-section wlist max-bpe: 480))
             (def bpe (if (fx> (string-length txt) 0) (epistemic-estimate-calibrated-bpe-tokens txt) 0))
-            (make-ics-gotcha-consolidation-receipt wlist n-pairs (fx- (length chosen) n-pairs) bpe)))))))
+            (make-ics-gotcha-consolidation-receipt wlist n-pairs (fx- (length wlist) n-pairs) bpe)))))))
 
 (def (%render-dusa-gotcha-choice-table (witnesses : :list)) => :string
   (def cand-rows [])
@@ -685,13 +699,13 @@
 
 ;; Renders counterfactual FAIL vs PASS/PIVOT witnesses as native Org-tables
 ;; (`#+RESULTS: counterfactual_witnesses` + `#+RESULTS: dusa_gotcha_choice`).
-(def (ics-render-counterfactual-gotcha-section (witnesses : :list) max-bpe: (cap : :fixnum := 300)) => :string
+(def (ics-render-counterfactual-gotcha-section (witnesses : :list) max-bpe: (cap : :fixnum := 480)) => :string
   (if (null? witnesses)
     ""
     (let* ((dtbl (%render-dusa-gotcha-choice-table witnesses))
            (dbpe (if (fx> (string-length dtbl) 0) (epistemic-estimate-calibrated-bpe-tokens dtbl) 0))
-           (use-d? (and (fx> dbpe 0) (fx<= dbpe (fxquotient (fx* cap 60) 100))))
-           (wcap (fxmax 80 (if use-d? (fx- cap (fx+ dbpe 4)) cap)))
+           (use-d? (and (fx> dbpe 0) (fx<= dbpe (fxquotient (fx* cap 40) 100))))
+           (wcap (fxmax 120 (if use-d? (fx- cap (fx+ dbpe 4)) cap)))
            (rows
             (map (lambda (w)
                    (using (gw w :- ics-gotcha-contrast-witness)
@@ -701,10 +715,22 @@
                              (rec? "EMPIRICAL_PIVOT_RECOVERY")
                              ((string=? gw.pass-goal "OBSERVED_ACTION_TRANSITION") "OBSERVED_ACTION_TRANSITION")
                              (else "EMPIRICAL_FAILURE_TRAP")))
+                     (def f-sym
+                       (string-join
+                         (filter (lambda (s) (fx> (string-length s) 0))
+                                 [(org-fold-clip-str gw.fail-post-note (if rec? 110 170))
+                                  (if (and (fx> (string-length gw.fail-post-diff) 0)
+                                           (not (org-fold-ci-contains? gw.fail-post-note gw.fail-post-diff)))
+                                    (string-append "+DIFF: " (org-fold-clip-str gw.fail-post-diff (if rec? 90 130)))
+                                    "")])
+                         " ; "))
                      (def obs
-                       (cond (rec? gw.pass-evidence)
-                             ((fx> (string-length gw.fail-post-note) 0) gw.fail-post-note)
-                             (else gw.fail-post-diff)))
+                       (cond (rec?
+                              (if (fx> (string-length f-sym) 0)
+                                (string-join [f-sym (org-fold-clip-str gw.pass-evidence 160)] " | OK: ")
+                                (org-fold-clip-str gw.pass-evidence 190)))
+                             ((fx> (string-length f-sym) 0) f-sym)
+                             (else (org-fold-clip-str gw.fail-post-diff 160))))
                      [kind gw.fail-sec-key gw.fail-action (org-fold-clip-str gw.fail-post-anchor 52)
                       (if rec? gw.pass-sec-key "") (if rec? gw.pass-action "") obs]))
                  witnesses))
