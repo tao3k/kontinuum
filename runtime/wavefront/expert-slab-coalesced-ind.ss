@@ -27,6 +27,8 @@
                  compressed-cold-split-dispatch-count)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/quad-shuffle-roofline-renewal-policy
                  hot-moe-fp32-single-barrier-admissible?)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/wks-moe-dual-pass-policy
+                 wks-hot-moe-admissible?)
         "device-program.ss"
         "graph-dispatch-encoder.ss"
         "expert-slab-coalesced-ind-pf-cache.ss")
@@ -211,18 +213,39 @@
                                  ((14) "mg_moe_down_ind_hot_pk_w4_f32_q6_k") (else #f)))
                (w4v16gn (if (fx= gt 2) "mg_moe_gu_ind_hot_pk_w4_v16_f32_q4_0" #f))
                (w4b128v16gn (if (fx= gt 12) "mg_moe_gu_ind_hot_pk_w4_bk128_v16_f32_q4_k" #f))
+               ;; Default to 4-lane/row coalesced Quad-Shuffle 1-barrier `kmajor_pf` Hot-MoE
+               ;; (empirical M2 Pro shootout proved coalesced 4-lane/row beats uncoalesced 1-lane/row
+               ;; `WKS` on raw strided `Q4_0` slabs by `-2.3 ms` BKL / `-7.5 ms` ZUE); opt-in via `=1`.
+               (use-wks? (let ((e (getenv "KONTINUUM_WKS_HOT_MOE" #f)))
+                           (and (string? e) (string=? e "1"))))
                (kmw8v16gn (cond ((and (fx= gt 12) (fx= (fxand H 255) 0)) "mg_moe_gu_ind_hot_kmajor_pf_w8_v16_f32_q4_k")
+                                ((and use-wks? (wks-hot-moe-admissible? #t gt 16 H 64 16384))
+                                 "mg_moe_gu_ind_hot_wks_w8_v16_f32_q4_0")
                                 ((and (fx= gt 2) (fx= (fxand H 63) 0))   "mg_moe_gu_ind_hot_kmajor_pf_w8_v16_f32_q4_0")
                                 (else #f)))
-               (kmw8v16f16gn (if (and (fx= gt 2) (fx= (fxand H 63) 0))
-                               "mg_moe_gu_ind_hot_kmajor_pf_w8_v16_f16_q4_0" #f))
-               (w4v16dn (case dt ((2) "mg_moe_down_ind_hot_kmajor_pf_w4_v16_f32_q4_0")
+               (kmw8v16gn-fb (if (and (fx= gt 2) (fx= (fxand H 63) 0))
+                               "mg_moe_gu_ind_hot_kmajor_pf_w8_v16_f32_q4_0" #f))
+               (kmw8v16f16gn (cond ((and use-wks? (wks-hot-moe-admissible? #t gt 16 H 64 16384))
+                                    "mg_moe_gu_ind_hot_wks_w8_v16_f16_q4_0")
+                                   ((and (fx= gt 2) (fx= (fxand H 63) 0))
+                                    "mg_moe_gu_ind_hot_kmajor_pf_w8_v16_f16_q4_0")
+                                   (else #f)))
+               (kmw8v16f16gn-fb (if (and (fx= gt 2) (fx= (fxand H 63) 0))
+                                  "mg_moe_gu_ind_hot_kmajor_pf_w8_v16_f16_q4_0" #f))
+               (w4v16dn (case dt ((2) (if (and use-wks? (wks-hot-moe-admissible? #f dt 16 H 64 16384))
+                                        "mg_moe_down_ind_hot_wks_w4_v16_f32_q4_0"
+                                        "mg_moe_down_ind_hot_kmajor_pf_w4_v16_f32_q4_0"))
                                  ((6) "mg_moe_down_ind_hot_kmajor_pf_w4_v16_f32_q5_0")
                                  ((8) "mg_moe_down_ind_hot_kmajor_pf_w4_v16_f32_q8_0")
                                  ((12) "mg_moe_down_ind_hot_kmajor_pf_w4_v16_f32_q4_k")
                                  ((14) "mg_moe_down_ind_hot_kmajor_pf_w4_v16_f32_q6_k") (else #f)))
-               (w4v16f16dn (if (fx= dt 2) "mg_moe_down_ind_hot_kmajor_pf_w4_v16_f16_q4_0" #f))
-               (w4v16dn-fb (case dt ((2) "mg_moe_down_ind_hot_pk_w4_v16_f32_q4_0")
+               (w4v16f16dn (if (fx= dt 2)
+                             (if (and use-wks? (wks-hot-moe-admissible? #f dt 16 H 64 16384))
+                               "mg_moe_down_ind_hot_wks_w4_v16_f16_q4_0"
+                               "mg_moe_down_ind_hot_kmajor_pf_w4_v16_f16_q4_0")
+                             #f))
+               (w4v16f16dn-fb (if (fx= dt 2) "mg_moe_down_ind_hot_kmajor_pf_w4_v16_f16_q4_0" #f))
+               (w4v16dn-fb (case dt ((2) "mg_moe_down_ind_hot_kmajor_pf_w4_v16_f32_q4_0")
                                     ((6) "mg_moe_down_ind_hot_pk_w4_v16_f32_q5_0")
                                     ((8) "mg_moe_down_ind_hot_pk_w4_v16_f32_q8_0")
                                     ((12) "mg_moe_down_ind_hot_pk_w4_v16_f32_q4_k")
@@ -246,12 +269,18 @@
                          (if (and w4-ok? w4dn-fb) (gpu-prog-resolve-pso! prog 1 w4dn-fb -1 0 0 0 0) -1))))
                (w4v16pg (if (and ok? w4v16gn) (gpu-prog-resolve-pso! prog 1 w4v16gn -1 0 0 0 0) -1))
                (w4b128v16pg (if (and ok? w4b128v16gn) (gpu-prog-resolve-pso! prog 1 w4b128v16gn -1 0 0 0 0) -1))
-               (kmw8v16pg (if (and ok? kmw8v16gn) (gpu-prog-resolve-pso! prog 1 kmw8v16gn -1 0 0 0 0) -1))
-               (kmw8v16f16pg (if (and ok? kmw8v16f16gn) (gpu-prog-resolve-pso! prog 1 kmw8v16f16gn -1 0 0 0 0) -1))
+               (kmw8v16pg (let ((p (if (and ok? kmw8v16gn) (gpu-prog-resolve-pso! prog 1 kmw8v16gn -1 0 0 0 0) -1)))
+                            (if (fx>= p 0) p
+                              (if (and ok? kmw8v16gn-fb) (gpu-prog-resolve-pso! prog 1 kmw8v16gn-fb -1 0 0 0 0) -1))))
+               (kmw8v16f16pg (let ((p (if (and ok? kmw8v16f16gn) (gpu-prog-resolve-pso! prog 1 kmw8v16f16gn -1 0 0 0 0) -1)))
+                               (if (fx>= p 0) p
+                                 (if (and ok? kmw8v16f16gn-fb) (gpu-prog-resolve-pso! prog 1 kmw8v16f16gn-fb -1 0 0 0 0) -1))))
                (w4v16pd (let ((p (if (and ok? w4v16dn) (gpu-prog-resolve-pso! prog 1 w4v16dn -1 0 0 0 0) -1)))
                           (if (fx>= p 0) p
                             (if (and ok? w4v16dn-fb) (gpu-prog-resolve-pso! prog 1 w4v16dn-fb -1 0 0 0 0) -1))))
-               (w4v16f16pd (if (and ok? w4v16f16dn) (gpu-prog-resolve-pso! prog 1 w4v16f16dn -1 0 0 0 0) -1))
+               (w4v16f16pd (let ((p (if (and ok? w4v16f16dn) (gpu-prog-resolve-pso! prog 1 w4v16f16dn -1 0 0 0 0) -1)))
+                             (if (fx>= p 0) p
+                               (if (and ok? w4v16f16dn-fb) (gpu-prog-resolve-pso! prog 1 w4v16f16dn-fb -1 0 0 0 0) -1))))
                (regpg (if (and ok? reggn) (gpu-prog-resolve-pso! prog 1 reggn -1 0 0 0 0) -1))
                (regpd (if (and ok? regdn) (gpu-prog-resolve-pso! prog 1 regdn -1 0 0 0 0) -1))
                (fgn (case gt ((2) "mg_moe_gu_ind_pk_f32_q4_0") ((12) "mg_moe_gu_ind_pk_f32_q4_k") (else #f)))

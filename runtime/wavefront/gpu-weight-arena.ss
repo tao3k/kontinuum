@@ -29,6 +29,8 @@
         (only-in :tao3k/kontinuum/kernel/s-tile-lang/interface metal-splitk-wks-admissible?)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/hardware-roofline-shannon-policy
                  fp16-amx-speculative-admissible?)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/wks-moe-dual-pass-policy
+                 wks-dense-m16-admissible?)
         :tao3k/kontinuum/std/contracts/objects
         "device-program.ss"
         "unified-wave-compiler.ss"
@@ -183,7 +185,8 @@
             (%pso1 prog "mg_argmax_reduce_b") (%pso1 prog "mg_qmm_f32_dual_concat_b")
             fplan n-rglu n-add n-q4c n-f32c n-q4m3 n-prmsn 1)))))))
 
-(def (%emit-q4-lin! a col emit-tg! bid x-bid y-bid N K B mult y-ctrl y-stride mode wks-sk? (fp16-tag? : :boolean := #f))
+(def (%emit-q4-lin! a col emit-tg! bid x-bid y-bid N K B mult y-ctrl y-stride mode wks-sk?
+                    (fp16-tag? : :boolean := #f) (p-wks-lin-16 : :fixnum := -1) (p-wks-sk-16 : :fixnum := -1))
   (using (a :- q4gpu-weight-arena)
     (let* ((eff-b   (fx* B mult))
            (b-cls   (if (and (fx>= eff-b 1) (fx<= eff-b +uwc-max-hardware-batch+))
@@ -192,6 +195,8 @@
            (dk-m1?  (and reg? (not (eq? mode 'reg128-m1)) (fx>= a.p-rlin-dk-m1 0)))
            (b34mma? (and reg? (not (eq? mode 'reg128-m1))))
            (f16?    (and fp16-tag? (fp16-amx-speculative-admissible? 0 eff-b #f)))
+           (wks16-lin? (and f16? (fx>= p-wks-lin-16 0) (wks-dense-m16-admissible? #f 0 eff-b K N 16384)))
+           (wks16-sk?  (and f16? (fx>= p-wks-sk-16 0)  (wks-dense-m16-admissible? #f 0 eff-b K N 16384)))
            (nk64    (fxarithmetic-shift-right K 6))
            (gx64    (%cdiv N 64))
            ;; Lean Theorems 32 & 35 + DW-1a/1b + SC-7 (`InramMoeQ4GpuSplitkFrechetAndKmslSealSafety.lean`):
@@ -203,16 +208,18 @@
                              (fx<= N 4096) (fx<= gx64 48) (fx>= nk64 32)
                              (fx>= a.sk-buf 0) (fx>= a.p-sk-red 0))
                       4 0))
-           (use-wks? (and (metal-splitk-wks-admissible? eff-b)
-                          (fixnum? wks-sk?)
-                          (not (fx= (fxand wks-sk? (if (fx<= eff-b 8) 1 2)) 0))))
+           (use-wks? (or (and (metal-splitk-wks-admissible? eff-b)
+                              (fixnum? wks-sk?)
+                              (not (fx= (fxand wks-sk? (if (fx<= eff-b 8) 1 2)) 0)))
+                         wks16-sk?))
            (sk-pso  (cond ((fx= sk-s 0) -1)
                           ((fx<= eff-b 8)
                            (if (and f16? use-wks? (fx>= a.p-wks-sk-m8-f16 0)) a.p-wks-sk-m8-f16 a.p-sk-m8))
+                          (wks16-sk? p-wks-sk-16)
                           (else
                            (if (and f16? (fx>= a.p-sk-m16-f16 0)) a.p-sk-m16-f16 a.p-sk-m16))))
            (sk-gx   (if use-wks? (%cdiv N 32) gx64))
-           (sk-bx   (if (and use-wks? (fx<= eff-b 8)) 128 256)))
+           (sk-bx   (if use-wks? 128 256)))
       (when (and col (fx> B 1) (fx> mult 1) (not (fx= (fxand mult (fx- mult 1)) 0)))
         (tape-patch-collector-mark-non-dyadic! col))
       (if (and (fx> sk-s 0) (fx>= sk-pso 0)
@@ -236,10 +243,11 @@
                            (use-r2?                   a.p-rlin-m2)
                            (use-r4?                   a.p-rlin-m4)
                            ((fx<= eff-b 8)            a.p-lin-m8)
+                           (wks16-lin?                p-wks-lin-16)
                            ((fx<= eff-b 64)           (if (and f16? (fx>= a.p-lin-m16-f16 0)) a.p-lin-m16-f16 a.p-lin-m16))
                            (else -1)))
-               (bx   (if (or use-r2? use-r4? (and reg? (not use-dk1?) (fx= eff-b 1))) 128 256))
-               (gx   (if (or (and reg? (fx<= eff-b 2)) use-r4?) (%cdiv N 32) gx64))
+               (bx   (if (or use-r2? use-r4? wks16-lin? (and reg? (not use-dk1?) (fx= eff-b 1))) 128 256))
+               (gx   (if (or (and reg? (fx<= eff-b 2)) use-r4? wks16-lin?) (%cdiv N 32) gx64))
                (gy   (if (fx<= eff-b 16) 1 (%cdiv eff-b 16))))
           (if (fx< pso 0)
             #f
@@ -267,6 +275,12 @@
            (flen    (vector-length a.fusion-plan))
            (reg?    (not (eq? mode 'mma-only)))
            (wks-sk? (if (and (fx>= a.p-sk-m8 0) (fx>= (%pso1 a.prog "mg_qmm_q4gpu_wks_sk_m8") 0)) 1 0))
+           (wks16?  (let ((e (getenv "KONTINUUM_WKS_M16" #f)))
+                      (not (and (string? e) (string=? e "0")))))
+           (p-wks-m3-16  (if wks16? (%pso1 a.prog "mg_qmm_q4gpu_wks_multi3_m16_f16") -1))
+           (p-wks-lin-16 (if wks16? (%pso1 a.prog "mg_qmm_q4gpu_wks_m16_f16") -1))
+           (p-wks-sk-16  (if wks16? (%pso1 a.prog "mg_qmm_q4gpu_wks_sk_m16_f16") -1))
+           (p-wks-glu-16 (if wks16? (%pso1 a.prog "mg_glu_q4gpu_wks_m16_f16") -1))
            (chain   (lambda (i op B emit-tg! rem)
                       (if prev-fn (prev-fn i op B emit-tg! rem) 0))))
       (set! a.revision rev)
@@ -287,10 +301,12 @@
                   (when (or (fx> bc max-b) (fx< lo min-b))
                     (tape-patch-collector-mark-non-dyadic! col))))
               (cond
-                ;; Fused Pattern 0: `RMSNORM + GLU_LINEAR(Q4_0)` (`2` ops -> `1` dispatch,
-                ;; `B = 1` via Law 15 `mg_rmsnorm_glu_q4reg_ds_m1` (`4 KiB` SRAM, literal `0-ULP`!)
-                ;; AND `B in [3..64]` via `mg_rmsnorm_glu_q4gpu_m8/m16`).
+                ;; Fused Pattern 0: `RMSNORM + GLU_LINEAR(Q4_0)` (`2` ops -> `1` dispatch).
+                ;; Under speculative `fp16-tag?` on `B in [5..16]`, yield to zero-barrier `WKS`
+                ;; FP16 AMX `GLU_LINEAR` (`mg_glu_q4gpu_wks_m{8,16}_f16`) rather than shadowing it
+                ;; with FP32 2-barrier `mg_rmsnorm_glu_q4gpu_m{8,16}`.
                 ((and fp (fx>= rem 2) (eq? (vector-ref fp 0) 'rmsnorm-glu)
+                      (not (and fp16-tag? (fx>= B 5) (fx<= B 16)))
                       (q4gpu-rmsnorm-glu-fused-admissible? B (vector-ref fp 7) reg? (eq? mode 'reg128-m1))
                       (or (not (fx= B 1)) (and (fx>= a.p-rms-glu-m1 0) (fx<= (vector-ref fp 8) 4096))))
                  (let ((rpso (cond ((fx= B 1)  a.p-rms-glu-m1)
@@ -315,7 +331,8 @@
                 ;; Fused Pattern 1: `LINEAR(Q4_0) + RESIDUAL_ADD(scale=1.0)` -> `add_y = 1`
                 ((and fp (fx>= rem 2) (eq? (vector-ref fp 0) 'lin-add)
                       (%emit-q4-lin! a col emit-tg! (vector-ref fp 1) (vector-ref fp 2) (vector-ref fp 3)
-                                     (vector-ref fp 4) (vector-ref fp 5) B 1 1 0 mode wks-sk? fp16-tag?))
+                                     (vector-ref fp 4) (vector-ref fp 5) B 1 1 0 mode wks-sk? fp16-tag?
+                                     p-wks-lin-16 p-wks-sk-16))
                  2)
                 ;; Fused Pattern 1b (`SC-11`): `LINEAR(Q4_0) + RMSNORM / RMSNORM_ADD` ->
                 ;; `mg_qmm_q4gpu_sk_m8/m16` + `mg_splitk_reduce_post_rmsnorm_f32` (`B in [3..16]`).
@@ -326,17 +343,21 @@
                         (eps  (vector-ref fp 7)) (ctr (vector-ref fp 8))
                         (y0   (vector-ref fp 9))
                         (f16? (and fp16-tag? (fp16-amx-speculative-admissible? 0 B #f)))
-                        (use-wks? (and (fixnum? wks-sk?)
-                                       (not (fx= (fxand wks-sk? (if (fx<= B 8) 1 2)) 0))))
-                        (skp  (if (fx<= B 8)
-                                (if (and f16? use-wks? (fx>= a.p-wks-sk-m8-f16 0)) a.p-wks-sk-m8-f16 a.p-sk-m8)
-                                (if (and f16? (fx>= a.p-sk-m16-f16 0)) a.p-sk-m16-f16 a.p-sk-m16)))
+                        (wks16-sk? (and f16? (fx>= p-wks-sk-16 0) (wks-dense-m16-admissible? #f 0 B K N 16384)))
+                        (use-wks? (or (and (fixnum? wks-sk?)
+                                           (not (fx= (fxand wks-sk? (if (fx<= B 8) 1 2)) 0)))
+                                      wks16-sk?))
+                        (skp  (cond ((fx<= B 8)
+                                     (if (and f16? use-wks? (fx>= a.p-wks-sk-m8-f16 0)) a.p-wks-sk-m8-f16 a.p-sk-m8))
+                                    (wks16-sk? p-wks-sk-16)
+                                    (else
+                                     (if (and f16? (fx>= a.p-sk-m16-f16 0)) a.p-sk-m16-f16 a.p-sk-m16))))
                         (S    (q4gpu-splitk-post-rmsnorm-splits N K B)))
                    (if (and (fx>= skp 0) (fx>= a.p-sk-post-rmsn 0) (fx>= a.sk-buf 0) (fx> S 0)
                             (not (eq? mode 'reg128-m1))
                             (q4gpu-splitk-post-rmsnorm-admissible? reg? B N K #t xin y0 dst))
                      (let* ((w-h (if (fx= (fxand (fxarithmetic-shift-right ctr 1) 1) 1) (%h-w w1) (%h-dev a.sk-buf)))
-                            (b1  (emit-tg! skp (if use-wks? (%cdiv N 32) (%cdiv N 64)) S 1 (if (and use-wks? (fx<= B 8)) 128 256) 1 1
+                            (b1  (emit-tg! skp (if use-wks? (%cdiv N 32) (%cdiv N 64)) S 1 (if use-wks? 128 256) 1 1
                                            `((0 ,(%h-dev bid)) (1 ,(%h-dev xin)) (2 ,(%h-dev a.sk-buf)))
                                            `((3 ,N) (4 ,K) (5 ,B) (6 ,S))))
                             (b2  (emit-tg! a.p-sk-post-rmsn B 1 1 256 1 1
@@ -347,7 +368,8 @@
                          (tape-patch-record-batch-mul! col (fx+ b2 8) 1)
                          (tape-patch-record-batch-mul! col (fx+ b2 180) 1))
                        2)
-                     (if (%emit-q4-lin! a col emit-tg! bid xin y0 N K B 1 0 0 mode wks-sk? fp16-tag?)
+                     (if (%emit-q4-lin! a col emit-tg! bid xin y0 N K B 1 0 0 mode wks-sk? fp16-tag?
+                                        p-wks-lin-16 p-wks-sk-16)
                        1 (chain i op B emit-tg! rem)))))
                 ;; Fused Pattern 2b (`SC-10`): Disjoint-Output 3-Way (`Q+K+V`) / 2-Way (`Q+K`) `Q4_0_GPU`
                 ;; Single-Dispatch Multi-Projection (`B = 1` Dual-K + `B in [3..8]` WKS 0-Barrier + `B in [9..64]` Dual-Rate AMX).
@@ -366,9 +388,13 @@
                         (f16? (and fp16-tag? (fp16-amx-speculative-admissible? 0 B #f)))
                         (wks-m8? (and (fx>= B 3) (fx<= B 8) (not (eq? mode 'reg128-m1))
                                       (fx>= a.p-wks-multi3-m8 0)))
+                        (wks-m16? (and f16? (not (eq? mode 'reg128-m1)) (fx>= p-wks-m3-16 0)
+                                       (wks-dense-m16-admissible? #f 0 B K (fxmin N0 N1) 16384)))
+                        (use-wks-m? (or wks-m8? wks-m16?))
                         (mpso (cond ((or (fx< B 3) (eq? mode 'reg128-m1)) -1)
                                     (wks-m8?     (if (and f16? (fx>= a.p-wks-multi3-m8-f16 0))
                                                    a.p-wks-multi3-m8-f16 a.p-wks-multi3-m8))
+                                    (wks-m16?    p-wks-m3-16)
                                     ((fx<= B 8)  a.p-multi3-m8)
                                     ((fx<= B 64) (if (and f16? (fx>= a.p-multi3-m16-f16 0))
                                                    a.p-multi3-m16-f16 a.p-multi3-m16))
@@ -382,8 +408,8 @@
                                   `((7 ,N0) (8 ,N1) (9 ,N2) (10 ,K) (11 1)))
                         span))
                      ((fx>= mpso 0)
-                      (let* ((bn (if wks-m8? 32 64))
-                             (bx (if wks-m8? 128 256))
+                      (let* ((bn (if use-wks-m? 32 64))
+                             (bx (if use-wks-m? 128 256))
                              (gx (fx+ (%cdiv N0 bn) (fx+ (%cdiv N1 bn) (if is3? (%cdiv N2 bn) 0))))
                              (gy (if (fx<= B 16) 1 (%cdiv B 16)))
                              (bm (emit-tg! mpso gx gy 1 bx 1 1
@@ -394,9 +420,9 @@
                           (tape-patch-record-batch-ceil-div! col (fx+ bm 12) 1 16)
                           (tape-patch-record-batch-mul! col (fx+ bm 192) 1))
                         span))
-                     ((and (%emit-q4-lin! a col emit-tg! b0 xb y0 N0 K B 1 0 0 mode wks-sk? fp16-tag?)
-                           (%emit-q4-lin! a col emit-tg! b1 xb y1 N1 K B 1 0 0 mode wks-sk? fp16-tag?)
-                           (or (not is3?) (%emit-q4-lin! a col emit-tg! b2 xb y2 N2 K B 1 0 0 mode wks-sk? fp16-tag?)))
+                     ((and (%emit-q4-lin! a col emit-tg! b0 xb y0 N0 K B 1 0 0 mode wks-sk? fp16-tag? p-wks-lin-16 p-wks-sk-16)
+                           (%emit-q4-lin! a col emit-tg! b1 xb y1 N1 K B 1 0 0 mode wks-sk? fp16-tag? p-wks-lin-16 p-wks-sk-16)
+                           (or (not is3?) (%emit-q4-lin! a col emit-tg! b2 xb y2 N2 K B 1 0 0 mode wks-sk? fp16-tag? p-wks-lin-16 p-wks-sk-16)))
                       span)
                      (else (chain i op B emit-tg! rem)))))
                 ;; Fused Pattern 2: `LINEAR(Q4_0) + LINEAR(Q4_0) + PAIR_CONCAT` ->
@@ -453,7 +479,8 @@
                             (tape-patch-collector-mark-non-dyadic! col))
                           (if (and bid (%emit-q4-lin! a col emit-tg! bid (u32vector-ref op 1) (u32vector-ref op 2)
                                                       (u32vector-ref op 25) (u32vector-ref op 26)
-                                                      B mult (u32vector-ref op 27) 0 mode wks-sk? fp16-tag?))
+                                                      B mult (u32vector-ref op 27) 0 mode wks-sk? fp16-tag?
+                                                      p-wks-lin-16 p-wks-sk-16))
                             1 (chain i op B emit-tg! rem))))
                        ((fx= k +mg-op-glu-linear+)
                         (let ((bg (hash-get wmap (u32vector-ref op 9)))
@@ -464,6 +491,7 @@
                                    (nt32 (%cdiv N 32))
                                    (b34mma? (and reg? (not (eq? mode 'reg128-m1))))
                                    (f16? (and fp16-tag? (fp16-amx-speculative-admissible? 0 B #f)))
+                                   (wks16-glu? (and f16? (fx>= p-wks-glu-16 0) (wks-dense-m16-admissible? #t 0 B K N 16384)))
                                    (pso (cond ((and reg? (fx= B 1))  a.p-rglu-m1)
                                               ((and reg? (fx= B 2))  a.p-rglu-m2)
                                               ((and reg? (not b34mma?) (fx<= B 4)) a.p-rglu-m4)
@@ -471,6 +499,7 @@
                                                (cond ((and f16? (fx>= a.p-wks-glu-m8-f16 0)) a.p-wks-glu-m8-f16)
                                                      ((fx>= a.p-wks-glu-m8 0)                a.p-wks-glu-m8)
                                                      (else                                   a.p-glu-m8)))
+                                              (wks16-glu? p-wks-glu-16)
                                               ((fx<= B 64)
                                                (if (and f16? (fx>= a.p-glu-m16-f16 0)) a.p-glu-m16-f16 a.p-glu-m16))
                                               (else -1)))

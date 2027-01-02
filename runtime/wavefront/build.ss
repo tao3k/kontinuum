@@ -60,6 +60,7 @@
         "features/elastic-wavefront-moe/hardware-roofline-shannon-policy"
         "features/elastic-wavefront-moe/register-direct-roofline-shannon-policy"
         "features/elastic-wavefront-moe/quad-shuffle-roofline-renewal-policy"
+        "features/elastic-wavefront-moe/wks-moe-dual-pass-policy"
         "features/epistemic-wave-governor/types"
         "features/expert-planner/types"
         "features/expert-planner/planner"

@@ -28,7 +28,8 @@
         "../t/yanxu/Runtime/lean-equivalence/superwave-roofline-oracle-test"
         "../t/yanxu/Runtime/lean-equivalence/hardware-roofline-oracle-test"
         "../t/yanxu/Runtime/lean-equivalence/register-direct-roofline-oracle-test"
-        "../t/yanxu/Runtime/lean-equivalence/quad-shuffle-roofline-renewal-oracle-test")
+        "../t/yanxu/Runtime/lean-equivalence/quad-shuffle-roofline-renewal-oracle-test"
+        "../t/yanxu/Runtime/lean-equivalence/wks-moe-dual-pass-oracle-test")
 
 (export main verify-all-lean-scheme-equivalences!)
 

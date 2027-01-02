@@ -192,6 +192,15 @@ def kontEqResolveLawId (name : String) : UInt32 :=
   | "kont_eq_qsr_geo_expected_acc_milli" => 160
   | "kont_eq_qsr_renewal_superwave_blk" => 161
   | "kont_eq_qsr_renewal_velocity_toks_x10" => 162
+  | "kont_eq_wmd_wks_hot_moe_sram" => 163
+  | "kont_eq_wmd_wks_hot_moe_admissible" => 164
+  | "kont_eq_wmd_wks_dense_m16_sram" => 165
+  | "kont_eq_wmd_wks_dense_m16_admissible" => 166
+  | "kont_eq_wmd_dual_pass_fork_gain" => 167
+  | "kont_eq_wmd_dual_pass_cascade_gain" => 168
+  | "kont_eq_wmd_dual_pass_mode" => 169
+  | "kont_eq_wmd_dual_pass_verify_cap" => 170
+  | "kont_eq_wmd_dual_pass_velocity_x10" => 171
   | _ => 0
 
 @[export kont_eq_eval_law_u64]
@@ -359,6 +368,15 @@ def kontEqEvalLawU64 (lawId : UInt32) (args : ByteArray) : UInt64 :=
   | 160 => kontEqQsrGeoExpectedAccMilli (oracleArgU64 args 0) (oracleArgU64 args 1)
   | 161 => kontEqQsrRenewalSuperwaveBlk (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7)
   | 162 => kontEqQsrRenewalVelocityToksX10 (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2)
+  | 163 => kontEqWmdWksHotMoeSram (oracleArgU8 args 0) (oracleArgU64 args 1)
+  | 164 => (kontEqWmdWksHotMoeAdmissible (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5)).toUInt64
+  | 165 => kontEqWmdWksDenseM16Sram (oracleArgU8 args 0)
+  | 166 => (kontEqWmdWksDenseM16Admissible (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5)).toUInt64
+  | 167 => kontEqWmdDualPassForkGain (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4)
+  | 168 => kontEqWmdDualPassCascadeGain (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2)
+  | 169 => kontEqWmdDualPassMode (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7) (oracleArgU64 args 8) (oracleArgU64 args 9) (oracleArgU64 args 10) (oracleArgU64 args 11) (oracleArgU64 args 12) (oracleArgU64 args 13) (oracleArgU64 args 14) (oracleArgU64 args 15)
+  | 170 => kontEqWmdDualPassVerifyCap (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3)
+  | 171 => kontEqWmdDualPassVelocityX10 (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2)
   | _ => 0xFFFFFFFFFFFFFFFF
 
 end BeyondTransformerEdvm.DomainEquivalenceOracle

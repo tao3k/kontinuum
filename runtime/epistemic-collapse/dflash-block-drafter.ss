@@ -28,6 +28,8 @@
                    hrs.)
         (prefix-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/quad-shuffle-roofline-renewal-policy
                    qsr.)
+        (prefix-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/wks-moe-dual-pass-policy
+                   wmd.)
         "dflash-tree-builder.ss"
         "dflash-real-ckpt-loader.ss"
         (only-in "dflash-config-and-taps.ss" dflash-effective-step-obs-ms)
@@ -229,26 +231,47 @@
                              (set! best-p1m p1m) (set! best-p2m p2m))
                       (lp-d (fx+ d 1)))))
                 (lp-d (fx+ d 1))))))
-        (let* ((q-ceil  (cond ((fx<= vn 4) 4) ((fx<= vn 8) 8) ((fx<= vn 16) 16) (else 32)))
-               (cap-m1  (fxmin cap2 q-ceil))
-               (ext-w   (fxmin cap2 (fx+ vn (if (fx>= best-d 1) (fx- bd (fx+ best-d 1)) (fxmax 1 (fx- bd vn))))))
-               (tau-cur (inexact->exact (round (fl* tau-vn 1000.0))))
-               (tau-ext (inexact->exact (round (fl* (flmax 1.0 (%dflash-tau-for-width e ext-w)) 1000.0))))
-               (mode    (ewm.dual-block-pass-mode
-                          res-zm? bd (if (fx>= best-d 1) best-d 0)
-                          best-p1m best-p2m tail-p1m em-m cdiff-m tver-m cap2 tau-cur tau-ext)))
+        (let* ((dp-env  (getenv "KONTINUUM_DUAL_PASS_B16" #f))
+               (dp-on?  (not (and (string? dp-env) (string=? dp-env "0"))))
+               (tau8-m  (inexact->exact (round (fl* (flmax 1.0 (%dflash-tau-for-width e 8)) 1000.0))))
+               (tau16-m (inexact->exact (round (fl* (flmax 1.0 (%dflash-tau-for-width e 16)) 1000.0))))
+               (t8-m    (inexact->exact (round (fl* (fl* t1-ms (flmax 1.0 (%dflash-tau-for-width e 8))) 1000.0))))
+               (t16-m   (inexact->exact (round (fl* (fl* t1-ms (flmax 1.0 (%dflash-tau-for-width e 16))) 1000.0))))
+               (cd1-m   (if (fl> e.last-obs-ms 0.01)
+                          (inexact->exact (round (fl* e.last-obs-ms 1000.0)))
+                          0))
+               (cd2f-m  (fxmax 1000 cdiff-m))
+               (cd2c-m  (fxquotient (fx* cd2f-m 125) 100))
+               ;; Compute prefix survival `pp` up to `best-d - 1` and primary spine tip survival `ts`
+               (pp-m    (if (fx>= best-d 1)
+                          (let lp-p ((j 1) (acc 1.0))
+                            (if (fx>= j best-d)
+                              (inexact->exact (round (fl* (flmax 0.0 (flmin 1.0 acc)) 1000.0)))
+                              (lp-p (fx+ j 1) (fl* acc (flmax 0.0 (flmin 1.0 (f32vector-ref e.host-meta (fx* j 4))))))))
+                          0))
+               (ts-m    (let lp-t ((j 1) (acc 1.0))
+                          (if (fx>= j (fxmin vn bd))
+                            (inexact->exact (round (fl* (flmax 0.0 (flmin 1.0 acc)) 1000.0)))
+                            (lp-t (fx+ j 1) (fl* acc (flmax 0.0 (flmin 1.0 (f32vector-ref e.host-meta (fx* j 4)))))))))
+               (mode    (if dp-on?
+                          (wmd.shannon-dual-pass-superwave-mode
+                            res-zm? bd vn cap2 (if (fx>= best-d 1) best-d 0)
+                            pp-m best-p1m best-p2m ts-m em-m em-m
+                            t8-m t16-m cd1-m cd2f-m cd2c-m)
+                          0))
+               (cap-eff (wmd.shannon-dual-pass-verify-cap res-zm? mode vn cap2)))
           (cond
-            ;; Mode 1 (`subtree-fork`): strictly fill unused slack inside the ALREADY-PAID
-            ;; dyadic verify quantum `cap-m1 <= q-ceil(vn)` (`0 ms` verify-latency jump!).
-            ((and (fx= mode 1) (fx>= best-d 1) (fx< vn cap-m1)
-                  (or (fx>= best-fi 1) (fx< (fx+ vn 1) cap-m1)))
+            ;; Mode 1 (`bimodal-fork-b16`): native `bd=8` prefix-seeded bimodal branch grafted
+            ;; into unlocked verify cap `cap-eff <= 16` (eliminating legacy `q-ceil(8) = 8` trap!).
+            ((and (fx= mode 1) (fx>= best-d 1) (fx< vn cap-eff)
+                  (or (fx>= best-fi 1) (fx< (fx+ vn 1) cap-eff)))
              (let* ((p-len (fx+ best-d 1))
                     (pfx   (make-s32vector p-len 0)))
                (s32vector-set! pfx 0 anchor-tok)
                (do ((j 1 (fx+ j 1))) ((fx>= j best-d))
                  (s32vector-set! pfx j (s32vector-ref out-toks j)))
                (s32vector-set! pfx best-d best-t2)
-               (let-values (((dt2 p2-toks p2-meta) (%dflash-run-prefix-seeded-diffusion! e pfx p-len)))
+               (let-values (((dt2 p2-toks p2-meta) (%dflash-run-prefix-seeded-diffusion! e pfx p-len 8)))
                  (if (or (fl< dt2 0.0) (not p2-toks) (not p2-meta))
                    (values vn br el)
                    (let* ((_obs  (set! e.last-obs-ms (fl+ e.last-obs-ms dt2)))
@@ -262,7 +285,7 @@
                        (s32vector-set! out-toks fi0 best-t2)
                        (s32vector-set! out-pars fi0 (fx- best-d 1)))
                      (let lp-g ((k p-len) (cur-n vn1) (par fi0) (surv p2-f) (add-el 0.0))
-                       (if (or (fx>= k bd) (fx>= cur-n cap-m1))
+                       (if (or (fx>= k bd) (fx>= cur-n cap-eff))
                          (let ((added-n (fx- cur-n vn)))
                            (when (fx> added-n 0)
                              (set! e.pass2-fires (fx+ e.pass2-fires 1))
@@ -280,19 +303,21 @@
                                (s32vector-set! out-toks cur-n tk)
                                (s32vector-set! out-pars cur-n par)
                                (lp-g (fx+ k 1) (fx+ cur-n 1) cur-n ns (fl+ add-el ns))))))))))))
-            ((and (fx= mode 2) (fx>= vn 14) (fx>= cap2 24) (fx< vn cap2))
-             ;; High-confidence super-wave cascade extension (`16 -> 32`): charges exact `tau16 -> tau32`.
-             (let* ((p-len (fxmin vn bd))
+            ((and (fx= mode 2) (fx= bd 8) (fx>= vn 4) (fx<= vn 8) (fx>= cap-eff 16) (fx< vn cap-eff))
+             ;; Mode 2 (`cascade-spine-b16`): prefix-seeded `bd=16, pfx-n=vn` spine cascade
+             ;; keeping native `bd=8` Pass-1 tokens `[0..vn-1]` unpolluted and conditioning `[vn..15]`.
+             (let* ((p-len vn)
                     (pfx   (make-s32vector p-len 0)))
                (do ((j 0 (fx+ j 1))) ((fx>= j p-len))
                  (s32vector-set! pfx j (s32vector-ref out-toks j)))
-               (let-values (((dt2 p2-toks p2-meta) (%dflash-run-prefix-seeded-diffusion! e pfx p-len)))
+               (let-values (((dt2 p2-toks p2-meta) (%dflash-run-prefix-seeded-diffusion! e pfx p-len 16)))
                  (if (or (fl< dt2 0.0) (not p2-toks) (not p2-meta))
                    (values vn br el)
                    (begin
                      (set! e.last-obs-ms (fl+ e.last-obs-ms dt2))
-                     (let lp-c ((k 1) (cur-n vn) (par (fx- vn 1)) (surv (fl/ (exact->inexact tail-p1m) 1000.0)) (add-el 0.0))
-                       (if (or (fx>= k bd) (fx>= cur-n cap2))
+                     (let lp-c ((k p-len) (cur-n vn) (par (fx- vn 1))
+                                (surv (fl/ (exact->inexact ts-m) 1000.0)) (add-el 0.0))
+                       (if (or (fx>= k 16) (fx>= cur-n cap-eff))
                          (let ((added-n (fx- cur-n vn)))
                            (when (fx> added-n 0)
                              (set! e.pass2-fires (fx+ e.pass2-fires 1))
@@ -300,7 +325,7 @@
                            (values cur-n br (fl+ el add-el)))
                          (let ((pk (flmax 0.0 (flmin 1.0 (f32vector-ref p2-meta (fx* k 4)))))
                                (tk (u32vector-ref p2-toks (fx* k 2))))
-                           (if (or (fl< pk 0.25) (fx< tk 0))
+                           (if (or (fl< pk 0.20) (fx< tk 0))
                              (let ((added-n (fx- cur-n vn)))
                                (when (fx> added-n 0)
                                  (set! e.pass2-fires (fx+ e.pass2-fires 1))

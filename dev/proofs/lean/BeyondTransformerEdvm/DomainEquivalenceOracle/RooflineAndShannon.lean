@@ -1,4 +1,5 @@
 import BeyondTransformerEdvm.DomainEquivalenceOracle.ElasticWavefrontSurge
+import BeyondTransformerEdvm.WarpAutonomousMoeAndDualPassSuperwaveLaw
 
 namespace BeyondTransformerEdvm.DomainEquivalenceOracle
 
@@ -34,6 +35,7 @@ open BeyondTransformerEdvm.SingleStreamSuperwaveRooflineLaw
 open BeyondTransformerEdvm.HardwareRooflineAndShannonBreakthroughLaw
 open BeyondTransformerEdvm.RegisterDirectRooflineAndShannonVelocityLaw
 open BeyondTransformerEdvm.QuadShuffleRooflineAndRenewalVelocityLaw
+open BeyondTransformerEdvm.WarpAutonomousMoeAndDualPassSuperwaveLaw
 
 
 @[export kont_eq_zpr_pruner_calibrated_mbits]
@@ -404,6 +406,52 @@ def kontEqQsrRenewalSuperwaveBlk
 @[export kont_eq_qsr_renewal_velocity_toks_x10]
 def kontEqQsrRenewalVelocityToksX10 (width empP waveMsX10 : UInt64) : UInt64 :=
   UInt64.ofNat (shannonRenewalVelocityToksX10 width.toNat empP.toNat waveMsX10.toNat)
+
+@[export kont_eq_wmd_wks_hot_moe_sram]
+def kontEqWmdWksHotMoeSram (isGu : UInt8) (bm : UInt64) : UInt64 :=
+  UInt64.ofNat (wksHotMoeSramBytes (isGu != 0) bm.toNat)
+
+@[export kont_eq_wmd_wks_hot_moe_admissible]
+def kontEqWmdWksHotMoeAdmissible
+    (isGu : UInt8) (dtypeId B H ffE maxSram : UInt64) : UInt8 :=
+  if wksHotMoeAdmissible (isGu != 0) dtypeId.toNat B.toNat H.toNat ffE.toNat maxSram.toNat then 1 else 0
+
+@[export kont_eq_wmd_wks_dense_m16_sram]
+def kontEqWmdWksDenseM16Sram (isGlu : UInt8) : UInt64 :=
+  UInt64.ofNat (wksDenseM16SramBytes (isGlu != 0))
+
+@[export kont_eq_wmd_wks_dense_m16_admissible]
+def kontEqWmdWksDenseM16Admissible
+    (isGlu : UInt8) (certRank B H N maxSram : UInt64) : UInt8 :=
+  if wksDenseM16Admissible (isGlu != 0) certRank.toNat B.toNat H.toNat N.toNat maxSram.toNat then 1 else 0
+
+@[export kont_eq_wmd_dual_pass_fork_gain]
+def kontEqWmdDualPassForkGain
+    (forkDepth pPrefix p2Fork empP bd : UInt64) : UInt64 :=
+  UInt64.ofNat (shannonDualPassForkGainMilli forkDepth.toNat pPrefix.toNat p2Fork.toNat empP.toNat bd.toNat)
+
+@[export kont_eq_wmd_dual_pass_cascade_gain]
+def kontEqWmdDualPassCascadeGain
+    (tipSurv empPCasc extLen : UInt64) : UInt64 :=
+  UInt64.ofNat (shannonDualPassCascadeGainMilli tipSurv.toNat empPCasc.toNat extLen.toNat)
+
+@[export kont_eq_wmd_dual_pass_mode]
+def kontEqWmdDualPassMode
+    (resZm : UInt8)
+    (bd vn maxCap fd pp p1 p2 ts ep epc t8 t16 cd1 cd2f cd2c : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (shannonDualPassSuperwaveMode
+      (resZm != 0) bd.toNat vn.toNat maxCap.toNat fd.toNat
+      pp.toNat p1.toNat p2.toNat ts.toNat ep.toNat epc.toNat
+      t8.toNat t16.toNat cd1.toNat cd2f.toNat cd2c.toNat)
+
+@[export kont_eq_wmd_dual_pass_verify_cap]
+def kontEqWmdDualPassVerifyCap (resZm : UInt8) (mode vn maxCap : UInt64) : UInt64 :=
+  UInt64.ofNat (shannonDualPassVerifyCap (resZm != 0) mode.toNat vn.toNat maxCap.toNat)
+
+@[export kont_eq_wmd_dual_pass_velocity_x10]
+def kontEqWmdDualPassVelocityX10 (baseEn extraEn waveMsX10 : UInt64) : UInt64 :=
+  UInt64.ofNat (shannonDualPassEffectiveVelocityToksX10 baseEn.toNat extraEn.toNat waveMsX10.toNat)
 
 /-- `encodeResyncAction` is injective across all 4 `ResyncAction` constructors. -/
 theorem encode_resync_action_injective (a b : ResyncAction)

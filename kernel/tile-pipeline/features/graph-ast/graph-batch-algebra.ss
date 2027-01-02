@@ -28,6 +28,7 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/split-k-quant-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/q4gpu-multiproj-and-postnorm-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/q4gpu-wks-and-dualrate-amx-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/wks-hot-moe-q40-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/q4gpu-register-direct-roofline-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/ordered-spine-fused-quant-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/mimo-dark-slot-tiles
@@ -87,6 +88,7 @@
           (emit-split-k-quant-tiles-ast)
           (emit-q4gpu-multiproj-postnorm-tiles-ast)
           (emit-q4gpu-wks-and-dualrate-amx-tiles-ast)
+          (emit-wks-hot-moe-q40-tiles-ast)
           (emit-q4gpu-register-direct-roofline-tiles-ast)
           (emit-ordered-spine-fused-quant-tiles-ast)
           (emit-mimo-dark-slot-tiles-ast)
