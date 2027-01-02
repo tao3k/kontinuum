@@ -54,6 +54,7 @@
         "features/org-gql-context/epistemic-ast-evolution-repair"
         "features/org-gql-context/gql-ast-contract-validator"
         "features/org-gql-context/open-ontology-gql-contract"
+        "features/org-gql-context/org-babel-gql-dml"
         "features/org-gql-context/org-babel-gql-eval"
         "features/org-gql-context/equivariance-ast-verifier"
         "features/org-gql-context/memory-architecture-contract"

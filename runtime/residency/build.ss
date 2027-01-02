@@ -461,6 +461,7 @@
         "epistemic-chat-ics-session"
         "epistemic-chat-ics-emmu-kv-store"
         "epistemic-chat-emmu-kv-gdn-chain"
+        "epistemic-chat-ics-emmu-plan"
         "epistemic-chat-ics-emmu-kv"
         "epistemic-chat-six-law-router"
         "holographic-corouting-coupling"
