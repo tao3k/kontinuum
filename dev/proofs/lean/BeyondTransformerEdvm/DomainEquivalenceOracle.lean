@@ -27,6 +27,7 @@ import BeyondTransformerEdvm.PyramidConservingSwapAndUnbiasedTau16Law
 import BeyondTransformerEdvm.EntropyBackoffSanctityAndPrunerCoherenceLaw
 import BeyondTransformerEdvm.EdvmControlPlaneSafetyAndRefutationLaw
 import BeyondTransformerEdvm.SingleStreamSuperwaveRooflineLaw
+import BeyondTransformerEdvm.HardwareRooflineAndShannonBreakthroughLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -73,6 +74,7 @@ open BeyondTransformerEdvm.PyramidConservingSwapAndUnbiasedTau16Law
 open BeyondTransformerEdvm.EntropyBackoffSanctityAndPrunerCoherenceLaw
 open BeyondTransformerEdvm.EdvmControlPlaneSafetyAndRefutationLaw
 open BeyondTransformerEdvm.SingleStreamSuperwaveRooflineLaw
+open BeyondTransformerEdvm.HardwareRooflineAndShannonBreakthroughLaw
 
 /-- Canonical 2-bit C-ABI encoding of `ResyncAction`:
     `0 = noop`, `1 = syncPrefill`, `2 = rollbackPrefix`, `3 = purgeReset`. -/
@@ -1134,6 +1136,38 @@ def kontEqSswResidentSunkRescueWidth
       (resZm != 0) (postDiffSunk != 0)
       availW.toNat p1M.toNat empPM.toNat calB2.toNat tau2M.toNat tau4M.toNat cObsM.toNat)
 
+@[export kont_eq_hrs_q4gpu_min_batch]
+def kontEqHrsQ4gpuMinBatch (hasRec hasMoe : UInt8) : UInt64 :=
+  UInt64.ofNat (q4gpuArenaEffectiveMinBatch (hasRec != 0) (hasMoe != 0))
+
+@[export kont_eq_hrs_wks_admissible]
+def kontEqHrsWksAdmissible (isGlu : UInt8) (bm maxSram : UInt64) : UInt8 :=
+  if wksKernelAdmissible (isGlu != 0) bm.toNat maxSram.toNat then 1 else 0
+
+@[export kont_eq_hrs_fp16_amx_admissible]
+def kontEqHrsFp16AmxAdmissible (certRank B : UInt64) (isLm : UInt8) : UInt8 :=
+  if fp16AmxSpeculativeAdmissible certRank.toNat B.toNat (isLm != 0) then 1 else 0
+
+@[export kont_eq_hrs_shannon_entropy_mbits]
+def kontEqHrsShannonEntropyMbits (p1M p2M : UInt64) : UInt64 :=
+  UInt64.ofNat (shannonEntropyMbitsFromProbs p1M.toNat p2M.toNat)
+
+@[export kont_eq_hrs_shannon_frspec_k]
+def kontEqHrsShannonFrspecK (certRank liveH empP recentOov baseK : UInt64) : UInt64 :=
+  UInt64.ofNat (shannonAdaptiveFrSpecK certRank.toNat liveH.toNat empP.toNat recentOov.toNat baseK.toNat)
+
+@[export kont_eq_hrs_shannon_union_cap_pct]
+def kontEqHrsShannonUnionCapPct
+    (B certRank : UInt64) (liveHValid : UInt8) (liveH basePct : UInt64) : UInt64 :=
+  UInt64.ofNat (shannonRooflineUnionCapPct B.toNat certRank.toNat (liveHValid != 0) liveH.toNat basePct.toNat)
+
+@[export kont_eq_hrs_shannon_promote_blk]
+def kontEqHrsShannonPromoteBlk
+    (resZm : UInt8) (curBlk maxBlk empP t8 t16 : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (shannonSuperwavePromoteBlockSize
+      (resZm != 0) curBlk.toNat maxBlk.toNat empP.toNat t8.toNat t16.toNat)
+
 /-- `encodeResyncAction` is injective across all 4 `ResyncAction` constructors. -/
 theorem encode_resync_action_injective (a b : ResyncAction)
     (h : encodeResyncAction a = encodeResyncAction b) : a = b := by
@@ -1193,5 +1227,333 @@ theorem disconnected_hand_mirror_drift_refuted :
     (fun _ safe cand => decide (cand = safe))
     witnessDriftInput
     (by decide)
+
+
+-- Uniform C-ABI Law-ID Resolver & Array-Backed Evaluator
+-- Enables Kontinuum's single `c-kont-pk-eval-oracle-law` FFI primitive in
+-- `csrc/ffi-proof-kernel.ss` + `std/contracts/formal-proof-kernel-capability.ss`
+-- + `std/testing/lean-equivalence-oracle.ss` to invoke any verified domain law
+-- with zero per-law C boilerplate and zero heap allocation.
+
+private def oracleArgU64 (args : @& ByteArray) (idx : Nat) : UInt64 :=
+  let o := idx * 8
+  if o + 8 ≤ args.size then
+    (args.get! o).toUInt64 |||
+    ((args.get! (o + 1)).toUInt64 <<< 8) |||
+    ((args.get! (o + 2)).toUInt64 <<< 16) |||
+    ((args.get! (o + 3)).toUInt64 <<< 24) |||
+    ((args.get! (o + 4)).toUInt64 <<< 32) |||
+    ((args.get! (o + 5)).toUInt64 <<< 40) |||
+    ((args.get! (o + 6)).toUInt64 <<< 48) |||
+    ((args.get! (o + 7)).toUInt64 <<< 56)
+  else 0
+
+private def oracleArgU8 (args : @& ByteArray) (idx : Nat) : UInt8 :=
+  if oracleArgU64 args idx != 0 then 1 else 0
+
+@[export kont_eq_law_count]
+def kontEqLawCount : UInt32 := 146
+
+@[export kont_eq_resolve_law_id]
+def kontEqResolveLawId (name : String) : UInt32 :=
+  match name with
+  | "kont_eq_resync_action" => 1
+  | "kont_eq_adaptive_root_width" => 2
+  | "kont_eq_neural_horizon_depth" => 3
+  | "kont_eq_adaptive_scratch_width" => 4
+  | "kont_eq_ewma_update_bps" => 5
+  | "kont_eq_calibrator_regime" => 6
+  | "kont_eq_sc3_union_cap" => 7
+  | "kont_eq_quotient_prefix_accept" => 8
+  | "kont_eq_coexistent_budget_and_quantum" => 9
+  | "kont_eq_latent_bellman_verdict" => 10
+  | "kont_eq_sgpt_fault_dispatch_mode" => 11
+  | "kont_eq_cot_turn_compaction_plan" => 12
+  | "kont_eq_plasticity_quiescent_commit_gate" => 13
+  | "kont_eq_l0_morphism_admissible" => 14
+  | "kont_eq_bucket3_split_merkle_slab_admitted" => 15
+  | "kont_eq_bucket3_pingpong_takeover_select" => 16
+  | "kont_eq_bucket3_failover_replay_plan" => 17
+  | "kont_eq_bucket1_heterogeneous_cartridge_verdict" => 18
+  | "kont_eq_targeted_margin_mode" => 19
+  | "kont_eq_cross_vocab_seq_step" => 20
+  | "kont_eq_cross_vocab_seq_verdict" => 21
+  | "kont_eq_federated_l0_promotion_admitted" => 22
+  | "kont_eq_template_prefix_align_action" => 23
+  | "kont_eq_bucket3_cutset_cadence_action" => 24
+  | "kont_eq_bucket3_lease_retry_action" => 25
+  | "kont_eq_live_federation_boot_admitted" => 26
+  | "kont_eq_cold_expert_trim_action" => 27
+  | "kont_eq_daemon_tier1_verify_admission" => 28
+  | "kont_eq_bucket3_cadence_telemetry_healthy" => 29
+  | "kont_eq_contention_backoff_total_budget_ms" => 30
+  | "kont_eq_cold_expert_trim_dispatch_mode" => 31
+  | "kont_eq_cold_expert_stride_selected_count" => 32
+  | "kont_eq_delimited_gateway_pre_gpu_route" => 33
+  | "kont_eq_dag_desc_digest_match_admitted" => 34
+  | "kont_eq_worker_tier1_probe_admission" => 35
+  | "kont_eq_worker_trim_snapshot_accept" => 36
+  | "kont_eq_gateway_bucket3_cadence_step" => 37
+  | "kont_eq_lumi_bounded_rss_plan_pack" => 38
+  | "kont_eq_lumi_slab_replace_action" => 39
+  | "kont_eq_lumi_shannon_expert_utility" => 40
+  | "kont_eq_host_os_probe_cache_action" => 41
+  | "kont_eq_oeh_adaptive_envelope_pack" => 42
+  | "kont_eq_oeh_ontology_residency_action" => 43
+  | "kont_eq_oeh_continuous_hotreload_decision" => 44
+  | "kont_eq_oeh_overlap_amortization_pack" => 45
+  | "kont_eq_sso_split_surge_admissible" => 46
+  | "kont_eq_sso_lumi_defer_evict" => 47
+  | "kont_eq_sso_session_lease_pack" => 48
+  | "kont_eq_sso_wave_union_kib_per_tok" => 49
+  | "kont_eq_srm_surge_mtp_turn_admissible" => 50
+  | "kont_eq_srm_dynamic_mtp_slot_action" => 51
+  | "kont_eq_srm_surge_replace_admissible" => 52
+  | "kont_eq_srm_t2_to_surge_blit_admissible" => 53
+  | "kont_eq_esd_dflash_load_admissible" => 54
+  | "kont_eq_esd_fused_surge_single_cb_admissible" => 55
+  | "kont_eq_esd_surge_dflash_fastpath_admissible" => 56
+  | "kont_eq_esd_surge_mtp_rollout_cap" => 57
+  | "kont_eq_esd_mtp_preserve_ewma" => 58
+  | "kont_eq_esd_surge_working_set_slot_target" => 59
+  | "kont_eq_swu_coalesced_spec_floor" => 60
+  | "kont_eq_swu_spec_union_cap" => 61
+  | "kont_eq_swu_lmhead_tail_fuse" => 62
+  | "kont_eq_swu_concurrent_dag" => 63
+  | "kont_eq_swu_midturn_t2_blit_action" => 64
+  | "kont_eq_swu_working_set_surge_target" => 65
+  | "kont_eq_swu_partial_surge_cert_next" => 66
+  | "kont_eq_eqd_dual_tier_partition" => 67
+  | "kont_eq_eqd_tagged_addr_admissible" => 68
+  | "kont_eq_eqd_midturn_dual_tier_blit" => 69
+  | "kont_eq_eqd_retained_surge_resize" => 70
+  | "kont_eq_eqd_protected_span_cert_next" => 71
+  | "kont_eq_eqd_dual_tier_spec_union_cap" => 72
+  | "kont_eq_eqd_surge_root_floor_q16" => 73
+  | "kont_eq_aqs_waterfill_partition_packed" => 74
+  | "kont_eq_aqs_t1_evict_q2_spill" => 75
+  | "kont_eq_aqs_t1_promote_source" => 76
+  | "kont_eq_aqs_pruner_entropy_feed" => 77
+  | "kont_eq_aqs_surge_dflash_transient_miss" => 78
+  | "kont_eq_aqs_q2_half2_magic_signed_off" => 79
+  | "kont_eq_aqs_split_gu_q2_slice_kib" => 80
+  | "kont_eq_aqs_split_ind_bit63_admissible" => 81
+  | "kont_eq_rdq_tier_partition_packed" => 82
+  | "kont_eq_rdq_q3_half2_magic_offset" => 83
+  | "kont_eq_rdq_q3_slice_kib" => 84
+  | "kont_eq_rdq_addr_tag_admissible" => 85
+  | "kont_eq_rdq_single_read_mrow_loads" => 86
+  | "kont_eq_rdq_calm_surge_gdn_snapshot" => 87
+  | "kont_eq_rdq_recurrent_anchor_coherent" => 88
+  | "kont_eq_rdq_retained_refresh_admissible" => 89
+  | "kont_eq_rdq_layer_replace_budget" => 90
+  | "kont_eq_ttp_pyramid_budget_mib" => 91
+  | "kont_eq_ttp_tri_tier_partition_packed" => 92
+  | "kont_eq_ttp_row0_root_floor_q16" => 93
+  | "kont_eq_ttp_mode_a_full_1cb" => 94
+  | "kont_eq_ttp_spec_union_cap" => 95
+  | "kont_eq_ttp_q3q2_mma_admissible" => 96
+  | "kont_eq_ttp_q3q2_mma_reads" => 97
+  | "kont_eq_ttp_http_dflash_attach" => 98
+  | "kont_eq_ttp_lumi_shortlist_prewarm" => 99
+  | "kont_eq_zpr_pruner_calibrated_mbits" => 100
+  | "kont_eq_zpr_resident_dflash_regime" => 101
+  | "kont_eq_zpr_tau16_obs_valid" => 102
+  | "kont_eq_zpr_wide_horizon_probe" => 103
+  | "kont_eq_zpr_resident_coal_init_tau16" => 104
+  | "kont_eq_acp_spec_union_cap_pct" => 105
+  | "kont_eq_acp_resident_spec_floor_q16" => 106
+  | "kont_eq_acp_resident_tau_regime_stable" => 107
+  | "kont_eq_acp_sunk_cost_b2_admissible" => 108
+  | "kont_eq_pcs_t1_q3_atomic_swap" => 109
+  | "kont_eq_pcs_unbiased_tau16_milli" => 110
+  | "kont_eq_pcs_compact_draft_frspec_k" => 111
+  | "kont_eq_pcs_topic_shift_cal_reset" => 112
+  | "kont_eq_ebc_calm_backoff_wakeup" => 113
+  | "kont_eq_ebc_dual_sensor_poll_source" => 114
+  | "kont_eq_ebc_tap_prefill_pending" => 115
+  | "kont_eq_ebc_pruner_roofline_survivor" => 116
+  | "kont_eq_ebc_calibrated_sunk_cost_b2" => 117
+  | "kont_eq_ebc_resident_backoff_pause" => 118
+  | "kont_eq_cps_smooth_pyramid_budget_mib" => 119
+  | "kont_eq_cps_smooth_pyramid_full_cov" => 120
+  | "kont_eq_cps_smooth_pyramid_part_packed" => 121
+  | "kont_eq_cps_runner_asym_bkl_admit" => 122
+  | "kont_eq_cps_cooldown_skip_inc_admit" => 123
+  | "kont_eq_cps_q2_slab_mutation_guard" => 124
+  | "kont_eq_cps_shortlist_tau_prior_active" => 125
+  | "kont_eq_cps_slab_cert_kind_floor_rank" => 126
+  | "kont_eq_ssw_kmajor_db_admissible" => 127
+  | "kont_eq_ssw_kmajor_q40_narrow_admissible" => 128
+  | "kont_eq_ssw_superwave_coal_admissible" => 129
+  | "kont_eq_ssw_saturating_union_cap_pct" => 130
+  | "kont_eq_ssw_speculative_union_cap" => 131
+  | "kont_eq_ssw_conditional_survival_step" => 132
+  | "kont_eq_ssw_flat_tile_fill_width" => 133
+  | "kont_eq_ssw_dual_block_pass_mode" => 134
+  | "kont_eq_ssw_hybrid_tree_cap" => 135
+  | "kont_eq_ssw_router_amx_occupancy" => 136
+  | "kont_eq_ssw_wide_verify_pk32" => 137
+  | "kont_eq_ssw_compressed_cold_split_cnt" => 138
+  | "kont_eq_ssw_resident_sunk_rescue_width" => 139
+  | "kont_eq_hrs_q4gpu_min_batch" => 140
+  | "kont_eq_hrs_wks_admissible" => 141
+  | "kont_eq_hrs_fp16_amx_admissible" => 142
+  | "kont_eq_hrs_shannon_entropy_mbits" => 143
+  | "kont_eq_hrs_shannon_frspec_k" => 144
+  | "kont_eq_hrs_shannon_union_cap_pct" => 145
+  | "kont_eq_hrs_shannon_promote_blk" => 146
+  | _ => 0
+
+@[export kont_eq_eval_law_u64]
+def kontEqEvalLawU64 (lawId : UInt32) (args : ByteArray) : UInt64 :=
+  match lawId with
+  | 1 => kontEqResyncAction (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU8 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5)
+  | 2 => kontEqAdaptiveRootWidth (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU8 args 7)
+  | 3 => kontEqNeuralHorizonDepth (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4)
+  | 4 => kontEqAdaptiveScratchWidth (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5)
+  | 5 => kontEqEwmaUpdateBps (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2)
+  | 6 => kontEqCalibratorRegime (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2)
+  | 7 => kontEqSc3UnionCap (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4)
+  | 8 => kontEqQuotientPrefixAccept (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7) (oracleArgU64 args 8) (oracleArgU64 args 9)
+  | 9 => kontEqCoexistentBudgetAndQuantum (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7)
+  | 10 => kontEqLatentBellmanVerdict (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7) (oracleArgU64 args 8) (oracleArgU64 args 9) (oracleArgU64 args 10) (oracleArgU64 args 11) (oracleArgU64 args 12) (oracleArgU64 args 13) (oracleArgU64 args 14) (oracleArgU64 args 15) (oracleArgU64 args 16)
+  | 11 => kontEqSgptFaultDispatchMode (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2)
+  | 12 => kontEqCotTurnCompactionPlan (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4)
+  | 13 => kontEqPlasticityQuiescentCommitGate (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU8 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7) (oracleArgU64 args 8)
+  | 14 => kontEqL0MorphismAdmissible (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU8 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7) (oracleArgU64 args 8) (oracleArgU64 args 9)
+  | 15 => kontEqBucket3SplitMerkleSlabAdmitted (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU8 args 2) (oracleArgU8 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7) (oracleArgU64 args 8) (oracleArgU64 args 9) (oracleArgU64 args 10)
+  | 16 => kontEqBucket3PingpongTakeoverSelect (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3)
+  | 17 => kontEqBucket3FailoverReplayPlan (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU8 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7)
+  | 18 => kontEqBucket1HeterogeneousCartridgeVerdict (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU8 args 2) (oracleArgU8 args 3) (oracleArgU8 args 4) (oracleArgU8 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7) (oracleArgU64 args 8) (oracleArgU64 args 9) (oracleArgU64 args 10) (oracleArgU64 args 11)
+  | 19 => kontEqTargetedMarginMode (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3)
+  | 20 => kontEqCrossVocabSeqStep (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3)
+  | 21 => kontEqCrossVocabSeqVerdict (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3)
+  | 22 => kontEqFederatedL0PromotionAdmitted (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7) (oracleArgU64 args 8)
+  | 23 => kontEqTemplatePrefixAlignAction (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5)
+  | 24 => kontEqBucket3CutsetCadenceAction (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4)
+  | 25 => kontEqBucket3LeaseRetryAction (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5)
+  | 26 => kontEqLiveFederationBootAdmitted (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4)
+  | 27 => kontEqColdExpertTrimAction (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6)
+  | 28 => kontEqDaemonTier1VerifyAdmission (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5)
+  | 29 => kontEqBucket3CadenceTelemetryHealthy (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3)
+  | 30 => kontEqContentionBackoffTotalBudgetMs (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2)
+  | 31 => kontEqColdExpertTrimDispatchMode (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4)
+  | 32 => kontEqColdExpertStrideSelectedCount (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3)
+  | 33 => kontEqDelimitedGatewayPreGpuRoute (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU8 args 2) (oracleArgU8 args 3) (oracleArgU8 args 4) (oracleArgU8 args 5) (oracleArgU8 args 6) (oracleArgU8 args 7)
+  | 34 => kontEqDagDescDigestMatchAdmitted (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6)
+  | 35 => kontEqWorkerTier1ProbeAdmission (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU8 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7) (oracleArgU64 args 8)
+  | 36 => kontEqWorkerTrimSnapshotAccept (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7) (oracleArgU64 args 8)
+  | 37 => kontEqGatewayBucket3CadenceStep (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3)
+  | 38 => kontEqLumiBoundedRssPlanPack (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7) (oracleArgU64 args 8) (oracleArgU64 args 9) (oracleArgU64 args 10)
+  | 39 => kontEqLumiSlabReplaceAction (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU8 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7)
+  | 40 => kontEqLumiShannonExpertUtility (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4)
+  | 41 => kontEqHostOsProbeCacheAction (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4)
+  | 42 => kontEqOehAdaptiveEnvelopePack (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7) (oracleArgU64 args 8) (oracleArgU64 args 9) (oracleArgU64 args 10)
+  | 43 => kontEqOehOntologyResidencyAction (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU8 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7)
+  | 44 => kontEqOehContinuousHotReloadDecision (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU8 args 2) (oracleArgU8 args 3) (oracleArgU8 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7) (oracleArgU64 args 8) (oracleArgU64 args 9) (oracleArgU64 args 10) (oracleArgU64 args 11)
+  | 45 => kontEqOehOverlapAmortizationPack (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5)
+  | 46 => kontEqSsoSplitSurgeAdmissible (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU8 args 2) (oracleArgU8 args 3) (oracleArgU8 args 4) (oracleArgU8 args 5) (oracleArgU8 args 6) (oracleArgU8 args 7) (oracleArgU8 args 8) (oracleArgU64 args 9) (oracleArgU64 args 10) (oracleArgU64 args 11) (oracleArgU64 args 12) (oracleArgU64 args 13) (oracleArgU64 args 14) (oracleArgU64 args 15) (oracleArgU64 args 16)
+  | 47 => kontEqSsoLumiDeferEvict (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU8 args 2)
+  | 48 => kontEqSsoSessionLeasePack (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU8 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7) (oracleArgU64 args 8)
+  | 49 => kontEqSsoWaveUnionKibPerTok (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3)
+  | 50 => (kontEqSrmSurgeMtpTurnAdmissible (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU8 args 2) (oracleArgU8 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7) (oracleArgU64 args 8) (oracleArgU64 args 9) (oracleArgU64 args 10) (oracleArgU64 args 11)).toUInt64
+  | 51 => kontEqSrmDynamicMtpSlotAction (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU8 args 2) (oracleArgU8 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5)
+  | 52 => (kontEqSrmSurgeReplaceAdmissible (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU8 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7) (oracleArgU64 args 8) (oracleArgU64 args 9)).toUInt64
+  | 53 => (kontEqSrmT2ToSurgeBlitAdmissible (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7) (oracleArgU64 args 8) (oracleArgU64 args 9) (oracleArgU64 args 10)).toUInt64
+  | 54 => (kontEqEsdDflashLoadAdmissible (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6)).toUInt64
+  | 55 => (kontEqEsdFusedSurgeSingleCbAdmissible (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU8 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7) (oracleArgU64 args 8) (oracleArgU64 args 9)).toUInt64
+  | 56 => (kontEqEsdSurgeDflashFastpathAdmissible (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU8 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7) (oracleArgU64 args 8)).toUInt64
+  | 57 => kontEqEsdSurgeMtpRolloutCap (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6)
+  | 58 => (kontEqEsdMtpPreserveEwma (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3)).toUInt64
+  | 59 => kontEqEsdSurgeWorkingSetSlotTarget (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4)
+  | 60 => kontEqSwuCoalescedSpecFloor (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3)
+  | 61 => kontEqSwuSpecUnionCap (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6)
+  | 62 => (kontEqSwuLmheadTailFuse (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5)).toUInt64
+  | 63 => (kontEqSwuConcurrentDag (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU8 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5)).toUInt64
+  | 64 => kontEqSwuMidturnT2BlitAction (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU8 args 2) (oracleArgU8 args 3) (oracleArgU8 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7) (oracleArgU64 args 8) (oracleArgU64 args 9) (oracleArgU64 args 10) (oracleArgU64 args 11) (oracleArgU64 args 12) (oracleArgU64 args 13) (oracleArgU64 args 14) (oracleArgU64 args 15) (oracleArgU64 args 16) (oracleArgU64 args 17) (oracleArgU64 args 18)
+  | 65 => kontEqSwuWorkingSetSurgeTarget (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5)
+  | 66 => kontEqSwuPartialSurgeCertNext (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU8 args 2) (oracleArgU8 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7) (oracleArgU64 args 8)
+  | 67 => kontEqEqdDualTierPartition (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7)
+  | 68 => (kontEqEqdTaggedAddrAdmissible (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU64 args 2)).toUInt64
+  | 69 => kontEqEqdMidturnDualTierBlit (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU8 args 2) (oracleArgU8 args 3) (oracleArgU8 args 4) (oracleArgU8 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7) (oracleArgU64 args 8) (oracleArgU64 args 9) (oracleArgU64 args 10) (oracleArgU64 args 11) (oracleArgU64 args 12) (oracleArgU64 args 13) (oracleArgU64 args 14) (oracleArgU64 args 15) (oracleArgU64 args 16) (oracleArgU64 args 17) (oracleArgU64 args 18) (oracleArgU64 args 19) (oracleArgU64 args 20) (oracleArgU64 args 21) (oracleArgU64 args 22) (oracleArgU64 args 23)
+  | 70 => kontEqEqdRetainedSurgeResize (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5)
+  | 71 => kontEqEqdProtectedSpanCertNext (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU8 args 2) (oracleArgU8 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7) (oracleArgU64 args 8)
+  | 72 => kontEqEqdDualTierSpecUnionCap (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7)
+  | 73 => kontEqEqdSurgeRootFloorQ16 (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5)
+  | 74 => kontEqAqsWaterfillPartitionPacked (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7) (oracleArgU64 args 8)
+  | 75 => kontEqAqsT1EvictQ2Spill (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU8 args 2) (oracleArgU8 args 3) (oracleArgU8 args 4) (oracleArgU8 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7) (oracleArgU64 args 8) (oracleArgU64 args 9) (oracleArgU64 args 10) (oracleArgU64 args 11) (oracleArgU64 args 12) (oracleArgU64 args 13) (oracleArgU64 args 14) (oracleArgU64 args 15)
+  | 76 => kontEqAqsT1PromoteSource (oracleArgU8 args 0) (oracleArgU8 args 1)
+  | 77 => kontEqAqsPrunerEntropyFeed (oracleArgU8 args 0) (oracleArgU8 args 1)
+  | 78 => kontEqAqsSurgeDflashTransientMiss (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5)
+  | 79 => kontEqAqsQ2Half2MagicSignedOff (oracleArgU64 args 0)
+  | 80 => kontEqAqsSplitGuQ2SliceKib (oracleArgU64 args 0) (oracleArgU64 args 1)
+  | 81 => kontEqAqsSplitIndBit63Admissible (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU8 args 2) (oracleArgU8 args 3) (oracleArgU64 args 4)
+  | 82 => kontEqRdqTierPartitionPacked (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7) (oracleArgU64 args 8) (oracleArgU64 args 9) (oracleArgU64 args 10)
+  | 83 => kontEqRdqQ3Half2MagicOffset (oracleArgU64 args 0)
+  | 84 => kontEqRdqQ3SliceKib (oracleArgU64 args 0) (oracleArgU64 args 1)
+  | 85 => kontEqRdqAddrTagAdmissible (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4)
+  | 86 => kontEqRdqSingleReadMrowLoads (oracleArgU64 args 0)
+  | 87 => kontEqRdqCalmSurgeGdnSnapshot (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4)
+  | 88 => kontEqRdqRecurrentAnchorCoherent (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU8 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6)
+  | 89 => kontEqRdqRetainedRefreshAdmissible (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3)
+  | 90 => kontEqRdqLayerReplaceBudget (oracleArgU64 args 0)
+  | 91 => kontEqTtpPyramidBudgetMib (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7) (oracleArgU64 args 8) (oracleArgU64 args 9) (oracleArgU64 args 10) (oracleArgU64 args 11) (oracleArgU64 args 12)
+  | 92 => kontEqTtpTriTierPartitionPacked (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7) (oracleArgU64 args 8) (oracleArgU64 args 9) (oracleArgU64 args 10)
+  | 93 => kontEqTtpRow0RootFloorQ16 (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5)
+  | 94 => kontEqTtpModeAFull1cb (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6)
+  | 95 => kontEqTtpSpecUnionCap (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7) (oracleArgU64 args 8)
+  | 96 => kontEqTtpQ3Q2MmaAdmissible (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2)
+  | 97 => kontEqTtpQ3Q2MmaReads (oracleArgU64 args 0)
+  | 98 => kontEqTtpHttpDflashAttach (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU8 args 2) (oracleArgU8 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5)
+  | 99 => kontEqTtpLumiShortlistPrewarm (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU8 args 2) (oracleArgU8 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7)
+  | 100 => kontEqZprPrunerCalibratedMbits (oracleArgU8 args 0) (oracleArgU64 args 1)
+  | 101 => kontEqZprResidentDflashRegime (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU8 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5)
+  | 102 => kontEqZprTau16ObsValid (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3)
+  | 103 => kontEqZprWideHorizonProbe (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU8 args 2) (oracleArgU64 args 3) (oracleArgU8 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7)
+  | 104 => kontEqZprResidentCoalInitTau16 (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3)
+  | 105 => kontEqAcpSpecUnionCapPct (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU8 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4)
+  | 106 => kontEqAcpResidentSpecFloorQ16 (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3)
+  | 107 => kontEqAcpResidentTauRegimeStable (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU8 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5)
+  | 108 => kontEqAcpSunkCostB2Admissible (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5)
+  | 109 => kontEqPcsT1Q3AtomicSwap (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU8 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU8 args 6) (oracleArgU8 args 7) (oracleArgU8 args 8) (oracleArgU64 args 9) (oracleArgU64 args 10) (oracleArgU8 args 11) (oracleArgU64 args 12) (oracleArgU8 args 13)
+  | 110 => kontEqPcsUnbiasedTau16Milli (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3)
+  | 111 => kontEqPcsCompactDraftFrspecK (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3)
+  | 112 => kontEqPcsTopicShiftCalReset (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2)
+  | 113 => (kontEqEbcCalmBackoffWakeup (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU8 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4)).toUInt64
+  | 114 => kontEqEbcDualSensorPollSource (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3)
+  | 115 => (kontEqEbcTapPrefillPending (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU8 args 2)).toUInt64
+  | 116 => (kontEqEbcPrunerRooflineSurvivor (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2)).toUInt64
+  | 117 => (kontEqEbcCalibratedSunkCostB2 (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6)).toUInt64
+  | 118 => kontEqEbcResidentBackoffPause (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2)
+  | 119 => kontEqCpsSmoothPyramidBudgetMib (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7) (oracleArgU64 args 8) (oracleArgU64 args 9) (oracleArgU64 args 10) (oracleArgU64 args 11) (oracleArgU64 args 12)
+  | 120 => (kontEqCpsSmoothPyramidFullCov (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7)).toUInt64
+  | 121 => kontEqCpsSmoothPyramidPartPacked (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7) (oracleArgU64 args 8) (oracleArgU64 args 9) (oracleArgU64 args 10)
+  | 122 => (kontEqCpsRunnerAsymBklAdmit (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU8 args 2) (oracleArgU8 args 3) (oracleArgU8 args 4) (oracleArgU64 args 5)).toUInt64
+  | 123 => (kontEqCpsCooldownSkipIncAdmit (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU8 args 2) (oracleArgU8 args 3) (oracleArgU8 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6)).toUInt64
+  | 124 => kontEqCpsQ2SlabMutationGuard (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU8 args 4) (oracleArgU8 args 5)
+  | 125 => (kontEqCpsShortlistTauPriorActive (oracleArgU64 args 0) (oracleArgU8 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3)).toUInt64
+  | 126 => kontEqCpsSlabCertKindFloorRank (oracleArgU64 args 0) (oracleArgU64 args 1)
+  | 127 => (kontEqSswKmajorDbAdmissible (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2)).toUInt64
+  | 128 => (kontEqSswKmajorQ40NarrowAdmissible (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2)).toUInt64
+  | 129 => (kontEqSswSuperwaveCoalAdmissible (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4)).toUInt64
+  | 130 => kontEqSswSaturatingUnionCapPct (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU8 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4)
+  | 131 => kontEqSswSpeculativeUnionCap (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5)
+  | 132 => kontEqSswConditionalSurvivalStep (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU8 args 5)
+  | 133 => kontEqSswFlatTileFillWidth (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7)
+  | 134 => kontEqSswDualBlockPassMode (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7) (oracleArgU64 args 8) (oracleArgU64 args 9) (oracleArgU64 args 10) (oracleArgU64 args 11)
+  | 135 => kontEqSswHybridTreeCap (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4)
+  | 136 => (kontEqSswRouterAmxOccupancy (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2)).toUInt64
+  | 137 => (kontEqSswWideVerifyPk32 (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4)).toUInt64
+  | 138 => kontEqSswCompressedColdSplitCnt (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU8 args 2) (oracleArgU64 args 3)
+  | 139 => kontEqSswResidentSunkRescueWidth (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7) (oracleArgU64 args 8)
+  | 140 => kontEqHrsQ4gpuMinBatch (oracleArgU8 args 0) (oracleArgU8 args 1)
+  | 141 => (kontEqHrsWksAdmissible (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2)).toUInt64
+  | 142 => (kontEqHrsFp16AmxAdmissible (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU8 args 2)).toUInt64
+  | 143 => kontEqHrsShannonEntropyMbits (oracleArgU64 args 0) (oracleArgU64 args 1)
+  | 144 => kontEqHrsShannonFrspecK (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4)
+  | 145 => kontEqHrsShannonUnionCapPct (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU8 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4)
+  | 146 => kontEqHrsShannonPromoteBlk (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5)
+  | _ => 0xFFFFFFFFFFFFFFFF
 
 end BeyondTransformerEdvm.DomainEquivalenceOracle

@@ -9,7 +9,7 @@ weakLeanArgs = ["-j2", "-M2048"]
 [[require]]
 name = "LeanPoo"
 git = "https://github.com/tao3k/lean-poo.git"
-rev = "b9463a8592ac171cc141aca2a5161d9307f9d59e"
+rev = "0882b0a1bd3d7e80ea321ecc629b0af64ba6631f"
 
 [[lean_lib]]
 name = "DomainEquivalenceOracle"
@@ -45,5 +45,6 @@ roots = [
   "BeyondTransformerEdvm.DualChannelClosCoherenceAndDflashTicketLaw",
   "BeyondTransformerEdvm.EdvmControlPlaneSafetyAndRefutationLaw",
   "BeyondTransformerEdvm.SingleStreamSuperwaveRooflineLaw",
+  "BeyondTransformerEdvm.HardwareRooflineAndShannonBreakthroughLaw",
   "BeyondTransformerEdvm.DomainEquivalenceOracle"
 ]

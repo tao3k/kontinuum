@@ -525,6 +525,12 @@
                            (not (memv tk e.oov-pending-rev)))
                   (set! e.oov-pending-rev (cons tk e.oov-pending-rev))
                   (set! added (fx+ added 1)))))
+            (if (fx> added 0)
+              (begin
+                (set! e.recent-oov-waves 4)
+                (set! e.active-k-fr-draft e.K-fr-draft))
+              (when (fx> e.recent-oov-waves 0)
+                (set! e.recent-oov-waves (fx- e.recent-oov-waves 1))))
             (let ((pcnt (length e.oov-pending-rev))
                   (pf-act? (or e.prefetch-valid? (fx>= e.prefetch-tk 0))))
               ;; Tile-sliced tail repack (`BatchShortlistDecouplingAndIncrementalFrspecTailLaw.lean`):

@@ -35,6 +35,8 @@
                  host-memory-telemetry-kernel-pressure-level)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/residency-stratum-policy
                  wavefront-scale-invariant-arena-admissible?)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/hardware-roofline-shannon-policy
+                 q4gpu-arena-effective-min-batch)
         (only-in "device-program.ss" gpu-prog-has-recurrent? gpu-program-has-moe?)
         (only-in "pre-wired-expert-slab-driver.ss"
                  pre-wired-expert-slab-driver-for-prog
@@ -151,7 +153,7 @@
          (inram?   (and has-moe?
                         (let ((pdrv (pre-wired-expert-slab-driver-for-prog prog)))
                           (and pdrv (pre-wired-expert-slab-driver-inram-strided? pdrv)))))
-         (q4-min-b (wave-gov-q4gpu-arena-min-batch has-rec? has-moe?))
+         (q4-min-b (q4gpu-arena-effective-min-batch has-rec? has-moe?))
          (est-b    (if (and prog (or (not has-moe?) inram?)) (q4gpu-arena-estimate-bytes prog) 0))
          (est-mb   (quotient (+ est-b 1048575) 1048576))
          (tel-ar   (host-os-detailed-memory-telemetry))
@@ -236,7 +238,7 @@
            (inram?   (and has-moe?
                           (let ((pdrv (pre-wired-expert-slab-driver-for-prog prog)))
                             (and pdrv (pre-wired-expert-slab-driver-inram-strided? pdrv)))))
-           (q4-min-b (wave-gov-q4gpu-arena-min-batch has-rec? has-moe?))
+           (q4-min-b (q4gpu-arena-effective-min-batch has-rec? has-moe?))
            (has-q4?  (and (vector? st.q4gpu-entry) #t))
            (est-b    (if (and prog (or (not has-moe?) inram?) (not has-q4?))
                        (q4gpu-arena-estimate-bytes prog) 0))

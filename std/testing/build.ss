@@ -10,7 +10,9 @@
   (.o spec:
       '("scenario-suite-contract"
         "scenario-suite-fixture"
+        "scenario-suite-report"
         "scenario-suite-runner"
+        "lean-equivalence-oracle"
         "semantic-judge"
         "types"
         "property-bench"

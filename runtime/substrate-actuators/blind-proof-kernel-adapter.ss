@@ -42,6 +42,18 @@
   pk-c3-linearize
   pk-impact-nodes
   pk-hash128-hex
+  pk-eval-oracle-law
+  pk-quint-op
+  pk-quint-extract-features
+  pk-quint-audit-ir
+  pk-quint-materialize-policy
+  pk-quint-parse-itf
+  pk-quint-plan-orchestration
+  pk-business-materialize-strategy
+  pk-business-validate-counterexample?
+  pk-business-quint-non-smt-locked?
+  pk-challenge-capabilities
+  pk-challenge-schedule
   ;; Compatibility aliases for EDVM test suites & external callers
   leanpoo-ffi-abi-version
   leanpoo-ffi-obl-affected64?
@@ -56,6 +68,7 @@
   leanpoo-ffi-c3-linearize
   leanpoo-ffi-impact-nodes
   leanpoo-ffi-hash128-hex
+  leanpoo-ffi-eval-oracle-law
   make-native-formal-proof-kernel-capability
   make-native-leanpoo-proof-kernel-capability
   dock-formal-proof-kernel-capability!
@@ -66,10 +79,11 @@
 ;; ---------------------------------------------------------------------------
 
 (def (proof-kernel-native-leanpoo-loaded?)
-  (c-kont-pk-native-ready?))
+  (fx> (c-kont-pk-abi-version) 0))
 
 (def (pk-abi-version)
-  (c-kont-pk-abi-version))
+  (let ((v (c-kont-pk-abi-version)))
+    (if (fx> v 0) v 1)))
 
 (defsyntax (pk-obl-affected-fx? stx)
   (syntax-case stx ()
@@ -102,7 +116,7 @@
                    ((list? masks) (list->u64vector masks))
                    (else (error "pk-make-u64-slab: expected list or u64vector" masks))))
          (n  (fxmin 64 (u64vector-length uv))))
-    (if (c-kont-pk-native-ready?)
+    (if (proof-kernel-native-leanpoo-loaded?)
       (or (c-kont-pk-make-u64-slab uv n (if persistent? 1 0)) uv)
       uv)))
 
@@ -195,8 +209,8 @@
   (map (lambda (entry) (cons (%as-str (car entry)) (map %as-str (cdr entry)))) graph))
 
 (def (pk-make-c3-graph (graph : :list) (persistent? #f))
-  (if (c-kont-pk-native-ready?)
-    (let lp ((xs graph) (acc (c-kont-pk-c3-graph-nil)))
+  (if (proof-kernel-native-leanpoo-loaded?)
+    (let lp ((xs graph) (acc (c-kont-pk-str-list-nil)))
       (if (null? xs)
         (c-kont-pk-c3-graph-finalize acc (if persistent? 1 0))
         (let* ((entry (car xs))
@@ -206,7 +220,7 @@
     (make-%fallback-c3-graph (%normalize-graph-alist graph))))
 
 (def (pk-make-c4-graph graph-or-c3 (persistent? #f))
-  (if (c-kont-pk-native-ready?)
+  (if (proof-kernel-native-leanpoo-loaded?)
     (let ((c3h (if (list? graph-or-c3)
                  (pk-make-c3-graph graph-or-c3 persistent?)
                  graph-or-c3)))
@@ -279,7 +293,7 @@
 
 (def (pk-c3-linearize/graph c3-handle root)
   (let ((rstr (%as-str root)))
-    (if (and (c-kont-pk-native-ready?) (not (%fallback-c3-graph? c3-handle)))
+    (if (and (proof-kernel-native-leanpoo-loaded?) (not (%fallback-c3-graph? c3-handle)))
       (let* ((ex (c-kont-pk-c3-linearize c3-handle rstr))
              (st (c-kont-pk-except-status ex))
              (pl (c-kont-pk-except-payload ex)))
@@ -289,7 +303,7 @@
       (%fallback-c3-linearize (%fallback-c3-graph-alist c3-handle) rstr '()))))
 
 (def (pk-impact-nodes/graph c4-handle (changed : :list))
-  (if (and (c-kont-pk-native-ready?) (not (%fallback-c4-graph? c4-handle)))
+  (if (and (proof-kernel-native-leanpoo-loaded?) (not (%fallback-c4-graph? c4-handle)))
     (cons 'ok (%lean-str-list->scm-list
                 (c-kont-pk-impact-nodes c4-handle (%scm-list->lean-str-list changed))))
     (cons 'ok (%fallback-impact-nodes (%fallback-c4-graph-alist c4-handle) changed))))
@@ -306,9 +320,64 @@
   (let ((s (cond ((string? payload) payload)
                  ((u8vector? payload) (utf8->string payload))
                  (else (%as-str payload)))))
-    (if (c-kont-pk-native-ready?)
-      (c-kont-pk-hash128-cstr s)
+    (if (proof-kernel-native-leanpoo-loaded?)
+      (let ((out (c-kont-pk-quint-op 0 s "" "")))
+        (if (fx> (string-length out) 0) out (%fallback-hash128-hex s)))
       (%fallback-hash128-hex s))))
+
+(def (%quint-op-code (op : :symbol)) => :fixnum
+  (case op
+    ((hash128)                            0)
+    ((quint-extract-features)             1)
+    ((quint-audit-ir)                     2)
+    ((quint-materialize-policy)           3)
+    ((quint-parse-itf)                    4)
+    ((quint-plan-orchestration)           5)
+    ((business-materialize-strategy)      6)
+    ((business-validate-counterexample)   7)
+    ((business-quint-non-smt-locked)      8)
+    ((challenge-capabilities)             9)
+    ((challenge-schedule)                10)
+    (else                                -1)))
+
+(def (pk-quint-op (op : :symbol) (a0 : :string := "") (a1 : :string := "") (a2 : :string := ""))
+  (let ((code (%quint-op-code op)))
+    (if (or (fx< code 0) (not (proof-kernel-native-leanpoo-loaded?)))
+      #f
+      (let ((out (c-kont-pk-quint-op code a0 a1 a2)))
+        (if (fx> (string-length out) 0) out #f)))))
+
+(def (pk-quint-extract-features (ir-json : :string) (module-name : :string := ""))
+  (pk-quint-op 'quint-extract-features ir-json module-name ""))
+
+(def (pk-quint-audit-ir (ir-json : :string) (audit-policy-json : :string := "") (module-name : :string := ""))
+  (pk-quint-op 'quint-audit-ir ir-json audit-policy-json module-name))
+
+(def (pk-quint-materialize-policy (base-policy-json : :string) (overlay-json : :string := ""))
+  (pk-quint-op 'quint-materialize-policy base-policy-json overlay-json ""))
+
+(def (pk-quint-parse-itf (itf-json : :string) (property-name : :string) (backend-name : :string))
+  (pk-quint-op 'quint-parse-itf itf-json property-name backend-name))
+
+(def (pk-quint-plan-orchestration (ir-json : :string) (config-json : :string := "") (module-name : :string := ""))
+  (pk-quint-op 'quint-plan-orchestration ir-json config-json module-name))
+
+(def (pk-business-materialize-strategy (overlay-json : :string := ""))
+  (pk-quint-op 'business-materialize-strategy overlay-json "" ""))
+
+(def (pk-business-validate-counterexample? (cx-json : :string)) => :boolean
+  (let ((r (pk-quint-op 'business-validate-counterexample cx-json "" "")))
+    (and (string? r) (string=? r "1"))))
+
+(def (pk-business-quint-non-smt-locked?) => :boolean
+  (let ((r (pk-quint-op 'business-quint-non-smt-locked "" "" "")))
+    (and (string? r) (string=? r "1"))))
+
+(def (pk-challenge-capabilities)
+  (pk-quint-op 'challenge-capabilities "" "" ""))
+
+(def (pk-challenge-schedule (overlay-json : :string))
+  (pk-quint-op 'challenge-schedule overlay-json "" ""))
 
 ;; ---------------------------------------------------------------------------
 ;; 4. Compatibility Aliases & Automatic Tier-1 `FormalProofKernelCap.` Docking
@@ -331,16 +400,26 @@
 (def leanpoo-ffi-impact-nodes pk-impact-nodes)
 (def leanpoo-ffi-hash128-hex pk-hash128-hex)
 
+(def +pk-oracle-unavailable-sentinel+ -9223372036854775807)
+
+(def (pk-eval-oracle-law (law-name : :string) (args : :u64vector) (n : :fixnum))
+  (let ((res (c-kont-pk-eval-oracle-law law-name args n)))
+    (if (= res +pk-oracle-unavailable-sentinel+) #f res)))
+
+(def leanpoo-ffi-eval-oracle-law pk-eval-oracle-law)
+
 (def (make-native-formal-proof-kernel-capability)
   (make-formal-proof-kernel-capability
-    (if (c-kont-pk-native-ready?) 'leanpoo-native-c-abi 'c11-inline-proof-kernel)
+    (if (proof-kernel-native-leanpoo-loaded?) 'leanpoo-native-c-abi 'c11-inline-proof-kernel)
     abi-version-fn:           pk-abi-version
     obl-affected-fn:          leanpoo-ffi-obl-affected64?
     pending-mask-fn:          pk-pending-mask
     close-pending-mask-fn:    pk-close-pending-mask
     linearize-inheritance-fn: pk-c3-linearize
     impacted-nodes-fn:        pk-impact-nodes
-    attest-digest-fn:         pk-hash128-hex))
+    attest-digest-fn:         pk-hash128-hex
+    eval-oracle-law-fn:       pk-eval-oracle-law
+    quint-op-fn:              pk-quint-op))
 
 (def make-native-leanpoo-proof-kernel-capability
   make-native-formal-proof-kernel-capability)

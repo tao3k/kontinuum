@@ -54,8 +54,9 @@
                  acp-speculative-union-cap
                  acp-resident-spec-floor-q16)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/superwave-roofline-policy
-                 superwave-saturating-union-cap-pct
                  superwave-speculative-union-cap)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/hardware-roofline-shannon-policy
+                 shannon-roofline-union-cap-pct)
         (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.)
         (only-in :tao3k/kontinuum/runtime/config/active-snapshot active-headroom-bkl-single-cb-min-cap-pct)
         (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy
@@ -340,7 +341,7 @@
                          min-live))
          (def live-h   (:- (current-fused-ind-live-h-mbits) :fixnum))
          (def ad-pct   (if full-cov?
-                         (superwave-saturating-union-cap-pct
+                         (shannon-roofline-union-cap-pct
                            B ck-rk (fx>= live-h 0) (fxmax 0 live-h) (wavefront-inram-effective-union-cap-pct))
                          (wavefront-inram-mi-preserving-union-cap-pct
                            B ck-rk (fx>= live-h 0) (fxmax 0 live-h) (wavefront-inram-effective-union-cap-pct))))

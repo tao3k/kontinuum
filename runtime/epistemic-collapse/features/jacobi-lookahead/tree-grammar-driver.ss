@@ -516,15 +516,21 @@
                                               (tp (dflash-block-engine-taps df))
                                               (q4-bid (dflash-block-engine-fr-q4gpu-bid df))
                                               (k-drf  (dflash-block-engine-K-fr-draft df))
+                                              (k-eff  (dflash-engine-active-frspec-k
+                                                        df crk
+                                                        (if (pre-wired-expert-slab-driver? pdrv-r)
+                                                          (pre-wired-expert-slab-driver-live-entropy-mbits pdrv-r)
+                                                          -1)))
                                               (use-q4-sl? (and (fx= (eagle-hidden-taps-lm-dtype tp) 2)
                                                                (fx>= q4-bid 0)
                                                                (fx>= k-drf 65536)
+                                                               (fx>= k-eff 16384)
                                                                (fx>= eff-vn 2)
                                                                (fx<= eff-vn 32))))
                                          (dynamic-wind
                                            (lambda ()
                                              (if use-q4-sl?
-                                               (graph-tape-set-shortlist! tenc (dflash-block-engine-frspec-ids-bid df) k-drf q4-bid k-drf)
+                                               (graph-tape-set-shortlist! tenc (dflash-block-engine-frspec-ids-bid df) k-eff q4-bid k-eff)
                                                (graph-tape-set-shortlist! tenc (dflash-block-engine-frspec-ids-bid df) (dflash-block-engine-K-fr df))))
                                            (lambda ()
                                              (jacobi-device-exec-wave!

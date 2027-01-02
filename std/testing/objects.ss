@@ -26,6 +26,7 @@
         "operator-bench.ss"
         "scenario-suite-contract.ss"
         "scenario-suite-runner.ss"
+        "lean-equivalence-oracle.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-displayln))
 
 (export
@@ -34,6 +35,7 @@
   (import: "operator-bench.ss")
   (import: "scenario-suite-contract.ss")
   (import: "scenario-suite-runner.ss")
+  (import: "lean-equivalence-oracle.ss")
   AlgorithmVerificationSpec.
   AlgorithmVerificationObjectsContract.
   algorithm-verification-objects-sealed?

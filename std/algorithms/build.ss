@@ -167,6 +167,7 @@
         "lowmem-energy-store"
         "lowmem-keyless-folding"
         "lowmem-pingpong-stream"
+        "margin-certified-depth-exit-codec"
         "margin-certified-depth-exit"
         "moe-spine-shaper"
         "ngram-engram"

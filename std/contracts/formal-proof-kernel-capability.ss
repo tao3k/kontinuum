@@ -45,7 +45,18 @@
   formal-proof-kernel-close-pending-mask
   formal-proof-kernel-linearize-inheritance
   formal-proof-kernel-impacted-nodes
-  formal-proof-kernel-attest-digest)
+  formal-proof-kernel-attest-digest
+  formal-proof-kernel-eval-oracle-law
+  formal-proof-kernel-quint-extract-features
+  formal-proof-kernel-quint-audit-ir
+  formal-proof-kernel-quint-materialize-policy
+  formal-proof-kernel-quint-parse-itf
+  formal-proof-kernel-quint-plan-orchestration
+  formal-proof-kernel-business-materialize-strategy
+  formal-proof-kernel-business-validate-counterexample?
+  formal-proof-kernel-business-quint-non-smt-locked?
+  formal-proof-kernel-challenge-capabilities
+  formal-proof-kernel-challenge-schedule)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -56,7 +67,9 @@
                 close-pending-mask-fn:    [ProcedureType]
                 linearize-inheritance-fn: [ProcedureType]
                 impacted-nodes-fn:        [ProcedureType]
-                attest-digest-fn:         [ProcedureType])
+                attest-digest-fn:         [ProcedureType]
+                eval-oracle-law-fn:       [ProcedureType]
+                quint-op-fn:              [ProcedureType])
         CapabilitySliceContract))
 
 (.def (FormalProofKernelCap. self [CapabilitySliceBase.])
@@ -81,7 +94,9 @@
    (close-fn : :procedure)
    (lin-fn   : :procedure)
    (imp-fn   : :procedure)
-   (dig-fn   : :procedure))
+   (dig-fn   : :procedure)
+   (eval-fn  : :procedure)
+   (qop-fn   : :procedure))
   final: #t)
 
 (def %global-pk-vtable-box (make-atomic-box #f))
@@ -92,6 +107,12 @@
     (not (fx= 0 (fxand dep touched)))
     (not (= 0 (bitwise-and dep touched)))))
 
+(def (%default-eval-oracle-law _law-name _args _n)
+  #f)
+
+(def (%default-quint-op _op _a0 _a1 _a2)
+  #f)
+
 (def (%extract-pk-vtable cap) => %pk-fast-vtable
   (make-%pk-fast-vtable
     cap
@@ -101,7 +122,9 @@
     (.@ cap close-pending-mask-fn)
     (.@ cap linearize-inheritance-fn)
     (.@ cap impacted-nodes-fn)
-    (.@ cap attest-digest-fn)))
+    (.@ cap attest-digest-fn)
+    (.@ cap eval-oracle-law-fn)
+    (.@ cap quint-op-fn)))
 
 (def (make-formal-proof-kernel-capability
        (id : :symbol)
@@ -111,7 +134,9 @@
        close-pending-mask-fn:    (close-fn : :procedure)
        linearize-inheritance-fn: (lin-fn : :procedure)
        impacted-nodes-fn:        (imp-fn : :procedure)
-       attest-digest-fn:         (dig-fn : :procedure))
+       attest-digest-fn:         (dig-fn : :procedure)
+       eval-oracle-law-fn:       (eval-fn : :procedure := %default-eval-oracle-law)
+       quint-op-fn:              (qop-fn : :procedure := %default-quint-op))
   (let ((cap (.mix (.o provider-id:              id
                        registered?:              #t
                        abi-version-fn:           abi-fn
@@ -120,7 +145,9 @@
                        close-pending-mask-fn:    close-fn
                        linearize-inheritance-fn: lin-fn
                        impacted-nodes-fn:        imp-fn
-                       attest-digest-fn:         dig-fn)
+                       attest-digest-fn:         dig-fn
+                       eval-oracle-law-fn:       eval-fn
+                       quint-op-fn:              qop-fn)
                    FormalProofKernelCap.)))
     (.call cap .validate!)
     cap))
@@ -204,3 +231,45 @@
   (let ((vt (%require-pk-vtable 'formal-proof-kernel-attest-digest)))
     (using (v vt :- %pk-fast-vtable)
       (v.dig-fn payload))))
+
+(def (formal-proof-kernel-eval-oracle-law (law-name : :string) (args : :u64vector) (n : :fixnum))
+  (let ((vt (%require-pk-vtable 'formal-proof-kernel-eval-oracle-law)))
+    (using (v vt :- %pk-fast-vtable)
+      (v.eval-fn law-name args n))))
+
+(def (%call-pk-quint-op caller (op : :symbol) (a0 : :string) (a1 : :string) (a2 : :string))
+  (let ((vt (%require-pk-vtable caller)))
+    (using (v vt :- %pk-fast-vtable)
+      (v.qop-fn op a0 a1 a2))))
+
+(def (formal-proof-kernel-quint-extract-features (ir-json : :string) (module-name : :string := ""))
+  (%call-pk-quint-op 'formal-proof-kernel-quint-extract-features 'quint-extract-features ir-json module-name ""))
+
+(def (formal-proof-kernel-quint-audit-ir (ir-json : :string) (audit-policy-json : :string := "") (module-name : :string := ""))
+  (%call-pk-quint-op 'formal-proof-kernel-quint-audit-ir 'quint-audit-ir ir-json audit-policy-json module-name))
+
+(def (formal-proof-kernel-quint-materialize-policy (base-policy-json : :string) (overlay-json : :string := ""))
+  (%call-pk-quint-op 'formal-proof-kernel-quint-materialize-policy 'quint-materialize-policy base-policy-json overlay-json ""))
+
+(def (formal-proof-kernel-quint-parse-itf (itf-json : :string) (property-name : :string) (backend-name : :string))
+  (%call-pk-quint-op 'formal-proof-kernel-quint-parse-itf 'quint-parse-itf itf-json property-name backend-name))
+
+(def (formal-proof-kernel-quint-plan-orchestration (ir-json : :string) (config-json : :string := "") (module-name : :string := ""))
+  (%call-pk-quint-op 'formal-proof-kernel-quint-plan-orchestration 'quint-plan-orchestration ir-json config-json module-name))
+
+(def (formal-proof-kernel-business-materialize-strategy (overlay-json : :string := ""))
+  (%call-pk-quint-op 'formal-proof-kernel-business-materialize-strategy 'business-materialize-strategy overlay-json "" ""))
+
+(def (formal-proof-kernel-business-validate-counterexample? (cx-json : :string)) => :boolean
+  (let ((r (%call-pk-quint-op 'formal-proof-kernel-business-validate-counterexample? 'business-validate-counterexample cx-json "" "")))
+    (and (string? r) (string=? r "1"))))
+
+(def (formal-proof-kernel-business-quint-non-smt-locked?) => :boolean
+  (let ((r (%call-pk-quint-op 'formal-proof-kernel-business-quint-non-smt-locked? 'business-quint-non-smt-locked "" "" "")))
+    (and (string? r) (string=? r "1"))))
+
+(def (formal-proof-kernel-challenge-capabilities)
+  (%call-pk-quint-op 'formal-proof-kernel-challenge-capabilities 'challenge-capabilities "" "" ""))
+
+(def (formal-proof-kernel-challenge-schedule (overlay-json : :string))
+  (%call-pk-quint-op 'formal-proof-kernel-challenge-schedule 'challenge-schedule overlay-json "" ""))

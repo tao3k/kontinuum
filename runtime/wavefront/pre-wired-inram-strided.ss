@@ -44,8 +44,10 @@
                  acp-speculative-union-cap
                  acp-resident-spec-floor-q16)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/superwave-roofline-policy
-                 superwave-saturating-union-cap-pct
                  superwave-speculative-union-cap)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/hardware-roofline-shannon-policy
+                 fp16-amx-speculative-admissible?
+                 shannon-roofline-union-cap-pct)
         "device-program.ss"
         "graph-dispatch-encoder.ss"
         "expert-slab-coalesced-ind.ss"
@@ -178,7 +180,16 @@
        (lay-K-fn : :procedure) (lay-act-fn : :procedure)
        (allow-coal? : :boolean := #t)
        (u-cap : :fixnum := 0)
-       (ext-nd : :fixnum := 0))
+       (ext-nd : :fixnum := 0)
+       (allow-fp16? : :boolean := #f))
+  (def prev-st (graph-tape-rewriter-subtags enc))
+  (def prev-f16 (and (pair? prev-st) (assq 'fp16-amx prev-st)))
+  (dynamic-wind
+    (lambda ()
+      (if allow-fp16?
+        (graph-tape-set-rewriter-subtag! enc 'fp16-amx #t)
+        (graph-tape-clear-rewriter-subtag! enc 'fp16-amx)))
+    (lambda ()
   (def m    (vector-length lvec))
   (def sp?  (pre-wired-inram-strided-ctx-split-gu? ctx))
   (def su   (and sp? (:- (pre-wired-inram-strided-ctx-stg-up ctx) pre-wired-split-up-staging)))
@@ -259,7 +270,7 @@
                       (s32vector-ref gbufs li) (s32vector-ref dbufs li) (s32vector-ref wbufs li) h-mf
                       (:- (lay-b-hm-fn lay) :fixnum) (:- (lay-b-ids-fn lay) :fixnum)
                       (:- (lay-b-w-fn lay) :fixnum) (:- (lay-b-act-fn lay) :fixnum) (:- (lay-b-ym-fn lay) :fixnum)
-                      u-cap))
+                      u-cap #f allow-fp16?))
                   (%record-coal-moe-dag! dnodes c0 h-ids h-tw h-hm h-ma h-ym h-wb h-mf
                     (%h-dev (expert-slab-coal-ind-state-coal-meta-buf cs))
                     (%h-dev (expert-slab-coal-ind-state-bk-valid-buf cs))
@@ -283,6 +294,10 @@
           (if (and ok-t? ckey)
             (%finalize-ind-cache-entry! ctx enc ht ckey u dnodes cur p0 p1)
             (values u cur)))))))
+    (lambda ()
+      (if prev-f16
+        (graph-tape-set-rewriter-subtag! enc 'fp16-amx (cdr prev-f16))
+        (graph-tape-clear-rewriter-subtag! enc 'fp16-amx)))))
 
 ;; Pure CPU-only `ind-cache` closure (`ZERO` GPU submits, `ZERO` KV mutations):
 ;; pre-populates 1-CB indirect/coalesced templates across active widths & horizons.
@@ -343,7 +358,8 @@
                         (def base-pct (wavefront-inram-effective-union-cap-pct))
                         (def (cap-for armed? h-mb)
                           (superwave-speculative-union-cap wu? fl-spec B K E0
-                            (superwave-saturating-union-cap-pct B ck-rank armed? h-mb base-pct)))
+                            (shannon-roofline-union-cap-pct B ck-rank armed? h-mb base-pct)))
+                        (def allow-f16? (fp16-amx-speculative-admissible? ck-rank B #f))
                         (def u-hi (cap-for #f 0))
                         (def u-md (cap-for #t 2000))
                         (def u-lo (cap-for #t 500))
@@ -361,7 +377,7 @@
                               c prog enc s lvec op-start op-end B pos0 lm? akb fl-root fl-spec kmin
                               lay-idx-fn lay-gu-op-fn lay-merge-lo-fn lay-b-hm-fn lay-b-ids-fn lay-b-w-fn
                               lay-b-act-fn lay-b-ym-fn lay-H-fn lay-ffe-fn lay-E-fn lay-K-fn lay-act-fn
-                              use-coal-b? u-cap 0)
+                              use-coal-b? u-cap 0 allow-f16?)
                             (set! n (fx+ n 1)))
                           u-caps)))
                     certs))))
@@ -382,7 +398,8 @@
        (lay-H-fn : :procedure) (lay-ffe-fn : :procedure) (lay-E-fn : :procedure)
        (lay-K-fn : :procedure) (lay-act-fn : :procedure)
        (allow-coal? : :boolean := #t)
-       (u-cap : :fixnum := 0)) => :fixnum
+       (u-cap : :fixnum := 0)
+       (allow-fp16? : :boolean := #f)) => :fixnum
   (def sp?    (pre-wired-inram-strided-ctx-split-gu? ctx))
   (def su     (and sp? (:- (pre-wired-inram-strided-ctx-stg-up ctx) pre-wired-split-up-staging)))
   (def ts     (and sp? (:- (pre-wired-split-up-staging-ind-table su) expert-slab-split-ind-table)))
@@ -395,7 +412,7 @@
                   ctx prog enc stg lvec op-start op-end B pos0 lm? akb fl-root fl-spec kmin
                   lay-idx-fn lay-gu-op-fn lay-merge-lo-fn lay-b-hm-fn lay-b-ids-fn lay-b-w-fn
                   lay-b-act-fn lay-b-ym-fn lay-H-fn lay-ffe-fn lay-E-fn lay-K-fn lay-act-fn
-                  allow-coal? u-cap ext-nd)))
+                  allow-coal? u-cap ext-nd allow-fp16?)))
     (def tb-bar (if (and (fx> ext-nd 0)
                          (dag-tape-concurrent? tape base-nd)
                          (dag-tape-concurrent? (car tpair) ext-nd))
@@ -468,9 +485,10 @@
         (def ck-rk   (match ck ('zero-ulp-exact 2) ('argmax-invariant 1) (_ 0)))
         (def fl-spec (acp-resident-spec-floor-q16 #t ck-rk B fl-spec0))
         (def kmin    (if (fx>= fl-spec 65536) K (ect-moe-shannon-k-min K fl-spec)))
-        (def ad-pct  (superwave-saturating-union-cap-pct
+        (def ad-pct  (shannon-roofline-union-cap-pct
                        B ck-rk (fx>= live-h-mbits 0) (fxmax 0 live-h-mbits)
                        (wavefront-inram-effective-union-cap-pct)))
+        (def allow-f16? (fp16-amx-speculative-admissible? ck-rk B #f))
         (def u-cap   (superwave-speculative-union-cap wu? fl-spec B K E0 ad-pct))
         (def min-gb (wavefront-inram-coal-aware-min-verify-gg-batch
                       coal? wu? E0 K (:- (.@ WavefrontInRamStridedPolicy. min-verify-grouped-gemm-batch) :fixnum)))
@@ -497,7 +515,7 @@
                c prog enc s lvec op-start op-end B pos0 lm? akb fl-root fl-spec kmin
                lay-idx-fn lay-gu-op-fn lay-merge-lo-fn lay-b-hm-fn lay-b-ids-fn lay-b-w-fn
                lay-b-act-fn lay-b-ym-fn lay-H-fn lay-ffe-fn lay-E-fn lay-K-fn lay-act-fn
-               use-coal-b? u-cap))
+               use-coal-b? u-cap allow-f16?))
             (_ #f)))))))
 
 ;; Single-CB OOPP prefill inline MoE emitter: appends WGG (or direct-indirect) dispatches onto `enc`.

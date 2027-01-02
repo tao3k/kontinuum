@@ -115,13 +115,24 @@ typedef struct {
     kont_lean_obj_t *(*c4_error_node)(kont_lean_obj_t *);
     kont_lean_obj_t *(*impact_nodes)(kont_lean_obj_t *, kont_lean_obj_t *);
     kont_lean_obj_t *(*hash128_str)(kont_lean_obj_t *);
+    kont_lean_obj_t *(*quint_extract_features)(kont_lean_obj_t *, kont_lean_obj_t *);
+    kont_lean_obj_t *(*quint_audit_ir)(kont_lean_obj_t *, kont_lean_obj_t *, kont_lean_obj_t *);
+    kont_lean_obj_t *(*quint_materialize_policy)(kont_lean_obj_t *, kont_lean_obj_t *);
+    kont_lean_obj_t *(*quint_parse_itf)(kont_lean_obj_t *, kont_lean_obj_t *, kont_lean_obj_t *);
+    kont_lean_obj_t *(*quint_plan_orchestration)(kont_lean_obj_t *, kont_lean_obj_t *, kont_lean_obj_t *);
+    kont_lean_obj_t *(*biz_materialize_strategy)(kont_lean_obj_t *);
+    uint8_t          (*biz_validate_cx)(kont_lean_obj_t *);
+    uint8_t         *biz_non_smt_locked_ptr;
+    kont_lean_obj_t **challenge_caps_ptr;
+    kont_lean_obj_t *(*challenge_schedule)(kont_lean_obj_t *);
 } kont_pk_lean_vtable_t;
 
 /* State: 0 = uninitialized, 1 = loading, 2 = native LeanPoo ready, -1 = pure C11 fallback */
 static atomic_int g_kont_pk_state = 0;
 static kont_pk_lean_vtable_t g_kont_lp;
 static KONT_PK_THREAD_LOCAL int tl_kont_pk_thread_ready = 0;
-static KONT_PK_THREAD_LOCAL char tl_kont_pk_hex_buf[64];
+static KONT_PK_THREAD_LOCAL char *tl_kont_pk_str_buf = NULL;
+static KONT_PK_THREAD_LOCAL size_t tl_kont_pk_str_cap = 0u;
 
 /* =========================================================================
  * 1. Bare-Metal ~2-8 ns Register & L1-Slab Bitmask Primitives (`##c-code`)
@@ -337,7 +348,7 @@ static int kont_pk_ensure_ready_cold(void) {
             int ok = 0;
             for (size_t i = 0u; i < 5u && !ok; ++i) {
                 if (cands[i] == NULL || cands[i][0] == '\0') continue;
-                void *lh = dlopen(cands[i], RTLD_NOW | RTLD_LOCAL);
+                void *lh = dlopen(cands[i], RTLD_NOW | RTLD_GLOBAL);
                 if (lh == NULL) continue;
                 memset(&g_kont_lp, 0, sizeof(g_kont_lp));
                 g_kont_lp.lib_handle = lh;
@@ -373,12 +384,29 @@ static int kont_pk_ensure_ready_cold(void) {
                     memset(&g_kont_lp, 0, sizeof(g_kont_lp));
                     continue;
                 }
+                /* Optional LeanPoo Quint & Business/Challenge FFI exports (PR #17+): */
+                (void)kont_pk_bind_sym(lh, "leanpoo_ffi_quint_extract_features", &g_kont_lp.quint_extract_features, sizeof(g_kont_lp.quint_extract_features));
+                (void)kont_pk_bind_sym(lh, "leanpoo_ffi_quint_audit_ir", &g_kont_lp.quint_audit_ir, sizeof(g_kont_lp.quint_audit_ir));
+                (void)kont_pk_bind_sym(lh, "leanpoo_ffi_quint_materialize_policy", &g_kont_lp.quint_materialize_policy, sizeof(g_kont_lp.quint_materialize_policy));
+                (void)kont_pk_bind_sym(lh, "leanpoo_ffi_quint_parse_itf", &g_kont_lp.quint_parse_itf, sizeof(g_kont_lp.quint_parse_itf));
+                (void)kont_pk_bind_sym(lh, "leanpoo_ffi_quint_plan_orchestration", &g_kont_lp.quint_plan_orchestration, sizeof(g_kont_lp.quint_plan_orchestration));
+                (void)kont_pk_bind_sym(lh, "leanpoo_ffi_business_materialize_strategy", &g_kont_lp.biz_materialize_strategy, sizeof(g_kont_lp.biz_materialize_strategy));
+                (void)kont_pk_bind_sym(lh, "leanpoo_ffi_business_validate_counterexample_json", &g_kont_lp.biz_validate_cx, sizeof(g_kont_lp.biz_validate_cx));
+                g_kont_lp.biz_non_smt_locked_ptr = (uint8_t *)dlsym(lh, "leanpoo_ffi_business_quint_non_smt_locked");
+                g_kont_lp.challenge_caps_ptr = (kont_lean_obj_t **)dlsym(lh, "leanpoo_ffi_challenge_capabilities");
+                (void)kont_pk_bind_sym(lh, "leanpoo_ffi_challenge_schedule_json", &g_kont_lp.challenge_schedule, sizeof(g_kont_lp.challenge_schedule));
+                kont_lean_obj_t *(*init_q)(uint8_t) = NULL;
+                kont_lean_obj_t *(*init_b)(uint8_t) = NULL;
+                (void)kont_pk_bind_sym(lh, "initialize_LeanPoo_LeanPoo_FFI_QuintExports", &init_q, sizeof(init_q));
+                (void)kont_pk_bind_sym(lh, "initialize_LeanPoo_LeanPoo_FFI_BusinessExports", &init_b, sizeof(init_b));
                 kont_lean_obj_t *res = g_kont_lp.init_exports(1u);
                 const int init_err = (res == NULL || kont_lean_is_scalar(res) || res->m_tag != 0u);
                 if (res != NULL && !kont_lean_is_scalar(res) && res->m_rc != 0) {
                     g_kont_lp.dec_ref_cold(res);
                 }
                 if (!init_err) {
+                    if (init_q != NULL) kont_pk_release_handle(init_q(1u));
+                    if (init_b != NULL) kont_pk_release_handle(init_b(1u));
                     g_kont_lp.io_mark_end_init();
                     /* Boot-time differential self-test: C11 inline & ByteArray gates == Lean kernel exports */
                     const uint64_t boot_masks[4] = {1u, 6u, 4u, 8u};
@@ -428,11 +456,7 @@ static inline int kont_pk_ensure_native(void) {
 }
 
 static inline int64_t kont_pk_abi_version_fx(void) {
-    return kont_pk_ensure_native() ? (int64_t)(*g_kont_lp.abi_version_ptr) : INT64_C(1);
-}
-
-static inline int kont_pk_native_ready_bool(void) {
-    return kont_pk_ensure_native();
+    return kont_pk_ensure_native() ? (int64_t)(*g_kont_lp.abi_version_ptr) : INT64_C(0);
 }
 
 static inline kont_lean_obj_t *kont_pk_export_obj(kont_lean_obj_t *o, int32_t persistent) {
@@ -508,47 +532,28 @@ static inline kont_lean_obj_t *kont_pk_str_list_tail(kont_lean_obj_t *xs) {
     return kont_pk_export_obj(tl, 0);
 }
 
-static inline kont_lean_obj_t *kont_pk_c3_graph_nil(void) {
+static inline kont_lean_obj_t *kont_pk_c3_graph_cons(const char *name, kont_lean_obj_t *parents, kont_lean_obj_t *graph) {
     if (!kont_pk_ensure_native()) return kont_lean_box(0u);
-    return *g_kont_lp.c3_graph_nil_ptr;
+    kont_pk_inc_obj(parents); kont_pk_inc_obj(graph);
+    return kont_pk_export_obj(g_kont_lp.c3_graph_cons(g_kont_lp.mk_string(name ? name : ""), parents, graph), 0);
 }
 
-static inline kont_lean_obj_t *kont_pk_c3_graph_cons(
-    const char *name,
-    kont_lean_obj_t *parents,
-    kont_lean_obj_t *graph) {
-    if (!kont_pk_ensure_native()) return kont_lean_box(0u);
-    kont_pk_inc_obj(parents);
-    kont_pk_inc_obj(graph);
-    return kont_pk_export_obj(
-        g_kont_lp.c3_graph_cons(g_kont_lp.mk_string(name != NULL ? name : ""), parents, graph),
-        0);
-}
-
-static inline kont_lean_obj_t *kont_pk_c3_graph_finalize(
-    kont_lean_obj_t *graph,
-    int32_t persistent) {
+static inline kont_lean_obj_t *kont_pk_c3_graph_finalize(kont_lean_obj_t *graph, int32_t persistent) {
     if (!kont_pk_ensure_native()) return kont_lean_box(0u);
     kont_pk_inc_obj(graph);
     return kont_pk_export_obj(g_kont_lp.c3_graph_reverse(graph), persistent);
 }
 
-static inline kont_lean_obj_t *kont_pk_c4_graph_of_c3(
-    kont_lean_obj_t *c3_graph,
-    int32_t persistent) {
+static inline kont_lean_obj_t *kont_pk_c4_graph_of_c3(kont_lean_obj_t *c3_graph, int32_t persistent) {
     if (!kont_pk_ensure_native() || c3_graph == NULL) return NULL;
     kont_pk_inc_obj(c3_graph);
     return kont_pk_export_obj(g_kont_lp.c4_graph_of_c3(c3_graph), persistent);
 }
 
-static inline kont_lean_obj_t *kont_pk_c3_linearize(
-    kont_lean_obj_t *c3_graph,
-    const char *root) {
+static inline kont_lean_obj_t *kont_pk_c3_linearize(kont_lean_obj_t *c3_graph, const char *root) {
     if (!kont_pk_ensure_native() || c3_graph == NULL) return NULL;
     kont_pk_inc_obj(c3_graph);
-    return kont_pk_export_obj(
-        g_kont_lp.c3_linearize(c3_graph, g_kont_lp.mk_string(root != NULL ? root : "")),
-        0);
+    return kont_pk_export_obj(g_kont_lp.c3_linearize(c3_graph, g_kont_lp.mk_string(root ? root : "")), 0);
 }
 
 /* Returns `1` on `Except.ok`, `-(int32_t)err_code` on `Except.error`, `0` if invalid. */
@@ -578,30 +583,201 @@ static inline char *kont_pk_string_cstr(kont_lean_obj_t *s) {
         : (char *)"";
 }
 
-static inline kont_lean_obj_t *kont_pk_impact_nodes(
-    kont_lean_obj_t *c4_graph,
-    kont_lean_obj_t *changed_list) {
+static inline kont_lean_obj_t *kont_pk_impact_nodes(kont_lean_obj_t *c4_graph, kont_lean_obj_t *changed_list) {
     if (!kont_pk_ensure_native() || c4_graph == NULL) return kont_lean_box(0u);
-    kont_pk_inc_obj(c4_graph);
-    kont_pk_inc_obj(changed_list);
+    kont_pk_inc_obj(c4_graph); kont_pk_inc_obj(changed_list);
     return kont_pk_export_obj(g_kont_lp.impact_nodes(c4_graph, changed_list), 0);
 }
 
-/* Zero-foreign-handle TLS copy of Lean's 32-char 128-bit digest (immediately frees Lean String!). */
-static inline char *kont_pk_hash128_cstr(const char *payload) {
-    if (!kont_pk_ensure_native()) {
-        tl_kont_pk_hex_buf[0] = '\0';
-        return tl_kont_pk_hex_buf;
+static inline char *kont_pk_copy_tls_cstr(const char *src) {
+    if (src == NULL) src = "";
+    const size_t n = strlen(src);
+    if (n + 1u > tl_kont_pk_str_cap) {
+        size_t ncap = (tl_kont_pk_str_cap == 0u) ? 256u : tl_kont_pk_str_cap;
+        while (ncap < n + 1u) ncap <<= 1u;
+        char *nb = (char *)realloc(tl_kont_pk_str_buf, ncap);
+        if (nb == NULL) return (char *)"";
+        tl_kont_pk_str_buf = nb;
+        tl_kont_pk_str_cap = ncap;
     }
-    kont_lean_obj_t *res = g_kont_lp.hash128_str(
-        g_kont_lp.mk_string(payload != NULL ? payload : ""));
-    const char *src = kont_pk_string_cstr(res);
-    size_t n = strlen(src);
-    if (n >= sizeof(tl_kont_pk_hex_buf)) n = sizeof(tl_kont_pk_hex_buf) - 1u;
-    memcpy(tl_kont_pk_hex_buf, src, n);
-    tl_kont_pk_hex_buf[n] = '\0';
+    memcpy(tl_kont_pk_str_buf, src, n + 1u);
+    return tl_kont_pk_str_buf;
+}
+
+static inline char *kont_pk_take_lean_str(kont_lean_obj_t *res) {
+    char *out = kont_pk_copy_tls_cstr(kont_pk_string_cstr(res));
     kont_pk_release_handle(res);
-    return tl_kont_pk_hex_buf;
+    return out;
+}
+
+/* Uniform zero-CLI string-ABI dispatcher covering Hash128, LeanPoo.FFI.QuintExports & BusinessExports. */
+static inline char *kont_pk_quint_op_cstr(int32_t op, const char *a0, const char *a1, const char *a2) {
+    if (!kont_pk_ensure_native()) return (char *)"";
+    const char *s0 = (a0 != NULL) ? a0 : "";
+    const char *s1 = (a1 != NULL) ? a1 : "";
+    const char *s2 = (a2 != NULL) ? a2 : "";
+    switch (op) {
+    case 0:  return g_kont_lp.hash128_str ? kont_pk_take_lean_str(g_kont_lp.hash128_str(g_kont_lp.mk_string(s0))) : (char *)"";
+    case 1:  return g_kont_lp.quint_extract_features ? kont_pk_take_lean_str(g_kont_lp.quint_extract_features(g_kont_lp.mk_string(s0), g_kont_lp.mk_string(s1))) : (char *)"";
+    case 2:  return g_kont_lp.quint_audit_ir ? kont_pk_take_lean_str(g_kont_lp.quint_audit_ir(g_kont_lp.mk_string(s0), g_kont_lp.mk_string(s1), g_kont_lp.mk_string(s2))) : (char *)"";
+    case 3:  return g_kont_lp.quint_materialize_policy ? kont_pk_take_lean_str(g_kont_lp.quint_materialize_policy(g_kont_lp.mk_string(s0), g_kont_lp.mk_string(s1))) : (char *)"";
+    case 4:  return g_kont_lp.quint_parse_itf ? kont_pk_take_lean_str(g_kont_lp.quint_parse_itf(g_kont_lp.mk_string(s0), g_kont_lp.mk_string(s1), g_kont_lp.mk_string(s2))) : (char *)"";
+    case 5:  return g_kont_lp.quint_plan_orchestration ? kont_pk_take_lean_str(g_kont_lp.quint_plan_orchestration(g_kont_lp.mk_string(s0), g_kont_lp.mk_string(s1), g_kont_lp.mk_string(s2))) : (char *)"";
+    case 6:  return g_kont_lp.biz_materialize_strategy ? kont_pk_take_lean_str(g_kont_lp.biz_materialize_strategy(g_kont_lp.mk_string(s0))) : (char *)"";
+    case 7:  return g_kont_lp.biz_validate_cx ? (g_kont_lp.biz_validate_cx(g_kont_lp.mk_string(s0)) ? (char *)"1" : (char *)"0") : (char *)"";
+    case 8:  return g_kont_lp.biz_non_smt_locked_ptr ? ((*g_kont_lp.biz_non_smt_locked_ptr) ? (char *)"1" : (char *)"0") : (char *)"";
+    case 9:  return g_kont_lp.challenge_caps_ptr ? kont_pk_copy_tls_cstr(kont_pk_string_cstr(*g_kont_lp.challenge_caps_ptr)) : (char *)"";
+    case 10: return g_kont_lp.challenge_schedule ? kont_pk_take_lean_str(g_kont_lp.challenge_schedule(g_kont_lp.mk_string(s0))) : (char *)"";
+    default: return (char *)"";
+    }
+}
+
+/* =========================================================================
+ * 4. Uniform Zero-Allocation Domain Equivalence Oracle Evaluator (`1` FFI)
+ * ========================================================================= */
+
+typedef struct {
+    void     *lib_handle;
+    uint32_t (*resolve_id_fn)(kont_lean_obj_t *);
+    uint64_t (*eval_u64_fn)(uint32_t, kont_lean_obj_t *);
+} kont_pk_oracle_vtable_t;
+
+typedef struct {
+    atomic_uint state; /* 0 = empty, 1 = publishing, 2 = ready */
+    uint32_t    law_id;
+    char        name[80];
+} kont_pk_oracle_cache_slot_t;
+
+enum { KONT_PK_ORACLE_CACHE_CAP = 512u, KONT_PK_ORACLE_MAX_ARGS = 32u };
+static atomic_int g_kont_pk_oracle_state = 0;
+static kont_pk_oracle_vtable_t g_kont_orc;
+static kont_pk_oracle_cache_slot_t g_kont_orc_cache[KONT_PK_ORACLE_CACHE_CAP];
+
+static inline uint32_t kont_pk_fnv32_cstr(const char *s) {
+    uint32_t h = UINT32_C(2166136261);
+    for (const unsigned char *p = (const unsigned char *)s; *p != 0u; ++p) {
+        h ^= (uint32_t)(*p);
+        h *= UINT32_C(16777619);
+    }
+    return h;
+}
+
+__attribute__((noinline))
+static int kont_pk_ensure_oracle_cold(void) {
+    if (!kont_pk_ensure_native()) return 0;
+    int st = atomic_load_explicit(&g_kont_pk_oracle_state, memory_order_acquire);
+    if (st == 0) {
+        int expected = 0;
+        if (atomic_compare_exchange_strong_explicit(
+                &g_kont_pk_oracle_state, &expected, 1, memory_order_acq_rel, memory_order_acquire)) {
+            memset(&g_kont_orc, 0, sizeof(g_kont_orc));
+#if defined(__APPLE__)
+            const char *cands[5] = {
+                getenv("KONTINUUM_ORACLE_DYLIB"),
+                ".gerbil/runtime/libKontinuumProofs_DomainEquivalenceOracle.dylib",
+                ".gerbil/smp-home/runtime/libKontinuumProofs_DomainEquivalenceOracle.dylib",
+                "dev/proofs/lean/.lake/build/lib/libKontinuumProofs_DomainEquivalenceOracle.dylib",
+                "libKontinuumProofs_DomainEquivalenceOracle.dylib"};
+#else
+            const char *cands[5] = {
+                getenv("KONTINUUM_ORACLE_DYLIB"),
+                ".gerbil/runtime/libKontinuumProofs_DomainEquivalenceOracle.so",
+                ".gerbil/smp-home/runtime/libKontinuumProofs_DomainEquivalenceOracle.so",
+                "dev/proofs/lean/.lake/build/lib/libKontinuumProofs_DomainEquivalenceOracle.so",
+                "libKontinuumProofs_DomainEquivalenceOracle.so"};
+#endif
+            int ok = 0;
+            for (size_t i = 0u; i < 5u && !ok; ++i) {
+                if (cands[i] == NULL || cands[i][0] == '\0') continue;
+                void *lh = dlopen(cands[i], RTLD_NOW | RTLD_GLOBAL);
+                if (lh == NULL) continue;
+                kont_lean_obj_t *(*init_mod)(uint8_t) = NULL;
+                if (!kont_pk_bind_sym(lh, "initialize_KontinuumProofs_BeyondTransformerEdvm_DomainEquivalenceOracle", &init_mod, sizeof(init_mod))) {
+                    (void)kont_pk_bind_sym(lh, "initialize_BeyondTransformerEdvm_DomainEquivalenceOracle", &init_mod, sizeof(init_mod));
+                }
+                if (init_mod != NULL &&
+                    kont_pk_bind_sym(lh, "kont_eq_resolve_law_id", &g_kont_orc.resolve_id_fn, sizeof(g_kont_orc.resolve_id_fn)) &&
+                    kont_pk_bind_sym(lh, "kont_eq_eval_law_u64", &g_kont_orc.eval_u64_fn, sizeof(g_kont_orc.eval_u64_fn))) {
+                    kont_lean_obj_t *ires = init_mod(1u);
+                    kont_pk_release_handle(ires);
+                    if (g_kont_lp.io_mark_end_init != NULL) g_kont_lp.io_mark_end_init();
+                    g_kont_orc.lib_handle = lh;
+                    ok = 1;
+                } else {
+                    dlclose(lh);
+                    memset(&g_kont_orc, 0, sizeof(g_kont_orc));
+                }
+            }
+            atomic_store_explicit(&g_kont_pk_oracle_state, ok ? 2 : -1, memory_order_release);
+            return ok;
+        }
+    }
+    while ((st = atomic_load_explicit(&g_kont_pk_oracle_state, memory_order_acquire)) == 1) {
+    }
+    return (st == 2) ? 1 : 0;
+}
+
+static inline int kont_pk_ensure_oracle(void) {
+    if (!kont_pk_ensure_native()) return 0;
+    const int st = atomic_load_explicit(&g_kont_pk_oracle_state, memory_order_acquire);
+    if (__builtin_expect(st == 2, 1)) return 1;
+    if (__builtin_expect(st < 0, 0)) return 0;
+    return kont_pk_ensure_oracle_cold();
+}
+
+static inline uint32_t kont_pk_resolve_oracle_law_id(const char *law_name) {
+    if (law_name == NULL || law_name[0] == '\0') return 0u;
+    const uint32_t mask = KONT_PK_ORACLE_CACHE_CAP - 1u;
+    const uint32_t h0 = kont_pk_fnv32_cstr(law_name) & mask;
+    for (uint32_t p = 0u; p < KONT_PK_ORACLE_CACHE_CAP; ++p) {
+        kont_pk_oracle_cache_slot_t *sl = &g_kont_orc_cache[(h0 + p) & mask];
+        const unsigned st = atomic_load_explicit(&sl->state, memory_order_acquire);
+        if (st == 2u) {
+            if (strncmp(sl->name, law_name, sizeof(sl->name)) == 0) return sl->law_id;
+        } else if (st == 0u) {
+            break;
+        }
+    }
+    kont_lean_obj_t *s_obj = g_kont_lp.mk_string(law_name);
+    const uint32_t lid = g_kont_orc.resolve_id_fn(s_obj);
+    if (lid == 0u) return 0u;
+    const size_t nlen = strlen(law_name);
+    if (nlen < sizeof(g_kont_orc_cache[0].name)) {
+        for (uint32_t p = 0u; p < KONT_PK_ORACLE_CACHE_CAP; ++p) {
+            kont_pk_oracle_cache_slot_t *sl = &g_kont_orc_cache[(h0 + p) & mask];
+            unsigned expected = 0u;
+            if (atomic_compare_exchange_strong_explicit(
+                    &sl->state, &expected, 1u, memory_order_acq_rel, memory_order_acquire)) {
+                memcpy(sl->name, law_name, nlen + 1u);
+                sl->law_id = lid;
+                atomic_store_explicit(&sl->state, 2u, memory_order_release);
+                break;
+            }
+            if (expected == 2u && strncmp(sl->name, law_name, sizeof(sl->name)) == 0) break;
+        }
+    }
+    return lid;
+}
+
+static inline int64_t kont_pk_eval_oracle_law_buf(
+    const char *law_name,
+    const uint64_t *args,
+    uint32_t nargs) {
+    if (!kont_pk_ensure_oracle()) return INT64_C(-9223372036854775807);
+    const uint32_t lid = kont_pk_resolve_oracle_law_id(law_name);
+    if (lid == 0u) return INT64_C(-9223372036854775807);
+    const uint32_t lim = (nargs > KONT_PK_ORACLE_MAX_ARGS) ? KONT_PK_ORACLE_MAX_ARGS : nargs;
+    const size_t byte_len = (size_t)lim * sizeof(uint64_t);
+    _Alignas(8) uint8_t raw_buf[sizeof(kont_lean_sarray_t) + KONT_PK_ORACLE_MAX_ARGS * sizeof(uint64_t)];
+    kont_lean_sarray_t *sa = (kont_lean_sarray_t *)raw_buf;
+    sa->m_header.m_rc = 0;     /* persistent: Lean `lean_dec` is a pure no-op */
+    sa->m_header.m_cs_sz = 0u;
+    sa->m_header.m_other = 1u; /* elem_size = 1 (`ByteArray`) */
+    sa->m_header.m_tag = (uint8_t)KONT_LEAN_TAG_SARRAY;
+    sa->m_size = byte_len;
+    sa->m_capacity = byte_len;
+    if (byte_len > 0u && args != NULL) memcpy(sa->m_data, args, byte_len);
+    return (int64_t)g_kont_orc.eval_u64_fn(lid, (kont_lean_obj_t *)sa);
 }
 
 #endif /* KONT_PROOF_KERNEL_ACTUATOR_H */

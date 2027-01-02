@@ -18,9 +18,13 @@
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/algorithms/entropy-tree-governor
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
-                 pre-wired-expert-slab-driver-for-prog)
+                 pre-wired-expert-slab-driver?
+                 pre-wired-expert-slab-driver-for-prog
+                 pre-wired-expert-slab-driver-set-live-entropy-mbits!)
         (prefix-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/superwave-roofline-policy
                    ewm.)
+        (prefix-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/hardware-roofline-shannon-policy
+                   hrs.)
         "dflash-tree-builder.ss"
         "dflash-real-ckpt-loader.ss"
         (only-in "dflash-config-and-taps.ss" dflash-effective-step-obs-ms)
@@ -41,6 +45,7 @@
         dflash-build-synthetic-safetensors dflash-resolve-companion-path
         dflash-engine-create dflash-engine-load-safetensors!
         dflash-engine-set-frspec-shortlist! dflash-engine-preplan-frspec-async! dflash-engine-refresh-frspec!
+        dflash-engine-active-frspec-k
         dflash-engine-observe-emitted-oov!
         dflash-engine-install-tap-hook!
         dflash-engine-ground-context! dflash-engine-ground-context-span! dflash-engine-ground-context-rows!
@@ -146,6 +151,16 @@
         dflash-engine-reset! dflash-engine-stats dflash-engine->sub-ms-draft-slot
         dflash-engine-peek-frontier-anchors
         DFlashBlockDrafter.)
+
+(def (dflash-engine-active-frspec-k (eng : dflash-block-engine)
+                                    (cert-rank : :fixnum)
+                                    (live-h-mbits : :fixnum := -1)) => :fixnum
+  (using (e eng :- dflash-block-engine)
+    (let* ((eff-h (cond ((fx>= live-h-mbits 0) live-h-mbits)
+                        ((fx>= e.last-shannon-h-mbits 0) e.last-shannon-h-mbits)
+                        (else 4000)))
+           (ep-m  (inexact->exact (round (fl* (flmax 0.0 (flmin 1.0 e.emp-p-ewma)) 1000.0)))))
+      (hrs.shannon-adaptive-frspec-k cert-rank eff-h ep-m e.recent-oov-waves e.K-fr-draft))))
 
 (def (dflash-engine-propose-block! (eng : dflash-block-engine) (anchor-tok : :fixnum) (out-toks : :s32vector) (max-j : :fixnum) (force-unthrottled? : :boolean := #f)) => :fixnum
   (using (e eng :- dflash-block-engine)
@@ -365,6 +380,16 @@
                                     (lambda (depth is-fork? prob)
                                       (dflash-tree-node-cold-byte-admissible? #f depth is-fork? prob)))))
                     (set! e.last-p1-prob (flmax 0.0 (flmin 1.0 (f32vector-ref e.host-meta 4))))
+                    (let* ((p1m   (inexact->exact (round (fl* e.last-p1-prob 1000.0))))
+                           (p2m   (inexact->exact (round (fl* (flmax 0.0 (flmin 1.0 (f32vector-ref e.host-meta 5))) 1000.0))))
+                           (h-mb  (hrs.shannon-entropy-mbits-from-probs p1m p2m))
+                           (pdrv  (pre-wired-expert-slab-driver-for-prog e.prog))
+                           (ck-rk (let ((rk (%dflash-active-cert-rank e.prog))) (if (fx< rk 0) 2 rk))))
+                      (set! e.last-shannon-h-mbits h-mb)
+                      (when (pre-wired-expert-slab-driver? pdrv)
+                        (pre-wired-expert-slab-driver-set-live-entropy-mbits! pdrv h-mb))
+                      (set! e.active-k-fr-draft
+                        (hrs.shannon-adaptive-frspec-k ck-rk h-mb em-m e.recent-oov-waves e.K-fr-draft)))
                     (let-values (((vn0 br0 el0)
                                   (dflash-build-entropy-tree! anchor-tok e.host-toks e.host-meta e.block-size out-toks out-pars cap dt-ms
                                     (entropy-tree-governor-t1-ms-ewma e.governor) (lambda (B) (%dflash-tau-for-width e B))
@@ -491,14 +516,25 @@
                            e.max-block-size e.block-size need-k nobs nsat
                            next-p (%dflash-tau-for-width e 8) (%dflash-tau-for-width e 16)
                            c-d max-verify-cap t16-cal?))
-               (nblk     (if (and (fx= nblk0 8)
+               (nblk1    (if (and (fx= nblk0 8)
                                   (dflash-zpr-wide-horizon-probe-admissible?
                                     e.max-block-size e.block-size t16-cal? nobs
                                     (%dflash-resident-zero-miss? e.prog)
                                     (inexact->exact (round (fl* (flmax 0.0 (flmin 1.0 next-p)) 1000.0)))
                                     need-k max-verify-cap))
                            16
-                           nblk0)))
+                           nblk0))
+               (nblk     (let* ((res-zm? (%dflash-resident-zero-miss? e.prog))
+                                (eff-mb  (if (and (fx> max-verify-cap 0) (fx< max-verify-cap e.max-block-size))
+                                           max-verify-cap e.max-block-size))
+                                (ep-m    (inexact->exact (round (fl* (flmax 0.0 (flmin 1.0 next-p)) 1000.0))))
+                                (t8-m    (inexact->exact (round (fl* (flmax 0.0 (%dflash-tau-for-width e 8)) 1000.0))))
+                                (t16-m   (if t16-cal?
+                                           (inexact->exact (round (fl* (flmax 0.0 (%dflash-tau-for-width e 16)) 1000.0)))
+                                           0))
+                                (prom    (hrs.shannon-superwave-promote-block-size
+                                           res-zm? nblk1 eff-mb ep-m t8-m t16-m)))
+                           (if res-zm? prom nblk1))))
           (set! e.emp-p-ewma next-p)
           (set! e.diff-cal-b2-q16 (dflash-update-decoupled-b2-cal-q16 e.diff-cal-b2-q16 core-acc (fl+ 1.0 e.last-p1-prob) core-sw))
           (set! e.diff-cal-q16 (dflash-update-decoupled-frechet-cal-q16 e.diff-cal-q16 core-acc core-el core-sw))
@@ -573,6 +609,9 @@
       (tau-exact-b8 . ,(if (fx< (%dflash-active-cert-rank e.prog) 0) (entropy-governor-tau-for-width e.governor 8) (f64vector-ref e.tau-b8-by-cert 2)))
       (tau-exact-b16 . ,(if (fx< (%dflash-active-cert-rank e.prog) 0) (entropy-governor-tau-for-width e.governor 16) (f64vector-ref e.tau-b16-by-cert 2)))
       (frspec-tail-repacks . ,e.frspec-tail-repacks)
+      (last-shannon-h-mbits . ,e.last-shannon-h-mbits)
+      (active-k-fr-draft . ,e.active-k-fr-draft)
+      (recent-oov-waves . ,e.recent-oov-waves)
       (pass2-fires . ,e.pass2-fires)
       (pass2-grafted-nodes . ,e.pass2-grafted-nodes))))
 
