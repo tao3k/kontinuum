@@ -46,6 +46,7 @@
         "capacity-rebalance"
         "failover-migration"
         "lineage-replay-guard"
+        "epoch-quorum-policy"
         "epoch-quorum-consensus"
         "prefix-directory"
         "speculative-mesh"

@@ -156,6 +156,7 @@
         "graph-diff-morphism"
         "interval-pruner"
         "features/interval-pruner/objects"
+        "latent-micro-propagator-sketch"
         "latent-micro-propagator"
         "features/latent-micro-propagator/objects"
         "lineage-pool-core"

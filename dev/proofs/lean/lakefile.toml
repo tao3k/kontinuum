@@ -62,5 +62,10 @@ roots = [
   "BeyondTransformerEdvm.DomainEquivalenceOracle.ElasticWavefrontSurge",
   "BeyondTransformerEdvm.DomainEquivalenceOracle.RooflineAndShannon",
   "BeyondTransformerEdvm.PendingCommitSagaDraftArbiterAndResidencyGovernanceLaw",
+  "BeyondTransformerEdvm.EpochQuorumMonotonicitySessionCacheAndTieringDispatchLaw",
+  "BeyondTransformerEdvm.UnifiedLoopGraphEpistemicEvolutionLaw.Core",
+  "BeyondTransformerEdvm.UnifiedLoopGraphEpistemicEvolutionLaw.BusinessProtocols",
+  "BeyondTransformerEdvm.UnifiedLoopGraphEpistemicEvolutionLaw.SupplyChainAudit",
+  "BeyondTransformerEdvm.UnifiedLoopGraphEpistemicEvolutionLaw",
   "BeyondTransformerEdvm.DomainEquivalenceOracle"
 ]

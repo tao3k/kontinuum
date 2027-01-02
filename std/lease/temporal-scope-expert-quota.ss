@@ -30,7 +30,9 @@
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
         (only-in :clan/poo/type define-type Type. Record Enum Bool Symbol Object element?)
         (only-in :clan/poo/number Integer)
-        (only-in :tao3k/kontinuum/std/contracts/objects trace-slot-dependencies))
+        (only-in :tao3k/kontinuum/std/contracts/objects trace-slot-dependencies)
+        (only-in :tao3k/kontinuum/std/protocols/dispatch-guard
+                 make-clos-revision-guard clos-dispatch-guard-coherent?))
 
 (export
   +temporal-quota-q16-scale+
@@ -59,29 +61,40 @@
   derive-expert-residency-scope
   derive-percentage-quota-policy
   temporal-scope-policy-slot-dependencies
-  ;; CLOS-MOP Generic Protocol & Specializable Methods
+  ;; CLOS-MOP Generic Protocol & Revision-Guarded Entry Points
   scope-kind-hot-reloadable?
   scope-kind-hot-reloadable?$clos-generic
+  scope-kind-hot-reloadable?-guarded
   scope-kind-evictable?
   scope-kind-evictable?$clos-generic
+  scope-kind-evictable?-guarded
   scope-policy-default-cap
   scope-policy-default-cap$clos-generic
+  scope-policy-default-cap-guarded
   scope-policy-dynamic-envelope
   scope-policy-dynamic-envelope$clos-generic
+  scope-policy-dynamic-envelope-guarded
   scope-policy-priority-weight
   scope-policy-priority-weight$clos-generic
+  scope-policy-priority-weight-guarded
   scope-policy-classify-lifecycle
   scope-policy-classify-lifecycle$clos-generic
+  scope-policy-classify-lifecycle-guarded
   scope-policy-evaluate
   scope-policy-evaluate$clos-generic
+  scope-policy-evaluate-guarded
   scope-policy-allocate-quotas
   scope-policy-allocate-quotas$clos-generic
+  scope-policy-allocate-quotas-guarded
   scope-policy-trim-budget
   scope-policy-trim-budget$clos-generic
+  scope-policy-trim-budget-guarded
   scope-policy-admit-rehome?
   scope-policy-admit-rehome?$clos-generic
+  scope-policy-admit-rehome?-guarded
   scope-policy-admit-live-decode-victim?
   scope-policy-admit-live-decode-victim?$clos-generic
+  scope-policy-admit-live-decode-victim?-guarded
   ;; Functional Delegates (backward-compatible fast entry points)
   resolve-percentage-quota-policy
   compute-default-scope-cap
@@ -334,9 +347,142 @@
   (policy slot-idx default-cap cap owner-retired? owner-over-quota? in-desired?
           owner-weight focal-weight last-gpu-ep comp-ep pin-wave-ep next-wave-ep))
 
+(def (%scope-policy-default-cap-core policy cap-per-layer floor-count)
+  (compute-default-scope-cap
+    (:- cap-per-layer :fixnum)
+    (:- floor-count :fixnum)
+    (:- (.@ policy default-scope-pct-q16) :fixnum)))
+
+(def (%scope-policy-dynamic-envelope-core policy cap-per-layer floor-count)
+  (let ((cap (fxmax 0 (:- cap-per-layer :fixnum))))
+    (fx- cap (:- (scope-policy-default-cap-guarded policy cap floor-count) :fixnum))))
+
+(def (%scope-policy-priority-weight-core policy desc)
+  (using (d desc :- temporal-scope-descriptor)
+    (fx* (fx* (%weight-vec-lookup (:- (.@ policy org-authority-weights) :vector) d.authority)
+              (%weight-vec-lookup (:- (.@ policy gql-hop-weights) :vector) d.gql-hop))
+         (fx* (%weight-vec-lookup (:- (.@ policy lineage-c4-rank-weights) :vector) d.c4-rank)
+              (%weight-vec-lookup (:- (.@ policy temporal-recency-weights) :vector) d.turn-age)))))
+
+(def (%scope-policy-classify-lifecycle-core
+       policy desc req-tenant req-epoch req-branch query-vt prewarm-lead-vt)
+  (using (d desc :- temporal-scope-descriptor)
+    (let ((lead (if (fixnum? prewarm-lead-vt)
+                  (:- prewarm-lead-vt :fixnum)
+                  (:- (.@ policy scheduled-prewarm-lead-vt) :fixnum))))
+      (cond
+        ((not (scope-context-matches? d (:- req-tenant :integer) (:- req-epoch :fixnum) (:- req-branch :fixnum)))
+         'isolated-mismatch)
+        ((and (.@ policy enforce-dred-defeat-unload?) d.defeated?) 'retired-defeated)
+        ((and (.@ policy enforce-closed-unload?) d.closed?)        'retired-closed)
+        ((and (.@ policy enforce-shadow-unload?) d.shadowed?)      'retired-shadowed)
+        ((and (.@ policy enforce-deadline-expiry?) (fx>= (:- query-vt :fixnum) d.valid-end))
+         'retired-expired)
+        ((fx< (:- query-vt :fixnum) d.valid-start)
+         (if (fx<= (fx- d.valid-start (:- query-vt :fixnum)) (fxmax 0 lead))
+           'scheduled-prewarm
+           'retired-expired))
+        (else 'active)))))
+
+(def (%scope-policy-evaluate-core
+       policy desc req-tenant req-epoch req-branch query-vt prewarm-lead-vt)
+  (using (d desc :- temporal-scope-descriptor)
+    (let* ((lc   (scope-policy-classify-lifecycle-guarded
+                   policy d req-tenant req-epoch req-branch query-vt prewarm-lead-vt))
+           (wt   (if (eq? lc 'active) (:- (scope-policy-priority-weight-guarded policy d) :fixnum) 0))
+           (pre? (eq? lc 'scheduled-prewarm))
+           (unl? (and (not (eq? lc 'active)) (not pre?))))
+      (make-temporal-scope-eval-result
+        d.scope-id lc wt pre? unl? (fxmax 0 d.demand-slots)))))
+
+(def (%scope-policy-allocate-quotas-core policy cap-per-layer default-cap eval-results)
+  (let* ((_maxs   (.@ policy max-active-dynamic-scopes))
+         (cap     (fxmax 0 (:- cap-per-layer :fixnum)))
+         (dcap    (fxmax 0 (fxmin cap (:- default-cap :fixnum))))
+         (dyn-cap (fx- cap dcap))
+         (n       (length eval-results)))
+    (if (fx<= n 0)
+      '()
+      (let ((ev-vec (list->vector eval-results))
+            (q-vec  (make-s32vector n 0))
+            (tot-w  0)
+            (used   0))
+        (do ((i 0 (fx+ i 1))) ((fx>= i n))
+          (let ((ev (:- (vector-ref ev-vec i) temporal-scope-eval-result)))
+            (set! tot-w (fx+ tot-w (fxmax 0 (temporal-scope-eval-result-effective-weight ev))))))
+        (when (and (fx> dyn-cap 0) (fx> tot-w 0))
+          (let ((cands '()))
+            (do ((i 0 (fx+ i 1))) ((fx>= i n))
+              (let* ((ev  (:- (vector-ref ev-vec i) temporal-scope-eval-result))
+                     (w   (fxmax 0 (temporal-scope-eval-result-effective-weight ev)))
+                     (dem (fxmax 0 (temporal-scope-eval-result-demand-slots ev))))
+                (when (and (fx> w 0) (fx> dem 0))
+                  (let* ((num  (* w dyn-cap))
+                         (raw  (quotient num tot-w))
+                         (remv (remainder num tot-w))
+                         (q    (fxmin dem raw)))
+                    (s32vector-set! q-vec i q)
+                    (set! used (fx+ used q))
+                    (when (fx< q dem)
+                      (set! cands (%insert-rem-sorted
+                                    (vector remv w (temporal-scope-eval-result-scope-id ev) i dem)
+                                    cands)))))))
+            (let lp ((rem (fx- dyn-cap used)) (pool cands))
+              (when (and (fx> rem 0) (pair? pool))
+                (let ((next-pool '()) (r rem))
+                  (for-each
+                    (lambda (item)
+                      (let* ((idx (:- (vector-ref item 3) :fixnum))
+                             (dem (:- (vector-ref item 4) :fixnum))
+                             (cur (s32vector-ref q-vec idx)))
+                        (when (and (fx> r 0) (fx< cur dem))
+                          (let ((nq (fx+ cur 1)))
+                            (s32vector-set! q-vec idx nq)
+                            (set! r (fx- r 1))
+                            (when (fx< nq dem) (set! next-pool (cons item next-pool)))))))
+                    pool)
+                  (when (and (fx> r 0) (fx< r rem) (pair? next-pool))
+                    (lp r (reverse next-pool))))))))
+        (let lp ((i 0) (acc '()))
+          (if (fx>= i n)
+            (reverse acc)
+            (let* ((ev (:- (vector-ref ev-vec i) temporal-scope-eval-result))
+                   (q  (s32vector-ref q-vec i))
+                   (pq (if (fx> cap 0) (fxquotient (fx* q +temporal-quota-q16-scale+) cap) 0)))
+              (lp (fx+ i 1)
+                  (cons (make-temporal-scope-quota-entry
+                          (temporal-scope-eval-result-scope-id ev)
+                          (temporal-scope-eval-result-lifecycle ev)
+                          (temporal-scope-eval-result-effective-weight ev)
+                          q pq
+                          (temporal-scope-eval-result-advisory-prewarm? ev)
+                          (temporal-scope-eval-result-immediate-unload? ev))
+                        acc)))))))))
+
+(def (%scope-policy-trim-budget-core policy over-quota-excess incoming-need free-dyn-slots)
+  (compute-demand-backed-trim-budget
+    (:- over-quota-excess :fixnum) (:- incoming-need :fixnum) (:- free-dyn-slots :fixnum)
+    (and (.@ policy demand-backed-lazy-demotion?) #t)))
+
+(def (%scope-policy-admit-rehome-core policy retired-owner? sup-weight sup-quota sup-live-owned)
+  (temporal-scope-rehome-admissible?
+    (and retired-owner? #t)
+    (:- sup-weight :fixnum) (:- sup-quota :fixnum) (:- sup-live-owned :fixnum)
+    (and (.@ policy shared-expert-rehome?) #t)))
+
+(def (%scope-policy-admit-live-decode-victim-core
+       policy slot-idx default-cap cap owner-retired? owner-over-quota? in-desired?
+       owner-weight focal-weight last-gpu-ep comp-ep pin-wave-ep next-wave-ep)
+  (let ((eff-dcap (if (.@ policy protect-default-scope?) (:- default-cap :fixnum) 0)))
+    (live-decode-victim-admissible?
+      (:- slot-idx :fixnum) eff-dcap (:- cap :fixnum)
+      (and owner-retired? #t) (and owner-over-quota? #t) (and in-desired? #t)
+      (:- owner-weight :fixnum) (:- focal-weight :fixnum)
+      (:- last-gpu-ep :fixnum) (:- comp-ep :fixnum)
+      (:- pin-wave-ep :fixnum) (:- next-wave-ep :fixnum))))
+
 (without-observation
   (lambda ()
-    ;; Scope prototype hierarchy dispatch (`DefaultPersistentScope.` vs `TemporalCausalDynamicScope.`).
     (.defmethod (scope-kind-hot-reloadable? (sc (prototype ExpertResidencyScope.)))
       (and (.@ sc hot-reloadable?) (not (.@ sc persistent-pinned?))))
 
@@ -349,156 +495,137 @@
     (.defmethod (scope-kind-evictable? (_sc (prototype DefaultPersistentScope.)))
       #f)
 
-    ;; Policy envelope partition (`DefaultPersistentScope` + `DynamicEnvelope = cap`).
     (.defmethod (scope-policy-default-cap (policy (prototype PercentageQuotaEnvelopePolicy.))
                                           cap-per-layer floor-count)
-      (compute-default-scope-cap
-        (:- cap-per-layer :fixnum)
-        (:- floor-count :fixnum)
-        (:- (.@ policy default-scope-pct-q16) :fixnum)))
+      (%scope-policy-default-cap-core policy cap-per-layer floor-count))
 
     (.defmethod (scope-policy-dynamic-envelope (policy (prototype PercentageQuotaEnvelopePolicy.))
                                                cap-per-layer floor-count)
-      (let ((cap (fxmax 0 (:- cap-per-layer :fixnum))))
-        (fx- cap (:- (scope-policy-default-cap policy cap floor-count) :fixnum))))
+      (%scope-policy-dynamic-envelope-core policy cap-per-layer floor-count))
 
-    ;; Composable POO weight calculation reading ALL 4 mixin weight vectors directly!
     (.defmethod (scope-policy-priority-weight (policy (prototype PercentageQuotaEnvelopePolicy.))
                                               desc)
-      (using (d desc :- temporal-scope-descriptor)
-        (fx* (fx* (%weight-vec-lookup (:- (.@ policy org-authority-weights) :vector) d.authority)
-                  (%weight-vec-lookup (:- (.@ policy gql-hop-weights) :vector) d.gql-hop))
-             (fx* (%weight-vec-lookup (:- (.@ policy lineage-c4-rank-weights) :vector) d.c4-rank)
-                  (%weight-vec-lookup (:- (.@ policy temporal-recency-weights) :vector) d.turn-age)))))
+      (%scope-policy-priority-weight-core policy desc))
 
-    ;; Temporal-causal lifecycle classification reading POO enforcement slots directly.
     (.defmethod (scope-policy-classify-lifecycle
                   (policy (prototype PercentageQuotaEnvelopePolicy.))
                   desc req-tenant req-epoch req-branch query-vt prewarm-lead-vt)
-      (using (d desc :- temporal-scope-descriptor)
-        (let ((lead (if (fixnum? prewarm-lead-vt)
-                      (:- prewarm-lead-vt :fixnum)
-                      (:- (.@ policy scheduled-prewarm-lead-vt) :fixnum))))
-          (cond
-            ((not (scope-context-matches? d (:- req-tenant :integer) (:- req-epoch :fixnum) (:- req-branch :fixnum)))
-             'isolated-mismatch)
-            ((and (.@ policy enforce-dred-defeat-unload?) d.defeated?) 'retired-defeated)
-            ((and (.@ policy enforce-closed-unload?) d.closed?)        'retired-closed)
-            ((and (.@ policy enforce-shadow-unload?) d.shadowed?)      'retired-shadowed)
-            ((and (.@ policy enforce-deadline-expiry?) (fx>= (:- query-vt :fixnum) d.valid-end))
-             'retired-expired)
-            ((fx< (:- query-vt :fixnum) d.valid-start)
-             (if (fx<= (fx- d.valid-start (:- query-vt :fixnum)) (fxmax 0 lead))
-               'scheduled-prewarm
-               'retired-expired))
-            (else 'active)))))
+      (%scope-policy-classify-lifecycle-core
+        policy desc req-tenant req-epoch req-branch query-vt prewarm-lead-vt))
 
     (.defmethod (scope-policy-evaluate
                   (policy (prototype PercentageQuotaEnvelopePolicy.))
                   desc req-tenant req-epoch req-branch query-vt prewarm-lead-vt)
-      (using (d desc :- temporal-scope-descriptor)
-        (let* ((lc   (scope-policy-classify-lifecycle
-                       policy d req-tenant req-epoch req-branch query-vt prewarm-lead-vt))
-               (wt   (if (eq? lc 'active) (:- (scope-policy-priority-weight policy d) :fixnum) 0))
-               (pre? (eq? lc 'scheduled-prewarm))
-               (unl? (and (not (eq? lc 'active)) (not pre?))))
-          (make-temporal-scope-eval-result
-            d.scope-id lc wt pre? unl? (fxmax 0 d.demand-slots)))))
+      (%scope-policy-evaluate-core
+        policy desc req-tenant req-epoch req-branch query-vt prewarm-lead-vt))
 
-    ;; Exact non-bloating proportional quota allocator (`defaultCap + Σ q_i <= capPerLayer`).
-    ;; Specializable by downstream policies (e.g., entropy-weighted per-layer allocators!).
     (.defmethod (scope-policy-allocate-quotas
                   (policy (prototype PercentageQuotaEnvelopePolicy.))
                   cap-per-layer default-cap eval-results)
-      (let* ((_maxs   (.@ policy max-active-dynamic-scopes))
-             (cap     (fxmax 0 (:- cap-per-layer :fixnum)))
-             (dcap    (fxmax 0 (fxmin cap (:- default-cap :fixnum))))
-             (dyn-cap (fx- cap dcap))
-             (n       (length eval-results)))
-        (if (fx<= n 0)
-          '()
-          (let ((ev-vec (list->vector eval-results))
-                (q-vec  (make-s32vector n 0))
-                (tot-w  0)
-                (used   0))
-            (do ((i 0 (fx+ i 1))) ((fx>= i n))
-              (let ((ev (:- (vector-ref ev-vec i) temporal-scope-eval-result)))
-                (set! tot-w (fx+ tot-w (fxmax 0 (temporal-scope-eval-result-effective-weight ev))))))
-            (when (and (fx> dyn-cap 0) (fx> tot-w 0))
-              (let ((cands '()))
-                (do ((i 0 (fx+ i 1))) ((fx>= i n))
-                  (let* ((ev  (:- (vector-ref ev-vec i) temporal-scope-eval-result))
-                         (w   (fxmax 0 (temporal-scope-eval-result-effective-weight ev)))
-                         (dem (fxmax 0 (temporal-scope-eval-result-demand-slots ev))))
-                    (when (and (fx> w 0) (fx> dem 0))
-                      (let* ((num  (* w dyn-cap))
-                             (raw  (quotient num tot-w))
-                             (remv (remainder num tot-w))
-                             (q    (fxmin dem raw)))
-                        (s32vector-set! q-vec i q)
-                        (set! used (fx+ used q))
-                        (when (fx< q dem)
-                          (set! cands (%insert-rem-sorted
-                                        (vector remv w (temporal-scope-eval-result-scope-id ev) i dem)
-                                        cands)))))))
-                (let lp ((rem (fx- dyn-cap used)) (pool cands))
-                  (when (and (fx> rem 0) (pair? pool))
-                    (let ((next-pool '()) (r rem))
-                      (for-each
-                        (lambda (item)
-                          (let* ((idx (:- (vector-ref item 3) :fixnum))
-                                 (dem (:- (vector-ref item 4) :fixnum))
-                                 (cur (s32vector-ref q-vec idx)))
-                            (when (and (fx> r 0) (fx< cur dem))
-                              (let ((nq (fx+ cur 1)))
-                                (s32vector-set! q-vec idx nq)
-                                (set! r (fx- r 1))
-                                (when (fx< nq dem) (set! next-pool (cons item next-pool)))))))
-                        pool)
-                      (when (and (fx> r 0) (fx< r rem) (pair? next-pool))
-                        (lp r (reverse next-pool))))))))
-            (let lp ((i 0) (acc '()))
-              (if (fx>= i n)
-                (reverse acc)
-                (let* ((ev (:- (vector-ref ev-vec i) temporal-scope-eval-result))
-                       (q  (s32vector-ref q-vec i))
-                       (pq (if (fx> cap 0) (fxquotient (fx* q +temporal-quota-q16-scale+) cap) 0)))
-                  (lp (fx+ i 1)
-                      (cons (make-temporal-scope-quota-entry
-                              (temporal-scope-eval-result-scope-id ev)
-                              (temporal-scope-eval-result-lifecycle ev)
-                              (temporal-scope-eval-result-effective-weight ev)
-                              q pq
-                              (temporal-scope-eval-result-advisory-prewarm? ev)
-                              (temporal-scope-eval-result-immediate-unload? ev))
-                            acc)))))))))
+      (%scope-policy-allocate-quotas-core policy cap-per-layer default-cap eval-results))
 
     (.defmethod (scope-policy-trim-budget
                   (policy (prototype PercentageQuotaEnvelopePolicy.))
                   over-quota-excess incoming-need free-dyn-slots)
-      (compute-demand-backed-trim-budget
-        (:- over-quota-excess :fixnum) (:- incoming-need :fixnum) (:- free-dyn-slots :fixnum)
-        (and (.@ policy demand-backed-lazy-demotion?) #t)))
+      (%scope-policy-trim-budget-core policy over-quota-excess incoming-need free-dyn-slots))
 
     (.defmethod (scope-policy-admit-rehome?
                   (policy (prototype PercentageQuotaEnvelopePolicy.))
                   retired-owner? sup-weight sup-quota sup-live-owned)
-      (temporal-scope-rehome-admissible?
-        (and retired-owner? #t)
-        (:- sup-weight :fixnum) (:- sup-quota :fixnum) (:- sup-live-owned :fixnum)
-        (and (.@ policy shared-expert-rehome?) #t)))
+      (%scope-policy-admit-rehome-core policy retired-owner? sup-weight sup-quota sup-live-owned))
 
     (.defmethod (scope-policy-admit-live-decode-victim?
                   (policy (prototype PercentageQuotaEnvelopePolicy.))
                   slot-idx default-cap cap owner-retired? owner-over-quota? in-desired?
                   owner-weight focal-weight last-gpu-ep comp-ep pin-wave-ep next-wave-ep)
-      (let ((eff-dcap (if (.@ policy protect-default-scope?) (:- default-cap :fixnum) 0)))
-        (live-decode-victim-admissible?
-          (:- slot-idx :fixnum) eff-dcap (:- cap :fixnum)
-          (and owner-retired? #t) (and owner-over-quota? #t) (and in-desired? #t)
-          (:- owner-weight :fixnum) (:- focal-weight :fixnum)
-          (:- last-gpu-ep :fixnum) (:- comp-ep :fixnum)
-          (:- pin-wave-ep :fixnum) (:- next-wave-ep :fixnum))))))
+      (%scope-policy-admit-live-decode-victim-core
+        policy slot-idx default-cap cap owner-retired? owner-over-quota? in-desired?
+        owner-weight focal-weight last-gpu-ep comp-ep pin-wave-ep next-wave-ep))))
+
+;; Sealed `Std.Protocols.DispatchGuard` revision guards for all 11 generics.
+(def %scope-kind-hot-reload-guard (make-clos-revision-guard scope-kind-hot-reloadable?$clos-generic))
+(def %scope-kind-evictable-guard  (make-clos-revision-guard scope-kind-evictable?$clos-generic))
+(def %scope-default-cap-guard     (make-clos-revision-guard scope-policy-default-cap$clos-generic))
+(def %scope-dynamic-env-guard     (make-clos-revision-guard scope-policy-dynamic-envelope$clos-generic))
+(def %scope-priority-weight-guard (make-clos-revision-guard scope-policy-priority-weight$clos-generic))
+(def %scope-classify-lc-guard     (make-clos-revision-guard scope-policy-classify-lifecycle$clos-generic))
+(def %scope-evaluate-guard        (make-clos-revision-guard scope-policy-evaluate$clos-generic))
+(def %scope-allocate-quotas-guard (make-clos-revision-guard scope-policy-allocate-quotas$clos-generic))
+(def %scope-trim-budget-guard     (make-clos-revision-guard scope-policy-trim-budget$clos-generic))
+(def %scope-admit-rehome-guard    (make-clos-revision-guard scope-policy-admit-rehome?$clos-generic))
+(def %scope-admit-victim-guard    (make-clos-revision-guard scope-policy-admit-live-decode-victim?$clos-generic))
+
+(def (scope-kind-hot-reloadable?-guarded sc)
+  (if (and (object? sc) (clos-dispatch-guard-coherent? %scope-kind-hot-reload-guard))
+    (and (.@ sc hot-reloadable?) (not (.@ sc persistent-pinned?)))
+    (scope-kind-hot-reloadable? sc)))
+
+(def (scope-kind-evictable?-guarded sc)
+  (if (and (object? sc) (clos-dispatch-guard-coherent? %scope-kind-evictable-guard))
+    (not (.@ sc persistent-pinned?))
+    (scope-kind-evictable? sc)))
+
+(def (scope-policy-default-cap-guarded policy cap-per-layer floor-count)
+  (if (and (object? policy) (clos-dispatch-guard-coherent? %scope-default-cap-guard))
+    (%scope-policy-default-cap-core policy cap-per-layer floor-count)
+    (scope-policy-default-cap policy cap-per-layer floor-count)))
+
+(def (scope-policy-dynamic-envelope-guarded policy cap-per-layer floor-count)
+  (if (and (object? policy)
+           (clos-dispatch-guard-coherent? %scope-dynamic-env-guard)
+           (clos-dispatch-guard-coherent? %scope-default-cap-guard))
+    (%scope-policy-dynamic-envelope-core policy cap-per-layer floor-count)
+    (scope-policy-dynamic-envelope policy cap-per-layer floor-count)))
+
+(def (scope-policy-priority-weight-guarded policy desc)
+  (if (and (object? policy) (clos-dispatch-guard-coherent? %scope-priority-weight-guard))
+    (%scope-policy-priority-weight-core policy desc)
+    (scope-policy-priority-weight policy desc)))
+
+(def (scope-policy-classify-lifecycle-guarded
+       policy desc req-tenant req-epoch req-branch query-vt prewarm-lead-vt)
+  (if (and (object? policy) (clos-dispatch-guard-coherent? %scope-classify-lc-guard))
+    (%scope-policy-classify-lifecycle-core
+      policy desc req-tenant req-epoch req-branch query-vt prewarm-lead-vt)
+    (scope-policy-classify-lifecycle
+      policy desc req-tenant req-epoch req-branch query-vt prewarm-lead-vt)))
+
+(def (scope-policy-evaluate-guarded
+       policy desc req-tenant req-epoch req-branch query-vt prewarm-lead-vt)
+  (if (and (object? policy)
+           (clos-dispatch-guard-coherent? %scope-evaluate-guard)
+           (clos-dispatch-guard-coherent? %scope-classify-lc-guard)
+           (clos-dispatch-guard-coherent? %scope-priority-weight-guard))
+    (%scope-policy-evaluate-core
+      policy desc req-tenant req-epoch req-branch query-vt prewarm-lead-vt)
+    (scope-policy-evaluate
+      policy desc req-tenant req-epoch req-branch query-vt prewarm-lead-vt)))
+
+(def (scope-policy-allocate-quotas-guarded policy cap-per-layer default-cap eval-results)
+  (if (and (object? policy) (clos-dispatch-guard-coherent? %scope-allocate-quotas-guard))
+    (%scope-policy-allocate-quotas-core policy cap-per-layer default-cap eval-results)
+    (scope-policy-allocate-quotas policy cap-per-layer default-cap eval-results)))
+
+(def (scope-policy-trim-budget-guarded policy over-quota-excess incoming-need free-dyn-slots)
+  (if (and (object? policy) (clos-dispatch-guard-coherent? %scope-trim-budget-guard))
+    (%scope-policy-trim-budget-core policy over-quota-excess incoming-need free-dyn-slots)
+    (scope-policy-trim-budget policy over-quota-excess incoming-need free-dyn-slots)))
+
+(def (scope-policy-admit-rehome?-guarded policy retired-owner? sup-weight sup-quota sup-live-owned)
+  (if (and (object? policy) (clos-dispatch-guard-coherent? %scope-admit-rehome-guard))
+    (%scope-policy-admit-rehome-core policy retired-owner? sup-weight sup-quota sup-live-owned)
+    (scope-policy-admit-rehome? policy retired-owner? sup-weight sup-quota sup-live-owned)))
+
+(def (scope-policy-admit-live-decode-victim?-guarded
+       policy slot-idx default-cap cap owner-retired? owner-over-quota? in-desired?
+       owner-weight focal-weight last-gpu-ep comp-ep pin-wave-ep next-wave-ep)
+  (if (and (object? policy) (clos-dispatch-guard-coherent? %scope-admit-victim-guard))
+    (%scope-policy-admit-live-decode-victim-core
+      policy slot-idx default-cap cap owner-retired? owner-over-quota? in-desired?
+      owner-weight focal-weight last-gpu-ep comp-ep pin-wave-ep next-wave-ep)
+    (scope-policy-admit-live-decode-victim?
+      policy slot-idx default-cap cap owner-retired? owner-over-quota? in-desired?
+      owner-weight focal-weight last-gpu-ep comp-ep pin-wave-ep next-wave-ep)))
 
 ;; Live slot-dependency audit proving ALL mixin slots are observed (zero dead shells!).
 (def (temporal-scope-policy-slot-dependencies
@@ -581,7 +708,7 @@
        (desc : temporal-scope-descriptor)
        (req-tenant : :integer) (req-epoch : :fixnum) (req-branch : :fixnum)
        (query-vt : :fixnum) (prewarm-lead-vt : :fixnum)) => :symbol
-  (:- (scope-policy-classify-lifecycle
+  (:- (scope-policy-classify-lifecycle-guarded
         PercentageQuotaEnvelopePolicy. desc req-tenant req-epoch req-branch query-vt prewarm-lead-vt)
       :symbol))
 
@@ -591,14 +718,14 @@
        (query-vt : :fixnum) (prewarm-lead-vt : :fixnum)
        policy: (policy #f)) => temporal-scope-eval-result
   (let ((eff (if (and policy (object? policy)) (derive-percentage-quota-policy policy) PercentageQuotaEnvelopePolicy.)))
-    (:- (scope-policy-evaluate eff desc req-tenant req-epoch req-branch query-vt prewarm-lead-vt)
+    (:- (scope-policy-evaluate-guarded eff desc req-tenant req-epoch req-branch query-vt prewarm-lead-vt)
         temporal-scope-eval-result)))
 
 (def (allocate-percentage-bounded-scope-quotas
        (cap-per-layer : :fixnum) (default-cap : :fixnum) (eval-results : :list)
        policy: (policy #f)) => :list
   (let ((eff (if (and policy (object? policy)) (derive-percentage-quota-policy policy) PercentageQuotaEnvelopePolicy.)))
-    (:- (scope-policy-allocate-quotas eff cap-per-layer default-cap eval-results) :list)))
+    (:- (scope-policy-allocate-quotas-guarded eff cap-per-layer default-cap eval-results) :list)))
 
 (def (temporal-scope-dynamic-victim-admissible?
        (slot-idx : :fixnum) (default-cap : :fixnum) (cap : :fixnum) (live-slots : :fixnum)

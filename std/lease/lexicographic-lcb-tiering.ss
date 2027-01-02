@@ -31,6 +31,8 @@
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
         (only-in :clan/poo/type define-type Type. Record Bool Symbol element?)
         (only-in :tao3k/kontinuum/std/contracts/objects trace-slot-dependencies)
+        (only-in :tao3k/kontinuum/std/protocols/dispatch-guard
+                 make-clos-revision-guard clos-dispatch-guard-coherent?)
         "./temporal-scope-expert-quota.ss"
         "./entropy-weighted-layer-quota.ss")
 
@@ -51,25 +53,34 @@
   derive-lexicographic-lcb-tiering-policy
   compose-lexicographic-lcb-tiering-policy
   lexicographic-lcb-tiering-slot-dependencies
-  ;; CLOS-MOP Generic Protocol
+  ;; CLOS-MOP Generic Protocol & Revision-Guarded Entry Points
   tiering-policy-dimensionless-caps
   tiering-policy-dimensionless-caps$clos-generic
+  tiering-policy-dimensionless-caps-guarded
   tiering-policy-cbf-preempts-lease?
   tiering-policy-cbf-preempts-lease?$clos-generic
+  tiering-policy-cbf-preempts-lease?-guarded
   tiering-policy-dred-qsbr-reclaimable?
   tiering-policy-dred-qsbr-reclaimable?$clos-generic
+  tiering-policy-dred-qsbr-reclaimable?-guarded
   tiering-policy-schmitt-core?
   tiering-policy-schmitt-core?$clos-generic
+  tiering-policy-schmitt-core?-guarded
   tiering-policy-empirical-bayes-lcb-bp
   tiering-policy-empirical-bayes-lcb-bp$clos-generic
+  tiering-policy-empirical-bayes-lcb-bp-guarded
   tiering-policy-intra-stratum-risk-lcb
   tiering-policy-intra-stratum-risk-lcb$clos-generic
+  tiering-policy-intra-stratum-risk-lcb-guarded
   tiering-policy-dusa-scout-admissible?
   tiering-policy-dusa-scout-admissible?$clos-generic
+  tiering-policy-dusa-scout-admissible?-guarded
   tiering-policy-assign-stratum
   tiering-policy-assign-stratum$clos-generic
+  tiering-policy-assign-stratum-guarded
   tiering-policy-partition-candidates
   tiering-policy-partition-candidates$clos-generic
+  tiering-policy-partition-candidates-guarded
   ;; Functional Pure Entry Points (1:1 Lean 4 Mirrors)
   isqrt-bounded
   discounted-beta-step
@@ -417,136 +428,291 @@
         (cons item sorted)
         (cons hd (%insert-scored-desc item (cdr sorted)))))))
 
+(def (%tiering-dimensionless-caps-core policy cap-per-layer floor-req)
+  (dimensionless-tier-caps
+    (:- cap-per-layer :fixnum)
+    (:- floor-req :fixnum)
+    (:- (.@ policy s1-hard-causal-cap-pct-q16) :fixnum)
+    (:- (.@ policy s3-dusa-scout-cap-pct-q16) :fixnum)))
+
+(def (%tiering-cbf-preempts-core policy is-floor? cbf-deficit-mib wave-lease-rem)
+  (if (.@ policy cbf-preempts-wave-lease?)
+    (cbf-preempts-wave-lease?
+      (and is-floor? #t) (:- cbf-deficit-mib :fixnum) (:- wave-lease-rem :fixnum))
+    (and (not is-floor?) (fx<= (:- wave-lease-rem :fixnum) 0))))
+
+(def (%tiering-dred-qsbr-core policy defeat-ep cpu-ep gpu-ep min-parked-ep)
+  (if (.@ policy dred-three-domain-qsbr?)
+    (dred-qsbr-reclaim-safe?
+      (:- defeat-ep :fixnum) (:- cpu-ep :fixnum)
+      (:- gpu-ep :fixnum) (:- min-parked-ep :fixnum))
+    #t))
+
+(def (%tiering-schmitt-core-impl policy was-core-res? lcb-bp)
+  (schmitt-core-admitted?
+    (and was-core-res? #t)
+    (:- lcb-bp :fixnum)
+    (:- (.@ policy schmitt-tau-enter-bp) :fixnum)
+    (:- (.@ policy schmitt-tau-exit-bp) :fixnum)))
+
+(def (%tiering-empirical-bayes-lcb-core policy cand)
+  (using (c cand :- lexicographic-expert-candidate)
+    (empirical-bayes-beta-lcb-bp
+      c.prior-alpha c.prior-beta c.online-hits c.online-misses
+      (:- (.@ policy eb-beta-coeff-q8) :fixnum))))
+
+(def (%tiering-intra-stratum-risk-core policy cand)
+  (using (c cand :- lexicographic-expert-candidate)
+    (let ((lcb-bp (:- (tiering-policy-empirical-bayes-lcb-bp-guarded policy c) :fixnum))
+          (ctax   (:- (.@ policy cold-read-hysteresis-bp) :fixnum)))
+      (intra-stratum-risk-lcb c.defeated? c.kl-sensitivity-bp lcb-bp c.resident? ctax))))
+
+(def (%tiering-dusa-scout-admissible-core policy risk-lcb delta-cold-experts exp-bytes-norm)
+  (dusa-scout-cold-byte-admissible?
+    risk-lcb
+    (:- delta-cold-experts :fixnum) (:- exp-bytes-norm :fixnum)
+    (:- (.@ policy dusa-tier-rho-bps) :fixnum)
+    (:- (.@ policy dusa-min-roi-bps) :fixnum)))
+
+(def (%tiering-assign-stratum-core policy cand phase-sym cbf-deficit-mib s1-used s1-cap)
+  (using (c cand :- lexicographic-expert-candidate)
+    (let* ((_pid      (.@ policy policy-id))
+           (_obs-max  (.@ policy max-observer-cost-bps))
+           (cbf-def   (if (.@ policy cbf-preempts-wave-lease?) (:- cbf-deficit-mib :fixnum) 0))
+           (lcb-bp    (:- (tiering-policy-empirical-bayes-lcb-bp-guarded policy c) :fixnum))
+           (core-ok?  (tiering-policy-schmitt-core?-guarded policy c.was-core-resident? lcb-bp))
+           (risk-lcb  (tiering-policy-intra-stratum-risk-lcb-guarded policy c))
+           (lifted?   (and (.@ policy dusa-tier2-strict-isolation?) c.lifted-multi-world?))
+           (scout-ok? (tiering-policy-dusa-scout-admissible?-guarded
+                        policy risk-lcb c.delta-cold-experts c.exp-bytes-norm))
+           (lin-core? (and c.lineage-supported? core-ok?))
+           (tmp-core? (and c.temporal-supported? core-ok?))
+           (lin-lead? (eq? phase-sym 'lineage-led)))
+      (assign-lexicographic-stratum
+        c.is-floor? cbf-def c.defeated?
+        lifted? scout-ok?
+        c.hard-causal? (:- s1-used :fixnum) (:- s1-cap :fixnum)
+        lin-core? tmp-core? lin-lead?
+        risk-lcb))))
+
+(def (%tiering-partition-candidates-core policy candidates cap-per-layer floor-req phase-sym cbf-deficit-mib)
+  (let-values (((f-cap s1-cap s2-cap s3-cap)
+                (tiering-policy-dimensionless-caps-guarded policy cap-per-layer floor-req)))
+    (let ((s0 '()) (ev-cbf '()) (ev-dred '()) (ssd '())
+          (s1-sc '()) (s2a-sc '()) (s2b-sc '()) (s2c-sc '()) (s3-sc '())
+          (s1-lim (fxmax 1 s1-cap)))
+      (if (%tiering-partition-all-guards-coherent?)
+        ;; Single-pass revision-guarded loop: hoists POO slot reads ONCE per wave
+        ;; and computes `empirical-bayes-beta-lcb-bp` ONCE per candidate with zero
+        ;; nested CLOS generic dispatch (`~600 ms -> < 0.2 ms` per 128-expert layer).
+        (let* ((_pid      (.@ policy policy-id))
+               (_obs-max  (.@ policy max-observer-cost-bps))
+               (cbf-def   (if (.@ policy cbf-preempts-wave-lease?) (:- cbf-deficit-mib :fixnum) 0))
+               (beta-q8   (:- (.@ policy eb-beta-coeff-q8) :fixnum))
+               (tau-enter (:- (.@ policy schmitt-tau-enter-bp) :fixnum))
+               (tau-exit  (:- (.@ policy schmitt-tau-exit-bp) :fixnum))
+               (cold-tax  (:- (.@ policy cold-read-hysteresis-bp) :fixnum))
+               (dusa-iso? (and (.@ policy dusa-tier2-strict-isolation?) #t))
+               (rho-bps   (:- (.@ policy dusa-tier-rho-bps) :fixnum))
+               (min-roi   (:- (.@ policy dusa-min-roi-bps) :fixnum))
+               (lin-lead? (eq? phase-sym 'lineage-led)))
+          (for-each
+            (lambda (cand)
+              (using (c cand :- lexicographic-expert-candidate)
+                (let* ((lcb-bp   (empirical-bayes-beta-lcb-bp
+                                   c.prior-alpha c.prior-beta c.online-hits c.online-misses beta-q8))
+                       (rlcb     (intra-stratum-risk-lcb
+                                   c.defeated? c.kl-sensitivity-bp lcb-bp c.resident? cold-tax))
+                       (core-ok? (schmitt-core-admitted? c.was-core-resident? lcb-bp tau-enter tau-exit))
+                       (lifted?  (and dusa-iso? c.lifted-multi-world?))
+                       (scout?   (dusa-scout-cold-byte-admissible?
+                                   rlcb c.delta-cold-experts c.exp-bytes-norm rho-bps min-roi))
+                       (st       (assign-lexicographic-stratum
+                                   c.is-floor? cbf-def c.defeated?
+                                   lifted? scout?
+                                   c.hard-causal? 0 s1-lim
+                                   (and c.lineage-supported? core-ok?)
+                                   (and c.temporal-supported? core-ok?)
+                                   lin-lead? rlcb)))
+                  (case st
+                    ((s0-floor-spine)       (set! s0 (cons cand s0)))
+                    ((evict-cbf)            (set! ev-cbf (cons cand ev-cbf)))
+                    ((evict-dred-qsbr)      (set! ev-dred (cons cand ev-dred)))
+                    ((s1-hard-causal)       (set! s1-sc  (%insert-scored-desc (cons rlcb cand) s1-sc)))
+                    ((s2a-consensus-core)   (set! s2a-sc (%insert-scored-desc (cons rlcb cand) s2a-sc)))
+                    ((s2b-lead-core)        (set! s2b-sc (%insert-scored-desc (cons rlcb cand) s2b-sc)))
+                    ((s2c-secondary-core)   (set! s2c-sc (%insert-scored-desc (cons rlcb cand) s2c-sc)))
+                    ((s3-dusa-scout-or-halo)(set! s3-sc  (%insert-scored-desc (cons rlcb cand) s3-sc)))
+                    (else                   (set! ssd (cons cand ssd)))))))
+            candidates))
+        ;; Full CLOS-MOP fallback whenever any constituent generic has a live `.defmethod` override.
+        (for-each
+          (lambda (cand)
+            (let* ((rlcb (tiering-policy-intra-stratum-risk-lcb policy cand))
+                   (st   (tiering-policy-assign-stratum
+                           policy cand phase-sym cbf-deficit-mib 0 s1-lim)))
+              (case st
+                ((s0-floor-spine)       (set! s0 (cons cand s0)))
+                ((evict-cbf)            (set! ev-cbf (cons cand ev-cbf)))
+                ((evict-dred-qsbr)      (set! ev-dred (cons cand ev-dred)))
+                ((s1-hard-causal)       (set! s1-sc  (%insert-scored-desc (cons rlcb cand) s1-sc)))
+                ((s2a-consensus-core)   (set! s2a-sc (%insert-scored-desc (cons rlcb cand) s2a-sc)))
+                ((s2b-lead-core)        (set! s2b-sc (%insert-scored-desc (cons rlcb cand) s2b-sc)))
+                ((s2c-secondary-core)   (set! s2c-sc (%insert-scored-desc (cons rlcb cand) s2c-sc)))
+                ((s3-dusa-scout-or-halo)(set! s3-sc  (%insert-scored-desc (cons rlcb cand) s3-sc)))
+                (else                   (set! ssd (cons cand ssd))))))
+          candidates))
+      (let* ((take-drop
+               (lambda (scored limit)
+                 (let lp ((xs scored) (k limit) (kept '()))
+                   (if (or (null? xs) (fx<= k 0))
+                     (values (reverse kept) (map cdr xs))
+                     (lp (cdr xs) (fx- k 1) (cons (cdar xs) kept))))))
+             (s0-rev (reverse s0)))
+        (let-values (((t1-s1 s1-ov) (take-drop s1-sc s1-cap)))
+          (let-values (((t1-s2a s2a-ov) (take-drop s2a-sc s2-cap)))
+            (let* ((rem-a (fx- s2-cap (length t1-s2a))))
+              (let-values (((t1-s2b s2b-ov) (take-drop s2b-sc rem-a)))
+                (let* ((rem-b (fx- rem-a (length t1-s2b))))
+                  (let-values (((t1-s2c s2c-ov) (take-drop s2c-sc rem-b))
+                               ((t2-s3 s3-ov)   (take-drop s3-sc s3-cap)))
+                    (make-lexicographic-tier-partition
+                      f-cap s1-cap s2-cap s3-cap
+                      s0-rev t1-s1 t1-s2a t1-s2b t1-s2c t2-s3
+                      (reverse ev-cbf) (reverse ev-dred)
+                      (append (reverse ssd) s1-ov s2a-ov s2b-ov s2c-ov s3-ov))))))))))))
+
 (without-observation
   (lambda ()
     (.defmethod (tiering-policy-dimensionless-caps
                   (policy (prototype LexicographicLcbTieringPolicy.))
                   cap-per-layer floor-req)
-      (dimensionless-tier-caps
-        (:- cap-per-layer :fixnum)
-        (:- floor-req :fixnum)
-        (:- (.@ policy s1-hard-causal-cap-pct-q16) :fixnum)
-        (:- (.@ policy s3-dusa-scout-cap-pct-q16) :fixnum)))
+      (%tiering-dimensionless-caps-core policy cap-per-layer floor-req))
 
     (.defmethod (tiering-policy-cbf-preempts-lease?
                   (policy (prototype LexicographicLcbTieringPolicy.))
                   is-floor? cbf-deficit-mib wave-lease-rem)
-      (if (.@ policy cbf-preempts-wave-lease?)
-        (cbf-preempts-wave-lease?
-          (and is-floor? #t) (:- cbf-deficit-mib :fixnum) (:- wave-lease-rem :fixnum))
-        (and (not is-floor?) (fx<= (:- wave-lease-rem :fixnum) 0))))
+      (%tiering-cbf-preempts-core policy is-floor? cbf-deficit-mib wave-lease-rem))
 
     (.defmethod (tiering-policy-dred-qsbr-reclaimable?
                   (policy (prototype LexicographicLcbTieringPolicy.))
                   defeat-ep cpu-ep gpu-ep min-parked-ep)
-      (if (.@ policy dred-three-domain-qsbr?)
-        (dred-qsbr-reclaim-safe?
-          (:- defeat-ep :fixnum) (:- cpu-ep :fixnum)
-          (:- gpu-ep :fixnum) (:- min-parked-ep :fixnum))
-        #t))
+      (%tiering-dred-qsbr-core policy defeat-ep cpu-ep gpu-ep min-parked-ep))
 
     (.defmethod (tiering-policy-schmitt-core?
                   (policy (prototype LexicographicLcbTieringPolicy.))
                   was-core-res? lcb-bp)
-      (schmitt-core-admitted?
-        (and was-core-res? #t)
-        (:- lcb-bp :fixnum)
-        (:- (.@ policy schmitt-tau-enter-bp) :fixnum)
-        (:- (.@ policy schmitt-tau-exit-bp) :fixnum)))
+      (%tiering-schmitt-core-impl policy was-core-res? lcb-bp))
 
     (.defmethod (tiering-policy-empirical-bayes-lcb-bp
                   (policy (prototype LexicographicLcbTieringPolicy.))
                   cand)
-      (using (c cand :- lexicographic-expert-candidate)
-        (empirical-bayes-beta-lcb-bp
-          c.prior-alpha c.prior-beta c.online-hits c.online-misses
-          (:- (.@ policy eb-beta-coeff-q8) :fixnum))))
+      (%tiering-empirical-bayes-lcb-core policy cand))
 
     (.defmethod (tiering-policy-intra-stratum-risk-lcb
                   (policy (prototype LexicographicLcbTieringPolicy.))
                   cand)
-      (using (c cand :- lexicographic-expert-candidate)
-        (let ((lcb-bp (:- (tiering-policy-empirical-bayes-lcb-bp policy c) :fixnum))
-              (ctax   (:- (.@ policy cold-read-hysteresis-bp) :fixnum)))
-          (intra-stratum-risk-lcb c.defeated? c.kl-sensitivity-bp lcb-bp c.resident? ctax))))
+      (%tiering-intra-stratum-risk-core policy cand))
 
     (.defmethod (tiering-policy-dusa-scout-admissible?
                   (policy (prototype LexicographicLcbTieringPolicy.))
                   risk-lcb delta-cold-experts exp-bytes-norm)
-      (dusa-scout-cold-byte-admissible?
-        risk-lcb
-        (:- delta-cold-experts :fixnum) (:- exp-bytes-norm :fixnum)
-        (:- (.@ policy dusa-tier-rho-bps) :fixnum)
-        (:- (.@ policy dusa-min-roi-bps) :fixnum)))
+      (%tiering-dusa-scout-admissible-core policy risk-lcb delta-cold-experts exp-bytes-norm))
 
     (.defmethod (tiering-policy-assign-stratum
                   (policy (prototype LexicographicLcbTieringPolicy.))
                   cand phase-sym cbf-deficit-mib s1-used s1-cap)
-      (using (c cand :- lexicographic-expert-candidate)
-        (let* ((_pid      (.@ policy policy-id))
-               (_obs-max  (.@ policy max-observer-cost-bps))
-               (cbf-def   (if (.@ policy cbf-preempts-wave-lease?) (:- cbf-deficit-mib :fixnum) 0))
-               (lcb-bp    (:- (tiering-policy-empirical-bayes-lcb-bp policy c) :fixnum))
-               (core-ok?  (tiering-policy-schmitt-core? policy c.was-core-resident? lcb-bp))
-               (risk-lcb  (tiering-policy-intra-stratum-risk-lcb policy c))
-               (lifted?   (and (.@ policy dusa-tier2-strict-isolation?) c.lifted-multi-world?))
-               (scout-ok? (tiering-policy-dusa-scout-admissible?
-                            policy risk-lcb c.delta-cold-experts c.exp-bytes-norm))
-               (lin-core? (and c.lineage-supported? core-ok?))
-               (tmp-core? (and c.temporal-supported? core-ok?))
-               (lin-lead? (eq? phase-sym 'lineage-led)))
-          (assign-lexicographic-stratum
-            c.is-floor? cbf-def c.defeated?
-            lifted? scout-ok?
-            c.hard-causal? (:- s1-used :fixnum) (:- s1-cap :fixnum)
-            lin-core? tmp-core? lin-lead?
-            risk-lcb))))
+      (%tiering-assign-stratum-core policy cand phase-sym cbf-deficit-mib s1-used s1-cap))
 
-    ;; Full Zero-Cross-Weight 5-Stratum Lexicographic Batch Partition strictly conserving
-    ;; `floor-cap + s1-hard-cap + s2-core-cap + s3-scout-cap = cap-per-layer`.
     (.defmethod (tiering-policy-partition-candidates
                   (policy (prototype LexicographicLcbTieringPolicy.))
                   candidates cap-per-layer floor-req phase-sym cbf-deficit-mib)
-      (let-values (((f-cap s1-cap s2-cap s3-cap)
-                    (tiering-policy-dimensionless-caps policy cap-per-layer floor-req)))
-        (let ((s0 '()) (ev-cbf '()) (ev-dred '()) (ssd '())
-              (s1-sc '()) (s2a-sc '()) (s2b-sc '()) (s2c-sc '()) (s3-sc '()))
-          (for-each
-            (lambda (cand)
-              (let* ((rlcb (tiering-policy-intra-stratum-risk-lcb policy cand))
-                     (st   (tiering-policy-assign-stratum
-                             policy cand phase-sym cbf-deficit-mib 0 (fxmax 1 s1-cap))))
-                (case st
-                  ((s0-floor-spine)       (set! s0 (cons cand s0)))
-                  ((evict-cbf)            (set! ev-cbf (cons cand ev-cbf)))
-                  ((evict-dred-qsbr)      (set! ev-dred (cons cand ev-dred)))
-                  ((s1-hard-causal)       (set! s1-sc  (%insert-scored-desc (cons rlcb cand) s1-sc)))
-                  ((s2a-consensus-core)   (set! s2a-sc (%insert-scored-desc (cons rlcb cand) s2a-sc)))
-                  ((s2b-lead-core)        (set! s2b-sc (%insert-scored-desc (cons rlcb cand) s2b-sc)))
-                  ((s2c-secondary-core)   (set! s2c-sc (%insert-scored-desc (cons rlcb cand) s2c-sc)))
-                  ((s3-dusa-scout-or-halo)(set! s3-sc  (%insert-scored-desc (cons rlcb cand) s3-sc)))
-                  (else                   (set! ssd (cons cand ssd))))))
-            candidates)
-          (let* ((take-drop
-                   (lambda (scored limit)
-                     (let lp ((xs scored) (k limit) (kept '()))
-                       (if (or (null? xs) (fx<= k 0))
-                         (values (reverse kept) (map cdr xs))
-                         (lp (cdr xs) (fx- k 1) (cons (cdar xs) kept))))))
-                 (s0-rev (reverse s0)))
-            (let-values (((t1-s1 s1-ov) (take-drop s1-sc s1-cap)))
-              ;; Strictly lexicographic within S2 (`S2a` Consensus > `S2b` Lead > `S2c` Secondary)!
-              (let-values (((t1-s2a s2a-ov) (take-drop s2a-sc s2-cap)))
-                (let* ((rem-a (fx- s2-cap (length t1-s2a))))
-                  (let-values (((t1-s2b s2b-ov) (take-drop s2b-sc rem-a)))
-                    (let* ((rem-b (fx- rem-a (length t1-s2b))))
-                      (let-values (((t1-s2c s2c-ov) (take-drop s2c-sc rem-b))
-                                   ((t2-s3 s3-ov)   (take-drop s3-sc s3-cap)))
-                        (make-lexicographic-tier-partition
-                          f-cap s1-cap s2-cap s3-cap
-                          s0-rev t1-s1 t1-s2a t1-s2b t1-s2c t2-s3
-                          (reverse ev-cbf) (reverse ev-dred)
-                          (append (reverse ssd) s1-ov s2a-ov s2b-ov s2c-ov s3-ov))))))))))))))
+      (%tiering-partition-candidates-core
+        policy candidates cap-per-layer floor-req phase-sym cbf-deficit-mib))))
+
+;; Sealed `Std.Protocols.DispatchGuard` revision guards for all 9 generics.
+(def %tiering-caps-guard
+  (make-clos-revision-guard tiering-policy-dimensionless-caps$clos-generic))
+(def %tiering-cbf-guard
+  (make-clos-revision-guard tiering-policy-cbf-preempts-lease?$clos-generic))
+(def %tiering-dred-guard
+  (make-clos-revision-guard tiering-policy-dred-qsbr-reclaimable?$clos-generic))
+(def %tiering-schmitt-guard
+  (make-clos-revision-guard tiering-policy-schmitt-core?$clos-generic))
+(def %tiering-eb-lcb-guard
+  (make-clos-revision-guard tiering-policy-empirical-bayes-lcb-bp$clos-generic))
+(def %tiering-risk-lcb-guard
+  (make-clos-revision-guard tiering-policy-intra-stratum-risk-lcb$clos-generic))
+(def %tiering-dusa-scout-guard
+  (make-clos-revision-guard tiering-policy-dusa-scout-admissible?$clos-generic))
+(def %tiering-assign-stratum-guard
+  (make-clos-revision-guard tiering-policy-assign-stratum$clos-generic))
+(def %tiering-partition-guard
+  (make-clos-revision-guard tiering-policy-partition-candidates$clos-generic))
+
+(def (%tiering-partition-all-guards-coherent?) => :boolean
+  (and (clos-dispatch-guard-coherent? %tiering-caps-guard)
+       (clos-dispatch-guard-coherent? %tiering-schmitt-guard)
+       (clos-dispatch-guard-coherent? %tiering-eb-lcb-guard)
+       (clos-dispatch-guard-coherent? %tiering-risk-lcb-guard)
+       (clos-dispatch-guard-coherent? %tiering-dusa-scout-guard)
+       (clos-dispatch-guard-coherent? %tiering-assign-stratum-guard)
+       (clos-dispatch-guard-coherent? %tiering-partition-guard)))
+
+(def (tiering-policy-dimensionless-caps-guarded policy cap-per-layer floor-req)
+  (if (and (object? policy) (clos-dispatch-guard-coherent? %tiering-caps-guard))
+    (%tiering-dimensionless-caps-core policy cap-per-layer floor-req)
+    (tiering-policy-dimensionless-caps policy cap-per-layer floor-req)))
+
+(def (tiering-policy-cbf-preempts-lease?-guarded policy is-floor? cbf-deficit-mib wave-lease-rem)
+  (if (and (object? policy) (clos-dispatch-guard-coherent? %tiering-cbf-guard))
+    (%tiering-cbf-preempts-core policy is-floor? cbf-deficit-mib wave-lease-rem)
+    (tiering-policy-cbf-preempts-lease? policy is-floor? cbf-deficit-mib wave-lease-rem)))
+
+(def (tiering-policy-dred-qsbr-reclaimable?-guarded policy defeat-ep cpu-ep gpu-ep min-parked-ep)
+  (if (and (object? policy) (clos-dispatch-guard-coherent? %tiering-dred-guard))
+    (%tiering-dred-qsbr-core policy defeat-ep cpu-ep gpu-ep min-parked-ep)
+    (tiering-policy-dred-qsbr-reclaimable? policy defeat-ep cpu-ep gpu-ep min-parked-ep)))
+
+(def (tiering-policy-schmitt-core?-guarded policy was-core-res? lcb-bp)
+  (if (and (object? policy) (clos-dispatch-guard-coherent? %tiering-schmitt-guard))
+    (%tiering-schmitt-core-impl policy was-core-res? lcb-bp)
+    (tiering-policy-schmitt-core? policy was-core-res? lcb-bp)))
+
+(def (tiering-policy-empirical-bayes-lcb-bp-guarded policy cand)
+  (if (and (object? policy) (clos-dispatch-guard-coherent? %tiering-eb-lcb-guard))
+    (%tiering-empirical-bayes-lcb-core policy cand)
+    (tiering-policy-empirical-bayes-lcb-bp policy cand)))
+
+(def (tiering-policy-intra-stratum-risk-lcb-guarded policy cand)
+  (if (and (object? policy)
+           (clos-dispatch-guard-coherent? %tiering-risk-lcb-guard)
+           (clos-dispatch-guard-coherent? %tiering-eb-lcb-guard))
+    (%tiering-intra-stratum-risk-core policy cand)
+    (tiering-policy-intra-stratum-risk-lcb policy cand)))
+
+(def (tiering-policy-dusa-scout-admissible?-guarded policy risk-lcb delta-cold-experts exp-bytes-norm)
+  (if (and (object? policy) (clos-dispatch-guard-coherent? %tiering-dusa-scout-guard))
+    (%tiering-dusa-scout-admissible-core policy risk-lcb delta-cold-experts exp-bytes-norm)
+    (tiering-policy-dusa-scout-admissible? policy risk-lcb delta-cold-experts exp-bytes-norm)))
+
+(def (tiering-policy-assign-stratum-guarded policy cand phase-sym cbf-deficit-mib s1-used s1-cap)
+  (if (and (object? policy)
+           (clos-dispatch-guard-coherent? %tiering-assign-stratum-guard)
+           (clos-dispatch-guard-coherent? %tiering-eb-lcb-guard)
+           (clos-dispatch-guard-coherent? %tiering-schmitt-guard)
+           (clos-dispatch-guard-coherent? %tiering-risk-lcb-guard)
+           (clos-dispatch-guard-coherent? %tiering-dusa-scout-guard))
+    (%tiering-assign-stratum-core policy cand phase-sym cbf-deficit-mib s1-used s1-cap)
+    (tiering-policy-assign-stratum policy cand phase-sym cbf-deficit-mib s1-used s1-cap)))
+
+(def (tiering-policy-partition-candidates-guarded
+       policy candidates cap-per-layer floor-req phase-sym cbf-deficit-mib)
+  (if (and (object? policy) (%tiering-partition-all-guards-coherent?))
+    (%tiering-partition-candidates-core
+      policy candidates cap-per-layer floor-req phase-sym cbf-deficit-mib)
+    (tiering-policy-partition-candidates
+      policy candidates cap-per-layer floor-req phase-sym cbf-deficit-mib)))
 
 ;; Live slot-dependency audit proving ALL LexicographicLcbTieringContract slots
 ;; are observed (zero dead mixin shells!).

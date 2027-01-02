@@ -11,6 +11,7 @@
       '("ascent-lineage-oracle"
         "causal-lineage-projection"
         "declarative-engine"
+        "lineage-registry-contracts"
         "lineage-registry"
         "federated-lineage"
         "long-horizon-coordinator"
