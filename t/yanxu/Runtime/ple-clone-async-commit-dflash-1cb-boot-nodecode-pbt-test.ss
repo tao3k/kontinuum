@@ -51,7 +51,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/moe-strata-engine
         :tao3k/kontinuum/std/lease/emmu-slab-arena)
 
-(export ple-clone-async-commit-dflash-1cb-boot-nodecode-and-vyzo-pbt-test)
+(export ple-clone-async-commit-dflash-1cb-boot-nodecode-pbt-test)
 
 (def (%now-us) => :flonum (fl* (host-clock-now-s) 1000000.0))
 
@@ -274,8 +274,8 @@
     (let lp ((acc 0))
       (if (fl>= (%now-us) t-end) acc (lp (fx+ acc 1))))))
 
-(def ple-clone-async-commit-dflash-1cb-boot-nodecode-and-vyzo-pbt-test
-  (test-suite "PLE Clone Closure, Async 1-CB Spec Commit, 1-CB DFlash Boot, Nodecode Pipeline & Vyzo 26.02"
+(def ple-clone-async-commit-dflash-1cb-boot-nodecode-pbt-test
+  (test-suite "PLE Clone Closure, Async 1-CB Spec Commit, 1-CB DFlash Boot, Nodecode Pipeline & Modular Parity"
 
     (test-case "G1: Bijective PLE stage-slot 0->1 O(nd) template clone (0 stale tbuf0, 0-ULP 24L async prefill)"
       (let* ((tmp-gguf "/tmp/kont-g1-ple-clone-test.gguf")

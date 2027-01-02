@@ -132,6 +132,7 @@
         "objects"
         "byzantine-epistemic-mesh"
         "coherent-serving-lease-governor"
+        "content-packstore-cartridge"
         "content-packstore"
         "features/content-packstore/objects"
         "counterfactual-causal-refutation-codec"

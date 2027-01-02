@@ -514,25 +514,28 @@
                   (sbuf (emmu-slab-arena-slab-u8 ar))
                   (sfn  (emmu-arena-batch-ctrl-scatter-fn (:- (emmu-slab-arena-scatter-write-fn ar) emmu-arena-batch-ctrl)))
                   (zbuf (:- (emmu-slab-arena-zero-u8 ar) :u8vector))
-                  (wrc  (cond
-                          ((and (shm-mmap-ops? ops) (procedure? sfn)) (sfn addr bpb out-bids-s32 out-off srcs-vec lens-s32 count zbuf))
-                          ((u8vector? sbuf)
-                           (let ((buf (:- sbuf :u8vector)))
-                             (let wlp ((j 0))
-                               (if (##fx>= j count) (if (%arena-open? ar) 0 -1)
-                                 (let* ((bid (s32vector-ref out-bids-s32 (##fx+ out-off j))) (src (:- (##vector-ref srcs-vec j) :u8vector))
-                                        (len (s32vector-ref lens-s32 j)) (off (##fx* bid bpb)))
-                                   (when (##fx> len 0) (##subu8vector-move! src 0 len buf off))
-                                   (when (##fx< len bpb) (##subu8vector-move! zbuf 0 (##fx- bpb len) buf (##fx+ off len)))
-                                   (wlp (##fx+ j 1)))))))
-                          (else
-                           (with-arena-write-lock ar
-                             (let wlp ((j 0))
-                               (if (fx>= j count) 0
-                                 (let* ((bid (s32vector-ref out-bids-s32 (fx+ out-off j))) (src (:- (vector-ref srcs-vec j) :u8vector)) (len (s32vector-ref lens-s32 j)))
-                                   (if (or (and (fx> len 0) (not (fx= (%slab-write-bytes-locked! ar bid src 0 len) 0)))
-                                           (and (fx< len bpb) (not (fx= ((shm-mmap-ops-copy-u8-fn ops) (+ (emmu-slab-arena-slab-addr ar) (* bid bpb) len) zbuf 0 (fx- bpb len) +dir-to-mmap+) 0))))
-                                     -1 (wlp (fx+ j 1)))))))))))
+                  (wrc  (with-catch
+                          (lambda (e) (%rollback-bids-sharded! ar out-bids-s32 out-off count) (raise e))
+                          (lambda ()
+                            (cond
+                              ((and (shm-mmap-ops? ops) (procedure? sfn)) (sfn addr bpb out-bids-s32 out-off srcs-vec lens-s32 count zbuf))
+                              ((u8vector? sbuf)
+                               (let ((buf (:- sbuf :u8vector)))
+                                 (let wlp ((j 0))
+                                   (if (##fx>= j count) (if (%arena-open? ar) 0 -1)
+                                     (let* ((bid (s32vector-ref out-bids-s32 (##fx+ out-off j))) (src (:- (##vector-ref srcs-vec j) :u8vector))
+                                            (len (s32vector-ref lens-s32 j)) (off (##fx* bid bpb)))
+                                       (when (##fx> len 0) (##subu8vector-move! src 0 len buf off))
+                                       (when (##fx< len bpb) (##subu8vector-move! zbuf 0 (##fx- bpb len) buf (##fx+ off len)))
+                                       (wlp (##fx+ j 1)))))))
+                              (else
+                               (with-arena-write-lock ar
+                                 (let wlp ((j 0))
+                                   (if (fx>= j count) 0
+                                     (let* ((bid (s32vector-ref out-bids-s32 (fx+ out-off j))) (src (:- (vector-ref srcs-vec j) :u8vector)) (len (s32vector-ref lens-s32 j)))
+                                       (if (or (and (fx> len 0) (not (fx= (%slab-write-bytes-locked! ar bid src 0 len) 0)))
+                                               (and (fx< len bpb) (not (fx= ((shm-mmap-ops-copy-u8-fn ops) (+ (emmu-slab-arena-slab-addr ar) (* bid bpb) len) zbuf 0 (fx- bpb len) +dir-to-mmap+) 0))))
+                                         -1 (wlp (fx+ j 1)))))))))))))
              (if (and (fixnum? wrc) (##fx= wrc 0) (%arena-open? ar)) 0
                (begin (%rollback-bids-sharded! ar out-bids-s32 out-off count) -1)))))))))
 
@@ -552,10 +555,13 @@
          (if (not (%alloc-private-bids-sharded! ar count out-bids-s32 out-off)) -1
            (let* ((addr (emmu-slab-arena-slab-addr ar))
                   (zbuf (:- (emmu-slab-arena-zero-u8 ar) :u8vector))
-                  (rc   (cond
-                          ((and (shm-mmap-ops? ops) (procedure? bffn)) (bffn addr bpb out-bids-s32 out-off count zbuf fill-fn))
-                          ((u8vector? sbuf) (fill-fn (:- sbuf :u8vector) 0 bpb out-bids-s32 out-off count zbuf))
-                          (else -2))))
+                  (rc   (with-catch
+                          (lambda (e) (%rollback-bids-sharded! ar out-bids-s32 out-off count) (raise e))
+                          (lambda ()
+                            (cond
+                              ((and (shm-mmap-ops? ops) (procedure? bffn)) (bffn addr bpb out-bids-s32 out-off count zbuf fill-fn))
+                              ((u8vector? sbuf) (fill-fn (:- sbuf :u8vector) 0 bpb out-bids-s32 out-off count zbuf))
+                              (else -2))))))
              (if (and (fixnum? rc) (##fx= rc 0) (%arena-open? ar)) 0
                (begin (%rollback-bids-sharded! ar out-bids-s32 out-off count)
                       (if (and (fixnum? rc) (##fx= rc -2)) -2 -1))))))))))

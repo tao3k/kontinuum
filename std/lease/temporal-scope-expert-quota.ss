@@ -32,7 +32,8 @@
         (only-in :clan/poo/number Integer)
         (only-in :tao3k/kontinuum/std/contracts/objects trace-slot-dependencies)
         (only-in :tao3k/kontinuum/std/protocols/dispatch-guard
-                 make-clos-revision-guard clos-dispatch-guard-coherent?))
+                 make-clos-revision-guard clos-dispatch-guard-coherent?)
+        "temporal-scope-expert-quota-math.ss")
 
 (export
   +temporal-quota-q16-scale+
@@ -116,18 +117,10 @@
 
 (declare (block) (standard-bindings) (extended-bindings))
 
-(def +temporal-quota-q16-scale+             65536)
-(def +default-persistent-scope-pct-q16+     24576)
-(def +default-scheduled-prewarm-lead-vt+    100)
-(def +default-scheduled-prewarm-max-experts+ 6)
-(def +default-max-active-dynamic-scopes+    16)
-(def +default-org-authority-weights+        #(2 3 5 8))
-(def +default-gql-hop-weights+              #(8 4 2))
-(def +default-lineage-c4-rank-weights+      #(5 4 3 2 1))
-(def +default-temporal-recency-weights+     #(4 2 1))
+;; Pure constants & math helpers live in `temporal-scope-expert-quota-math.ss`.
 
 ;; ============================================================================
-;; 1. Fast Value Carriers & Typed `:clan/poo/type` Contracts (`Record`, `Enum`)
+;; 1. Value Carriers & Typed `:clan/poo/type` Contracts (`Record`, `Enum`)
 ;; ============================================================================
 
 (defstruct percentage-quota-policy-config
@@ -190,18 +183,6 @@
    (immediate-unload? : :boolean))
   transparent: #t
   final: #t)
-
-(def (%positive-weight-vector? x)
-  (and (vector? x)
-       (let ((n (vector-length (:- x :vector))))
-         (and (fx> n 0)
-              (let lp ((i 0))
-                (cond
-                  ((fx>= i n) #t)
-                  ((let ((v (vector-ref (:- x :vector) i)))
-                     (and (fixnum? v) (fx> (:- v :fixnum) 0)))
-                   (lp (fx+ i 1)))
-                  (else #f)))))))
 
 (define-type ScopeLifecycleType
   (Enum 'active 'scheduled-prewarm 'retired-expired 'retired-closed
@@ -301,23 +282,6 @@
 ;; ============================================================================
 ;; 3. Pure Helpers & CLOS-MOP Generic Protocol (`.defgeneric` / `.defmethod`)
 ;; ============================================================================
-
-(def (%weight-vec-lookup (wvec : :vector) (idx : :fixnum)) => :fixnum
-  (let* ((n (vector-length wvec))
-         (k (fxmax 0 (fxmin (fx- n 1) idx))))
-    (fxmax 1 (:- (vector-ref wvec k) :fixnum))))
-
-(def (%insert-rem-sorted item sorted)
-  (if (null? sorted)
-    (list item)
-    (let* ((hd  (car sorted))
-           (r1  (vector-ref item 0)) (w1 (vector-ref item 1)) (id1 (vector-ref item 2))
-           (r2  (vector-ref hd 0))   (w2 (vector-ref hd 1))   (id2 (vector-ref hd 2)))
-      (if (or (fx> r1 r2)
-              (and (fx= r1 r2) (fx> w1 w2))
-              (and (fx= r1 r2) (fx= w1 w2) (string<? id1 id2)))
-        (cons item sorted)
-        (cons hd (%insert-rem-sorted item (cdr sorted)))))))
 
 (def (scope-context-matches? (desc : temporal-scope-descriptor)
                              (req-tenant : :integer)
@@ -669,21 +633,6 @@
       (:- (.@ eff lineage-c4-rank-weights) :vector)
       (:- (.@ eff temporal-recency-weights) :vector))))
 
-(def (compute-default-scope-cap (cap-per-layer : :fixnum)
-                                (floor-count : :fixnum)
-                                (default-pct-q16 : :fixnum)) => :fixnum
-  (let* ((cap (fxmax 0 cap-per-layer))
-         (flr (fxmax 0 (fxmin cap floor-count)))
-         (pct (fxmax 0 (fxmin +temporal-quota-q16-scale+ default-pct-q16)))
-         (raw (fxquotient (fx* pct cap) +temporal-quota-q16-scale+)))
-    (fxmin cap (fxmax flr raw))))
-
-(def (compute-dynamic-scope-envelope (cap-per-layer : :fixnum)
-                                     (floor-count : :fixnum)
-                                     (default-pct-q16 : :fixnum)) => :fixnum
-  (let ((cap (fxmax 0 cap-per-layer)))
-    (fx- cap (compute-default-scope-cap cap floor-count default-pct-q16))))
-
 (def (org-authority->priority-weight (auth : :fixnum) (weights-opt : :t := #f)) => :fixnum
   (%weight-vec-lookup
     (if (vector? weights-opt) (:- weights-opt :vector) (:- (.@ OrgAgendaWeightMixin. org-authority-weights) :vector))
@@ -726,68 +675,3 @@
        policy: (policy #f)) => :list
   (let ((eff (if (and policy (object? policy)) (derive-percentage-quota-policy policy) PercentageQuotaEnvelopePolicy.)))
     (:- (scope-policy-allocate-quotas-guarded eff cap-per-layer default-cap eval-results) :list)))
-
-(def (temporal-scope-dynamic-victim-admissible?
-       (slot-idx : :fixnum) (default-cap : :fixnum) (cap : :fixnum) (live-slots : :fixnum)
-       (is-floor? : :boolean) (is-pinned? : :boolean) (is-protected-active? : :boolean)
-       (last-gpu-ep : :fixnum) (comp-ep : :fixnum)
-       (pin-wave-ep : :fixnum) (next-wave-ep : :fixnum)) => :boolean
-  (and (fx>= slot-idx default-cap)
-       (fx< slot-idx cap)
-       (fx> live-slots 0)
-       (not is-floor?)
-       (not is-pinned?)
-       (not is-protected-active?)
-       (fx<= last-gpu-ep comp-ep)
-       (fx< pin-wave-ep next-wave-ep)))
-
-(def (temporal-scope-evict-priority-before?
-       (tier-a : :fixnum) (owner-w-a : :fixnum) (freq-a : :fixnum) (tick-a : :fixnum)
-       (tier-b : :fixnum) (owner-w-b : :fixnum) (freq-b : :fixnum) (tick-b : :fixnum)) => :boolean
-  (or (fx< tier-a tier-b)
-      (and (fx= tier-a tier-b)
-           (or (fx< owner-w-a owner-w-b)
-               (and (fx= owner-w-a owner-w-b)
-                    (or (fx< freq-a freq-b)
-                        (and (fx= freq-a freq-b) (fx< tick-a tick-b))))))))
-
-(def (compute-demand-backed-trim-budget
-       (over-quota-excess : :fixnum) (incoming-need : :fixnum)
-       (free-dyn-slots : :fixnum) (lazy-demotion? : :boolean)) => :fixnum
-  (let ((exc (fxmax 0 over-quota-excess)))
-    (if lazy-demotion?
-      (fxmin exc (fxmax 0 (fx- (fxmax 0 incoming-need) (fxmax 0 free-dyn-slots))))
-      exc)))
-
-(def (temporal-scope-rehome-admissible?
-       (retired-owner? : :boolean) (active-supporter-weight : :fixnum)
-       (supporter-quota : :fixnum) (supporter-live-owned : :fixnum)
-       (rehome-enabled? : :boolean)) => :boolean
-  (and retired-owner?
-       rehome-enabled?
-       (fx> active-supporter-weight 0)
-       (fx< supporter-live-owned supporter-quota)))
-
-(def (live-decode-slot-victim-priority
-       (owner-retired? : :boolean) (owner-over-quota? : :boolean)
-       (owner-weight : :fixnum) (in-desired? : :boolean)) => :fixnum
-  (cond
-    ((or owner-retired? (fx<= owner-weight 0)) 0)
-    (owner-over-quota? 1)
-    ((not in-desired?) 2)
-    (else (fx+ 3 owner-weight))))
-
-(def (live-decode-victim-admissible?
-       (slot-idx : :fixnum) (default-cap : :fixnum) (cap : :fixnum)
-       (owner-retired? : :boolean) (owner-over-quota? : :boolean) (in-desired? : :boolean)
-       (owner-weight : :fixnum) (focal-weight : :fixnum)
-       (last-gpu-ep : :fixnum) (comp-ep : :fixnum)
-       (pin-wave-ep : :fixnum) (next-wave-ep : :fixnum)) => :boolean
-  (and (fx>= slot-idx default-cap)
-       (fx< slot-idx cap)
-       (fx<= last-gpu-ep comp-ep)
-       (fx< pin-wave-ep next-wave-ep)
-       (not (and (not owner-retired?)
-                 (not owner-over-quota?)
-                 in-desired?
-                 (fx< focal-weight owner-weight)))))

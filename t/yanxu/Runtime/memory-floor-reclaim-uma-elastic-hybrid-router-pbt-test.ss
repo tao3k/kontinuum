@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Live Metal 3, Red-Negative, ABBA Dispatch Guard, and Vyzo 26.02 Parity PBT
-;;; (`t/yanxu/Runtime/memory-floor-reclaim-uma-elastic-hybrid-router-and-vyzo-pbt-test.ss`):
+;;; (`t/yanxu/Runtime/memory-floor-reclaim-uma-elastic-hybrid-router-pbt-test.ss`):
 ;;;   - Gate-A: Memory-Floor two-phase Stage-3 full-slice conservation,
 ;;;             ABBA-free re-entrant `evict-slices-fn` callback, zero spurious
 ;;;             Stage-4 aux eviction, and dual-channel `floor-governor-admit-spec-guarded`
@@ -34,7 +34,7 @@
         :tao3k/kontinuum/reasoning/evolution/prefix-directory
         :tao3k/kontinuum/std/algorithms/counterfactual-causal-refutation)
 
-(export memory-floor-reclaim-uma-elastic-hybrid-router-and-vyzo-pbt-test)
+(export memory-floor-reclaim-uma-elastic-hybrid-router-pbt-test)
 
 (def (%measure-us iters thunk)
   (let ((t0 (##current-time-point)))
@@ -55,8 +55,8 @@
          (ga  (/ (+ b1 b2) 2.0)))
     (values ua ga (/ ua (max 0.001 ga)))))
 
-(def memory-floor-reclaim-uma-elastic-hybrid-router-and-vyzo-pbt-test
-  (test-suite "memory-floor-reclaim-uma-elastic-hybrid-router-and-vyzo-pbt"
+(def memory-floor-reclaim-uma-elastic-hybrid-router-pbt-test
+  (test-suite "memory-floor-reclaim-uma-elastic-hybrid-router-pbt"
 
     ;; ------------------------------------------------------------------------
     ;; Gate-A: Memory-Floor Two-Phase Stage-3 Conservation, ABBA-Free Re-Entrant

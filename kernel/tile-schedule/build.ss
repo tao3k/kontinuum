@@ -22,6 +22,7 @@
         "types"
         "features/csr-dag-analyzer/objects"
         "features/pareto-tile-engine/objects"
+        "task-descriptor"
         "objects"
         "features/csr-dag-analyzer/interface"
         "features/pareto-tile-engine/interface"

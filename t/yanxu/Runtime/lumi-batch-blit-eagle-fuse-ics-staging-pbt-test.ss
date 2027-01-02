@@ -60,7 +60,7 @@
         :tao3k/kontinuum/runtime/inference-engine/model-formats
         :tao3k/kontinuum/runtime/wavefront/topic-sediment-store)
 
-(export lumi-batch-blit-eagle-fuse-ics-staging-and-vyzo-pbt-test)
+(export lumi-batch-blit-eagle-fuse-ics-staging-pbt-test)
 
 (def (%now-us) => :flonum
   (fl* (host-clock-now-s) 1000000.0))
@@ -104,8 +104,8 @@
         (set! leg-us (fl+ leg-us (fl- (%now-us) t0)))))
     (values leg-us opt-us (if (fl> opt-us 0.0) (fl/ leg-us opt-us) 0.0))))
 
-(def lumi-batch-blit-eagle-fuse-ics-staging-and-vyzo-pbt-test
-  (test-suite "1-CB Private-KV Cutset Blit, Persistent ICS GQA Staging, Parallel UMA Surge Batch & Vyzo 26.02"
+(def lumi-batch-blit-eagle-fuse-ics-staging-pbt-test
+  (test-suite "1-CB Private-KV Cutset Blit, Persistent ICS GQA Staging, Parallel UMA Surge Batch & Modular Parity"
 
     ;; ------------------------------------------------------------------------
     ;; G1: 1-CB Batched Private-KV Cut-Set Capture & Restore (`24 sync CB -> 1 CB`)

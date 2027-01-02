@@ -102,7 +102,7 @@
                  +mg-op-gdn-conv-silu+ +mg-op-gdn-l2norm-qk+ +mg-op-gdn-recurrence+
                  +mg-op-lm-head-argmax+))
 
-(export mimo-conc-copy-async-prefill-1cb-latent-and-vyzo-pbt-test)
+(export mimo-conc-copy-async-prefill-1cb-latent-pbt-test)
 
 (def (%now-us) => :flonum (fl* (host-clock-now-s) 1.0e6))
 (def (%h-dev (bid : :fixnum)) => :fixnum (bitwise-ior +dev-buf-device+ bid))
@@ -212,8 +212,8 @@
         (mg-set-output! mg b-log b-ot b-ov V)
         (vector mg b-cs b-ss b-ot b-ov)))))
 
-(def mimo-conc-copy-async-prefill-1cb-latent-and-vyzo-pbt-test
-  (test-suite "MIMO Concurrent Compute-Copy, Async Prefill, 1-CB Latent Loop & Vyzo 26.02"
+(def mimo-conc-copy-async-prefill-1cb-latent-pbt-test
+  (test-suite "MIMO Concurrent Compute-Copy, Async Prefill, 1-CB Latent Loop & Modular Parity"
 
     ;; -----------------------------------------------------------------------
     ;; G1a. Same-Buffer Concurrent Compute-Copy Engine (`0-ULP` + `>= 1.25x`)

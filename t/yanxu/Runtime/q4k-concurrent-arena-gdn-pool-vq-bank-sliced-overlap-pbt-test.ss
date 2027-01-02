@@ -43,7 +43,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/federated-bloom-core
         :tao3k/kontinuum/runtime/emmu-kv/federated-bloom-inventory)
 
-(export q4k-concurrent-arena-gdn-pool-vq-bank-sliced-overlap-and-vyzo-pbt-test)
+(export q4k-concurrent-arena-gdn-pool-vq-bank-sliced-overlap-pbt-test)
 
 (def (%now-us) => :flonum (fl* (host-clock-now-s) 1000000.0))
 
@@ -222,8 +222,8 @@
              (tok-id  (if (fx>= raw-tok #x80000000) -1 raw-tok)))
         (values tok-id (f32vector-ref ov 0) (u32vector-ref sc 0))))))
 
-(def q4k-concurrent-arena-gdn-pool-vq-bank-sliced-overlap-and-vyzo-pbt-test
-  (test-suite "Q4_K 1-CB Concurrent Arena, GDN Pool Conc-Copy, Persistent VQ Bank, MoE Overlap & Vyzo Splits"
+(def q4k-concurrent-arena-gdn-pool-vq-bank-sliced-overlap-pbt-test
+  (test-suite "Q4_K 1-CB Concurrent Arena, GDN Pool Conc-Copy, Persistent VQ Bank, MoE Overlap & Modular Splits"
 
     (test-case "G1 (T1): 1-CB Concurrent-DAG Q4_K_GPU Weight Arena Packing (64 matrices, 0-ULP + A/B)"
       (let* ((tmp-gguf "/tmp/kont-g1-q4k-arena-pack.gguf")

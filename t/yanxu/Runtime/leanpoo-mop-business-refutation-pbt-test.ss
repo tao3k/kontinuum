@@ -4,7 +4,7 @@
 ;;;
 ;;; Live Metal 3 ABBA, `[RED-NEG]` Refutation Witnesses, CLOS-MOP Wavefront
 ;;; Governance, and Vyzo `26.02` Split Parity PBT Suite
-;;; (`t/yanxu/Runtime/leanpoo-mop-business-refutation-and-vyzo-pbt-test.ss`).
+;;; (`t/yanxu/Runtime/leanpoo-mop-business-refutation-pbt-test.ss`).
 ;;;
 ;;; Mirrors `dev/proofs/lean/BeyondTransformerEdvm/WavefrontBusinessInterfaceAndMopRefutationLaw.lean`
 ;;; (LeanPoo REV `a8cd4be`: `LeanPoo.Object.MOP` + `LeanPoo.Business.*`):
@@ -37,7 +37,7 @@
         :tao3k/kontinuum/runtime/wavefront/temporal-scope-slot-helpers
         :tao3k/kontinuum/runtime/wavefront/temporal-scope-slot-ops)
 
-(export leanpoo-mop-business-refutation-and-vyzo-pbt-test)
+(export leanpoo-mop-business-refutation-pbt-test)
 
 (def (%make-f32-pattern (n : :fixnum) (seed : :fixnum)) => :f32vector
   (let ((v (make-f32vector n 0.0)))
@@ -84,8 +84,8 @@
                  (when (fl> (flabs x) 1e-9) (set! nz? #t))
                  (lp (fx+ i 1)))))))))
 
-(def leanpoo-mop-business-refutation-and-vyzo-pbt-test
-  (test-suite "LeanPoo REV a8cd4be CLOS-MOP + Business Refutation (R1/R2/R3) + Vyzo V1/V2"
+(def leanpoo-mop-business-refutation-pbt-test
+  (test-suite "LeanPoo REV a8cd4be CLOS-MOP + Business Refutation (R1/R2/R3) + Modular Splits"
 
     ;; ------------------------------------------------------------------------
     ;; G1 (R1): Duplicate-(b,e) WAW Refutation Witness + Live Metal 3 0-ULP

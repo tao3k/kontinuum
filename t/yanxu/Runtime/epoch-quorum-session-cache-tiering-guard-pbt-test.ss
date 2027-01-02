@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Live Metal 3, [RED-NEG], ABBA & Vyzo 26.02 PBT Suite for:
+;;; Live Metal 3, [RED-NEG], ABBA & Modular Parity PBT Suite for:
 ;;;   Gate A: Byzantine Epoch Quorum Monotonic Historical Audit, Parent-Chain
 ;;;           Cohort Separation & Pending Pruning (`epoch-quorum-consensus.ss`)
 ;;;   Gate B: Parameter-Keyed Ascent Hop-Lattice Session Cache Soundness &
@@ -12,7 +12,7 @@
 ;;;           and Slot-Dependency Completeness (`lexicographic-lcb-tiering.ss`)
 ;;;   Gate D: `Std.Protocols.DispatchGuard` Temporal-Scope Expert Quota ABBA,
 ;;;           Live `.defmethod :around` & Slot-Dependency Completeness
-;;;   Gate E: Live Apple Silicon Metal 3 Dispatch Sanity + Vyzo 26.02 Parity
+;;;   Gate E: Live Apple Silicon Metal 3 Dispatch Sanity + Modular Parity Parity
 ;;;           (`latent-micro-propagator` + `lineage-registry` + `epoch-quorum-policy`)
 
 (import :std/test
@@ -30,7 +30,7 @@
         :tao3k/kontinuum/runtime/wavefront/device-program
         :tao3k/kontinuum/runtime/substrate-actuators/blind-gpu-device-adapter)
 
-(export epoch-quorum-session-cache-tiering-guard-and-vyzo-pbt-test)
+(export epoch-quorum-session-cache-tiering-guard-pbt-test)
 
 (def (%now-us)
   (fl* (host-clock-now-s) 1000000.0))
@@ -73,8 +73,8 @@
           (map lexicographic-expert-candidate-expert-id x.evict-dred-qsbr)
           (map lexicographic-expert-candidate-expert-id x.tier3-ssd))))
 
-(def epoch-quorum-session-cache-tiering-guard-and-vyzo-pbt-test
-  (test-suite "Epoch Quorum Monotonicity, Ascent Session Cache, DispatchGuard Tiering & Vyzo PBT"
+(def epoch-quorum-session-cache-tiering-guard-pbt-test
+  (test-suite "Epoch Quorum Monotonicity, Ascent Session Cache, DispatchGuard Tiering & Modular Parity PBT"
 
     ;; ------------------------------------------------------------------
     ;; Gate A: Byzantine Epoch Quorum Monotonicity & Parent-Chain Safety
@@ -286,9 +286,9 @@
           (displayln "GATE-D-LIVE-QUOTA-DEFMETHOD-COHERENCE: OK"))))
 
     ;; ------------------------------------------------------------------
-    ;; Gate E: Live Apple Silicon Metal 3 Sanity + Vyzo 26.02 Split Parity
+    ;; Gate E: Live Apple Silicon Metal 3 Sanity + Modular Parity Split Parity
     ;; ------------------------------------------------------------------
-    (test-case "Gate E: live Metal 3 sanity & Vyzo split parity (latent-micro-propagator + lineage-registry)"
+    (test-case "Gate E: live Metal 3 sanity & Modular Parity split parity (latent-micro-propagator + lineage-registry)"
       ;; 1. Live Metal 3 device blit roundtrip sanity
       (dock-blind-gpu-device-capability!)
       (let* ((prog (gpu-prog-create #f 64))

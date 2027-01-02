@@ -29,6 +29,8 @@
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .def .o .@ .call .has? object?)
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
+        (only-in :tao3k/kontinuum/std/protocols/dispatch-guard
+                 make-clos-revision-guard clos-dispatch-guard-coherent?)
         :tao3k/kontinuum/runtime/emmu-kv/delc-right-affine-algebra
         :tao3k/kontinuum/runtime/residency/gdn-algebraic-cartridge
         (only-in :tao3k/kontinuum/runtime/residency/peft-adapter-bundle fnv64-string)
@@ -44,6 +46,9 @@
         compute-prerope-frame-seal
         apply-relative-rope-2d
         compositional-seam-admissible?
+        compositional-seam-gate
+        compositional-seam-gate$clos-generic
+        compositional-seam-gate-guarded
         DramCompositionalFramePolicy.
         DramCompositionalFrameFabricProto.
         make-dram-compositional-frame-fabric
@@ -174,6 +179,18 @@
                                      seam-tokens total-tokens)
   (compositional-seam-admissible? seam-tokens total-tokens (.@ policy max-seam-bps)))
 
+(def %compositional-seam-gate-guard
+  (make-clos-revision-guard compositional-seam-gate$clos-generic))
+
+(def (compositional-seam-gate-guarded policy (seam-tokens : :fixnum) (total-tokens : :fixnum)) => :boolean
+  (if (and (eq? policy DramCompositionalFramePolicy.)
+           (clos-dispatch-guard-coherent? %compositional-seam-gate-guard))
+    (compositional-seam-admissible? seam-tokens total-tokens +dram-compositional-max-seam-bps+)
+    (and (compositional-seam-gate policy seam-tokens total-tokens) #t)))
+
+(def (%fab-closed? fab) => :boolean
+  (not (fx= (atomic-fxbox-ref (.@ fab closed-b) (memory-order acquire)) 0)))
+
 (def (%frame-integrity-ok? (fr : dram-prerope-frame)) => :boolean
   (and (%f64vec-finite? (dram-prerope-frame-landmark-f64 fr))
        (= (dram-prerope-frame-content-seal fr)
@@ -227,7 +244,9 @@
                 0))
     0
     (let ((fr (hash-get (.@ fab prerope-tbl) (dram-spec-share-lease-frame-id lease))))
-      (if (not (dram-prerope-frame? fr))
+      (if (or (not (dram-prerope-frame? fr))
+              (not (fx= (dram-prerope-frame-frame-gen fr)
+                        (dram-spec-share-lease-pinned-gen lease))))
         0
         (let ((rem (fxmax 0 (fx- (dram-prerope-frame-verify-readers fr) 1))))
           (set! (dram-prerope-frame-verify-readers fr) rem)
@@ -276,28 +295,29 @@
        (values 'invalid-args -1))
       (else
        (with-completion-fifo-gate (.@ self mu)
-         (let ((existing (hash-get (.@ self prerope-tbl) frame-id)))
-           (cond
-             ((and (dram-prerope-frame? existing)
-                   (fx> (dram-prerope-frame-verify-readers existing) 0))
-              (values 'pinned-by-verifier -1))
-             (else
-              (let* ((old-b (if (dram-prerope-frame? existing)
-                              (dram-prerope-frame-byte-size existing)
-                              0))
-                     (proj (+ (- (%fab-used-bytes-locked self) old-b) byte-size)))
-                (if (> proj (.@ self floor-budget-bytes))
-                  (values 'budget-exceeded -1)
-                  (let* ((gen (fx+ (atomic-fxbox-fetch-add! (.@ self gen-seq-b) 1 (memory-order acquire-release)) 1))
-                         (seal (compute-prerope-frame-seal
-                                 frame-id h-spine domain-tag policy-seal token-len landmark-f64))
-                         (lm-copy (f64vector-copy landmark-f64))
-                         (fr (make-dram-prerope-frame
-                               frame-id h-spine domain-tag policy-seal token-len
-                               byte-size lm-copy ast-anchors seal gen 0 #f)))
-                    (hash-put! (.@ self prerope-tbl) frame-id fr)
-                    (atomic-box-update! (.@ self prerope-bytes-box) (lambda (cur) (+ (- cur old-b) byte-size)))
-                    (values 'ok gen)))))))))))
+         (if (%fab-closed? self) (values 'closed -1)
+           (let ((existing (hash-get (.@ self prerope-tbl) frame-id)))
+             (cond
+               ((and (dram-prerope-frame? existing)
+                     (fx> (dram-prerope-frame-verify-readers existing) 0))
+                (values 'pinned-by-verifier -1))
+               (else
+                (let* ((old-b (if (dram-prerope-frame? existing)
+                                (dram-prerope-frame-byte-size existing)
+                                0))
+                       (proj (+ (- (%fab-used-bytes-locked self) old-b) byte-size)))
+                  (if (> proj (.@ self floor-budget-bytes))
+                    (values 'budget-exceeded -1)
+                    (let* ((gen (fx+ (atomic-fxbox-fetch-add! (.@ self gen-seq-b) 1 (memory-order acquire-release)) 1))
+                           (seal (compute-prerope-frame-seal
+                                   frame-id h-spine domain-tag policy-seal token-len landmark-f64))
+                           (lm-copy (f64vector-copy landmark-f64))
+                           (fr (make-dram-prerope-frame
+                                 frame-id h-spine domain-tag policy-seal token-len
+                                 byte-size lm-copy ast-anchors seal gen 0 #f)))
+                      (hash-put! (.@ self prerope-tbl) frame-id fr)
+                      (atomic-box-update! (.@ self prerope-bytes-box) (lambda (cur) (+ (- cur old-b) byte-size)))
+                      (values 'ok gen))))))))))))
 
   ;; Position-independent Pre-RoPE frame composition with segmented equidistant
   ;; virtual RoPE for `PAR` siblings + strict `< 800 bps` AST Def-Use seam-repair gate!
@@ -312,14 +332,15 @@
        (values 'invalid-args '() '() 0))
       (else
        (with-completion-fifo-gate (.@ self mu)
-         (let lp ((xs descriptors) (specs '()) (frames '()) (tot-toks 0))
-           (if (null? xs)
-             (let* ((specs-ord (reverse specs))
-                    (frames-ord (reverse frames))
-                    (seam-bps (if (fx> tot-toks 0)
-                                (quotient (* 10000 seam-defuse-tokens) tot-toks)
-                                10000)))
-               (if (not (compositional-seam-gate (.@ self policy) seam-defuse-tokens tot-toks))
+         (if (%fab-closed? self) (values 'closed '() '() 0)
+           (let lp ((xs descriptors) (specs '()) (frames '()) (tot-toks 0))
+             (if (null? xs)
+               (let* ((specs-ord (reverse specs))
+                      (frames-ord (reverse frames))
+                      (seam-bps (if (fx> tot-toks 0)
+                                  (quotient (* 10000 seam-defuse-tokens) tot-toks)
+                                  10000)))
+                 (if (not (compositional-seam-gate-guarded (.@ self policy) seam-defuse-tokens tot-toks))
                  (begin
                    (atomic-box-update! (.@ self seam-fallbacks-box) (lambda (cur) (fx+ cur 1)))
                    (values 'full-recompute-fallback '() '() seam-bps))
@@ -414,7 +435,7 @@
                   (lp (cdr xs)
                       (cons (vector fid stratum (dram-prerope-frame-token-len fr)) specs)
                       (cons fr frames)
-                      (fx+ tot-toks (dram-prerope-frame-token-len fr))))))))))))
+                      (fx+ tot-toks (dram-prerope-frame-token-len fr)))))))))))))
 
   ;; Admit sealed GDN left-affine transition operator `(A_D, B_D)` in DRAM
   ;; (optional Q8 compression for ~4x DRAM footprint reduction).
@@ -454,16 +475,17 @@
                                                  (gdn-cartridge-dk cartridge)
                                                  (gdn-cartridge-dv cartridge)))))
              (with-completion-fifo-gate (.@ self mu)
-               (let* ((existing (hash-get (.@ self gdn-tbl) cid))
-                      (old-b (if (dram-gdn-slot? existing) (dram-gdn-slot-byte-size existing) 0))
-                      (proj (+ (- (%fab-used-bytes-locked self) old-b) bs)))
-                 (if (> proj (.@ self floor-budget-bytes))
-                   (values 'budget-exceeded -1)
-                   (let* ((gen (fx+ (atomic-fxbox-fetch-add! (.@ self gen-seq-b) 1 (memory-order acquire-release)) 1))
-                          (slot (make-dram-gdn-slot cid dtag pseal compress-q8? bs packed gen)))
-                     (hash-put! (.@ self gdn-tbl) cid slot)
-                     (atomic-box-update! (.@ self gdn-bytes-box) (lambda (cur) (+ (- cur old-b) bs)))
-                     (values 'ok gen)))))))))))
+               (if (%fab-closed? self) (values 'closed -1)
+                 (let* ((existing (hash-get (.@ self gdn-tbl) cid))
+                        (old-b (if (dram-gdn-slot? existing) (dram-gdn-slot-byte-size existing) 0))
+                        (proj (+ (- (%fab-used-bytes-locked self) old-b) bs)))
+                   (if (> proj (.@ self floor-budget-bytes))
+                     (values 'budget-exceeded -1)
+                     (let* ((gen (fx+ (atomic-fxbox-fetch-add! (.@ self gen-seq-b) 1 (memory-order acquire-release)) 1))
+                            (slot (make-dram-gdn-slot cid dtag pseal compress-q8? bs packed gen)))
+                       (hash-put! (.@ self gdn-tbl) cid slot)
+                       (atomic-box-update! (.@ self gdn-bytes-box) (lambda (cur) (+ (- cur old-b) bs)))
+                       (values 'ok gen))))))))))))
 
   ;; Ordered associative composition of DRAM-resident GDN cartridges `(M_1 |> M_2 |> ... |> M_k)`.
   ;; Strictly preserves non-commutative document order and verifies domain/policy/content seals!
@@ -478,7 +500,8 @@
       (else
        (let-values (((st carts)
                      (with-completion-fifo-gate (.@ self mu)
-                       (let lp ((xs cartridge-ids) (acc '()))
+                       (if (%fab-closed? self) (values 'closed '())
+                         (let lp ((xs cartridge-ids) (acc '()))
                          (if (null? xs)
                            (values 'ok (reverse acc))
                            (let ((slot (and (string? (car xs)) (hash-get (.@ self gdn-tbl) (car xs)))))
@@ -507,7 +530,7 @@
                                     (begin
                                       (atomic-box-update! (.@ self seal-rejects-box) (lambda (cur) (fx+ cur 1)))
                                       (values 'seal-mismatch '()))
-                                    (lp (cdr xs) (cons c acc))))))))))))
+                                    (lp (cdr xs) (cons c acc)))))))))))))
          (if (not (eq? st 'ok))
            (values st #f)
            (let-values (((cok? _code res)
@@ -533,17 +556,18 @@
        (values 'invalid-args #f))
       (else
        (with-completion-fifo-gate (.@ self mu)
-         (let ((fr (hash-get (.@ self prerope-tbl) frame-id)))
-           (cond
-             ((not (dram-prerope-frame? fr)) (values 'missing-frame #f))
-             ((dram-prerope-frame-retired? fr) (values 'retired-frame #f))
-             (else
-              (let* ((lid (fx+ (atomic-fxbox-fetch-add! (.@ self lease-seq-b) 1 (memory-order acquire-release)) 1))
-                     (lease (make-dram-spec-share-lease
-                              lid frame-id (dram-prerope-frame-frame-gen fr) role (make-atomic-fxbox 0))))
-                (set! (dram-prerope-frame-verify-readers fr)
-                      (fx+ (dram-prerope-frame-verify-readers fr) 1))
-                (values 'ok lease)))))))))
+         (if (%fab-closed? self) (values 'closed #f)
+           (let ((fr (hash-get (.@ self prerope-tbl) frame-id)))
+             (cond
+               ((not (dram-prerope-frame? fr)) (values 'missing-frame #f))
+               ((dram-prerope-frame-retired? fr) (values 'retired-frame #f))
+               (else
+                (let* ((lid (fx+ (atomic-fxbox-fetch-add! (.@ self lease-seq-b) 1 (memory-order acquire-release)) 1))
+                       (lease (make-dram-spec-share-lease
+                                lid frame-id (dram-prerope-frame-frame-gen fr) role (make-atomic-fxbox 0))))
+                  (set! (dram-prerope-frame-verify-readers fr)
+                        (fx+ (dram-prerope-frame-verify-readers fr) 1))
+                  (values 'ok lease))))))))))
 
   .release-spec-share-lease!:
   (lambda (lease)
@@ -564,27 +588,24 @@
        (values 'invalid-args #f))
       (else
        (with-completion-fifo-gate (.@ self mu)
-         (let ((fr (hash-get (.@ self prerope-tbl) base-frame-id)))
-           (cond
-             ((hash-get (.@ self spec-branch-tbl) branch-id)
-              (values 'duplicate-branch #f))
-             ((not (dram-prerope-frame? fr))
-              (values 'missing-frame #f))
-             ((dram-prerope-frame-retired? fr)
-              (values 'retired-frame #f))
-             ((> (+ (%fab-used-bytes-locked self) initial-tail-bytes)
-                 (.@ self floor-budget-bytes))
-              (values 'budget-exceeded #f))
-             (else
-              (let* ((lid (fx+ (atomic-fxbox-fetch-add! (.@ self lease-seq-b) 1 (memory-order acquire-release)) 1))
-                     (lease (make-dram-spec-share-lease
-                              lid base-frame-id (dram-prerope-frame-frame-gen fr) 'draft (make-atomic-fxbox 0)))
-                     (br (make-dram-spec-branch branch-id base-frame-id lease initial-tail-bytes 0 'active)))
-                (set! (dram-prerope-frame-verify-readers fr)
-                      (fx+ (dram-prerope-frame-verify-readers fr) 1))
-                (atomic-box-update! (.@ self spec-tail-bytes-box) (lambda (cur) (+ cur initial-tail-bytes)))
-                (hash-put! (.@ self spec-branch-tbl) branch-id br)
-                (values 'ok br)))))))))
+         (if (%fab-closed? self) (values 'closed #f)
+           (let ((fr (hash-get (.@ self prerope-tbl) base-frame-id)))
+             (cond
+               ((hash-get (.@ self spec-branch-tbl) branch-id) (values 'duplicate-branch #f))
+               ((not (dram-prerope-frame? fr)) (values 'missing-frame #f))
+               ((dram-prerope-frame-retired? fr) (values 'retired-frame #f))
+               ((> (+ (%fab-used-bytes-locked self) initial-tail-bytes) (.@ self floor-budget-bytes))
+                (values 'budget-exceeded #f))
+               (else
+                (let* ((lid (fx+ (atomic-fxbox-fetch-add! (.@ self lease-seq-b) 1 (memory-order acquire-release)) 1))
+                       (lease (make-dram-spec-share-lease
+                                lid base-frame-id (dram-prerope-frame-frame-gen fr) 'draft (make-atomic-fxbox 0)))
+                       (br (make-dram-spec-branch branch-id base-frame-id lease initial-tail-bytes 0 'active)))
+                  (set! (dram-prerope-frame-verify-readers fr)
+                        (fx+ (dram-prerope-frame-verify-readers fr) 1))
+                  (atomic-box-update! (.@ self spec-tail-bytes-box) (lambda (cur) (+ cur initial-tail-bytes)))
+                  (hash-put! (.@ self spec-branch-tbl) branch-id br)
+                  (values 'ok br))))))))))
 
   ;; Append Copy-on-Divergence private tail bytes strictly without mutating base frame.
   .append-spec-tail!:
@@ -598,20 +619,17 @@
        'invalid-args)
       (else
        (with-completion-fifo-gate (.@ self mu)
-         (let ((br (hash-get (.@ self spec-branch-tbl) branch-id)))
-           (cond
-             ((not (dram-spec-branch? br)) 'missing-branch)
-             ((not (eq? (dram-spec-branch-status br) 'active)) 'branch-not-active)
-             ((> (+ (%fab-used-bytes-locked self) delta-bytes)
-                 (.@ self floor-budget-bytes))
-              'budget-exceeded)
-             (else
-              (set! (dram-spec-branch-tail-bytes br)
-                    (+ (dram-spec-branch-tail-bytes br) delta-bytes))
-              (set! (dram-spec-branch-tail-tokens br)
-                    (fx+ (dram-spec-branch-tail-tokens br) delta-tokens))
-              (atomic-box-update! (.@ self spec-tail-bytes-box) (lambda (cur) (+ cur delta-bytes)))
-              'ok)))))))
+         (if (%fab-closed? self) 'closed
+           (let ((br (hash-get (.@ self spec-branch-tbl) branch-id)))
+             (cond
+               ((not (dram-spec-branch? br)) 'missing-branch)
+               ((not (eq? (dram-spec-branch-status br) 'active)) 'branch-not-active)
+               ((> (+ (%fab-used-bytes-locked self) delta-bytes) (.@ self floor-budget-bytes)) 'budget-exceeded)
+               (else
+                (set! (dram-spec-branch-tail-bytes br) (+ (dram-spec-branch-tail-bytes br) delta-bytes))
+                (set! (dram-spec-branch-tail-tokens br) (fx+ (dram-spec-branch-tail-tokens br) delta-tokens))
+                (atomic-box-update! (.@ self spec-tail-bytes-box) (lambda (cur) (+ cur delta-bytes)))
+                'ok))))))))
 
   ;; Reject speculative branch — reclaims 100% of private tail bytes (`0` leak!)
   ;; and releases its base-frame read lease leaving the shared DRAM base frame untouched!
@@ -620,45 +638,48 @@
     (if (not (string? branch-id))
       (values 'invalid-args 0)
       (with-completion-fifo-gate (.@ self mu)
-        (let ((br (hash-get (.@ self spec-branch-tbl) branch-id)))
-          (if (not (dram-spec-branch? br))
-            (values 'missing-branch 0)
-            (let ((tb (dram-spec-branch-tail-bytes br)))
-              (set! (dram-spec-branch-status br) 'rejected)
-              (set! (dram-spec-branch-tail-bytes br) 0)
-              (set! (dram-spec-branch-tail-tokens br) 0)
-              (hash-remove! (.@ self spec-branch-tbl) branch-id)
-              (atomic-box-update! (.@ self spec-tail-bytes-box) (lambda (cur) (max 0 (- cur tb))))
-              (let ((base-freed (%fab-release-lease-locked! self (dram-spec-branch-base-lease br))))
-                (atomic-box-update! (.@ self spec-rejects-box) (lambda (cur) (fx+ cur 1)))
-                (values 'rejected (+ tb base-freed)))))))))
+        (if (%fab-closed? self) (values 'closed 0)
+          (let ((br (hash-get (.@ self spec-branch-tbl) branch-id)))
+            (if (not (dram-spec-branch? br)) (values 'missing-branch 0)
+              (let ((tb (dram-spec-branch-tail-bytes br)))
+                (set! (dram-spec-branch-status br) 'rejected)
+                (set! (dram-spec-branch-tail-bytes br) 0)
+                (set! (dram-spec-branch-tail-tokens br) 0)
+                (hash-remove! (.@ self spec-branch-tbl) branch-id)
+                (atomic-box-update! (.@ self spec-tail-bytes-box) (lambda (cur) (max 0 (- cur tb))))
+                (let ((base-freed (%fab-release-lease-locked! self (dram-spec-branch-base-lease br))))
+                  (atomic-box-update! (.@ self spec-rejects-box) (lambda (cur) (fx+ cur 1)))
+                  (values 'rejected (+ tb base-freed))))))))))
 
-  ;; Accept speculative branch after target verification; verifies base epoch gen.
+  ;; Accept speculative branch after target verification; rejects retired base frames & stale epochs.
   .accept-spec-branch!:
   (lambda (branch-id)
     (if (not (string? branch-id))
       (values 'invalid-args 0)
       (with-completion-fifo-gate (.@ self mu)
-        (let ((br (hash-get (.@ self spec-branch-tbl) branch-id)))
-          (if (not (dram-spec-branch? br))
-            (values 'missing-branch 0)
-            (let* ((lease (dram-spec-branch-base-lease br))
-                   (fr (hash-get (.@ self prerope-tbl) (dram-spec-branch-base-frame-id br)))
-                   (gen-ok? (and (dram-prerope-frame? fr)
-                                 (fx= (dram-prerope-frame-frame-gen fr)
-                                      (dram-spec-share-lease-pinned-gen lease))))
-                   (tb (dram-spec-branch-tail-bytes br))
-                   (toks (dram-spec-branch-tail-tokens br)))
-              (set! (dram-spec-branch-status br) (if gen-ok? 'accepted 'stale-epoch))
-              (set! (dram-spec-branch-tail-bytes br) 0)
-              (hash-remove! (.@ self spec-branch-tbl) branch-id)
-              (atomic-box-update! (.@ self spec-tail-bytes-box) (lambda (cur) (max 0 (- cur tb))))
-              (%fab-release-lease-locked! self lease)
-              (if gen-ok?
-                (begin
-                  (atomic-box-update! (.@ self spec-accepts-box) (lambda (cur) (fx+ cur 1)))
-                  (values 'accepted toks))
-                (values 'stale-epoch 0))))))))
+        (if (%fab-closed? self) (values 'closed 0)
+          (let ((br (hash-get (.@ self spec-branch-tbl) branch-id)))
+            (if (not (dram-spec-branch? br)) (values 'missing-branch 0)
+              (let* ((lease (dram-spec-branch-base-lease br))
+                     (fr (hash-get (.@ self prerope-tbl) (dram-spec-branch-base-frame-id br)))
+                     (retired? (and (dram-prerope-frame? fr) (dram-prerope-frame-retired? fr)))
+                     (gen-ok? (and (dram-prerope-frame? fr)
+                                   (not retired?)
+                                   (fx= (dram-prerope-frame-frame-gen fr)
+                                        (dram-spec-share-lease-pinned-gen lease))))
+                     (tb (dram-spec-branch-tail-bytes br))
+                     (toks (dram-spec-branch-tail-tokens br)))
+                (set! (dram-spec-branch-status br) (cond (gen-ok? 'accepted) (retired? 'retired-frame) (else 'stale-epoch)))
+                (set! (dram-spec-branch-tail-bytes br) 0)
+                (hash-remove! (.@ self spec-branch-tbl) branch-id)
+                (atomic-box-update! (.@ self spec-tail-bytes-box) (lambda (cur) (max 0 (- cur tb))))
+                (%fab-release-lease-locked! self lease)
+                (cond
+                  (gen-ok?
+                   (atomic-box-update! (.@ self spec-accepts-box) (lambda (cur) (fx+ cur 1)))
+                   (values 'accepted toks))
+                  (retired? (values 'retired-frame 0))
+                  (else (values 'stale-epoch 0))))))))))
 
   ;; Reader-safe frame retirement — defers physical DRAM reclaim while `verify-readers > 0`.
   .retire-prerope-frame!:
@@ -666,26 +687,25 @@
     (if (not (string? frame-id))
       (values 'invalid-args 0)
       (with-completion-fifo-gate (.@ self mu)
-        (let ((fr (hash-get (.@ self prerope-tbl) frame-id)))
-          (cond
-            ((not (dram-prerope-frame? fr)) (values 'missing-frame 0))
-            ((fx> (dram-prerope-frame-verify-readers fr) 0)
-             (set! (dram-prerope-frame-retired? fr) #t)
-             (values 'deferred-until-unpin 0))
-            (else
-             (values 'reclaimed (%fab-free-frame-locked! self fr))))))))
+        (if (%fab-closed? self) (values 'closed 0)
+          (let ((fr (hash-get (.@ self prerope-tbl) frame-id)))
+            (cond
+              ((not (dram-prerope-frame? fr)) (values 'missing-frame 0))
+              ((fx> (dram-prerope-frame-verify-readers fr) 0)
+               (set! (dram-prerope-frame-retired? fr) #t)
+               (values 'deferred-until-unpin 0))
+              (else
+               (values 'reclaimed (%fab-free-frame-locked! self fr)))))))))
 
   ;; Pressure-driven reclamation of unpinned Pre-RoPE frames & GDN cartridges (flat depth-1!).
   .evict-under-pressure!:
   (lambda (target-bytes)
-    (if (or (not (fx= (atomic-fxbox-ref (.@ self closed-b) (memory-order acquire)) 0))
-            (not (integer? target-bytes)) (<= target-bytes 0))
+    (if (or (%fab-closed? self) (not (integer? target-bytes)) (<= target-bytes 0))
       (values 'noop 0)
       (let ((freed
              (with-completion-fifo-gate (.@ self mu)
-               (let ((acc 0)
-                     (drop-gdn '())
-                     (drop-pr '()))
+               (if (%fab-closed? self) 0
+                 (let ((acc 0) (drop-gdn '()) (drop-pr '()))
                  (hash-for-each
                    (lambda (cid slot)
                      (when (< acc target-bytes)
@@ -715,7 +735,7 @@
                                     (fx= (dram-prerope-frame-verify-readers fr) 0))
                            (%fab-free-frame-locked! self fr))))
                      drop-pr))
-                 acc))))
+                 acc)))))
         ;; Flat depth-1 off-lock arbitrator notification.
         (let ((arb (.@ self arbitrator)))
           (when (and (object? arb) (.has? arb .arbitrage-kv-to-experts!) (> freed 0))

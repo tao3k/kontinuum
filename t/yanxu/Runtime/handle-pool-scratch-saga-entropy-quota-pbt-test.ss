@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Live Apple Silicon Metal 3, `[RED-NEG]`, ABBA & Vyzo `26.02` PBT Suite:
+;;; Live Apple Silicon Metal 3, `[RED-NEG]`, ABBA & Modular Parity `26.02` PBT Suite:
 ;;;   Gate A: Generational `device-handle-pool` live-sentinel `[RED-NEG]`
 ;;;           (freed-generation forgery & duplicate free-list prevention) +
 ;;;           `ExecutionResidencyGovernor` dual-channel `Std.Protocols.DispatchGuard`
@@ -34,7 +34,7 @@
         :tao3k/kontinuum/reasoning/evolution/gossip-scoring
         :tao3k/kontinuum/std/algorithms/graph-diff-morphism)
 
-(export handle-pool-scratch-saga-entropy-quota-and-vyzo-pbt-test)
+(export handle-pool-scratch-saga-entropy-quota-pbt-test)
 
 (def (%elapsed-us thunk)
   (let* ((t0 (host-clock-now-s))
@@ -51,8 +51,8 @@
          (guard-us (* 0.5 (+ b1 b2))))
     (values (/ base-us n-iters) (/ guard-us n-iters) (/ base-us guard-us))))
 
-(def handle-pool-scratch-saga-entropy-quota-and-vyzo-pbt-test
-  (test-suite "handle-pool-scratch-saga-entropy-quota-and-vyzo-pbt"
+(def handle-pool-scratch-saga-entropy-quota-pbt-test
+  (test-suite "handle-pool-scratch-saga-entropy-quota-pbt"
 
     ;; =======================================================================
     ;; Gate A: Generational Device Handle Pool Live-Sentinel `[RED-NEG]` +

@@ -55,7 +55,7 @@
         :tao3k/kontinuum/runtime/wavefront/temporal-scope-footprint-ops
         :tao3k/kontinuum/runtime/wavefront/temporal-scope-expert-scheduler)
 
-(export concurrent-arena-1cb-pruner-fifo-warmprime-async-reconcile-and-vyzo-pbt-test)
+(export concurrent-arena-1cb-pruner-fifo-warmprime-async-reconcile-pbt-test)
 
 (def (%now-us) => :flonum (fl* (host-clock-now-s) 1000000.0))
 
@@ -288,8 +288,8 @@
                      -1 -1 -1 -1 0 0.0 0 #f '() 0 (make-hash-table) K-fr 0 -1 -1 -1 #f #f -1)))
       (values store prog eng))))
 
-(def concurrent-arena-1cb-pruner-fifo-warmprime-async-reconcile-and-vyzo-pbt-test
-  (test-suite "Concurrent Arena 1-CB, Fused Pruner Subrange, FIFO DFlash Warm-Prime, Async Reconcile & Vyzo Splits"
+(def concurrent-arena-1cb-pruner-fifo-warmprime-async-reconcile-pbt-test
+  (test-suite "Concurrent Arena 1-CB, Fused Pruner Subrange, FIFO DFlash Warm-Prime, Async Reconcile & Modular Splits"
 
     (test-case "G1 (T1): 1-CB Concurrent-DAG Q4_0_GPU Weight Arena Packing (64 matrices, 0-ULP + A/B)"
       (let* ((tmp-gguf "/tmp/kont-g1-arena-pack.gguf")

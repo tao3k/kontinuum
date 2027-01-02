@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Live Apple Silicon Metal 3 ABBA Benchmark, 0-ULP Parity, Quiescent Ticket-Leak
-;;; & Vyzo `26.02` PBT Suite:
+;;; & Modular Parity `26.02` PBT Suite:
 ;;;   G1. Multi-Layer 1-CB `MTLDispatchTypeConcurrent` Routed Super32 Attention Bank
 ;;;       (`routed-attn-bank-exec-all-layers!`) + Single-Read Contiguous GQA Queries
 ;;;   G2. Multi-Layer 1-CB GPU-Private KV Key Extraction (`ics-extract-layers-keys-f32`)
@@ -72,7 +72,7 @@
                  save-sealed-peft-manifest! load-and-verify-sealed-peft-manifest
                  peft-adapter-bundle-fault-count reset-peft-adapter-bundle-fault-count!))
 
-(export concurrent-routed-attn-1cb-private-ics-sliced-gu-and-vyzo-pbt-test)
+(export concurrent-routed-attn-1cb-private-ics-sliced-gu-pbt-test)
 
 (def (%f32vec-exact-equal? (a : :f32vector) (b : :f32vector)) => :boolean
   (and (fx= (f32vector-length a) (f32vector-length b))
@@ -140,8 +140,8 @@
     (gpu-prog-release-tickets! prog)
     (* (- (host-clock-now-s) t0) 1e6)))
 
-(def concurrent-routed-attn-1cb-private-ics-sliced-gu-and-vyzo-pbt-test
-  (test-suite "Concurrent Routed-Attn, 1-CB Private ICS, Concurrent Sliced-GU & Vyzo 26.02 PBT"
+(def concurrent-routed-attn-1cb-private-ics-sliced-gu-pbt-test
+  (test-suite "Concurrent Routed-Attn, 1-CB Private ICS, Concurrent Sliced-GU & Modular Parity PBT"
 
     ;; =======================================================================
     ;; G1: Multi-Layer 1-CB `MTLDispatchTypeConcurrent` Routed Super32 Attention

@@ -21,6 +21,8 @@
         (only-in :clan/poo/object .def force-object)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
+        (only-in :tao3k/kontinuum/std/protocols/dispatch-guard
+                 make-clos-dual-channel-guard clos-dispatch-guard-coherent?)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-spawn/name))
 
@@ -40,6 +42,7 @@
   create-actor-pool-lease-slot
   actor-pool-lease-slot-closed?
   actor-pool-lease-slot-active-workers
+  actor-pool-lease-slot-active-scratch-cap
   actor-pool-lease-slot-inflight
   actor-pool-lease-slot-metrics
   actor-pool-lease-ensure-borrow!
@@ -56,7 +59,9 @@
   lane-scratch-registry-ensure!
   lane-scratch-registry-capacity
   lane-scratch-registry-grow-count
-  ActorWorkerPoolCoordinator.)
+  ActorWorkerPoolCoordinator.
+  actor-worker-pool-coordinator-admissible-guarded?
+  actor-worker-pool-coordinator-specialize-guarded)
 
 ;;; =========================================================================
 ;;; 1. Optional Worker-Actor Start Hook (Keeps RUNTIME_IMPORTS_SERVER=0)
@@ -415,13 +420,19 @@
 
 (def (actor-pool-lease-slot-active-workers (slot : actor-pool-lease-slot)) => :fixnum
   (using (s slot :- actor-pool-lease-slot)
-    (:-
-      (with-completion-fifo-gate s.mu
-        (let ((c s.active-cell))
-          (if (%actor-pool-lease-cell? c)
-            (%actor-pool-lease-cell-workers (:- c %actor-pool-lease-cell))
-            0)))
-      :fixnum)))
+    (:- (with-completion-fifo-gate s.mu
+          (let ((c s.active-cell))
+            (if (%actor-pool-lease-cell? c) (%actor-pool-lease-cell-workers (:- c %actor-pool-lease-cell)) 0)))
+        :fixnum)))
+
+(def (actor-pool-lease-slot-active-scratch-cap (slot : actor-pool-lease-slot)) => :fixnum
+  (using (s slot :- actor-pool-lease-slot)
+    (:- (with-completion-fifo-gate s.mu
+          (let ((c s.active-cell))
+            (if (%actor-pool-lease-cell? c)
+              (actor-worker-pool-scratch-cap (%actor-pool-lease-cell-pool (:- c %actor-pool-lease-cell)))
+              0)))
+        :fixnum)))
 
 (def (actor-pool-lease-slot-inflight (slot : actor-pool-lease-slot)) => :fixnum
   (using (s slot :- actor-pool-lease-slot)
@@ -504,7 +515,8 @@
                  (if (and (%actor-pool-lease-cell? c)
                           (let ((cc (:- c %actor-pool-lease-cell)))
                             (and (not (actor-worker-pool-closed? (%actor-pool-lease-cell-pool cc)))
-                                 (fx>= (%actor-pool-lease-cell-workers cc) w-req))))
+                                 (fx>= (%actor-pool-lease-cell-workers cc) w-req)
+                                 (fx>= (actor-worker-pool-scratch-cap (%actor-pool-lease-cell-pool cc)) cap))))
                    (let ((cc (:- c %actor-pool-lease-cell)))
                      (when take-borrow?
                        (set! (%actor-pool-lease-cell-inflight cc)
@@ -525,7 +537,8 @@
                          (if (and (%actor-pool-lease-cell? c)
                                   (let ((cc (:- c %actor-pool-lease-cell)))
                                     (and (not (actor-worker-pool-closed? (%actor-pool-lease-cell-pool cc)))
-                                         (fx>= (%actor-pool-lease-cell-workers cc) w-req))))
+                                         (fx>= (%actor-pool-lease-cell-workers cc) w-req)
+                                         (fx>= (actor-worker-pool-scratch-cap (%actor-pool-lease-cell-pool cc)) cap))))
                            (let ((cc (:- c %actor-pool-lease-cell)))
                              (when take-borrow?
                                (set! (%actor-pool-lease-cell-inflight cc)
@@ -536,8 +549,10 @@
                 (if (%actor-pool-lease-cell? existing)
                   existing
                   (let* ((cur-w (actor-pool-lease-slot-active-workers slot))
+                         (cur-cap (actor-pool-lease-slot-active-scratch-cap slot))
                          (target-w (fxmax w-req (fxmax 1 cur-w)))
-                         (np (create-actor-worker-pool target-w cap)))
+                         (target-cap (fxmax cap (fxmax 16 cur-cap)))
+                         (np (create-actor-worker-pool target-w target-cap)))
                     (let-values (((new-cell old-cell old-drain)
                                   (with-catch
                                     (lambda (e)
@@ -551,24 +566,22 @@
                                         (let* ((prev s.active-cell)
                                                (gen (fx+ s.next-gen 1))
                                                (nc (make-%actor-pool-lease-cell
-                                                     np
-                                                     target-w
-                                                     gen
-                                                     (if take-borrow? 1 0)
-                                                     #f
-                                                     #f
-                                                     (make-atomic-fxbox 0))))
+                                                     np target-w gen (if take-borrow? 1 0) #f #f (make-atomic-fxbox 0))))
                                           (set! s.next-gen gen)
                                           (set! s.active-cell nc)
-                                          (when take-borrow?
-                                            (%lease-metric-inc! slot %lease-metric-borrows))
+                                          (when take-borrow? (%lease-metric-inc! slot %lease-metric-borrows))
                                           (if (%actor-pool-lease-cell? prev)
                                             (let ((pc (:- prev %actor-pool-lease-cell)))
                                               (%lease-metric-inc! slot %lease-metric-resizes)
                                               (values nc pc (%retire-cell-locked! pc)))
                                             (values nc #f #f))))))))
                       (when (%actor-pool-lease-cell? old-cell)
-                        (%drain-and-close-cell! slot (:- old-cell %actor-pool-lease-cell) old-drain))
+                        (with-catch
+                          (lambda (e)
+                            (when take-borrow? (%release-cell-borrow! slot new-cell))
+                            (raise e))
+                          (lambda ()
+                            (%drain-and-close-cell! slot (:- old-cell %actor-pool-lease-cell) old-drain))))
                       new-cell)))))
             %actor-pool-lease-cell))))))
 
@@ -621,38 +634,17 @@
 
 (def (ensure-default-actor-pool! (workers : :fixnum := 4)) => actor-worker-pool
   (actor-pool-lease-ensure-handle! *default-actor-pool-lease-slot* workers))
-
 (def (shutdown-default-actor-pool!) => :void
   (actor-pool-lease-shutdown! *default-actor-pool-lease-slot*))
-
 (def (with-default-actor-pool (workers : :fixnum) (fn : :procedure))
   (actor-pool-lease-ensure-borrow! *default-actor-pool-lease-slot* workers fn))
-
-(def (default-actor-pool-for-each-range! (workers : :fixnum)
-                                         (n : :fixnum)
-                                         (worker-fn : :procedure)
-                                         active-w: (active-w : :fixnum := 0))
-  => :fixnum
-  (:-
-    (actor-pool-lease-ensure-borrow!
-      *default-actor-pool-lease-slot*
-      workers
-      (lambda (pool)
-        (actor-pool-for-each-range! pool n worker-fn active-w: active-w)))
-    :fixnum))
-
-(def (default-actor-pool-map-vector! (workers : :fixnum)
-                                     (fn : :procedure)
-                                     (items : :vector)
-                                     (out : :vector))
-  => :vector
-  (:-
-    (actor-pool-lease-ensure-borrow!
-      *default-actor-pool-lease-slot*
-      workers
-      (lambda (pool)
-        (actor-pool-map-vector! pool fn items out)))
-    :vector))
+(def (default-actor-pool-for-each-range! (workers : :fixnum) (n : :fixnum) (worker-fn : :procedure)
+                                         active-w: (active-w : :fixnum := 0)) => :fixnum
+  (:- (actor-pool-lease-ensure-borrow! *default-actor-pool-lease-slot* workers
+        (lambda (pool) (actor-pool-for-each-range! pool n worker-fn active-w: active-w))) :fixnum))
+(def (default-actor-pool-map-vector! (workers : :fixnum) (fn : :procedure) (items : :vector) (out : :vector)) => :vector
+  (:- (actor-pool-lease-ensure-borrow! *default-actor-pool-lease-slot* workers
+        (lambda (pool) (actor-pool-map-vector! pool fn items out))) :vector))
 
 ;;; =========================================================================
 ;;; 5. Monotonic Acquire/Release Atomic Per-Lane Scratch Registry
@@ -768,6 +760,29 @@
                      (eng (prototype ActorWorkerPoolCoordinator.))
                      (regime (prototype RecurrentBarrierServingRegime.)))
   (list (cons 'mode 'low-latency-recurrent-barrier-actor-worker-pool)
-        (cons 'borrow-drain-barrier? #t)
-        (cons 'unwind-epoch-drain? #t)
-        (cons 'monotonic-lane-registry? #t)))
+        (cons 'borrow-drain-barrier? #t) (cons 'unwind-epoch-drain? #t) (cons 'monotonic-lane-registry? #t)))
+
+(def %actor-pool-admissible-guard
+  (make-clos-dual-channel-guard 'engine-contract-admissible? engine-contract-admissible?$clos-generic))
+(def %actor-pool-specialize-guard
+  (make-clos-dual-channel-guard 'engine-specialize engine-specialize$clos-generic))
+
+(def (actor-worker-pool-coordinator-admissible-guarded? eng ctx) => :boolean
+  (if (and (eq? eng ActorWorkerPoolCoordinator.) (clos-dispatch-guard-coherent? %actor-pool-admissible-guard))
+    (let* ((slot-p (and (list? ctx) (assq 'lease-slot ctx))) (slot (if slot-p (cdr slot-p) *default-actor-pool-lease-slot*))
+           (pool-p (and (list? ctx) (assq 'pool ctx))) (pool (and pool-p (cdr pool-p)))
+           (w-p (and (list? ctx) (assq 'workers ctx))) (w (if (and w-p (fixnum? (cdr w-p))) (:- (cdr w-p) :fixnum) 1)))
+      (and (fx>= w 1)
+           (or (not (actor-pool-lease-slot? slot)) (not (actor-pool-lease-slot-closed? (:- slot actor-pool-lease-slot))))
+           (or (not pool) (not (actor-worker-pool? pool)) (not (actor-worker-pool-closed? (:- pool actor-worker-pool))))))
+    (and (engine-contract-admissible? eng ctx) #t)))
+
+(def (actor-worker-pool-coordinator-specialize-guarded eng regime)
+  (if (and (eq? eng ActorWorkerPoolCoordinator.) (clos-dispatch-guard-coherent? %actor-pool-specialize-guard))
+    (cond
+      ((eq? regime ColdNoveltyServingRegime.)
+       '((mode . bounded-cold-novelty-actor-worker-pool) (borrow-drain-barrier? . #t) (unwind-epoch-drain? . #t) (monotonic-lane-registry? . #t)))
+      ((eq? regime RecurrentBarrierServingRegime.)
+       '((mode . low-latency-recurrent-barrier-actor-worker-pool) (borrow-drain-barrier? . #t) (unwind-epoch-drain? . #t) (monotonic-lane-registry? . #t)))
+      (else (engine-specialize eng regime)))
+    (engine-specialize eng regime)))

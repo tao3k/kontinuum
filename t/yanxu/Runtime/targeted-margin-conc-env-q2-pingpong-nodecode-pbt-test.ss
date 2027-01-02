@@ -76,7 +76,7 @@
         :tao3k/kontinuum/runtime/oopp-prefill/objects
         :tao3k/kontinuum/runtime/emmu-kv/streaming-silicon-fabric)
 
-(export targeted-margin-conc-env-q2-pingpong-nodecode-and-vyzo-pbt-test)
+(export targeted-margin-conc-env-q2-pingpong-nodecode-pbt-test)
 
 (def (%f32->f16-u16 (x : :flonum)) => :fixnum
   (let* ((bits (f32->u32-bits x))
@@ -145,8 +145,8 @@
                  (number->string (inexact->exact (floor (fl* (host-clock-now-s) 1000.0))))
                  ".bin"))
 
-(def targeted-margin-conc-env-q2-pingpong-nodecode-and-vyzo-pbt-test
-  (test-suite "Targeted Margin Bank, Concurrent Envelope Sync, Q2 Ping-Pong Pipeline, Nodecode Bank & Vyzo 26.02"
+(def targeted-margin-conc-env-q2-pingpong-nodecode-pbt-test
+  (test-suite "Targeted Margin Bank, Concurrent Envelope Sync, Q2 Ping-Pong Pipeline, Nodecode Bank & Modular Parity"
 
     ;; ========================================================================
     ;; G1: Persistent Zero-Alloc Scratch Bank for `gpu-prog-targeted-token-margin!`

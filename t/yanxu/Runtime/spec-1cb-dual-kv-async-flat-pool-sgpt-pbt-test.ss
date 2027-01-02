@@ -99,7 +99,7 @@
                  +mg-op-embed+ +mg-op-rmsnorm+ +mg-op-qkv-prep+
                  +mg-op-gdn-conv-silu+ +mg-op-gdn-l2norm-qk+ +mg-op-gdn-recurrence+))
 
-(export spec-1cb-dual-kv-async-flat-pool-sgpt-and-vyzo-pbt-test)
+(export spec-1cb-dual-kv-async-flat-pool-sgpt-pbt-test)
 
 (def (%now-us) => :flonum (fl* 1e6 (host-clock-now-s)))
 
@@ -217,8 +217,8 @@
                      (lp (fx+ l 1) (cons (cons kk kv) acc)))))))
         (values mg gdn-bufs kv-bufs n-ch nv c-elems s-elems kv-bytes)))))
 
-(def spec-1cb-dual-kv-async-flat-pool-sgpt-and-vyzo-pbt-test
-  (test-suite "1-CB Spec Commit, 1-CB Dual-Plan KV, 2-Slot Async Flat Prefill, Pool/SGPT Cache & Vyzo PBT"
+(def spec-1cb-dual-kv-async-flat-pool-sgpt-pbt-test
+  (test-suite "1-CB Spec Commit, 1-CB Dual-Plan KV, 2-Slot Async Flat Prefill, Pool/SGPT Cache & Modular Parity PBT"
 
     ;; G1: End-to-End 1-CB Speculative Tree Commit via `emmu-kv-verify-tree-on-actuator!` (`3 CB -> 1 CB`)
     (test-case "G1: Live Metal 3 1-CB Speculative Tree Commit (0-ULP & Warm A/B)"

@@ -4,8 +4,8 @@
 ;;;
 ;;; Live Apple Silicon Metal 3, Dual-Channel CLOS Dispatch Coherence,
 ;;; Speculative Trace-JIT Policy Guard, DFlash Ticket Conservation,
-;;; O(1) Multi-Plane Residency Governors & Vyzo 26.02 Split Parity PBT Suite
-;;; (`t/yanxu/Runtime/dual-channel-clos-coherence-dflash-ticket-and-vyzo-pbt-test.ss`).
+;;; O(1) Multi-Plane Residency Governors & Modular Parity Split Parity PBT Suite
+;;; (`t/yanxu/Runtime/dual-channel-clos-coherence-dflash-ticket-pbt-test.ss`).
 
 (import :std/test
         :std/sync/atomic
@@ -25,7 +25,7 @@
         :tao3k/kontinuum/runtime/residency/vm-residency-governor
         :tao3k/kontinuum/runtime/emmu-kv/fabric-residency-governor)
 
-(export dual-channel-clos-coherence-dflash-ticket-and-vyzo-pbt-test)
+(export dual-channel-clos-coherence-dflash-ticket-pbt-test)
 
 (def (%now-us) => :flonum
   (fl* (host-clock-now-s) 1000000.0))
@@ -39,8 +39,8 @@
 (.defmethod (dual-chan-probe-op (tag (eql 'base)) (p (prototype DualChanProbeProto.)) x)
   (fx+ (:- x :fixnum) 10))
 
-(def dual-channel-clos-coherence-dflash-ticket-and-vyzo-pbt-test
-  (test-suite "Dual-Channel CLOS Coherence, DFlash Ticket Conservation, Residency O(1) & Vyzo Splits"
+(def dual-channel-clos-coherence-dflash-ticket-pbt-test
+  (test-suite "Dual-Channel CLOS Coherence, DFlash Ticket Conservation, Residency O(1) & Modular Splits"
 
     ;; ------------------------------------------------------------------
     ;; Gate A: Std.Protocols.clos-gen-cache & Std.Lease Dual-Channel Coherence + Sync ABBA

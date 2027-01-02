@@ -19,12 +19,15 @@
         :tao3k/kontinuum/std/protocols/types
         :tao3k/kontinuum/std/protocols/syntax
         :tao3k/kontinuum/std/protocols/objects
+        (only-in :tao3k/kontinuum/std/protocols/dispatch-guard
+                 make-clos-dual-channel-guard clos-dispatch-guard-coherent?)
         "types.ss")
 
 (export
   +cache-u64-max+
   cache-entry-admissible?          cache-entry-admissible?$clos-generic
   cache-entry-evictable?           cache-entry-evictable?$clos-generic
+  cache-entry-evictable-guarded?
   cache-select-victim              cache-select-victim$clos-generic
   cache-on-evict!                  cache-on-evict!$clos-generic
   cache-causal-cone-invalidates?   cache-causal-cone-invalidates?$clos-generic
@@ -139,11 +142,38 @@
         (lambda (p e now-ms)
           (cache-entry-evictable? p e now-ms))))))
 
+(def %evictable-dual-guard
+  (make-clos-dual-channel-guard 'cache-entry-evictable? cache-entry-evictable?$clos-generic))
+
+(def (%cache-entry-evictable-core p e now-ms) => :boolean
+  (cond
+    ((or (eq? p LruEvictionPolicy.)
+         (eq? p TtlFirstLruEvictionPolicy.)
+         (eq? p EpochWatermarkEvictionPolicy.)
+         (eq? p CachePolicyBase.))
+     (and (cache-entry? e)
+          (not (cache-entry-retired? e))
+          (fx<= (cache-entry-pins e) 0)))
+    ((eq? p PinProtectedLruPolicy.)
+     (and (cache-entry? e)
+          (not (cache-entry-retired? e))
+          (fx<= (cache-entry-pins e) 0)
+          (let ((exp (cache-entry-ttl-expire-ms e)))
+            (or (<= exp 0) (>= now-ms exp)))))
+    (else (and (cache-entry-evictable? p e now-ms) #t))))
+
+(def (cache-entry-evictable-guarded? p e now-ms) => :boolean
+  (if (clos-dispatch-guard-coherent? %evictable-dual-guard)
+    (%cache-entry-evictable-core p e now-ms)
+    (and (cache-entry-evictable? p e now-ms) #t)))
+
 (def (cache-policy-evictable-gen-cache)
   %evictable-gen-cache)
 
 (def (cache-entry-evictable-fast? p e now-ms) => :boolean
-  (if (clos-gen-cache-call-fast! %evictable-gen-cache p e now-ms) #t #f))
+  (if (clos-dispatch-guard-coherent? %evictable-dual-guard)
+    (if (clos-gen-cache-call-fast! %evictable-gen-cache p e now-ms) #t #f)
+    (and (cache-entry-evictable? p e now-ms) #t)))
 
 ;; Base LRU victim selector: oldest `last-hit-ms` among all evictable entries.
 (defmethod/tracked (cache-select-victim (p (prototype CachePolicyBase.)) entries now-ms)

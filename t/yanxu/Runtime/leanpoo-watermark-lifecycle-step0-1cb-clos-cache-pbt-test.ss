@@ -5,7 +5,7 @@
 ;;; Live Apple Silicon Metal 3 ABBA, Formal Refutation Witness (`[RED-NEG]`),
 ;;; Step-0 Single-CB Fusion, Generation-Checked `O(1)` CLOS-MOP Coherence, and
 ;;; Vyzo `26.02` Modularization PBT Suite
-;;; (`t/yanxu/Runtime/leanpoo-watermark-lifecycle-step0-1cb-clos-cache-and-vyzo-pbt-test.ss`).
+;;; (`t/yanxu/Runtime/leanpoo-watermark-lifecycle-step0-1cb-clos-cache-pbt-test.ss`).
 
 (import :std/test
         (only-in :clan/poo/object .call)
@@ -29,7 +29,7 @@
         :tao3k/kontinuum/runtime/residency/dual-track-orchestrator
         :tao3k/kontinuum/runtime/residency/features/wave-arbiter/arbiter)
 
-(export leanpoo-watermark-lifecycle-step0-1cb-clos-cache-and-vyzo-pbt-test)
+(export leanpoo-watermark-lifecycle-step0-1cb-clos-cache-pbt-test)
 
 (def (now-us) => :flonum
   (fl* 1000000.0 (:- (exact->inexact (host-clock-now-s)) :flonum)))
@@ -75,8 +75,8 @@
           (gpu-prog-read-u32! c.prog c.b-indir   0 c.indir-u32   3))
         (values rms0 anc0 (u32vector-ref c.verdict-u32 0) (u32vector-ref c.indir-u32 0))))))
 
-(def leanpoo-watermark-lifecycle-step0-1cb-clos-cache-and-vyzo-pbt-test
-  (test-suite "LeanPoo Watermark, GPU Lifecycle, Step-0 1-CB, O(1) CLOS Cache & Vyzo 26.02 PBT"
+(def leanpoo-watermark-lifecycle-step0-1cb-clos-cache-pbt-test
+  (test-suite "LeanPoo Watermark, GPU Lifecycle, Step-0 1-CB, O(1) CLOS Cache & Modular Parity PBT"
 
     ;; -----------------------------------------------------------------------
     ;; Gate 1: Async Ticket Watermark Monitor & Non-Quiescent Release Vetoes

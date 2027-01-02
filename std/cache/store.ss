@@ -36,6 +36,8 @@
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/types
         :tao3k/kontinuum/std/protocols/syntax
+        (only-in :tao3k/kontinuum/std/protocols/dispatch-guard
+                 make-clos-dual-channel-guard clos-dispatch-guard-coherent?)
         "types.ss"
         "policies.ss")
 
@@ -54,6 +56,7 @@
   CacheStatSlotSchema.
 
   ;; Native `:std/interface` & `:std/iter` Bounded Cache Store
+  cache-entry-admissible-guarded?
   (struct-out cache-store-iterator)
   (struct-out bounded-cache-store)
   make-bounded-cache-store
@@ -174,6 +177,20 @@
        (string? scope-tag)
        (exact-integer? now-ms)
        (>= now-ms 0)))
+
+(def %admissible-dual-guard
+  (make-clos-dual-channel-guard 'cache-entry-admissible? cache-entry-admissible?$clos-generic))
+
+(def (cache-entry-admissible-guarded? p store key scope-tag now-ms) => :boolean
+  (if (and (or (eq? p CachePolicyBase.) (eq? p LruEvictionPolicy.)
+               (eq? p TtlFirstLruEvictionPolicy.) (eq? p PinProtectedLruPolicy.)
+               (eq? p EpochWatermarkEvictionPolicy.))
+           (clos-dispatch-guard-coherent? %admissible-dual-guard))
+    (and (bounded-cache-store? store)
+         (fx= (atomic-fxbox-ref (bounded-cache-store-closed-box store) (memory-order acquire)) 0)
+         (fx> (bounded-cache-store-cap store) 0)
+         (string? scope-tag) (exact-integer? now-ms) (>= now-ms 0))
+    (and (cache-entry-admissible? p store key scope-tag now-ms) #t)))
 
 ;; Default teardown hook invokes the store's registered `on-evict!` callback if any.
 ;; Always invoked strictly OUTSIDE `bounded-cache-store-mu` (M35c).
@@ -392,7 +409,7 @@
                (fence (atomic-fxbox-ref (bounded-cache-store-epoch-fence-box s) (memory-order acquire)))
                (eff-ep (if (fx< epoch 0) fence epoch)))
           (when (and (fx>= eff-ep fence)
-                     (cache-entry-admissible? pol s key scope-tag now-ms))
+                     (cache-entry-admissible-guarded? pol s key scope-tag now-ms))
             (let* ((tbl (bounded-cache-store-entries s))
                    (cap (bounded-cache-store-cap s))
                    (cur (hash-get tbl key))
@@ -426,6 +443,7 @@
                                                        now-ms now-ms next-ttl next-ep 0 #f)))
                       (hash-put! tbl key fresh)
                       (set! victims (%retire-or-collect! s key cur victims))
+                      (when (pair? victims) (%cache-bump-stat! s 'evictions (length victims)))
                       (when (fx> next-ep (cache-store-current-epoch s))
                         (atomic-fxbox-set! (bounded-cache-store-current-epoch-box s) next-ep (memory-order release)))
                       (%sync-live-count! s)
@@ -437,7 +455,7 @@
                                 (or (not (procedure? on-admit-fn)) (on-admit-fn)))
                        (hash-remove! tbl (car vic))
                        (set! victims (%retire-or-collect! s (car vic) (cdr vic) victims))
-                       (%cache-bump-stat! s 'evictions 1)
+                       (when (pair? victims) (%cache-bump-stat! s 'evictions (length victims)))
                        (hash-put! tbl key
                          (make-cache-entry key scope-tag payload now-ms now-ms eff-ttl eff-ep 0 #f))
                        (%sync-live-count! s)
@@ -584,7 +602,7 @@
                         (lp (fx+ cnt 1)))))))
               (when (fx> evicted 0)
                 (%sync-live-count! s)
-                (%cache-bump-stat! s 'evictions evicted))))))
+                (when (pair? victims) (%cache-bump-stat! s 'evictions (length victims))))))))
       (%fire-evictions-unlocked! s (reverse victims))
       evicted)))
 
@@ -607,7 +625,9 @@
         matched)
       (when (fx> cnt 0)
         (%sync-live-count! s)
-        (%cache-bump-stat! s stat-field cnt))
+        (if (eq? stat-field 'evictions)
+          (when (pair? victims) (%cache-bump-stat! s 'evictions (length victims)))
+          (%cache-bump-stat! s stat-field cnt)))
       (values cnt victims))))
 
 ;; Causal epoch fence invalidation: advances monotonic `epoch-fence` and unlinks
@@ -665,7 +685,7 @@
                             (lambda (_k e)
                               (if force-all?
                                 #t
-                                (and (cache-entry-evictable-fast? pol e now-ms)
+                                (and (cache-entry-evictable-guarded? pol e now-ms)
                                      (let ((tex (cache-entry-ttl-expire-ms e)))
                                        (or (and (> tex 0) (>= now-ms tex))
                                            (and (integer? idle-ttl-ms)

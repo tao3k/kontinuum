@@ -42,7 +42,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/gambit-emmu-slab
         :tao3k/kontinuum/runtime/emmu-kv/emmu-attention-kernels)
 
-(export ple-ws-async-pipelined-ground-async-commit-and-vyzo-pbt-test)
+(export ple-ws-async-pipelined-ground-async-commit-pbt-test)
 
 (def (%now-us) => :flonum (fl* (host-clock-now-s) 1000000.0))
 
@@ -262,8 +262,8 @@
         acc
         (lp (fx+ i 1) (fxand (fx+ (fx* acc 33) i) #xFFFFF))))))
 
-(def ple-ws-async-pipelined-ground-async-commit-and-vyzo-pbt-test
-  (test-suite "Zero-Spawn PLE Async, Pipelined Grounding, Async 1-CB Commit & Vyzo"
+(def ple-ws-async-pipelined-ground-async-commit-pbt-test
+  (test-suite "Zero-Spawn PLE Async, Pipelined Grounding, Async 1-CB Commit & Modular Parity"
 
     ;; -----------------------------------------------------------------------
     ;; G1 (T1+T2): Zero-Spawn `ws-steal-pool` PLE Gather + Double-Buffered `tbuf0 <-> tbuf1`

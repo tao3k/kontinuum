@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Live Apple Silicon Metal 3, `[RED-NEG]`, ABBA & Vyzo `26.02` PBT Suite for:
+;;; Live Apple Silicon Metal 3, `[RED-NEG]`, ABBA & Modular Parity `26.02` PBT Suite for:
 ;;;   - Gate A: Pending-Commit Async GPU Ticket Conservation (`device-program.ss`)
 ;;;   - Gate B: `Std.Protocols.DispatchGuard` & Draft-Federation Arbiter Coherence + ABBA
 ;;;   - Gate C: Serving-Plane Dual-Channel CLOS Coherence Across All 3 Engines
@@ -37,7 +37,7 @@
         :tao3k/kontinuum/runtime/epistemic-collapse/features/bitplane-fastweight/mop
         :tao3k/kontinuum/runtime/substrate-actuators/blind-gpu-device-adapter)
 
-(export pending-commit-saga-arbiter-coherence-residency-and-vyzo-pbt-test)
+(export pending-commit-saga-arbiter-coherence-residency-pbt-test)
 
 (def (%now-us)
   (inexact->exact (round (* (time->seconds (current-time)) 1000000.0))))
@@ -53,8 +53,8 @@
          (t3 (%now-us)) (_ (baseline-fn half)) (a2 (fxmax 1 (fx- (%now-us) t3))))
     (values (fx+ a1 a2) (fx+ b1 b2))))
 
-(def pending-commit-saga-arbiter-coherence-residency-and-vyzo-pbt-test
-  (test-suite "Pending-Commit Saga, Draft-Arbiter & Serving-Plane CLOS Coherence, Residency Governance & Vyzo Splits"
+(def pending-commit-saga-arbiter-coherence-residency-pbt-test
+  (test-suite "Pending-Commit Saga, Draft-Arbiter & Serving-Plane CLOS Coherence, Residency Governance & Modular Splits"
 
     ;; -----------------------------------------------------------------------
     ;; Gate A: Live Metal 3 Pending-Commit Async GPU Ticket Conservation
