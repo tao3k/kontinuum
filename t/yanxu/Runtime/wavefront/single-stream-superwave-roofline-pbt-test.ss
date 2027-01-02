@@ -21,7 +21,12 @@
                  conditional-diffusion-step-milli
                  sunk-cost-flat-tile-fill-width
                  dual-block-pass-mode
-                 superwave-hybrid-tree-cap)
+                 superwave-hybrid-tree-cap
+                 router-proj-amx-occupancy-admissible?
+                 wide-verify-pk32-admissible?
+                 compressed-cold-split-admissible?
+                 compressed-cold-split-dispatch-count
+                 resident-sunk-cost-rescue-width)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/acceptance-preserving-union-cap-policy
                  acp-spec-union-cap-pct)
         (only-in :tao3k/kontinuum/std/decoding/features/dflash/tree-calibration
@@ -170,4 +175,46 @@
         (check (%str-contains? co-src "mg_moe_ind_coalesce_b") => #t)
         (check (%str-contains? co-src "tg_eid[256]") => #t)
         (check (%str-contains? co-src "tg_cw[1024]") => #t)
-        (check (%str-contains? co-src "min(nh, 64u)") => #t)))))
+        (check (%str-contains? co-src "min(nh, 64u)") => #t)))
+
+    (test-case "high-occupancy-router-pk32-compressed-cold-split-and-rescue-width-laws"
+      ;; Router AMX occupancy: E=128 only 4 TGs (< 16) -> rejects B=5..16, admits B>=17 or E>=512
+      (for-each (lambda (b) (check (router-proj-amx-occupancy-admissible? b 128 2816) => #f)) '(1 4 5 8 16))
+      (check (router-proj-amx-occupancy-admissible? 17 128 2816) => #t)
+      (check (router-proj-amx-occupancy-admissible? 32 128 2816) => #t)
+      (check (router-proj-amx-occupancy-admissible? 8 512 2816) => #t)
+      (check (router-proj-amx-occupancy-admissible? 8 512 2800) => #f)
+      ;; Dyadic class invariance across B=5..16 for fixed (E, H)
+      (for-each
+        (lambda (e)
+          (let ((ref (router-proj-amx-occupancy-admissible? 8 e 2816)))
+            (for-each (lambda (b) (check (router-proj-amx-occupancy-admissible? b e 2816) => ref))
+                      '(5 6 7 8 9 12 16))))
+        '(64 128 256 512))
+      ;; Wide-verify pk_v32: admits Q4_0 super-wave B=17..32 (zero 50% row waste at B=16); ZeroUlpExact permits GLU (FP32) but rejects Linear (FP16)
+      (check (wide-verify-pk32-admissible? #t #t 16 2816 2112) => #f)
+      (check (wide-verify-pk32-admissible? #t #t 17 2816 2112) => #t)
+      (check (wide-verify-pk32-admissible? #t #t 24 2816 2112) => #t)
+      (check (wide-verify-pk32-admissible? #f #f 24 2816 4096) => #t)
+      (check (wide-verify-pk32-admissible? #f #t 24 2816 4096) => #f)
+      (check (wide-verify-pk32-admissible? #t #f 33 2816 2112) => #f)
+      ;; Compressed cold-split 4-bucket concurrent DAG dispatch count
+      (check (compressed-cold-split-admissible? #t #t #t 8) => #t)
+      (check (compressed-cold-split-admissible? #t #t #t 16) => #t)
+      (check (compressed-cold-split-admissible? #t #t #t 32) => #f)
+      (check (compressed-cold-split-admissible? #f #t #t 8) => #f)
+      (check (compressed-cold-split-admissible? #t #f #t 8) => #f)
+      (check (compressed-cold-split-admissible? #t #t #f 8) => #f)
+      (check (compressed-cold-split-dispatch-count #f #f #t 8) => 6)
+      (check (compressed-cold-split-dispatch-count #t #f #t 8) => 6)
+      (check (compressed-cold-split-dispatch-count #t #t #f 8) => 8)
+      (check (compressed-cold-split-dispatch-count #t #t #t 8) => 10)
+      (check (compressed-cold-split-dispatch-count #t #t #t 32) => 8)
+      ;; Multi-width resident sunk-cost rescue: Over-RAM fail-closed 1; resident selects best of {1,2,4}
+      (check (resident-sunk-cost-rescue-width #f #t 16 600 800 65536 1300 1550 100) => 1)
+      (check (resident-sunk-cost-rescue-width #t #f 16 600 800 65536 1300 1550 100) => 1)
+      (check (resident-sunk-cost-rescue-width #t #t 16 700 800 65536 1300 1550 100) => 2)
+      ;; When tau2 is high (1650) so B=2 misses 2% ROI, high emp_p (820) + low tau4 (1850) rescues to B=4!
+      (check (resident-sunk-cost-rescue-width #t #t 16 550 820 65536 1650 1850 100) => 4)
+      ;; Low p1 (150 < 200) stays safely at 1
+      (check (resident-sunk-cost-rescue-width #t #t 16 150 820 65536 1300 1550 100) => 1))))

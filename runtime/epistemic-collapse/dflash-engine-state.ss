@@ -143,7 +143,9 @@
    (p-q4-top2-mg : :fixnum)
    (wks-sk-m8? : :boolean)
    (wks-sk-m16? : :boolean)
-   (p-bidir-sw-amx-hd128 : :fixnum))
+   (p-bidir-sw-amx-hd128 : :fixnum)
+   (pass2-fires : :fixnum)
+   (pass2-grafted-nodes : :fixnum))
   transparent: #t final: #t)
 
 (def (%dflash-drain-prefetch! (e : dflash-block-engine)) => :void
@@ -324,7 +326,7 @@
                 bd 0 0 #f
                 p-bf16v4-1 p-bf16v4-2 p-bf16v4-4 p-bf16v4-8
                 0 1.2 0 (make-hash-table-eqv) '() 8 (make-hash-table) kfr-draft 0
-                p-top2-m8 p-top2-m16 p-top2-mg wks8? wks16? p-aswa128))))))))
+                p-top2-m8 p-top2-m16 p-top2-mg wks8? wks16? p-aswa128 0 0))))))))
 
 
 ;; Sync DFlash regime-dependent `tau` tables and ROI gate whenever residency
@@ -395,6 +397,8 @@
     (set! e.last-draft-ms 0.0)
     (set! e.last-flush-ms 0.0)
     (set! e.last-obs-ms 0.0)
-    (set! e.last-el 1.0))
+    (set! e.last-el 1.0)
+    (set! e.pass2-fires 0)
+    (set! e.pass2-grafted-nodes 0))
   (void))
 

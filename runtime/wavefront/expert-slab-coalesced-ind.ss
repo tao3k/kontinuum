@@ -22,7 +22,9 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/tri-tier-pyramid-policy
                  ttp-q3q2-kmajor-mma-admissible?)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/superwave-roofline-policy
-                 superwave-coalesced-moe-admissible?)
+                 superwave-coalesced-moe-admissible?
+                 compressed-cold-split-admissible?
+                 compressed-cold-split-dispatch-count)
         "device-program.ss"
         "graph-dispatch-encoder.ss"
         "expert-slab-coalesced-ind-pf-cache.ss")
@@ -104,15 +106,23 @@
   (and (fx>= (expert-slab-coal-ind-state-pso-q3q2-hot-gu s) 0)
        (fx>= (expert-slab-coal-ind-state-pso-q3q2-hot-dn s) 0)))
 
+(def (%q3q2-cold-psos-ready? (s : expert-slab-coal-ind-state)) => :boolean
+  (and (fx>= (expert-slab-coal-ind-state-pso-q3q2-cold-gu s) 0)
+       (fx>= (expert-slab-coal-ind-state-pso-q3q2-cold-dn s) 0)))
+
 (def (expert-slab-coal-ind-layer-dispatch-count
-       (s : expert-slab-coal-ind-state) (emit-q2? : :boolean := #f)) => :fixnum
-  (cond
-    ((not emit-q2?) 6)
-    ((or (%q3q2-mma-psos-ready? s)
-         (and (fx>= (expert-slab-coal-ind-state-pso-q2-gu s) 0)
-              (fx>= (expert-slab-coal-ind-state-pso-q2-dn s) 0)))
-     8)
-    (else 6)))
+       (s : expert-slab-coal-ind-state) (emit-q2? : :boolean := #f)
+       (B : :fixnum := 8)) => :fixnum
+  (let ((q3m? (%q3q2-mma-psos-ready? s)))
+    (cond
+      ((not emit-q2?) 6)
+      (q3m?
+       (compressed-cold-split-dispatch-count
+         #t #t (%q3q2-cold-psos-ready? s) B))
+      ((and (fx>= (expert-slab-coal-ind-state-pso-q2-gu s) 0)
+            (fx>= (expert-slab-coal-ind-state-pso-q2-dn s) 0))
+       8)
+      (else 6))))
 
 (def (expert-slab-coal-ind-create! prog (nl : :fixnum) (H : :fixnum) (lays : :vector) gu-type-fn dn-type-fn)
   (let* ((p-coal (gpu-prog-resolve-pso! prog 1 "mg_moe_ind_coalesce_b" -1 0 0 0 0))
@@ -391,10 +401,13 @@
          (q3mma? (and emit-q2?
                       (%q3q2-mma-psos-ready? s)
                       (ttp-q3q2-kmajor-mma-admissible? chunk-B H ff-e)))
-         ;; Route ALL Q3/Q2 active experts (`cnt = 1..16`) directly into the unified
-         ;; `BN=32` K-Major SIMDGROUP MMA bucket (`split_q2 = 0`, 8 dispatches/layer),
-         ;; eliminating Q3/Q2 cold-bucket kernel launch overhead (`-12.4 ms` at `B=8`!).
+         (split-q2? (compressed-cold-split-admissible?
+                      emit-q2? q3mma? (%q3q2-cold-psos-ready? s) B))
+         ;; On `B <= 16` with `split_q2 = 1` (bit 30), route `cnt == 1` compressed experts
+         ;; onto 0-SRAM `64t`/`128t` cold kernels concurrently alongside `Q4_COLD`, `Q4_HOT`,
+         ;; and `Q3Q2_HOT` in the 4-way disjoint DAG (`0` extra barriers/layer!).
          (mpk   (bitwise-ior (if mrg? #x80000000 0)
+                             (if split-q2? #x40000000 0)
                              (fxior (fxarithmetic-shift-left (fxand li 16383) 16)
                                     (fxior (fxarithmetic-shift-left (fxand kmin 255) 8) (fxand u-cap 255))))))
     ;; 1. Parallel 128-thread Dual-Bucket Cold/Hot coalescer (`< 5 us`, ZERO `O((BK)^2)` serial stall)
@@ -448,6 +461,49 @@
         (list (list 4 H) (list 5 ff-e) (list 6 K) (list 7 act))
         h-cm gu-off)
       (cond
+        ((and q3mma? split-q2?)
+          ;; 4. Compressed COLD (`cnt == 1`, `64t`, 0 SRAM) Gate+Up (`coal_meta + 12160`)
+          (pack-gpu-dispatch-256b! tape (fx+ cur 3) +dev-disp-indirect+
+            (expert-slab-coal-ind-state-pso-q3q2-cold-gu s) 0 0 0 64 1 1
+            (list (list 0 (%h-dev gbuf)) (list 1 h-cm) (list 2 (%h-dev b-hm)) (list 3 (%h-dev b-act)))
+            (list (list 4 H) (list 5 ff-e) (list 6 K) (list 7 act))
+            h-cm 12160)
+          ;; 5. Compressed HOT (`cnt >= 2`, `256t`, `BN=32` K-Major MMA) Gate+Up (`coal_meta + 12192`)
+          (pack-gpu-dispatch-256b! tape (fx+ cur 4) +dev-disp-indirect+
+            (expert-slab-coal-ind-state-pso-q3q2-hot-gu s) 0 0 0 256 1 1
+            (list (list 0 (%h-dev gbuf)) (list 1 h-cm) (list 2 (%h-dev b-hm)) (list 3 (%h-dev b-act)))
+            (list (list 4 H) (list 5 ff-e) (list 6 K) (list 7 act))
+            h-cm 12192)
+          ;; 6. Hardware Indirect Q4 COLD (`cnt == 1`) Down (`coal_meta + 32`, 128t)
+          (pack-gpu-dispatch-256b! tape (fx+ cur 5) +dev-disp-indirect+
+            (s32vector-ref (expert-slab-coal-ind-state-pso-dn-v s) li) 0 0 0 128 1 1
+            (list (list 0 (%h-dev dbuf)) (list 1 h-cm) (list 2 (%h-dev b-act)) (list 3 h-ymp))
+            (list (list 4 H) (list 5 ff-e))
+            h-cm 32)
+          ;; 7. Hardware Indirect Q4 HOT Down
+          (pack-gpu-dispatch-256b! tape (fx+ cur 6) +dev-disp-indirect+
+            dn-pso 0 0 0 dn-tg 1 1
+            (list (list 0 (%h-dev dbuf)) (list 1 h-cm) (list 2 (%h-dev b-act)) (list 3 h-ymp))
+            (list (list 4 H) (list 5 ff-e))
+            h-cm dn-off)
+          ;; 8. Compressed COLD (`cnt == 1`, `128t`, 0 SRAM) Down (`coal_meta + 12176`)
+          (pack-gpu-dispatch-256b! tape (fx+ cur 7) +dev-disp-indirect+
+            (expert-slab-coal-ind-state-pso-q3q2-cold-dn s) 0 0 0 128 1 1
+            (list (list 0 (%h-dev dbuf)) (list 1 h-cm) (list 2 (%h-dev b-act)) (list 3 h-ymp))
+            (list (list 4 H) (list 5 ff-e))
+            h-cm 12176)
+          ;; 9. Compressed HOT (`cnt >= 2`, `128t`, `BN=32` K-Major MMA) Down (`coal_meta + 12208`)
+          (pack-gpu-dispatch-256b! tape (fx+ cur 8) +dev-disp-indirect+
+            (expert-slab-coal-ind-state-pso-q3q2-hot-dn s) 0 0 0 128 1 1
+            (list (list 0 (%h-dev dbuf)) (list 1 h-cm) (list 2 (%h-dev b-act)) (list 3 h-ymp))
+            (list (list 4 H) (list 5 ff-e))
+            h-cm 12208)
+          ;; 10. Canonical 0-ULP ascending `k = 0..K-1` weighted reduction
+          (pack-gpu-dispatch-256b! tape (fx+ cur 9) +dev-disp-tg+
+            (expert-slab-coal-ind-state-pso-redk s) (%ceil-div H 256) B 1 256 1 1
+            (list (list 0 h-ymp) (list 1 (%h-dev wbuf)) (list 2 h-bv) (list 3 (%h-dev b-ym)))
+            (list (list 4 H) (list 5 K)))
+          (fx+ cur 10))
         (q3mma?
           ;; 4. Unified Compressed (`cnt = 1..16`, `256t`, `BN=32` K-Major SIMDGROUP MMA) Gate+Up (`coal_meta + 12192`)
           (pack-gpu-dispatch-256b! tape (fx+ cur 3) +dev-disp-indirect+

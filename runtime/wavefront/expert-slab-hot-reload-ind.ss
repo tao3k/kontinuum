@@ -354,7 +354,7 @@
     (def coal?    (expert-slab-coal-ind-admissible? coal B t.H t.top-k))
     (def q2-ext   (if (fx>= fl-spec-q16 65536) 0 t.q2-surge-cap-extra))
     (def emit-q2? (fx> q2-ext 0))
-    (def mnd      (if coal? (expert-slab-coal-ind-layer-dispatch-count (:- coal expert-slab-coal-ind-state) emit-q2?) 2))
+    (def mnd      (if coal? (expert-slab-coal-ind-layer-dispatch-count (:- coal expert-slab-coal-ind-state) emit-q2? B) 2))
     (def eff-lv   (%ind-effective-min-live tbl (if (and (not coal?) (fx>= fl-root-q16 65536)) 65536 fl-spec-q16)))
     ;; Skip per-layer `save-x` blits under 100% Tri-Tier Full Pyramid (`eff-lv >= E`, 0 misses possible).
     (def psx?     (and (fx<= B +single-cb-max-batch+) (fx< eff-lv t.n-experts)))

@@ -22,6 +22,7 @@
         "features/dual-slot-pipeline/objects"
         "features/dual-slot-pipeline/types"
         "features/effect-handlers/adapter"
+        "features/effect-handlers/telemetry-state"
         "features/effect-handlers/handlers"
         "features/effect-handlers/interface"
         "features/effect-handlers/objects"

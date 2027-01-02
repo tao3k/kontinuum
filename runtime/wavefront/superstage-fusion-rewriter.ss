@@ -20,8 +20,8 @@
         (prefix-in (only-in :tao3k/kontinuum/std/decoding/objects
                             superstage-fusion-batch-admissible?)
                    dec.)
-        (only-in :tao3k/kontinuum/std/algorithms/expert-slab-single-cb-and-cold-boot-policy
-                 router-proj-amx-admissible?)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/superwave-roofline-policy
+                 router-proj-amx-occupancy-admissible?)
         "graph-dispatch-spec.ss"
         "unified-wave-compiler.ss"
         "graph-dispatch-encoder.ss"
@@ -91,7 +91,7 @@
                                     `((5 . ,rp)))))
                    (when col (tape-patch-record-batch-mul! col (fx+ p 12) 1))
                    p))
-                ((and (router-proj-amx-admissible? B H) (fx>= b.p-router-proj-amx 0))
+                ((and (router-proj-amx-occupancy-admissible? B E H) (fx>= b.p-router-proj-amx 0))
                  (let ((p (emit-tg! b.p-router-proj-amx (%sf-ceil-div E 32) (%sf-ceil-div B 32) 1 128 1 1
                                     `((0 ,mtmp 0) (1 ,(%sf-h-weight w0-r)) (2 ,(%sf-h-weight w3-r))
                                       (3 ,mtmp ,log-off) (4 ,(%sf-h-scratch b3-r)))

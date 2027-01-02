@@ -62,33 +62,56 @@
   (vector-set! dnodes (fx+ c0 2)
     (make-dag-node [(make-dag-access h-cm 'all) (make-dag-access h-hm 'all)]
                    [(make-dag-access h-ma 'hot)] #f))
-  (if (fx= mnd 8)
-    (begin
-      (vector-set! dnodes (fx+ c0 3)
-        (make-dag-node [(make-dag-access h-cm 'all) (make-dag-access h-hm 'all)]
-                       [(make-dag-access h-ma 'q2)] #f))
-      (vector-set! dnodes (fx+ c0 4)
-        (make-dag-node [(make-dag-access h-cm 'all) (make-dag-access h-ma 'cold)]
-                       [(make-dag-access h-yp 'cold)] #f))
-      (vector-set! dnodes (fx+ c0 5)
-        (make-dag-node [(make-dag-access h-cm 'all) (make-dag-access h-ma 'hot)]
-                       [(make-dag-access h-yp 'hot)] #f))
-      (vector-set! dnodes (fx+ c0 6)
-        (make-dag-node [(make-dag-access h-cm 'all) (make-dag-access h-ma 'q2)]
-                       [(make-dag-access h-yp 'q2)] #f))
-      (vector-set! dnodes (fx+ c0 7)
-        (make-dag-node [(make-dag-access h-yp 'all) (make-dag-access h-wb 'all) (make-dag-access h-bv 'all)]
-                       [(make-dag-access h-ym 'all)] #f)))
-    (begin
-      (vector-set! dnodes (fx+ c0 3)
-        (make-dag-node [(make-dag-access h-cm 'all) (make-dag-access h-ma 'cold)]
-                       [(make-dag-access h-yp 'cold)] #f))
-      (vector-set! dnodes (fx+ c0 4)
-        (make-dag-node [(make-dag-access h-cm 'all) (make-dag-access h-ma 'hot)]
-                       [(make-dag-access h-yp 'hot)] #f))
-      (vector-set! dnodes (fx+ c0 5)
-        (make-dag-node [(make-dag-access h-yp 'all) (make-dag-access h-wb 'all) (make-dag-access h-bv 'all)]
-                       [(make-dag-access h-ym 'all)] #f))))
+  (cond
+    ((fx= mnd 10)
+     ;; 4-way disjoint parallel GU (`cold || hot || q2c || q2h`) and DN (`cold || hot || q2c || q2h`)
+     (vector-set! dnodes (fx+ c0 3)
+       (make-dag-node [(make-dag-access h-cm 'all) (make-dag-access h-hm 'all)]
+                      [(make-dag-access h-ma 'q2c)] #f))
+     (vector-set! dnodes (fx+ c0 4)
+       (make-dag-node [(make-dag-access h-cm 'all) (make-dag-access h-hm 'all)]
+                      [(make-dag-access h-ma 'q2h)] #f))
+     (vector-set! dnodes (fx+ c0 5)
+       (make-dag-node [(make-dag-access h-cm 'all) (make-dag-access h-ma 'cold)]
+                      [(make-dag-access h-yp 'cold)] #f))
+     (vector-set! dnodes (fx+ c0 6)
+       (make-dag-node [(make-dag-access h-cm 'all) (make-dag-access h-ma 'hot)]
+                      [(make-dag-access h-yp 'hot)] #f))
+     (vector-set! dnodes (fx+ c0 7)
+       (make-dag-node [(make-dag-access h-cm 'all) (make-dag-access h-ma 'q2c)]
+                      [(make-dag-access h-yp 'q2c)] #f))
+     (vector-set! dnodes (fx+ c0 8)
+       (make-dag-node [(make-dag-access h-cm 'all) (make-dag-access h-ma 'q2h)]
+                      [(make-dag-access h-yp 'q2h)] #f))
+     (vector-set! dnodes (fx+ c0 9)
+       (make-dag-node [(make-dag-access h-yp 'all) (make-dag-access h-wb 'all) (make-dag-access h-bv 'all)]
+                      [(make-dag-access h-ym 'all)] #f)))
+    ((fx= mnd 8)
+     (vector-set! dnodes (fx+ c0 3)
+       (make-dag-node [(make-dag-access h-cm 'all) (make-dag-access h-hm 'all)]
+                      [(make-dag-access h-ma 'q2)] #f))
+     (vector-set! dnodes (fx+ c0 4)
+       (make-dag-node [(make-dag-access h-cm 'all) (make-dag-access h-ma 'cold)]
+                      [(make-dag-access h-yp 'cold)] #f))
+     (vector-set! dnodes (fx+ c0 5)
+       (make-dag-node [(make-dag-access h-cm 'all) (make-dag-access h-ma 'hot)]
+                      [(make-dag-access h-yp 'hot)] #f))
+     (vector-set! dnodes (fx+ c0 6)
+       (make-dag-node [(make-dag-access h-cm 'all) (make-dag-access h-ma 'q2)]
+                      [(make-dag-access h-yp 'q2)] #f))
+     (vector-set! dnodes (fx+ c0 7)
+       (make-dag-node [(make-dag-access h-yp 'all) (make-dag-access h-wb 'all) (make-dag-access h-bv 'all)]
+                      [(make-dag-access h-ym 'all)] #f)))
+    (else
+     (vector-set! dnodes (fx+ c0 3)
+       (make-dag-node [(make-dag-access h-cm 'all) (make-dag-access h-ma 'cold)]
+                      [(make-dag-access h-yp 'cold)] #f))
+     (vector-set! dnodes (fx+ c0 4)
+       (make-dag-node [(make-dag-access h-cm 'all) (make-dag-access h-ma 'hot)]
+                      [(make-dag-access h-yp 'hot)] #f))
+     (vector-set! dnodes (fx+ c0 5)
+       (make-dag-node [(make-dag-access h-yp 'all) (make-dag-access h-wb 'all) (make-dag-access h-bv 'all)]
+                      [(make-dag-access h-ym 'all)] #f))))
   (void))
 
 ;; Model-blind discovery of the residual stream buffer `b-x` and each layer's post-merge end-op.

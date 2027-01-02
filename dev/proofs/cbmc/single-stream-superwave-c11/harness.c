@@ -179,6 +179,58 @@ static inline uint32_t superwave_hybrid_tree_cap(
   return min_u32(room, min_u32(16u, max_u32(df_n, aux_len > 0u ? 1u + aux_len : 1u)));
 }
 
+static inline bool router_proj_amx_occupancy_admissible(uint32_t B, uint32_t E, uint32_t H) {
+#ifdef MUTANT_ROUTER_AMX_UNDEROC
+  return H > 0u && (H % 32u) == 0u && B >= 5u;
+#else
+  return H > 0u && (H % 32u) == 0u && (B >= 17u || (B >= 5u && E >= 512u));
+#endif
+}
+
+static inline bool wide_verify_pk32_admissible(bool is_glu, bool req_zero_ulp, uint32_t B, uint32_t H, uint32_t N) {
+#ifdef MUTANT_PK32_ZEROULP_LIN
+  (void)is_glu; (void)req_zero_ulp;
+  return B >= 17u && B <= 32u && H >= 64u && (H % 64u) == 0u && N >= 32u;
+#else
+  return B >= 17u && B <= 32u && H >= 64u && (H % 64u) == 0u && N >= 32u && (is_glu || !req_zero_ulp);
+#endif
+}
+
+static inline bool compressed_cold_split_admissible(bool emit_q2, bool q3_mma, bool cold_psos, uint32_t B) {
+#ifdef MUTANT_COLD_SPLIT_GT16
+  return emit_q2 && q3_mma && cold_psos && B >= 2u && B <= 32u;
+#else
+  return emit_q2 && q3_mma && cold_psos && B >= 2u && B <= 16u;
+#endif
+}
+
+static inline uint32_t compressed_cold_split_dispatch_count(bool emit_q2, bool q3_mma, bool cold_psos, uint32_t B) {
+  if (!emit_q2) return 6u;
+  if (compressed_cold_split_admissible(emit_q2, q3_mma, cold_psos, B)) return 10u;
+  return q3_mma ? 8u : 6u;
+}
+
+static inline uint32_t resident_sunk_cost_rescue_width(
+    bool res_zm, bool post_sunk, uint32_t aw, uint32_t p1, uint32_t emp_p,
+    uint32_t cal_b2, uint32_t t2, uint32_t t4, uint32_t co) {
+#ifdef MUTANT_RESCUE_OVERRAM
+  if (!post_sunk || aw < 2u || p1 < 200u || t2 < 1000u) return 1u;
+#else
+  if (!res_zm || !post_sunk || aw < 2u || p1 < 200u || t2 < 1000u) return 1u;
+#endif
+  uint32_t eff_cal = max_u32(32768u, min_u32(81920u, cal_b2));
+  uint32_t cal_p1 = min_u32(1000u, (p1 * eff_cal) / 65536u);
+  if ((1000u + cal_p1) * (1000u + co) >= 1020u * (t2 + co)) return 2u;
+  if (aw >= 4u && p1 >= 250u && emp_p >= 550u && t4 >= 1000u) {
+    uint32_t ep = min_u32(920u, emp_p);
+    uint32_t s2 = (cal_p1 * ep) / 1000u;
+    uint32_t s3 = (s2 * ep) / 1000u;
+    uint32_t el4 = min_u32(4000u, 1000u + cal_p1 + s2 + s3);
+    if (el4 * (1000u + co) >= 1020u * (t4 + co)) return 4u;
+  }
+  return 1u;
+}
+
 int main(void) {
   /* 1. Warp-private column bijection & double-buffered SRAM bounds */
   uint32_t tid = nondet_uint();
@@ -285,5 +337,37 @@ int main(void) {
   assert(hc <= max_u32(1u, rm));
   assert(hc <= 32u);
   if (!rzm) assert(hc <= 4u);
+
+  /* 5. Occupancy-aware router AMX, wide-verify pk_v32, 4-bucket compressed cold split & resident rescue */
+  assert(!router_proj_amx_occupancy_admissible(8u, 128u, 2816u));
+  assert(!router_proj_amx_occupancy_admissible(16u, 128u, 2816u));
+  assert(router_proj_amx_occupancy_admissible(17u, 128u, 2816u));
+  assert(router_proj_amx_occupancy_admissible(8u, 512u, 2816u));
+
+  assert(!wide_verify_pk32_admissible(false, true, 24u, 2816u, 4096u));
+  assert(wide_verify_pk32_admissible(true, true, 24u, 2816u, 2112u));
+  assert(wide_verify_pk32_admissible(false, false, 24u, 2816u, 4096u));
+  assert(!wide_verify_pk32_admissible(true, false, 16u, 2816u, 2112u));
+
+  bool eq2 = nondet_bool();
+  bool q3m = nondet_bool();
+  bool cp = nondet_bool();
+  uint32_t bsp = nondet_uint();
+  __CPROVER_assume(bsp <= 32u);
+  uint32_t nd = compressed_cold_split_dispatch_count(eq2, q3m, cp, bsp);
+  assert(nd == 6u || nd == 8u || nd == 10u);
+  if (bsp > 16u) assert(!compressed_cold_split_admissible(eq2, q3m, cp, bsp));
+  assert(compressed_cold_split_dispatch_count(true, true, true, 8u) == 10u);
+  assert(compressed_cold_split_dispatch_count(true, true, true, 24u) == 8u);
+
+  assert(resident_sunk_cost_rescue_width(false, true, 16u, 600u, 850u, 75000u, 1200u, 1600u, 200u) == 1u);
+  assert(resident_sunk_cost_rescue_width(true, true, 16u, 350u, 780u, 75000u, 1600u, 1950u, 250u) == 4u);
+  uint32_t aw_r = nondet_uint();
+  uint32_t p1_r = nondet_uint();
+  __CPROVER_assume(aw_r <= 16u && p1_r <= 10u);
+  uint32_t rw = resident_sunk_cost_rescue_width(rzm, true, aw_r, p1_r * 100u, 780u, 75000u, 1600u, 1950u, 250u);
+  assert(rw == 1u || rw == 2u || rw == 4u);
+  assert(rw <= max_u32(1u, aw_r));
+  if (!rzm) assert(rw == 1u);
   return 0;
 }

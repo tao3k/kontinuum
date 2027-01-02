@@ -26,7 +26,12 @@
   conditional-diffusion-step-milli
   sunk-cost-flat-tile-fill-width
   dual-block-pass-mode
-  superwave-hybrid-tree-cap)
+  superwave-hybrid-tree-cap
+  router-proj-amx-occupancy-admissible?
+  wide-verify-pk32-admissible?
+  compressed-cold-split-admissible?
+  compressed-cold-split-dispatch-count
+  resident-sunk-cost-rescue-width)
 
 (.def (SingleStreamSuperwaveRooflinePolicy. self [ControlPlaneSafetyPolicy.])
   feature-name:                    'single-stream-superwave-execution-policy
@@ -235,3 +240,62 @@
        (:- (min rm (min 32 (+ dn al))) :fixnum))
       (else
        (:- (min rm (min 16 (max dn (if (> al 0) (+ 1 al) 1)))) :fixnum)))))
+
+;; Occupancy-aware router AMX admission (`routerProjAmxOccupancyAdmissible`):
+;; avoids 4-TG GPU core starvation on narrow `B <= 16, E < 512`, strictly dyadic-class invariant.
+(def (router-proj-amx-occupancy-admissible? (B : :fixnum) (E : :fixnum) (H : :fixnum)) => :boolean
+  (and (fx> H 0)
+       (fx= (fxmodulo H 32) 0)
+       (or (fx>= B 17)
+           (and (fx>= B 5) (fx>= E 512)))))
+
+;; Super-wave wide-verify `B = 17..32` `pk_v32` admission (`wideVerifyPk32Admissible`):
+;; avoids 50% `BM = 32` MMA row waste at `B <= 16`; GLU FP32 is `0-ULP` under all certs.
+(def (wide-verify-pk32-admissible?
+       (is-glu? : :boolean) (req-zero-ulp? : :boolean)
+       (B : :fixnum) (H : :fixnum) (N : :fixnum)) => :boolean
+  (and (fx>= B 17) (fx<= B 32)
+       (fx>= H 64) (fx= (fxmodulo H 64) 0)
+       (fx>= N 32)
+       (or is-glu? (not req-zero-ulp?))))
+
+;; Concurrent-DAG 4-bucket compressed cold-split admission & dispatch count (`6 | 8 | 10`).
+(def (compressed-cold-split-admissible?
+       (emit-q2? : :boolean) (q3-mma-ready? : :boolean) (cold-psos-ready? : :boolean)
+       (B : :fixnum)) => :boolean
+  (and emit-q2? q3-mma-ready? cold-psos-ready? (fx>= B 2) (fx<= B 16)))
+
+(def (compressed-cold-split-dispatch-count
+       (emit-q2? : :boolean) (q3-mma-ready? : :boolean) (cold-psos-ready? : :boolean)
+       (B : :fixnum)) => :fixnum
+  (cond
+    ((not emit-q2?) 6)
+    ((compressed-cold-split-admissible? emit-q2? q3-mma-ready? cold-psos-ready? B) 10)
+    (q3-mma-ready? 8)
+    (else 6)))
+
+;; Resident zero-miss multi-width sunk-cost rescue (`1 | 2 | 4`), fail-closed on Over-RAM.
+(def (resident-sunk-cost-rescue-width
+       (res-zm? : :boolean) (post-diff-sunk? : :boolean)
+       (avail-w : :fixnum) (p1-m : :fixnum) (emp-p-m : :fixnum)
+       (cal-b2-q16 : :fixnum) (tau2-m : :fixnum) (tau4-m : :fixnum) (c-obs-m : :fixnum)) => :fixnum
+  (let ((aw  (max 0 avail-w))
+        (p1  (max 0 p1-m))
+        (epm (max 0 emp-p-m))
+        (cal (max 0 cal-b2-q16))
+        (t2  (max 0 tau2-m))
+        (t4  (max 0 tau4-m))
+        (co  (max 0 c-obs-m)))
+    (if (or (not res-zm?) (not post-diff-sunk?) (< aw 2) (< p1 200) (< t2 1000))
+      1
+      (let* ((eff-cal (max 32768 (min 81920 cal)))
+             (cal-p1  (min 1000 (quotient (* p1 eff-cal) 65536))))
+        (if (>= (* (+ 1000 cal-p1) (+ 1000 co)) (* 1020 (+ t2 co)))
+          2
+          (if (and (>= aw 4) (>= p1 250) (>= epm 550) (>= t4 1000))
+            (let* ((ep  (min 920 epm))
+                   (s2  (quotient (* cal-p1 ep) 1000))
+                   (s3  (quotient (* s2 ep) 1000))
+                   (el4 (min 4000 (+ 1000 cal-p1 s2 s3))))
+              (if (>= (* el4 (+ 1000 co)) (* 1020 (+ t4 co))) 4 1))
+            1))))))

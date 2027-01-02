@@ -1111,6 +1111,29 @@ def kontEqSswHybridTreeCap
   UInt64.ofNat
     (superwaveHybridTreeCap (resZm != 0) (swReady != 0) dfN.toNat auxLen.toNat room.toNat)
 
+@[export kont_eq_ssw_router_amx_occupancy]
+def kontEqSswRouterAmxOccupancy (B E H : UInt64) : UInt8 :=
+  if routerProjAmxOccupancyAdmissible B.toNat E.toNat H.toNat then 1 else 0
+
+@[export kont_eq_ssw_wide_verify_pk32]
+def kontEqSswWideVerifyPk32 (isGlu reqZeroUlp : UInt8) (B H N : UInt64) : UInt8 :=
+  if wideVerifyPk32Admissible (isGlu != 0) (reqZeroUlp != 0) B.toNat H.toNat N.toNat then 1 else 0
+
+@[export kont_eq_ssw_compressed_cold_split_cnt]
+def kontEqSswCompressedColdSplitCnt
+    (emitQ2 q3MmaReady coldPsosReady : UInt8) (B : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (compressedColdSplitDispatchCount (emitQ2 != 0) (q3MmaReady != 0) (coldPsosReady != 0) B.toNat)
+
+@[export kont_eq_ssw_resident_sunk_rescue_width]
+def kontEqSswResidentSunkRescueWidth
+    (resZm postDiffSunk : UInt8)
+    (availW p1M empPM calB2 tau2M tau4M cObsM : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (residentSunkCostRescueWidth
+      (resZm != 0) (postDiffSunk != 0)
+      availW.toNat p1M.toNat empPM.toNat calB2.toNat tau2M.toNat tau4M.toNat cObsM.toNat)
+
 /-- `encodeResyncAction` is injective across all 4 `ResyncAction` constructors. -/
 theorem encode_resync_action_injective (a b : ResyncAction)
     (h : encodeResyncAction a = encodeResyncAction b) : a = b := by

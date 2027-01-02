@@ -26,15 +26,15 @@
 ;;; Typed AOT hot-path module: ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
 
 (import :std/sync/atomic
-        (only-in :clan/poo/object .def)
-        :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/ops/atomic-cell-ops
         :tao3k/kontinuum/std/ops/control-ops
         :tao3k/kontinuum/runtime/concurrency/continuation-core
         :tao3k/kontinuum/runtime/concurrency/continuation-registry
         :tao3k/kontinuum/runtime/concurrency/prompt-compiler
         (only-in :tao3k/kontinuum/runtime/concurrency/features/actor-continuation-lane/lane
-                 actor-continuation-lane-register-effect-handlers!) (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!))
+                 actor-continuation-lane-register-effect-handlers!)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!)
+        "telemetry-state.ss")
 
 (export +EFFECT-K-PENDING+
         +EFFECT-K-RESUMED+
@@ -85,93 +85,9 @@
         current-commit-barrier-depth
         (import: :tao3k/kontinuum/runtime/concurrency/continuation-core)
         (import: :tao3k/kontinuum/runtime/concurrency/continuation-registry)
-        (import: :tao3k/kontinuum/runtime/concurrency/prompt-compiler) effect-handlers-fault-count reset-effect-handlers-fault-count!)
-(def *effect-handlers-fault-count* (make-atomic-fxbox 0)) (def (effect-handlers-fault-count) => :fixnum (atomic-fxbox-ref *effect-handlers-fault-count* (memory-order acquire)))
-(def (reset-effect-handlers-fault-count!) => :void (atomic-fxbox-set! *effect-handlers-fault-count* 0 (memory-order release)) (void)) (def (%effect-handlers-record-fault! _e) (atomic-fxbox-fetch-add! *effect-handlers-fault-count* 1 (memory-order relaxed)) (void))
-
-;; Lock-free 4-state linearizable continuation states (bits [0..1] of 60-bit header):
-(def +EFFECT-K-PENDING+ +CONT-STATE-PENDING+)
-(def +EFFECT-K-RESUMED+ +CONT-STATE-RESUMED+)
-(def +EFFECT-K-ABORTED+ +CONT-STATE-ABORTED+)
-(def +EFFECT-K-CLONING+ +CONT-STATE-CLONING+)
-
-;; Dynamic parameters for active effect stack, 44-bit QSBR epoch, and optional parked registry.
-(def %active-effect-stack         (make-parameter '()))
-(def %current-continuation-epoch  (make-parameter 0))
-(def %current-continuation-reg    (make-parameter #f))
-(def %default-continuation-reg    (make-parked-continuation-registry))
-(def %current-branch-id           (make-parameter #f))
-
-;; Compiled 128B cache-line-isolated `still` telemetry sink (zero loose heap boxes).
-(def default-effect-handlers-telemetry-sink
-  (make-still-telemetry-sink
-    16
-    '(effect-prompts-installed
-      effect-dispatches
-      effect-resumes
-      effect-aborts
-      effect-double-rejected
-      effect-multishot-clones
-      effect-barrier-rejections
-      effect-resource-clones
-      effect-resource-drops
-      effect-opaque-captures
-      effect-uncloneable-rejections
-      effect-invalidations
-      effect-stale-resume-rejected
-      effect-fast-abort-prompts
-      effect-static-prompts)))
-
-(.def (EffectHandlersTelemetryCollector. self [ServingPlaneTelemetryMixin.])
-  feature-name:        'effect-handlers-telemetry
-  implementation-name: 'still-slab-backed-certified-effect-handlers-collector
-  zero-ulp-exact?:     #t
-  telemetry-sink:      default-effect-handlers-telemetry-sink)
-
-(def +eh-slot-prompts+       0)
-(def +eh-slot-dispatches+    1)
-(def +eh-slot-resumes+       2)
-(def +eh-slot-aborts+        3)
-(def +eh-slot-double-rej+    4)
-(def +eh-slot-clones+        5)
-(def +eh-slot-barrier-rej+   6)
-(def +eh-slot-res-clones+    7)
-(def +eh-slot-res-drops+     8)
-(def +eh-slot-opaque+        9)
-(def +eh-slot-uncloneable+  10)
-(def +eh-slot-invalidations+ 11)
-(def +eh-slot-stale-rej+    12)
-(def +eh-slot-fast-abort+   13)
-(def +eh-slot-static+       14)
-
-(def (%eh-add! (slot : :fixnum) (delta : :fixnum)) => :void
-  (telemetry-sink-record-slot! default-effect-handlers-telemetry-sink slot delta)
-  (void))
-
-(def (%eh-sum (slot : :fixnum)) => :fixnum
-  (let-values (((_c s _mx _lv) (telemetry-sink-read-slot default-effect-handlers-telemetry-sink slot)))
-    s))
-
-(def (reset-effect-handler-metrics!) => :void
-  (telemetry-sink-reset! default-effect-handlers-telemetry-sink)
-  (void))
-
-(def (effect-handler-metrics)
-  (hash ("prompts_installed"      (%eh-sum +eh-slot-prompts+))
-        ("effect_dispatches"      (%eh-sum +eh-slot-dispatches+))
-        ("effect_resumes"         (%eh-sum +eh-slot-resumes+))
-        ("effect_aborts"          (%eh-sum +eh-slot-aborts+))
-        ("double_resume_rejected" (%eh-sum +eh-slot-double-rej+))
-        ("multishot_clones"       (%eh-sum +eh-slot-clones+))
-        ("barrier_rejections"     (%eh-sum +eh-slot-barrier-rej+))
-        ("resource_clones"        (%eh-sum +eh-slot-res-clones+))
-        ("resource_drops"         (%eh-sum +eh-slot-res-drops+))
-        ("opaque_captures"        (%eh-sum +eh-slot-opaque+))
-        ("uncloneable_rejections" (%eh-sum +eh-slot-uncloneable+))
-        ("invalidations"          (%eh-sum +eh-slot-invalidations+))
-        ("stale_resume_rejected"  (%eh-sum +eh-slot-stale-rej+))
-        ("fast_abort_prompts"     (%eh-sum +eh-slot-fast-abort+))
-        ("static_prompts"         (%eh-sum +eh-slot-static+))))
+        (import: :tao3k/kontinuum/runtime/concurrency/prompt-compiler)
+        effect-handlers-fault-count
+        reset-effect-handlers-fault-count!)
 
 ;; Single-allocation atomic continuation record:
 ;;   `header`  : inline 60-bit atomic fixnum (`state:2|mode:1|dirty:1|gen:12|epoch:44`)
@@ -220,26 +136,6 @@
 (defstruct %rethrow-effect-escape
   (exn)
   final: #t)
-
-(def (current-continuation-epoch) => :fixnum
-  (:- (%current-continuation-epoch) :fixnum))
-
-(def (with-continuation-epoch (epoch : :fixnum) (thunk : :procedure))
-  (parameterize ((%current-continuation-epoch (fxand (fxmax 0 epoch) +CONT-EPOCH-MASK+)))
-    (thunk)))
-
-(def (current-continuation-registry)
-  (%current-continuation-reg))
-
-(def (default-continuation-registry) => continuation-registry
-  %default-continuation-reg)
-
-(def (with-continuation-registry (reg : continuation-registry)
-                                 (thunk : :procedure)
-                                 (branch-id #f))
-  (parameterize ((%current-continuation-reg reg)
-                 (%current-branch-id branch-id))
-    (thunk)))
 
 (def (effect-continuation-header-word (ek : effect-continuation)) => :fixnum
   (:- (struct-atomic-ref effect-continuation ek header acquire) :fixnum))

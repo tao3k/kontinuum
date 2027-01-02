@@ -487,6 +487,7 @@
         "epistemic-scale-free-unified-closure"
         "epistemic-compact-focal-closure"
         "epistemic-zero-reprefill-closure"
+        "epistemic-dyadic-tiered-uma-workspace"
         "epistemic-dyadic-tiered-uma-closure"
         "epistemic-direct-mount-slab-codec"
         "epistemic-prefix-floor-disk-tier-closure"

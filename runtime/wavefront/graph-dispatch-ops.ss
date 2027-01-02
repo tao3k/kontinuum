@@ -24,6 +24,8 @@
                  wavefront-gqa-vgrp-admissible?
                  wavefront-gqa-regshare-queries-per-tg
                  wavefront-gqa-regshare-admissible?)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/superwave-roofline-policy
+                 router-proj-amx-occupancy-admissible?)
         "graph-dispatch-spec.ss"
         "unified-wave-compiler.ss"
         "graph-tape-core.ss")
@@ -208,7 +210,7 @@
               (rp `(,H ,E ,K ,flags ,f0)) (mtmp (%rt-slot enc 3))
               (has-norm? (not (fx= (bitwise-and flags 1) 0)))
               (p1 (and (<= B 2) (%pso enc 1 "mg_router_proj_b1")))
-              (pa (and (router-proj-amx-admissible? B H) (%pso enc 1 "mg_router_proj_amx_b")))
+              (pa (and (router-proj-amx-occupancy-admissible? B E H) (%pso enc 1 "mg_router_proj_amx_b")))
               (hr-buf (if has-norm? mtmp (%h-scratch b0))))
          (set! (graph-tape-encoder-last-E enc) E)
          (set! (graph-tape-encoder-last-k enc) eff-k)

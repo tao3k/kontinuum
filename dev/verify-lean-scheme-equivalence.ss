@@ -165,7 +165,11 @@
         %lean-ssw-cond-surv
         %lean-ssw-flat-fill
         %lean-ssw-dual-mode
-        %lean-ssw-hybrid-cap)
+        %lean-ssw-hybrid-cap
+        %lean-ssw-router-amx
+        %lean-ssw-wide-pk32
+        %lean-ssw-cold-split-cnt
+        %lean-ssw-sunk-rescue)
 
 (begin-foreign
   (namespace ("tao3k/kontinuum/dev/verify-lean-scheme-equivalence#"
@@ -304,7 +308,11 @@
               %lean-ssw-cond-surv
               %lean-ssw-flat-fill
               %lean-ssw-dual-mode
-              %lean-ssw-hybrid-cap))
+              %lean-ssw-hybrid-cap
+              %lean-ssw-router-amx
+              %lean-ssw-wide-pk32
+              %lean-ssw-cold-split-cnt
+              %lean-ssw-sunk-rescue))
   (c-declare #<<END-C
 #include <dlfcn.h>
 #include <stdint.h>
@@ -450,6 +458,10 @@ static uint64_t (*g_fn_ssw_cond_surv)(uint64_t, uint64_t, uint64_t, uint64_t, ui
 static uint64_t (*g_fn_ssw_flat_fill)(uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
 static uint64_t (*g_fn_ssw_dual_mode)(uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
 static uint64_t (*g_fn_ssw_hybrid_cap)(uint8_t, uint8_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint8_t  (*g_fn_ssw_router_amx)(uint64_t, uint64_t, uint64_t) = NULL;
+static uint8_t  (*g_fn_ssw_wide_pk32)(uint8_t, uint8_t, uint64_t, uint64_t, uint64_t) = NULL;
+static uint64_t (*g_fn_ssw_cold_split_cnt)(uint8_t, uint8_t, uint8_t, uint64_t) = NULL;
+static uint64_t (*g_fn_ssw_sunk_rescue)(uint8_t, uint8_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = NULL;
 
 static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     if (g_fn_resync != NULL) return 1;
@@ -612,6 +624,10 @@ static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
     g_fn_ssw_flat_fill    = dlsym(h, "kont_eq_ssw_flat_tile_fill_width");
     g_fn_ssw_dual_mode    = dlsym(h, "kont_eq_ssw_dual_block_pass_mode");
     g_fn_ssw_hybrid_cap   = dlsym(h, "kont_eq_ssw_hybrid_tree_cap");
+    g_fn_ssw_router_amx   = dlsym(h, "kont_eq_ssw_router_amx_occupancy");
+    g_fn_ssw_wide_pk32    = dlsym(h, "kont_eq_ssw_wide_verify_pk32");
+    g_fn_ssw_cold_split_cnt = dlsym(h, "kont_eq_ssw_compressed_cold_split_cnt");
+    g_fn_ssw_sunk_rescue  = dlsym(h, "kont_eq_ssw_resident_sunk_rescue_width");
     return (g_fn_resync && g_fn_root_w && g_fn_horizon &&
             g_fn_scratch && g_fn_ewma && g_fn_regime &&
             g_fn_sc3_ucap && g_fn_quot_acc && g_fn_coexist && g_fn_latent &&
@@ -652,7 +668,9 @@ static int kont_oracle_load(const char *leanpoo_path, const char *dylib_path) {
             g_fn_cps_sl_tau_prior && g_fn_cps_slab_cert_rk &&
             g_fn_ssw_kmajor_db && g_fn_ssw_kmajor_q40 && g_fn_ssw_coal_admit &&
             g_fn_ssw_ucap_pct && g_fn_ssw_spec_ucap && g_fn_ssw_cond_surv &&
-            g_fn_ssw_flat_fill && g_fn_ssw_dual_mode && g_fn_ssw_hybrid_cap) ? 1 : 0;
+            g_fn_ssw_flat_fill && g_fn_ssw_dual_mode && g_fn_ssw_hybrid_cap &&
+            g_fn_ssw_router_amx && g_fn_ssw_wide_pk32 && g_fn_ssw_cold_split_cnt &&
+            g_fn_ssw_sunk_rescue) ? 1 : 0;
 }
 
 static int64_t kont_call_resync(int so, int es, int cg, int64_t db, int64_t da, int64_t tp) {
@@ -1161,6 +1179,18 @@ static int64_t kont_call_ssw_dual_mode(int zm, int64_t ad, int64_t fd, int64_t p
 static int64_t kont_call_ssw_hybrid_cap(int zm, int sw, int64_t dn, int64_t al, int64_t rm) {
     return (int64_t)g_fn_ssw_hybrid_cap((uint8_t)zm, (uint8_t)sw, (uint64_t)dn, (uint64_t)al, (uint64_t)rm);
 }
+static int64_t kont_call_ssw_router_amx(int64_t b, int64_t e, int64_t h) {
+    return (int64_t)g_fn_ssw_router_amx((uint64_t)b, (uint64_t)e, (uint64_t)h);
+}
+static int64_t kont_call_ssw_wide_pk32(int ig, int rz, int64_t b, int64_t h, int64_t n) {
+    return (int64_t)g_fn_ssw_wide_pk32((uint8_t)ig, (uint8_t)rz, (uint64_t)b, (uint64_t)h, (uint64_t)n);
+}
+static int64_t kont_call_ssw_cold_split_cnt(int eq2, int q3m, int cp, int64_t b) {
+    return (int64_t)g_fn_ssw_cold_split_cnt((uint8_t)eq2, (uint8_t)q3m, (uint8_t)cp, (uint64_t)b);
+}
+static int64_t kont_call_ssw_sunk_rescue(int zm, int ps, int64_t aw, int64_t p1, int64_t ep, int64_t cb2, int64_t t2, int64_t t4, int64_t co) {
+    return (int64_t)g_fn_ssw_sunk_rescue((uint8_t)zm, (uint8_t)ps, (uint64_t)aw, (uint64_t)p1, (uint64_t)ep, (uint64_t)cb2, (uint64_t)t2, (uint64_t)t4, (uint64_t)co);
+}
 END-C
 )
   (define %oracle-load! (c-lambda (UTF-8-string UTF-8-string) int "kont_oracle_load"))
@@ -1298,7 +1328,11 @@ END-C
   (define %lean-ssw-cond-surv (c-lambda (int64 int64 int64 int64 int64 int) int64 "kont_call_ssw_cond_surv"))
   (define %lean-ssw-flat-fill (c-lambda (int int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_ssw_flat_fill"))
   (define %lean-ssw-dual-mode (c-lambda (int int64 int64 int64 int64 int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_ssw_dual_mode"))
-  (define %lean-ssw-hybrid-cap (c-lambda (int int int64 int64 int64) int64 "kont_call_ssw_hybrid_cap")))
+  (define %lean-ssw-hybrid-cap (c-lambda (int int int64 int64 int64) int64 "kont_call_ssw_hybrid_cap"))
+  (define %lean-ssw-router-amx (c-lambda (int64 int64 int64) int64 "kont_call_ssw_router_amx"))
+  (define %lean-ssw-wide-pk32 (c-lambda (int int int64 int64 int64) int64 "kont_call_ssw_wide_pk32"))
+  (define %lean-ssw-cold-split-cnt (c-lambda (int int int int64) int64 "kont_call_ssw_cold_split_cnt"))
+  (define %lean-ssw-sunk-rescue (c-lambda (int int int64 int64 int64 int64 int64 int64 int64) int64 "kont_call_ssw_sunk_rescue")))
 
 (def (%lcg-next (s : :fixnum)) => :fixnum
   (fxand (fx+ (fx* (fxand s #x7fffff) 1103515245) 12345) #x3fffffff))
@@ -2854,8 +2888,49 @@ END-C
                   (ewm.superwave-hybrid-tree-cap zm? sw? dn al rm)
                   (%lean-ssw-hybrid-cap (if zm? 1 0) (if sw? 1 0) dn al rm)
                   (list zm? sw? dn al rm)))
+          ;; 136. `routerProjAmxOccupancyAdmissible`
+          (let* ((b    (next-r! 40))
+                 (e    (vector-ref '#(0 8 64 128 256 512 1024) (next-r! 7)))
+                 (h    (vector-ref '#(0 31 32 64 2816 4096) (next-r! 6))))
+            (chk! "ssw-router-amx-occupancy"
+                  (if (ewm.router-proj-amx-occupancy-admissible? b e h) 1 0)
+                  (%lean-ssw-router-amx b e h)
+                  (list b e h)))
+          ;; 137. `wideVerifyPk32Admissible`
+          (let* ((ig?  (fx= (next-r! 2) 1))
+                 (rz?  (fx= (next-r! 2) 1))
+                 (b    (next-r! 40))
+                 (h    (vector-ref '#(0 32 64 128 2816) (next-r! 5)))
+                 (n    (vector-ref '#(0 16 32 2112 4096) (next-r! 5))))
+            (chk! "ssw-wide-verify-pk32"
+                  (if (ewm.wide-verify-pk32-admissible? ig? rz? b h n) 1 0)
+                  (%lean-ssw-wide-pk32 (if ig? 1 0) (if rz? 1 0) b h n)
+                  (list ig? rz? b h n)))
+          ;; 138. `compressedColdSplitDispatchCount`
+          (let* ((eq2? (fx= (next-r! 2) 1))
+                 (q3m? (fx= (next-r! 2) 1))
+                 (cp?  (fx= (next-r! 2) 1))
+                 (b    (next-r! 36)))
+            (chk! "ssw-compressed-cold-split-cnt"
+                  (ewm.compressed-cold-split-dispatch-count eq2? q3m? cp? b)
+                  (%lean-ssw-cold-split-cnt (if eq2? 1 0) (if q3m? 1 0) (if cp? 1 0) b)
+                  (list eq2? q3m? cp? b)))
+          ;; 139. `residentSunkCostRescueWidth`
+          (let* ((zm?  (fx= (next-r! 2) 1))
+                 (ps?  (fx= (next-r! 2) 1))
+                 (aw   (next-r! 20))
+                 (p1   (next-r! 1000))
+                 (ep   (next-r! 1000))
+                 (cb2  (fx+ 20000 (next-r! 80000)))
+                 (t2   (fx+ 900 (next-r! 1500)))
+                 (t4   (fx+ t2 (next-r! 1000)))
+                 (co   (next-r! 700)))
+            (chk! "ssw-resident-sunk-rescue-width"
+                  (ewm.resident-sunk-cost-rescue-width zm? ps? aw p1 ep cb2 t2 t4 co)
+                  (%lean-ssw-sunk-rescue (if zm? 1 0) (if ps? 1 0) aw p1 ep cb2 t2 t4 co)
+                  (list zm? ps? aw p1 ep cb2 t2 t4 co)))
           (lp (fx+ i 1))))
-      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=135 samples_per_law=" samples
+      (displayln "LEAN_SCHEME_C_ABI_DIFFERENTIAL_EQUIVALENCE_OK laws=139 samples_per_law=" samples
                  " total_checks=" total " mismatches=" mismatches)
       total)))
 
