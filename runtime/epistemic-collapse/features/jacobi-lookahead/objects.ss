@@ -27,7 +27,8 @@
         (only-in "../../dflash-block-drafter.ss"
                  dflash-block-engine? dflash-block-engine-has-weights?
                  dflash-block-engine-max-ctx dflash-block-engine-block-size
-                 dflash-block-engine-frspec-ids-bid dflash-block-engine-K-fr
+                 dflash-block-engine-frspec-ids-bid dflash-block-engine-fr-q4gpu-bid
+                 dflash-block-engine-K-fr dflash-block-engine-K-fr-draft
                  dflash-block-engine-entropy-blocked dflash-block-engine-governor-set!
                  dflash-engine-create dflash-engine-load-safetensors!
                  dflash-engine-preplan-frspec-async! dflash-engine-refresh-frspec! dflash-engine-install-tap-hook!
@@ -195,7 +196,9 @@
       (dflash-max-ctx := dflash-block-engine-max-ctx)
       (dflash-block-size := dflash-block-engine-block-size)
       (dflash-frspec-ids-bid := dflash-block-engine-frspec-ids-bid)
+      (dflash-fr-q4gpu-bid := dflash-block-engine-fr-q4gpu-bid)
       (dflash-k-fr := dflash-block-engine-K-fr)
+      (dflash-k-fr-draft := dflash-block-engine-K-fr-draft)
       (dflash-entropy-blocked := dflash-block-engine-entropy-blocked)
       (dflash-set-governor! := dflash-block-engine-governor-set!)
       (dflash-create := dflash-engine-create)

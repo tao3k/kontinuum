@@ -32,6 +32,13 @@
                  expert-slab-coal-ind-state-ready? expert-slab-coal-ind-state-pf-amx-ready?
                  expert-slab-coal-ind-compile-pf-template!
                  expert-slab-coal-ind-clone-pf-cache-slot!)
+        (only-in "expert-slab-hot-swizzle-arena.ss"
+                 expert-slab-hot-swizzle-arena expert-slab-hot-swizzle-arena?
+                 expert-slab-hot-swizzle-arena-populated?
+                 expert-slab-hot-swizzle-arena-for-coal
+                 expert-slab-hot-swizzle-arena-observe-top-ids!
+                 expert-slab-hot-swizzle-arena-pack-top-k!
+                 expert-slab-hot-swizzle-arena-stats)
         "./pre-wired-expert-slab-driver-core.ss"
         (only-in "./pre-wired-expert-slab-driver-finalize.ss"
                  pre-wired-expert-slab-driver-inram-strided?))
@@ -52,6 +59,8 @@
   pre-wired-expert-slab-driver-handoff-ops
   pre-wired-expert-slab-driver-prewarm-inram-ind-cache!
   pre-wired-expert-slab-driver-prewarm-coal-pf-cache!
+  pre-wired-expert-slab-driver-refresh-hot-swizzle!
+  pre-wired-expert-slab-driver-swizzle-stats
   pre-wired-expert-slab-driver-quiescent-promote!
   pre-wired-expert-slab-driver-maybe-midturn-promote!)
 
@@ -350,3 +359,51 @@
     0
     (let ((hk (concurrent-table-ref +pool-slab-hooks+ 'midturn-promote #f)))
       (if hk (hk drv max-per-layer) 0))))
+
+;; Observe recent GPU router `b-top-ids` across layers and pack the Top-K hottest
+;; experts into the `128 B`-aligned `Q4_0_GPU` swizzle arena (strictly In-RAM,
+;; zero tape invalidation, pack-fence before pointer publish).
+(def (pre-wired-expert-slab-driver-refresh-hot-swizzle!
+       drv (n-rows : :fixnum := 64) force?: (force? : :boolean := #f)) => :boolean
+  (if (or (not (pre-wired-expert-slab-driver-inram-strided? drv))
+          (pre-wired-expert-slab-driver-closed? drv))
+    #f
+    (let* ((d    (:- drv pre-wired-expert-slab-driver))
+           (stg  (pre-wired-expert-slab-driver-staging d))
+           (tf   (and (pre-wired-transient-staging? stg)
+                      (pre-wired-transient-staging-ind-table (:- stg pre-wired-transient-staging))))
+           (coal (and (expert-slab-ind-table? tf)
+                      (expert-slab-ind-table-coal-st (:- tf expert-slab-ind-table))))
+           (ar   (and (expert-slab-coal-ind-state? coal)
+                      (expert-slab-hot-swizzle-arena-for-coal coal)))
+           (lays (pre-wired-expert-slab-driver-layers d)))
+      (if (or (not (expert-slab-hot-swizzle-arena? ar))
+              (not (vector? lays)) (fx<= (vector-length lays) 0))
+        #f
+        (let* ((arena (:- ar expert-slab-hot-swizzle-arena))
+               (tfi   (:- tf expert-slab-ind-table))
+               (K     (pre-wired-slab-layer-top-k (:- (vector-ref lays 0) pre-wired-slab-layer))))
+          (expert-slab-hot-swizzle-arena-observe-top-ids!
+            arena lays pre-wired-slab-layer-b-top-ids n-rows K)
+          (if (or force? (not (expert-slab-hot-swizzle-arena-populated? arena)))
+            (expert-slab-hot-swizzle-arena-pack-top-k!
+              arena
+              (expert-slab-ind-table-e2addr-gu-bufs tfi)
+              (expert-slab-ind-table-e2addr-dn-bufs tfi))
+            #f))))))
+
+(def (pre-wired-expert-slab-driver-swizzle-stats drv) => :list
+  (if (or (not (pre-wired-expert-slab-driver-inram-strided? drv))
+          (pre-wired-expert-slab-driver-closed? drv))
+    '()
+    (let* ((d    (:- drv pre-wired-expert-slab-driver))
+           (stg  (pre-wired-expert-slab-driver-staging d))
+           (tf   (and (pre-wired-transient-staging? stg)
+                      (pre-wired-transient-staging-ind-table (:- stg pre-wired-transient-staging))))
+           (coal (and (expert-slab-ind-table? tf)
+                      (expert-slab-ind-table-coal-st (:- tf expert-slab-ind-table))))
+           (ar   (and (expert-slab-coal-ind-state? coal)
+                      (expert-slab-hot-swizzle-arena-for-coal coal))))
+      (if (expert-slab-hot-swizzle-arena? ar)
+        (expert-slab-hot-swizzle-arena-stats ar)
+        '()))))

@@ -1,5 +1,6 @@
 import BeyondTransformerEdvm.DomainEquivalenceOracle.ElasticWavefrontSurge
 import BeyondTransformerEdvm.WarpAutonomousMoeAndDualPassSuperwaveLaw
+import BeyondTransformerEdvm.AdaptiveSwizzleAndWaveConfidenceLaw
 
 namespace BeyondTransformerEdvm.DomainEquivalenceOracle
 
@@ -36,6 +37,7 @@ open BeyondTransformerEdvm.HardwareRooflineAndShannonBreakthroughLaw
 open BeyondTransformerEdvm.RegisterDirectRooflineAndShannonVelocityLaw
 open BeyondTransformerEdvm.QuadShuffleRooflineAndRenewalVelocityLaw
 open BeyondTransformerEdvm.WarpAutonomousMoeAndDualPassSuperwaveLaw
+open BeyondTransformerEdvm.AdaptiveSwizzleAndWaveConfidenceLaw
 
 
 @[export kont_eq_zpr_pruner_calibrated_mbits]
@@ -452,6 +454,50 @@ def kontEqWmdDualPassVerifyCap (resZm : UInt8) (mode vn maxCap : UInt64) : UInt6
 @[export kont_eq_wmd_dual_pass_velocity_x10]
 def kontEqWmdDualPassVelocityX10 (baseEn extraEn waveMsX10 : UInt64) : UInt64 :=
   UInt64.ofNat (shannonDualPassEffectiveVelocityToksX10 baseEn.toNat extraEn.toNat waveMsX10.toNat)
+
+@[export kont_eq_aswc_swizzle_slots_per_layer]
+def kontEqAswcSwizzleSlotsPerLayer
+    (resZm : UInt8) (availMib floorMib sharePct perExpertBytes nl E prs swp : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (adaptiveHotExpertSwizzleSlotsPerLayer
+      (resZm != 0) availMib.toNat floorMib.toNat sharePct.toNat perExpertBytes.toNat
+      nl.toNat E.toNat prs.toNat swp.toNat)
+
+@[export kont_eq_aswc_swizzle_sram_bytes]
+def kontEqAswcSwizzleSramBytes (isGu : UInt8) : UInt64 :=
+  UInt64.ofNat (swizzleWksHotMoeSramBytes (isGu != 0))
+
+@[export kont_eq_aswc_swizzle_admissible]
+def kontEqAswcSwizzleAdmissible (isGu : UInt8) (dt B H ffE maxSram : UInt64) : UInt8 :=
+  if swizzleWksHotMoeAdmissible (isGu != 0) dt.toNat B.toNat H.toNat ffE.toNat maxSram.toNat then 1 else 0
+
+@[export kont_eq_aswc_wks_m8_admissible]
+def kontEqAswcWksM8Admissible (rk B H N maxSram : UInt64) : UInt8 :=
+  if wksDenseM8F16Admissible rk.toNat B.toNat H.toNat N.toNat maxSram.toNat then 1 else 0
+
+@[export kont_eq_aswc_dflash_wks_admissible]
+def kontEqAswcDflashWksAdmissible (pk : UInt8) (bd K N maxSram : UInt64) : UInt8 :=
+  if dflashWksDispatchAdmissible (pk != 0) bd.toNat K.toNat N.toNat maxSram.toNat then 1 else 0
+
+@[export kont_eq_aswc_wave_conf_lb]
+def kontEqAswcWaveConfLb (lh ts : UInt64) : UInt64 :=
+  UInt64.ofNat (shannonWaveInstantaneousConfidenceLb lh.toNat ts.toNat)
+
+@[export kont_eq_aswc_wave_eff_conf]
+def kontEqAswcWaveEffConf
+    (resZm : UInt8) (rk : UInt64) (lhValid : UInt8)
+    (lh ep ts vn oov : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (shannonWaveEffectiveConfidenceMilli
+      (resZm != 0) rk.toNat (lhValid != 0) lh.toNat ep.toNat ts.toNat vn.toNat oov.toNat)
+
+@[export kont_eq_aswc_dyadic_fill_target]
+def kontEqAswcDyadicFillTarget (resZm : UInt8) (curN capEff : UInt64) : UInt64 :=
+  UInt64.ofNat (shannonDyadicSuperwaveFillTarget (resZm != 0) curN.toNat capEff.toNat)
+
+@[export kont_eq_aswc_velocity_x10]
+def kontEqAswcVelocityX10 (enMilli waveMsX10 : UInt64) : UInt64 :=
+  UInt64.ofNat (shannonSwizzledRooflineVelocityToksX10 enMilli.toNat waveMsX10.toNat)
 
 /-- `encodeResyncAction` is injective across all 4 `ResyncAction` constructors. -/
 theorem encode_resync_action_injective (a b : ResyncAction)

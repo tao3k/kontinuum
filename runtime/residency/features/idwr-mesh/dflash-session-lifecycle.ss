@@ -45,7 +45,8 @@
                  pre-wired-expert-slab-driver-surge-coal-ready?
                  pre-wired-expert-slab-driver-layers
                  pre-wired-slab-layer-merge-lo
-                 pre-wired-expert-slab-driver-prewarm-inram-ind-cache!)
+                 pre-wired-expert-slab-driver-prewarm-inram-ind-cache!
+                 pre-wired-expert-slab-driver-refresh-hot-swizzle!)
         (prefix-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/interface ewm.)
         (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
                  host-os-detailed-memory-telemetry
@@ -236,12 +237,14 @@
                                                    (c4-rewriter-stack-active-certified-super32 c4-opt)))
                                 (cs32         (and (certified-super32-bank? cs32-raw) cs32-raw))
                                 (with-mode!   (.@ (.@ FullRtWorkerFeatures. idwr-tape-prewarm) with-prewarm-mode!))
-                                (sl-widths    (if (and ir? bg-warm?)
-                                                ((.@ (.@ FullRtWorkerFeatures. silence-warm) shortlist-prewarm-widths))
-                                                '(1 2 4 8)))
-                                (sl-pos       (if (and ir? bg-warm?)
-                                                (inram-shortlist-prewarm-positions (and cs32 #t))
-                                                '(0)))
+                                (sl-widths    (cond ((and ir? bg-warm?)
+                                                     ((.@ (.@ FullRtWorkerFeatures. silence-warm) shortlist-prewarm-widths)))
+                                                    (ir? '(1 2 4 8 16))
+                                                    (else '(1 2 4 8))))
+                                (sl-pos       (cond ((and ir? bg-warm?)
+                                                     (inram-shortlist-prewarm-positions (and cs32 #t)))
+                                                    (ir? '(0 256))
+                                                    (else '(0))))
                                 (lays-p       (and (not ir?) (pre-wired-expert-slab-driver-layers pdrv)))
                                 (tail-lo      (if (and (vector? lays-p) (fx> (vector-length lays-p) 0))
                                                 (pre-wired-slab-layer-merge-lo
@@ -278,7 +281,38 @@
                                                '(#f #t)
                                                '(#f)))))
                                        sl-widths)))
-                                 sl-pos))
+                                 sl-pos)
+                               ;; Complete `Q4_0_GPU` shortlist prewarm across `(8 16)` + `4` x `(8192 16384 32768 65536)`
+                               ;; and `pos in (0 256)` (`amx-gqa-tier = 0/1`) so `B=4/8/16` dynamic FR-Spec
+                               ;; bucket shifts and mid-turn tier flips incur `0` cold tape stalls.
+                               (let ((q4-bid (:- ((.@ jl dflash-fr-q4gpu-bid) df) :fixnum))
+                                     (kdrf   (:- ((.@ jl dflash-k-fr-draft) df) :fixnum)))
+                                 (when (and ir? (fx>= q4-bid 0) (fx>= kdrf 8192))
+                                   (for-each
+                                     (lambda (k-eff)
+                                       (when (and (not (yielded?)) (fx<= k-eff kdrf))
+                                         (dynamic-wind
+                                           (lambda () (graph-tape-set-shortlist! tenc slbid k-eff q4-bid k-eff))
+                                           (lambda ()
+                                             (for-each
+                                               (lambda (bw)
+                                                 (unless (yielded?)
+                                                   (let ((body (lambda ()
+                                                                 (set! (gpu-program-last-plan-linear? prog) #f)
+                                                                 (pre-wired-expert-slab-driver-prewarm-inram-ind-cache!
+                                                                   pdrv tenc (list bw) '(0)
+                                                                   certs-opt: '(bounded-kl)))))
+                                                     (if (and cs32 (procedure? with-mode!)
+                                                              (or (shortlist-prewarm-mode-tag-required? #t 0) #t))
+                                                       (with-mode! cs32 tenc #t #f bw 0 body)
+                                                       (let ((nops (:- (gpu-prog-op-count prog) :fixnum)))
+                                                         (dynamic-wind
+                                                           (lambda () (graph-tape-run-pre-submit! tenc 0 nops bw 0 #t 0))
+                                                           body
+                                                           (lambda () (graph-tape-run-pre-submit! tenc 0 nops 1 0 #t 0))))))))
+                                               '(8 16)))
+                                           (lambda () (graph-tape-clear-shortlist! tenc)))))
+                                     '(8192 16384 32768 65536)))))
                              (lambda ()
                                (graph-tape-clear-shortlist! tenc)
                                (set! (gpu-program-last-plan-linear? prog) saved-lin?)
@@ -331,6 +365,10 @@
          (df (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
     (when (and ((.@ jl dflash-engine?) df) ((.@ jl dflash-has-weights?) df))
       ((.@ jl dflash-sync-turn-prefill!) df saved-toks)))
+  (let ((pdrv (and prog (pre-wired-expert-slab-driver-for-prog prog))))
+    (when (and (pre-wired-expert-slab-driver? pdrv)
+               (pre-wired-expert-slab-driver-inram-strided? pdrv))
+      (pre-wired-expert-slab-driver-refresh-hot-swizzle! pdrv 64)))
   (void))
 
 (def (full-rt-wave-session-dflash-stats prog)

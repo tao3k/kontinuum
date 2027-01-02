@@ -6,7 +6,8 @@
 ;;; Allocation (`dflash-engine-create`), & Coordinate Rollback
 ;;; (`runtime/epistemic-collapse/dflash-engine-state.ss`).
 
-(import (only-in :clan/poo/object .@)
+(import :std/sync/concurrent
+        (only-in :clan/poo/object .@)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops pack-gpu-dispatch-256b!)
         (only-in :tao3k/kontinuum/kernel/s-tile-lang/interface metal-splitk-wks-admissible?)
         :tao3k/kontinuum/std/algorithms/entropy-tree-governor
@@ -33,9 +34,12 @@
   %frspec-pso-for-dtype
   %cbn-pso-for-dtype
   dflash-engine-create
+  dflash-engine-wks-lin-flags
   dflash-engine-sync-regime!
   dflash-engine-rollback-ctx!
   dflash-engine-clear-telemetry!)
+
+(def +dflash-wks-lin-flags+ (make-concurrent-table 16 eq? eq?-hash))
 
 (def +dflash-max-ram-mb+ 384) (def +dflash-default-block-size+ 8)
 (def +dflash-tap-max-rows+ 128) (def +dflash-real-tap-max-rows+ 448)
@@ -151,6 +155,9 @@
    (active-k-fr-draft : :fixnum))
   transparent: #t final: #t)
 
+(def (dflash-engine-wks-lin-flags (e : dflash-block-engine))
+  (concurrent-table-ref +dflash-wks-lin-flags+ e '(#f . #f)))
+
 (def (%dflash-drain-prefetch! (e : dflash-block-engine)) => :void
   (when (fx>= e.prefetch-tk 0)
     (let ((tk e.prefetch-tk))
@@ -213,15 +220,23 @@
                (p-seed (%pso1 prog "mg_dflash_block_seed_b")) (p-norm (%pso1 prog "mg_dflash_rmsnorm_b"))
                (p-qkn (%pso1 prog "mg_dflash_qk_rmsnorm_b")) (p-lin (%pso1 prog "mg_dflash_q4_lin_b"))
                (p-glu (%pso1 prog "mg_dflash_q4_glu_b")) (p-pk4 (%pso1 prog "mg_pack_q4_gpu_tile"))
-               (p-ql8 (%pso1 prog "mg_qmm_q4gpu_m8"))
-               (p-ql16 (let ((p (%pso1 prog "mg_qmm_q4gpu_m16_f16")))
-                         (if (fx>= p 0) p (%pso1 prog "mg_qmm_q4gpu_m16"))))
+               (df-wks? (let ((ev (getenv "KONTINUUM_DFLASH_WKS" #f)))
+                          (not (and (string? ev) (string=? ev "0")))))
+               (p-wks-l8  (if df-wks? (%pso1 prog "mg_qmm_q4gpu_wks_m8_f16") -1))
+               (p-wks-l16 (if df-wks? (%pso1 prog "mg_qmm_q4gpu_wks_m16_f16") -1))
+               (p-wks-g16 (if df-wks? (%pso1 prog "mg_glu_q4gpu_wks_m16_f16") -1))
+               (p-wks-s16 (if df-wks? (%pso1 prog "mg_qmm_q4gpu_wks_sk_m16_f16") -1))
+               (p-ql8  (if (fx>= p-wks-l8 0) p-wks-l8 (%pso1 prog "mg_qmm_q4gpu_m8")))
+               (p-ql16 (cond ((fx>= p-wks-l16 0) p-wks-l16)
+                             (else (let ((p (%pso1 prog "mg_qmm_q4gpu_m16_f16")))
+                                     (if (fx>= p 0) p (%pso1 prog "mg_qmm_q4gpu_m16"))))))
                (p-qg8  (let ((p1 (%pso1 prog "mg_glu_q4gpu_wks_m8_f16")))
                          (if (fx>= p1 0) p1
                            (let ((p2 (%pso1 prog "mg_glu_q4gpu_wks_m8")))
                              (if (fx>= p2 0) p2 (%pso1 prog "mg_glu_q4gpu_m8"))))))
-               (p-qg16 (let ((p (%pso1 prog "mg_glu_q4gpu_m16_f16")))
-                         (if (fx>= p 0) p (%pso1 prog "mg_glu_q4gpu_m16"))))
+               (p-qg16 (cond ((fx>= p-wks-g16 0) p-wks-g16)
+                             (else (let ((p (%pso1 prog "mg_glu_q4gpu_m16_f16")))
+                                     (if (fx>= p 0) p (%pso1 prog "mg_glu_q4gpu_m16"))))))
                (p-ckv (%pso1 prog "mg_dflash_ctx_kv_write_b")) (p-att (%pso1 prog "mg_dflash_bidir_attn_b"))
                (p-top (%pso1 prog "mg_dflash_block_topk_entropy_b"))
                (p-tsk (%pso1 prog "mg_dflash_topk_splitk_b")) (p-tmg (%pso1 prog "mg_dflash_topk_merge_b"))
@@ -238,12 +253,11 @@
                (p-wks8 (let ((p (%pso1 prog "mg_qmm_q4gpu_wks_sk_m8_f16")))
                          (if (fx>= p 0) p (%pso1 prog "mg_qmm_q4gpu_wks_sk_m8"))))
                (p-sk8 (if (and (metal-splitk-wks-admissible? 8) (fx>= p-wks8 0)) p-wks8 (%pso1 prog "mg_qmm_q4gpu_sk_m8")))
-               ;; Single-source-of-truth Law F via `STileLang.metal-splitk-wks-admissible?`:
-               ;; `wks_sk` strictly `B <= 8`; `B = 9..16` MUST use `mg_qmm_q4gpu_sk_m16{,_f16}`.
-               (p-sk16 (let ((p (%pso1 prog "mg_qmm_q4gpu_sk_m16_f16")))
-                         (if (fx>= p 0) p (%pso1 prog "mg_qmm_q4gpu_sk_m16"))))
+               (p-sk16 (cond ((fx>= p-wks-s16 0) p-wks-s16)
+                             (else (let ((p (%pso1 prog "mg_qmm_q4gpu_sk_m16_f16")))
+                                     (if (fx>= p 0) p (%pso1 prog "mg_qmm_q4gpu_sk_m16"))))))
                (wks8? (and (metal-splitk-wks-admissible? 8) (fx>= p-wks8 0)))
-               (wks16? (metal-splitk-wks-admissible? 16))
+               (wks16? (fx>= p-wks-s16 0))
                (p-top2-m8 (%pso1 prog "mg_dflash_lmhead_q4gpu_top2_m8"))
                (p-top2-m16 (%pso1 prog "mg_dflash_lmhead_q4gpu_top2_m16"))
                (p-top2-mg (%pso1 prog "mg_dflash_lmhead_top2_merge_b"))
@@ -265,8 +279,9 @@
                 (do ((i 0 (fx+ i 1))) ((fx>= i kfr)) (u32vector-set! fr-u32 i (u32vector-ref fr-ids-opt i)))
                 (do ((i 0 (fx+ i 1))) ((fx>= i kfr)) (u32vector-set! fr-u32 i i)))
               (gpu-prog-write-u32! prog fr-bid 0 fr-u32 kfr)
-              (make-dflash-block-engine
-                prog taps egov #f #f #f #f #f use-cbn? H 0 0 0 0 0 bd mctx 0 kfr mram mobs 1e-6 1000000.0 0 #f 3 0 -1 1 #f fr-u32
+              (let ((eng
+                      (make-dflash-block-engine
+                        prog taps egov #f #f #f #f #f use-cbn? H 0 0 0 0 0 bd mctx 0 kfr mram mobs 1e-6 1000000.0 0 #f 3 0 -1 1 #f fr-u32
                 -1 -1 -1 -1 -1 -1 '#() (gpu-prog-alloc-raw-buf! prog tap-b 0) (gpu-prog-alloc-raw-buf! prog tap-b 0) (gpu-prog-alloc-raw-buf! prog tap-b 0)
                 -1 +dflash-tap-max-rows+ 0 (gpu-prog-alloc-raw-buf! prog 256 0)
                 (gpu-prog-alloc-raw-buf! prog (fx* (fx* +dflash-tap-max-rows+ (fx* 3 H)) 4) 0)
@@ -338,7 +353,10 @@
                 bd 0 0 #f
                 p-bf16v4-1 p-bf16v4-2 p-bf16v4-4 p-bf16v4-8
                 0 1.2 0 (make-hash-table-eqv) '() 8 (make-hash-table) kfr-draft 0
-                p-top2-m8 p-top2-m16 p-top2-mg wks8? wks16? p-aswa128 0 0 -1 0 kfr-draft))))))))
+                p-top2-m8 p-top2-m16 p-top2-mg wks8? wks16? p-aswa128 0 0 -1 0 kfr-draft)))
+                (concurrent-table-set! +dflash-wks-lin-flags+ eng
+                  (cons (fx>= p-wks-l8 0) (fx>= p-wks-l16 0)))
+                eng))))))))
 
 
 ;; Sync DFlash regime-dependent `tau` tables and ROI gate whenever residency

@@ -393,10 +393,14 @@
                          (h-frs (%h-dev e.frspec-ids-bid)))
                      (case lp.strategy
                        ((frspec-q4gpu-m8 frspec-q4gpu-m16)
-                        (%pack2d! tape ci p-ql lp.proj-gx lp.proj-gy lp.proj-threads-tg
-                                  `((0 ,(%h-dev e.fr-q4gpu-bid)) (1 ,h-nrm) (2 ,h-log))
-                                  `((3 ,(u32s->u8v-le (list kdrf))) (4 ,(u32s->u8v-le (list H))) (5 ,(u32s->u8v-le (list bd)))
-                                    (6 ,(u32s->u8v-le '(0))) (7 ,(u32s->u8v-le '(0)))))
+                        (let* ((wf   (dflash-engine-wks-lin-flags e))
+                               (wks? (if (fx<= bd 8) (car wf) (cdr wf)))
+                               (pgx  (if wks? (%cdiv kdrf 32) lp.proj-gx))
+                               (ptg  (if wks? 128 lp.proj-threads-tg)))
+                          (%pack2d! tape ci p-ql pgx lp.proj-gy ptg
+                                    `((0 ,(%h-dev e.fr-q4gpu-bid)) (1 ,h-nrm) (2 ,h-log))
+                                    `((3 ,(u32s->u8v-le (list kdrf))) (4 ,(u32s->u8v-le (list H))) (5 ,(u32s->u8v-le (list bd)))
+                                      (6 ,(u32s->u8v-le '(0))) (7 ,(u32s->u8v-le '(0))))))
                         (vector-set! dnodes ci
                           (make-dag-node (list (make-dag-access h-nrm 'all))
                                          (list (make-dag-access h-log 'all)) #f)))

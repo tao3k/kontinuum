@@ -27,7 +27,8 @@
         "./hardware-roofline-shannon-policy.ss"
         "./register-direct-roofline-shannon-policy.ss"
         "./quad-shuffle-roofline-renewal-policy.ss"
-        "./wks-moe-dual-pass-policy.ss")
+        "./wks-moe-dual-pass-policy.ss"
+        "./adaptive-swizzle-and-wave-confidence-policy.ss")
 
 (export Feature
         (import: "./types.ss" "./objects.ss" "./coexistent-spacetime-policy.ss"
@@ -50,7 +51,8 @@
                  "./hardware-roofline-shannon-policy.ss"
                  "./register-direct-roofline-shannon-policy.ss"
                  "./quad-shuffle-roofline-renewal-policy.ss"
-                 "./wks-moe-dual-pass-policy.ss"))
+                 "./wks-moe-dual-pass-policy.ss"
+                 "./adaptive-swizzle-and-wave-confidence-policy.ss"))
 
 (.def Feature
   requires: '(wavefront/expert-planner wavefront/wavefront-runtime wavefront/spine-lda-wavefront)

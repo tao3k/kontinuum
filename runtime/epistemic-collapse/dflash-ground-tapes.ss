@@ -56,7 +56,7 @@
         ((q4gpu-splitk)
          (let* ((wks? (if (fx<= g 8) e.wks-sk-m8? e.wks-sk-m16?))
                 (sk-gx (if wks? (%cdiv N 32) pl.gx))
-                (sk-tg (if wks? (if (fx<= g 8) 128 256) pl.threads-tg)))
+                (sk-tg (if wks? 128 pl.threads-tg)))
            (%pack2d! tape ci p-sk sk-gx pl.gy sk-tg
                      `((0 ,(%h-dev w-bid)) (1 ,(%h-dev x-bid)) (2 ,(%h-dev e.sk-partial-bid) ,sk-off))
                      `((3 ,(u32s->u8v-le (list N))) (4 ,(u32s->u8v-le (list K)))
@@ -67,10 +67,14 @@
                      (5 ,(u32s->u8v-le (list (bitwise-and add-y 1)))) (6 ,(u32s->u8v-le '(0)))))
          (fx+ ci 2))
         ((q4gpu-2d)
-         (%pack2d! tape ci p-ql pl.gx pl.gy pl.threads-tg
-                   `((0 ,(%h-dev w-bid)) (1 ,(%h-dev x-bid)) (2 ,(%h-dev y-bid) ,y-off))
-                   `((3 ,(u32s->u8v-le (list N))) (4 ,(u32s->u8v-le (list K))) (5 ,(u32s->u8v-le (list g)))
-                     (6 ,(u32s->u8v-le (list add-y))) (7 ,(u32s->u8v-le '(0)))))
+         (let* ((wf    (dflash-engine-wks-lin-flags e))
+                (wks?  (if (fx<= g 8) (car wf) (cdr wf)))
+                (lgx   (if wks? (%cdiv N 32) pl.gx))
+                (ltg   (if wks? 128 pl.threads-tg)))
+           (%pack2d! tape ci p-ql lgx pl.gy ltg
+                     `((0 ,(%h-dev w-bid)) (1 ,(%h-dev x-bid)) (2 ,(%h-dev y-bid) ,y-off))
+                     `((3 ,(u32s->u8v-le (list N))) (4 ,(u32s->u8v-le (list K))) (5 ,(u32s->u8v-le (list g)))
+                       (6 ,(u32s->u8v-le (list add-y))) (7 ,(u32s->u8v-le '(0))))))
          (fx+ ci 1))
         (else
          (%pack2d! tape ci e.p-lin pl.gx pl.gy pl.threads-tg

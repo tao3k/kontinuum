@@ -10,7 +10,7 @@ weakLeanArgs = ["-j2", "-M2048"]
 name = "DeterministicEngineeringLean"
 git = "https://github.com/tao3k/deterministic-engineering.git"
 subDir = "languages-engineering/lean"
-rev = "84e3729bea421762f13ce1fc4fac53bd8ca621a0"
+rev = "bd82d0b6d6021f923c77a3d331bcdf45586b9469"
 
 [[lean_lib]]
 name = "DomainEquivalenceOracle"
@@ -58,9 +58,13 @@ roots = [
   "BeyondTransformerEdvm.WarpAutonomousMoeAndDualPassSuperwaveLaw.Core",
   "BeyondTransformerEdvm.WarpAutonomousMoeAndDualPassSuperwaveLaw.ProtocolDiscovery",
   "BeyondTransformerEdvm.WarpAutonomousMoeAndDualPassSuperwaveLaw",
+  "BeyondTransformerEdvm.AdaptiveSwizzleAndWaveConfidenceLaw.Core",
+  "BeyondTransformerEdvm.AdaptiveSwizzleAndWaveConfidenceLaw.ProtocolDiscovery",
+  "BeyondTransformerEdvm.AdaptiveSwizzleAndWaveConfidenceLaw",
   "BeyondTransformerEdvm.DomainEquivalenceOracle.SpacetimeAndFederation",
   "BeyondTransformerEdvm.DomainEquivalenceOracle.ElasticWavefrontSurge",
   "BeyondTransformerEdvm.DomainEquivalenceOracle.RooflineAndShannon",
+  "BeyondTransformerEdvm.PendingCommitSagaDraftArbiterAndResidencyGovernanceLaw.Core",
   "BeyondTransformerEdvm.PendingCommitSagaDraftArbiterAndResidencyGovernanceLaw",
   "BeyondTransformerEdvm.EpochQuorumMonotonicitySessionCacheAndTieringDispatchLaw",
   "BeyondTransformerEdvm.HandlePoolLivenessScratchSagaAndEntropyQuotaLaw",

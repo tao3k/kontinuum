@@ -43,6 +43,10 @@
         "pre-wired-inram-strided.ss"
         "residency-stratum-governor.ss"
         "layer-residency-pipeline.ss"
+        (only-in "expert-slab-hot-reload.ss"
+                 expert-slab-ind-table expert-slab-ind-table? expert-slab-ind-table-coal-st)
+        (only-in "expert-slab-coalesced-ind.ss" expert-slab-coal-ind-state?)
+        (only-in "expert-slab-hot-swizzle-arena.ss" expert-slab-hot-swizzle-arena-attach!)
         (only-in "per-expert-sliced-driver.ss" current-per-expert-sliced-cap-per-layer)
         "pre-wired-expert-slab-driver-core.ss")
 
@@ -318,6 +322,18 @@
                 (cond
                   ((pre-wired-inram-strided-ctx? irx)
                    (set! (pre-wired-expert-slab-driver-shared-chunk-mode? drv) #t)
+                   (when (not (pre-wired-slab-layer-split-gu? lay0))
+                     (let* ((tf   (pre-wired-transient-staging-ind-table stg))
+                            (coal (and (expert-slab-ind-table? tf)
+                                       (expert-slab-ind-table-coal-st (:- tf expert-slab-ind-table)))))
+                       (when (expert-slab-coal-ind-state? coal)
+                         (expert-slab-hot-swizzle-arena-attach!
+                           coal prog nl E
+                           (pre-wired-slab-layer-H lay0)
+                           (pre-wired-slab-layer-ff-e lay0)
+                           (pre-wired-slab-layer-gu-type lay0)
+                           (pre-wired-slab-layer-dn-type lay0)
+                           #t))))
                    (graph-tape-set-oopp-moe-hook! tenc (lambda (e l op-i b) (pre-wired-inram-strided-emit-oopp-op! irx prog e stg (pre-wired-expert-slab-driver-grouped-gemm drv) ord l op-i b p-redk (lambda (n) (%ensure-bk-slot-buf! drv n)) (lambda () (pre-wired-expert-slab-driver-bk-slot-buf drv)) pre-wired-slab-layer-moe-gu-op pre-wired-slab-layer-moe-dn-op pre-wired-slab-layer-b-hm pre-wired-slab-layer-b-top-ids pre-wired-slab-layer-b-top-w pre-wired-slab-layer-b-moe-act pre-wired-slab-layer-b-ym pre-wired-slab-layer-H pre-wired-slab-layer-ff-e pre-wired-slab-layer-n-experts pre-wired-slab-layer-top-k pre-wired-slab-layer-act-kind))))
                   ((and (fx= cap E) (ect-moe-inram-shared-chunk-ok? nl E sbyte (fx+ dkvmib smib)))
                    (set! (pre-wired-expert-slab-driver-shared-chunk-mode? drv) #t)

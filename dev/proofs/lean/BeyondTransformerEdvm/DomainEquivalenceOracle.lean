@@ -201,6 +201,15 @@ def kontEqResolveLawId (name : String) : UInt32 :=
   | "kont_eq_wmd_dual_pass_mode" => 169
   | "kont_eq_wmd_dual_pass_verify_cap" => 170
   | "kont_eq_wmd_dual_pass_velocity_x10" => 171
+  | "kont_eq_aswc_swizzle_slots_per_layer" => 172
+  | "kont_eq_aswc_swizzle_sram_bytes" => 173
+  | "kont_eq_aswc_swizzle_admissible" => 174
+  | "kont_eq_aswc_wks_m8_admissible" => 175
+  | "kont_eq_aswc_dflash_wks_admissible" => 176
+  | "kont_eq_aswc_wave_conf_lb" => 177
+  | "kont_eq_aswc_wave_eff_conf" => 178
+  | "kont_eq_aswc_dyadic_fill_target" => 179
+  | "kont_eq_aswc_velocity_x10" => 180
   | _ => 0
 
 @[export kont_eq_eval_law_u64]
@@ -377,6 +386,15 @@ def kontEqEvalLawU64 (lawId : UInt32) (args : ByteArray) : UInt64 :=
   | 169 => kontEqWmdDualPassMode (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7) (oracleArgU64 args 8) (oracleArgU64 args 9) (oracleArgU64 args 10) (oracleArgU64 args 11) (oracleArgU64 args 12) (oracleArgU64 args 13) (oracleArgU64 args 14) (oracleArgU64 args 15)
   | 170 => kontEqWmdDualPassVerifyCap (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3)
   | 171 => kontEqWmdDualPassVelocityX10 (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2)
+  | 172 => kontEqAswcSwizzleSlotsPerLayer (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7) (oracleArgU64 args 8)
+  | 173 => kontEqAswcSwizzleSramBytes (oracleArgU8 args 0)
+  | 174 => (kontEqAswcSwizzleAdmissible (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5)).toUInt64
+  | 175 => (kontEqAswcWksM8Admissible (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4)).toUInt64
+  | 176 => (kontEqAswcDflashWksAdmissible (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4)).toUInt64
+  | 177 => kontEqAswcWaveConfLb (oracleArgU64 args 0) (oracleArgU64 args 1)
+  | 178 => kontEqAswcWaveEffConf (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU8 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7)
+  | 179 => kontEqAswcDyadicFillTarget (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2)
+  | 180 => kontEqAswcVelocityX10 (oracleArgU64 args 0) (oracleArgU64 args 1)
   | _ => 0xFFFFFFFFFFFFFFFF
 
 end BeyondTransformerEdvm.DomainEquivalenceOracle

@@ -31,7 +31,8 @@
                  wks-hot-moe-admissible?)
         "device-program.ss"
         "graph-dispatch-encoder.ss"
-        "expert-slab-coalesced-ind-pf-cache.ss")
+        "expert-slab-coalesced-ind-pf-cache.ss"
+        "expert-slab-hot-swizzle-arena.ss")
 
 (export
   (struct-out expert-slab-coal-ind-state)
@@ -357,6 +358,7 @@
 
 (def (expert-slab-coal-ind-close! st prog) => :void
   (when (expert-slab-coal-ind-state? st)
+    (expert-slab-hot-swizzle-arena-close! st prog)
     (%coal-pf-clear! st))
   (when (and (expert-slab-coal-ind-state? st) (expert-slab-coal-ind-state-ready? st))
     (let ((s (:- st expert-slab-coal-ind-state)))
@@ -524,13 +526,44 @@
            (dn-off (cond (reg-dn-p 6448) ((or w4? w4-v16?) 6416) (sx? 96) (else 64)))
            (q2-gu  (expert-slab-coal-ind-state-pso-q2-gu s))
            (q2-dn  (expert-slab-coal-ind-state-pso-q2-dn s))
-           (has-q2? (and emit-q2? (fx>= q2-gu 0) (fx>= q2-dn 0))))
-      ;; 3. Hardware Indirect HOT Gate+Up (Zero-SRAM Reg-Hoist 128t @ `+6432B`, `w4` 128t @ `+6400B`, `pk` 256t @ `+48B`, or `sx`)
+           (has-q2? (and emit-q2? (fx>= q2-gu 0) (fx>= q2-dn 0)))
+           ;; Gate Hybrid Swizzled `WKS Q4_0_GPU` strictly on `allow-fp16?` (`BoundedKl, B in [5..16]`)
+           ;; so `ZeroUlpExact` (`allow-fp16? = #f`) preserves 100.00% `0-ULP` bit-for-bit sequential K-order!
+           (sw-a   (and (not emit-q2?) allow-fp16? (fx>= B 5) (fx<= B 16)
+                        (expert-slab-hot-swizzle-arena-for-coal s)))
+           (sw-ar  (and sw-a (:- sw-a expert-slab-hot-swizzle-arena)))
+           (sw-gu? (and sw-ar (fx= (fxand H 63) 0) (fx= (fxand ff-e 63) 0)
+                        (fx>= (s32vector-ref (expert-slab-hot-swizzle-arena-swiz-e2addr-gu-v sw-ar) li) 0)))
+           (sw-dn? (and sw-ar (fx= (fxand H 63) 0) (fx= (fxand ff-e 63) 0)
+                        (fx>= (s32vector-ref (expert-slab-hot-swizzle-arena-swiz-e2addr-dn-v sw-ar) li) 0)))
+           (eff-gu-pso (if sw-gu?
+                         (if (and allow-fp16? (fx>= B 5))
+                           (expert-slab-hot-swizzle-arena-pso-gu-f16 sw-ar)
+                           (expert-slab-hot-swizzle-arena-pso-gu-f32 sw-ar))
+                         gu-pso))
+           (eff-gu-tg  (if sw-gu? 256 gu-tg))
+           (eff-gu-off (if sw-gu? 48 gu-off))
+           (eff-gu-bufs (if sw-gu?
+                          (list (list 0 (%h-dev gbuf)) (list 1 h-cm) (list 2 (%h-dev b-hm)) (list 3 (%h-dev b-act))
+                                (list 8 (%h-dev (s32vector-ref (expert-slab-hot-swizzle-arena-swiz-e2addr-gu-v sw-ar) li))))
+                          (list (list 0 (%h-dev gbuf)) (list 1 h-cm) (list 2 (%h-dev b-hm)) (list 3 (%h-dev b-act)))))
+           (eff-dn-pso (if sw-dn?
+                         (if (and allow-fp16? (fx>= B 5))
+                           (expert-slab-hot-swizzle-arena-pso-dn-f16 sw-ar)
+                           (expert-slab-hot-swizzle-arena-pso-dn-f32 sw-ar))
+                         dn-pso))
+           (eff-dn-tg  (if sw-dn? 128 dn-tg))
+           (eff-dn-off (if sw-dn? 6416 dn-off))
+           (eff-dn-bufs (if sw-dn?
+                          (list (list 0 (%h-dev dbuf)) (list 1 h-cm) (list 2 (%h-dev b-act)) (list 3 h-ymp)
+                                (list 6 (%h-dev (s32vector-ref (expert-slab-hot-swizzle-arena-swiz-e2addr-dn-v sw-ar) li))))
+                          (list (list 0 (%h-dev dbuf)) (list 1 h-cm) (list 2 (%h-dev b-act)) (list 3 h-ymp)))))
+      ;; 3. Hardware Indirect HOT Gate+Up (Hybrid Swizzled WKS Q4_0_GPU / Quad-Shuffle Q4_0, or legacy tiers)
       (pack-gpu-dispatch-256b! tape (fx+ cur 2) +dev-disp-indirect+
-        gu-pso 0 0 0 gu-tg 1 1
-        (list (list 0 (%h-dev gbuf)) (list 1 h-cm) (list 2 (%h-dev b-hm)) (list 3 (%h-dev b-act)))
+        eff-gu-pso 0 0 0 eff-gu-tg 1 1
+        eff-gu-bufs
         (list (list 4 H) (list 5 ff-e) (list 6 K) (list 7 act))
-        h-cm gu-off)
+        h-cm eff-gu-off)
       (cond
         ((and q3mma? split-q2?)
           ;; 4. Compressed COLD (`cnt == 1`, `64t`, 0 SRAM) Gate+Up (`coal_meta + 12160`)
@@ -644,12 +677,12 @@
             (list (list 0 (%h-dev dbuf)) (list 1 h-cm) (list 2 (%h-dev b-act)) (list 3 h-ymp))
             (list (list 4 H) (list 5 ff-e))
             h-cm 32)
-          ;; 5. Hardware Indirect HOT Down (Zero-SRAM Reg-Hoist 128t @ `+6448B`, `w4` 128t @ `+6416B`, `pk` 256t @ `+64B`, or `sx`)
+          ;; 5. Hardware Indirect HOT Down (Hybrid Swizzled WKS Q4_0_GPU / Quad-Shuffle Q4_0, or legacy tiers)
           (pack-gpu-dispatch-256b! tape (fx+ cur 4) +dev-disp-indirect+
-            dn-pso 0 0 0 dn-tg 1 1
-            (list (list 0 (%h-dev dbuf)) (list 1 h-cm) (list 2 (%h-dev b-act)) (list 3 h-ymp))
+            eff-dn-pso 0 0 0 eff-dn-tg 1 1
+            eff-dn-bufs
             (list (list 4 H) (list 5 ff-e))
-            h-cm dn-off)
+            h-cm eff-dn-off)
           ;; 6. Canonical 0-ULP ascending `k = 0..K-1` weighted reduction
           (pack-gpu-dispatch-256b! tape (fx+ cur 5) +dev-disp-tg+
             (expert-slab-coal-ind-state-pso-redk s) (%ceil-div H 256) B 1 256 1 1
