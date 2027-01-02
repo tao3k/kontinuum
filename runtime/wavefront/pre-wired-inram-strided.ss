@@ -48,6 +48,8 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/hardware-roofline-shannon-policy
                  fp16-amx-speculative-admissible?
                  shannon-roofline-union-cap-pct)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/register-direct-roofline-shannon-policy
+                 shannon-ultra-low-entropy-union-cap-pct)
         "device-program.ss"
         "graph-dispatch-encoder.ss"
         "expert-slab-coalesced-ind.ss"
@@ -356,15 +358,18 @@
                         (def fl-spec  (acp-resident-spec-floor-q16 #t ck-rank B fl-spec0))
                         (def kmin     (if (fx>= fl-spec 65536) K (ect-moe-shannon-k-min K fl-spec)))
                         (def base-pct (wavefront-inram-effective-union-cap-pct))
-                        (def (cap-for armed? h-mb)
+                        (def (cap-for armed? h-mb ep-m)
                           (superwave-speculative-union-cap wu? fl-spec B K E0
-                            (shannon-roofline-union-cap-pct B ck-rank armed? h-mb base-pct)))
+                            (shannon-ultra-low-entropy-union-cap-pct B ck-rank #t armed? h-mb ep-m base-pct)))
                         (def allow-f16? (fp16-amx-speculative-admissible? ck-rank B #f))
-                        (def u-hi (cap-for #f 0))
-                        (def u-md (cap-for #t 2000))
-                        (def u-lo (cap-for #t 500))
-                        (def u-caps (let* ((a [u-hi]) (b (if (memv u-md a) a (cons u-md a))))
-                                      (if (memv u-lo b) b (cons u-lo b))))
+                        (def u-hi (cap-for #f 0 0))
+                        (def u-md (cap-for #t 2000 0))
+                        (def u-lo (cap-for #t 500 0))
+                        (def u-ul (cap-for #t 500 800))
+                        (def u-caps (let* ((a [u-hi])
+                                           (b (if (memv u-md a) a (cons u-md a)))
+                                           (c (if (memv u-lo b) b (cons u-lo b))))
+                                      (if (memv u-ul c) c (cons u-ul c))))
                         (def use-coal-b?
                           (and (not sp?) coal?
                                (if wu?
@@ -458,7 +463,8 @@
        (lay-H-fn : :procedure) (lay-ffe-fn : :procedure) (lay-E-fn : :procedure)
        (lay-K-fn : :procedure) (lay-act-fn : :procedure)
        (res-floor-q16 : :fixnum := +ir-q16-exact+)
-       (live-h-mbits : :fixnum := -1))
+       (live-h-mbits : :fixnum := -1)
+       (live-emp-p-milli : :fixnum := 0))
   (if (or (not (pre-wired-inram-strided-ctx? ctx))
           (pre-wired-inram-strided-ctx-closed? (:- ctx pre-wired-inram-strided-ctx)))
     #f
@@ -485,8 +491,9 @@
         (def ck-rk   (match ck ('zero-ulp-exact 2) ('argmax-invariant 1) (_ 0)))
         (def fl-spec (acp-resident-spec-floor-q16 #t ck-rk B fl-spec0))
         (def kmin    (if (fx>= fl-spec 65536) K (ect-moe-shannon-k-min K fl-spec)))
-        (def ad-pct  (shannon-roofline-union-cap-pct
-                       B ck-rk (fx>= live-h-mbits 0) (fxmax 0 live-h-mbits)
+        (def ad-pct  (shannon-ultra-low-entropy-union-cap-pct
+                       B ck-rk #t (fx>= live-h-mbits 0) (fxmax 0 live-h-mbits)
+                       (fxmax 0 live-emp-p-milli)
                        (wavefront-inram-effective-union-cap-pct)))
         (def allow-f16? (fp16-amx-speculative-admissible? ck-rk B #f))
         (def u-cap   (superwave-speculative-union-cap wu? fl-spec B K E0 ad-pct))

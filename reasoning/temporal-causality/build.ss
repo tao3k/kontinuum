@@ -31,6 +31,7 @@
         "epistemic-causal-admission-gate"
         "epistemic-context-drafter"
         "epistemic-fact-skeleton-drafter"
+        "epistemic-nodecode-clause-extractor"
         "epistemic-nodecode-template-lifter"
         "epistemic-org-subsection-folder"
         "epistemic-bpat-unified-coordinator"

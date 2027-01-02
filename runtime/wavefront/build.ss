@@ -58,6 +58,7 @@
         "features/elastic-wavefront-moe/control-plane-safety-policy"
         "features/elastic-wavefront-moe/superwave-roofline-policy"
         "features/elastic-wavefront-moe/hardware-roofline-shannon-policy"
+        "features/elastic-wavefront-moe/register-direct-roofline-shannon-policy"
         "features/epistemic-wave-governor/types"
         "features/expert-planner/types"
         "features/expert-planner/planner"

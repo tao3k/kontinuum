@@ -28,6 +28,7 @@ import BeyondTransformerEdvm.EntropyBackoffSanctityAndPrunerCoherenceLaw
 import BeyondTransformerEdvm.EdvmControlPlaneSafetyAndRefutationLaw
 import BeyondTransformerEdvm.SingleStreamSuperwaveRooflineLaw
 import BeyondTransformerEdvm.HardwareRooflineAndShannonBreakthroughLaw
+import BeyondTransformerEdvm.RegisterDirectRooflineAndShannonVelocityLaw
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -75,6 +76,7 @@ open BeyondTransformerEdvm.EntropyBackoffSanctityAndPrunerCoherenceLaw
 open BeyondTransformerEdvm.EdvmControlPlaneSafetyAndRefutationLaw
 open BeyondTransformerEdvm.SingleStreamSuperwaveRooflineLaw
 open BeyondTransformerEdvm.HardwareRooflineAndShannonBreakthroughLaw
+open BeyondTransformerEdvm.RegisterDirectRooflineAndShannonVelocityLaw
 
 /-- Canonical 2-bit C-ABI encoding of `ResyncAction`:
     `0 = noop`, `1 = syncPrefill`, `2 = rollbackPrefix`, `3 = purgeReset`. -/
@@ -1168,6 +1170,52 @@ def kontEqHrsShannonPromoteBlk
     (shannonSuperwavePromoteBlockSize
       (resZm != 0) curBlk.toNat maxBlk.toNat empP.toNat t8.toNat t16.toNat)
 
+@[export kont_eq_rdr_dense_sram_bytes]
+def kontEqRdrDenseSramBytes (isGlu : UInt8) (bm : UInt64) : UInt64 :=
+  UInt64.ofNat (regDirectDenseSramBytes (isGlu != 0) bm.toNat)
+
+@[export kont_eq_rdr_dense_gpr_words]
+def kontEqRdrDenseGprWords (isFp16 : UInt8) (bm : UInt64) : UInt64 :=
+  UInt64.ofNat (regDirectDenseLiveGprWords (isFp16 != 0) bm.toNat)
+
+@[export kont_eq_rdr_dense_admissible]
+def kontEqRdrDenseAdmissible
+    (certRank B : UInt64) (isFp16 isGlu isLmHead : UInt8)
+    (maxSram maxGpr : UInt64) : UInt8 :=
+  if regDirectDenseAdmissible
+       certRank.toNat B.toNat (isFp16 != 0) (isGlu != 0) (isLmHead != 0)
+       maxSram.toNat maxGpr.toNat then 1 else 0
+
+@[export kont_eq_rdr_hot_moe_q40_admissible]
+def kontEqRdrHotMoeQ40Admissible (dtypeId B H ffE : UInt64) : UInt8 :=
+  if hotMoeRegQ40Admissible dtypeId.toNat B.toNat H.toNat ffE.toNat then 1 else 0
+
+@[export kont_eq_rdr_dflash_admissible]
+def kontEqRdrDflashAdmissible
+    (packedQ4Gpu : UInt8) (bd K : UInt64) (isFp16 : UInt8) (certRank : UInt64) : UInt8 :=
+  if dflashRegDirectAdmissible
+       (packedQ4Gpu != 0) bd.toNat K.toNat (isFp16 != 0) certRank.toNat then 1 else 0
+
+@[export kont_eq_rdr_ultra_low_entropy_ucap]
+def kontEqRdrUltraLowEntropyUcap
+    (B certRank : UInt64) (resZm liveHValid : UInt8)
+    (liveH empP basePct : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (shannonUltraLowEntropyUnionCapPct
+      B.toNat certRank.toNat (resZm != 0) (liveHValid != 0)
+      liveH.toNat empP.toNat basePct.toNat)
+
+@[export kont_eq_rdr_calibrated_superwave_blk]
+def kontEqRdrCalibratedSuperwaveBlk
+    (resZm : UInt8) (curBlk maxBlk empP t8 t16 : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (shannonCalibratedSuperwaveBlock
+      (resZm != 0) curBlk.toNat maxBlk.toNat empP.toNat t8.toNat t16.toNat)
+
+@[export kont_eq_rdr_effective_toks_x10]
+def kontEqRdrEffectiveToksX10 (expectedAccMilli waveMsX10 : UInt64) : UInt64 :=
+  UInt64.ofNat (rooflineToShannonEffectiveToksX10 expectedAccMilli.toNat waveMsX10.toNat)
+
 /-- `encodeResyncAction` is injective across all 4 `ResyncAction` constructors. -/
 theorem encode_resync_action_injective (a b : ResyncAction)
     (h : encodeResyncAction a = encodeResyncAction b) : a = b := by
@@ -1252,7 +1300,7 @@ private def oracleArgU8 (args : @& ByteArray) (idx : Nat) : UInt8 :=
   if oracleArgU64 args idx != 0 then 1 else 0
 
 @[export kont_eq_law_count]
-def kontEqLawCount : UInt32 := 146
+def kontEqLawCount : UInt32 := 154
 
 @[export kont_eq_resolve_law_id]
 def kontEqResolveLawId (name : String) : UInt32 :=
@@ -1403,6 +1451,14 @@ def kontEqResolveLawId (name : String) : UInt32 :=
   | "kont_eq_hrs_shannon_frspec_k" => 144
   | "kont_eq_hrs_shannon_union_cap_pct" => 145
   | "kont_eq_hrs_shannon_promote_blk" => 146
+  | "kont_eq_rdr_dense_sram_bytes" => 147
+  | "kont_eq_rdr_dense_gpr_words" => 148
+  | "kont_eq_rdr_dense_admissible" => 149
+  | "kont_eq_rdr_hot_moe_q40_admissible" => 150
+  | "kont_eq_rdr_dflash_admissible" => 151
+  | "kont_eq_rdr_ultra_low_entropy_ucap" => 152
+  | "kont_eq_rdr_calibrated_superwave_blk" => 153
+  | "kont_eq_rdr_effective_toks_x10" => 154
   | _ => 0
 
 @[export kont_eq_eval_law_u64]
@@ -1554,6 +1610,14 @@ def kontEqEvalLawU64 (lawId : UInt32) (args : ByteArray) : UInt64 :=
   | 144 => kontEqHrsShannonFrspecK (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4)
   | 145 => kontEqHrsShannonUnionCapPct (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU8 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4)
   | 146 => kontEqHrsShannonPromoteBlk (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5)
+  | 147 => kontEqRdrDenseSramBytes (oracleArgU8 args 0) (oracleArgU64 args 1)
+  | 148 => kontEqRdrDenseGprWords (oracleArgU8 args 0) (oracleArgU64 args 1)
+  | 149 => (kontEqRdrDenseAdmissible (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU8 args 2) (oracleArgU8 args 3) (oracleArgU8 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6)).toUInt64
+  | 150 => (kontEqRdrHotMoeQ40Admissible (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3)).toUInt64
+  | 151 => (kontEqRdrDflashAdmissible (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU8 args 3) (oracleArgU64 args 4)).toUInt64
+  | 152 => kontEqRdrUltraLowEntropyUcap (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU8 args 2) (oracleArgU8 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6)
+  | 153 => kontEqRdrCalibratedSuperwaveBlk (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5)
+  | 154 => kontEqRdrEffectiveToksX10 (oracleArgU64 args 0) (oracleArgU64 args 1)
   | _ => 0xFFFFFFFFFFFFFFFF
 
 end BeyondTransformerEdvm.DomainEquivalenceOracle

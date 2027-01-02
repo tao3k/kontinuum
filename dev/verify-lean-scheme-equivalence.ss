@@ -26,7 +26,8 @@
         "../t/yanxu/Runtime/lean-equivalence/tri-tier-and-zero-pingpong-oracle-test"
         "../t/yanxu/Runtime/lean-equivalence/backoff-and-control-plane-oracle-test"
         "../t/yanxu/Runtime/lean-equivalence/superwave-roofline-oracle-test"
-        "../t/yanxu/Runtime/lean-equivalence/hardware-roofline-oracle-test")
+        "../t/yanxu/Runtime/lean-equivalence/hardware-roofline-oracle-test"
+        "../t/yanxu/Runtime/lean-equivalence/register-direct-roofline-oracle-test")
 
 (export main verify-all-lean-scheme-equivalences!)
 

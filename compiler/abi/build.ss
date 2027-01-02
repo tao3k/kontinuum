@@ -11,6 +11,7 @@
       '("c-ast-core"
         "c-ast"
         "c/npu-audit"
+        "c/audit-resources"
         "c/audit"
         "c/grammar"
         "c/tree"

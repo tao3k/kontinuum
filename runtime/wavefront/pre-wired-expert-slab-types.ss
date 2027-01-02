@@ -39,6 +39,7 @@
 (def +ggml-type-q4-0+ 2) (def +ggml-type-q5-0+ 6) (def +ggml-type-q8-0+ 8) (def +ggml-type-q4-k+ 12) (def +slot-absent-u32+ 65535)
 (def +pool-drivers-by-prog+ (make-concurrent-table 16 eq? eq?-hash))
 (def +slab-caller-floor-rank+ (make-concurrent-table 16 eq? eq?-hash))
+(def +slab-live-emp-p-milli+ (make-concurrent-table 16 eq? eq?-hash))
 (def +pool-slab-hooks+ (make-concurrent-table 4 eq? eq?-hash))
 (def (pre-wired-expert-slab-driver-set-observe-hook! fn) => :void (concurrent-table-set! +pool-slab-hooks+ 'observe fn) (void))
 (def (pre-wired-expert-slab-driver-set-stats-hook! fn) => :void (concurrent-table-set! +pool-slab-hooks+ 'stats fn) (void))
@@ -103,6 +104,15 @@
     (set! (pre-wired-expert-slab-driver-entropy-updates drv)
       (fx+ (pre-wired-expert-slab-driver-entropy-updates drv) 1)))
   (void))
+
+(def (pre-wired-expert-slab-driver-set-live-emp-p-milli!
+       (drv : pre-wired-expert-slab-driver) (emp-p-milli : :fixnum)) => :void
+  (concurrent-table-set! +slab-live-emp-p-milli+ drv (fxmax 0 (fxmin 1000 emp-p-milli)))
+  (void))
+
+(def (pre-wired-expert-slab-driver-live-emp-p-milli
+       (drv : pre-wired-expert-slab-driver)) => :fixnum
+  (:- (concurrent-table-ref +slab-live-emp-p-milli+ drv 0) :fixnum))
 
 (def (pre-wired-expert-slab-driver-set-bt-mcde-active! (drv : pre-wired-expert-slab-driver) (active? : :boolean)) => :void
   (set! (pre-wired-expert-slab-driver-bt-mcde-active? drv) active?)

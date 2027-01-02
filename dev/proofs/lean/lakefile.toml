@@ -46,5 +46,6 @@ roots = [
   "BeyondTransformerEdvm.EdvmControlPlaneSafetyAndRefutationLaw",
   "BeyondTransformerEdvm.SingleStreamSuperwaveRooflineLaw",
   "BeyondTransformerEdvm.HardwareRooflineAndShannonBreakthroughLaw",
+  "BeyondTransformerEdvm.RegisterDirectRooflineAndShannonVelocityLaw",
   "BeyondTransformerEdvm.DomainEquivalenceOracle"
 ]

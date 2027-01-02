@@ -20,11 +20,14 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver?
                  pre-wired-expert-slab-driver-for-prog
-                 pre-wired-expert-slab-driver-set-live-entropy-mbits!)
+                 pre-wired-expert-slab-driver-set-live-entropy-mbits!
+                 pre-wired-expert-slab-driver-set-live-emp-p-milli!)
         (prefix-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/superwave-roofline-policy
                    ewm.)
         (prefix-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/hardware-roofline-shannon-policy
                    hrs.)
+        (prefix-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/register-direct-roofline-shannon-policy
+                   rdr.)
         "dflash-tree-builder.ss"
         "dflash-real-ckpt-loader.ss"
         (only-in "dflash-config-and-taps.ss" dflash-effective-step-obs-ms)
@@ -387,7 +390,8 @@
                            (ck-rk (let ((rk (%dflash-active-cert-rank e.prog))) (if (fx< rk 0) 2 rk))))
                       (set! e.last-shannon-h-mbits h-mb)
                       (when (pre-wired-expert-slab-driver? pdrv)
-                        (pre-wired-expert-slab-driver-set-live-entropy-mbits! pdrv h-mb))
+                        (pre-wired-expert-slab-driver-set-live-entropy-mbits! pdrv h-mb)
+                        (pre-wired-expert-slab-driver-set-live-emp-p-milli! pdrv em-m))
                       (set! e.active-k-fr-draft
                         (hrs.shannon-adaptive-frspec-k ck-rk h-mb em-m e.recent-oov-waves e.K-fr-draft)))
                     (let-values (((vn0 br0 el0)
@@ -532,7 +536,7 @@
                                 (t16-m   (if t16-cal?
                                            (inexact->exact (round (fl* (flmax 0.0 (%dflash-tau-for-width e 16)) 1000.0)))
                                            0))
-                                (prom    (hrs.shannon-superwave-promote-block-size
+                                (prom    (rdr.shannon-calibrated-superwave-block
                                            res-zm? nblk1 eff-mb ep-m t8-m t16-m)))
                            (if res-zm? prom nblk1))))
           (set! e.emp-p-ewma next-p)

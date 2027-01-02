@@ -47,6 +47,7 @@
                  expert-slab-ind-table-top-k
                  expert-slab-ind-table-superblock-misses
                  current-fused-ind-live-h-mbits
+                 current-fused-ind-live-emp-p-milli
                  current-fused-ind-miss-promote-hook)
         (only-in "expert-slab-split-ind.ss"
                  expert-slab-split-ind-table expert-slab-split-ind-table?
@@ -68,6 +69,8 @@
   pre-wired-expert-slab-driver-for-prog pre-wired-expert-slab-driver-set-certificate! pre-wired-expert-slab-driver-set-mass-floor-q16!
   pre-wired-expert-slab-driver-set-caller-floor-rank! pre-wired-expert-slab-driver-caller-floor-rank
   pre-wired-expert-slab-driver-set-live-entropy-mbits!
+  pre-wired-expert-slab-driver-set-live-emp-p-milli!
+  pre-wired-expert-slab-driver-live-emp-p-milli
   pre-wired-expert-slab-driver-set-bt-mcde-active!
   pre-wired-expert-slab-driver-mass-floor-q16 pre-wired-expert-slab-driver-materialize-tier1-binds!
   pre-wired-expert-slab-driver-set-observe-hook! pre-wired-expert-slab-driver-set-stats-hook!
@@ -303,7 +306,7 @@
              (foc  (pre-wired-expert-slab-driver-residency-stratum drv)) (irx (and (pre-wired-residency-stratum-ctx? foc) (pre-wired-residency-stratum-ctx-inram-strided (:- foc pre-wired-residency-stratum-ctx))))
              (ir-tk (and (pre-wired-inram-strided-ctx? irx)
                          (pre-wired-inram-strided-submit-1cb! irx prog enc stg (pre-wired-expert-slab-driver-grouped-gemm drv) (list->vector in-lays) op-start op-end B pos0 (not (fx= run-lmhead 0)) akb (pre-wired-expert-slab-driver-pso-redk drv) (lambda (n) (%ensure-bk-slot-buf! drv n)) (lambda () (pre-wired-expert-slab-driver-bk-slot-buf drv))
-                           pre-wired-slab-layer-layer-idx pre-wired-slab-layer-moe-gu-op pre-wired-slab-layer-merge-lo pre-wired-slab-layer-b-hm pre-wired-slab-layer-b-top-ids pre-wired-slab-layer-b-top-w pre-wired-slab-layer-b-moe-act pre-wired-slab-layer-b-ym pre-wired-slab-layer-H pre-wired-slab-layer-ff-e pre-wired-slab-layer-n-experts pre-wired-slab-layer-top-k pre-wired-slab-layer-act-kind (pre-wired-expert-slab-driver-res-mass-floor-q16 drv) (pre-wired-expert-slab-driver-live-entropy-mbits drv)))))
+                           pre-wired-slab-layer-layer-idx pre-wired-slab-layer-moe-gu-op pre-wired-slab-layer-merge-lo pre-wired-slab-layer-b-hm pre-wired-slab-layer-b-top-ids pre-wired-slab-layer-b-top-w pre-wired-slab-layer-b-moe-act pre-wired-slab-layer-b-ym pre-wired-slab-layer-H pre-wired-slab-layer-ff-e pre-wired-slab-layer-n-experts pre-wired-slab-layer-top-k pre-wired-slab-layer-act-kind (pre-wired-expert-slab-driver-res-mass-floor-q16 drv) (pre-wired-expert-slab-driver-live-entropy-mbits drv) (pre-wired-expert-slab-driver-live-emp-p-milli drv)))))
         (if (and (fixnum? ir-tk) (fx>= ir-tk 0))
           (begin (if (fx= B 1) (set! (pre-wired-expert-slab-driver-b1-waves drv) (fx+ (pre-wired-expert-slab-driver-b1-waves drv) 1)) (set! (pre-wired-expert-slab-driver-batch-waves drv) (fx+ (pre-wired-expert-slab-driver-batch-waves drv) 1))) ir-tk)
           (let* ((_bw (pre-wired-transient-begin-wave! stg))
@@ -317,6 +320,7 @@
                  (sub! (lambda (lo hi rlm (skip-pre-router? #f)) (let ((sub (%pool-in-lays drv lo hi))) (if (null? sub) (graph-tape-submit-range-raw! enc lo hi B pos0 rlm akb) (%pool-submit-exact-range! drv enc (list->vector sub) lo hi B pos0 rlm akb wave-lm? skip-pre-router?)))))
                  (ind-tk (or (and (or (fx= B 1) (fx= fpl 0) (pre-wired-transient-short-fpv-admissible? stg pool B fpl run-lmhead (pre-wired-expert-slab-driver-res-mass-floor-q16 drv)))
                                   (parameterize ((current-fused-ind-live-h-mbits (pre-wired-expert-slab-driver-live-entropy-mbits drv))
+                                                 (current-fused-ind-live-emp-p-milli (pre-wired-expert-slab-driver-live-emp-p-milli drv))
                                                  (current-fused-ind-miss-promote-hook
                                                    (let ((bhk (concurrent-table-ref +pool-slab-hooks+ 'midturn-blit #f)))
                                                      (and bhk (lambda (li b) (bhk drv li b))))))

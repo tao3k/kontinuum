@@ -57,6 +57,8 @@
                  superwave-speculative-union-cap)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/hardware-roofline-shannon-policy
                  shannon-roofline-union-cap-pct)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/register-direct-roofline-shannon-policy
+                 shannon-ultra-low-entropy-union-cap-pct)
         (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.)
         (only-in :tao3k/kontinuum/runtime/config/active-snapshot active-headroom-bkl-single-cb-min-cap-pct)
         (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy
@@ -75,6 +77,7 @@
 (export
   (import: "expert-slab-hot-reload-ind.ss")
   current-single-cb-superblock-layers
+  current-fused-ind-live-emp-p-milli
   ExpertSlabHotReloadPolicy.
   (struct-out expert-slab-hot-reload-state)
   create-expert-slab-hot-reload-state
@@ -90,6 +93,7 @@
 (declare (block) (standard-bindings) (extended-bindings))
 
 (def current-single-cb-superblock-layers (make-parameter #f))
+(def current-fused-ind-live-emp-p-milli (make-parameter 0))
 
 ;; Open POO policy prototype backed by validated L1 `json-proto` defaults
 ;; (`profiles/inference/specs/expert-slab-hot-reload-default.json`).
@@ -340,9 +344,11 @@
                          (%ind-effective-min-live tbl 65536)
                          min-live))
          (def live-h   (:- (current-fused-ind-live-h-mbits) :fixnum))
+         (def live-ep  (:- (current-fused-ind-live-emp-p-milli) :fixnum))
          (def ad-pct   (if full-cov?
-                         (shannon-roofline-union-cap-pct
-                           B ck-rk (fx>= live-h 0) (fxmax 0 live-h) (wavefront-inram-effective-union-cap-pct))
+                         (shannon-ultra-low-entropy-union-cap-pct
+                           B ck-rk #t (fx>= live-h 0) (fxmax 0 live-h) (fxmax 0 live-ep)
+                           (wavefront-inram-effective-union-cap-pct))
                          (wavefront-inram-mi-preserving-union-cap-pct
                            B ck-rk (fx>= live-h 0) (fxmax 0 live-h) (wavefront-inram-effective-union-cap-pct))))
          (def u-cap    (if full-cov?
