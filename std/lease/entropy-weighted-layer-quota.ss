@@ -23,20 +23,31 @@
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
         (only-in :clan/poo/type define-type Type. Record validate element?)
         (only-in :tao3k/kontinuum/std/contracts/objects trace-slot-dependencies)
+        (only-in :tao3k/kontinuum/std/protocols/dispatch-guard
+                 make-clos-revision-guard
+                 clos-dispatch-guard-coherent?)
         "./temporal-scope-expert-quota.ss")
 
 (export
   EntropyLayerQuotaPolicyContract
   EntropyWeightedLayerQuotaPolicy.
   derive-entropy-weighted-layer-quota-policy
-  layer-quota-policy-shannon-entropy-q16
-  layer-quota-policy-layer-weight
-  layer-quota-policy-allocate-caps
-  layer-quota-policy-wired-bytes
-  layer-quota-policy-shrink-mid-caps
-  layer-quota-policy-rebalance-admissible?
-  layer-quota-policy-default-cap
-  layer-quota-policy-select-cross-scope-default-experts
+  layer-quota-policy-shannon-entropy-q16 layer-quota-policy-shannon-entropy-q16$clos-generic
+  layer-quota-policy-layer-weight layer-quota-policy-layer-weight$clos-generic
+  layer-quota-policy-allocate-caps layer-quota-policy-allocate-caps$clos-generic
+  layer-quota-policy-wired-bytes layer-quota-policy-wired-bytes$clos-generic
+  layer-quota-policy-shrink-mid-caps layer-quota-policy-shrink-mid-caps$clos-generic
+  layer-quota-policy-rebalance-admissible? layer-quota-policy-rebalance-admissible?$clos-generic
+  layer-quota-policy-default-cap layer-quota-policy-default-cap$clos-generic
+  layer-quota-policy-select-cross-scope-default-experts layer-quota-policy-select-cross-scope-default-experts$clos-generic
+  layer-quota-policy-shannon-entropy-q16-guarded
+  layer-quota-policy-layer-weight-guarded
+  layer-quota-policy-allocate-caps-guarded
+  layer-quota-policy-wired-bytes-guarded
+  layer-quota-policy-shrink-mid-caps-guarded
+  layer-quota-policy-rebalance-admissible-guarded?
+  layer-quota-policy-default-cap-guarded
+  layer-quota-policy-select-cross-scope-default-experts-guarded
   entropy-layer-quota-policy-slot-dependencies)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -179,9 +190,19 @@
                   (cons i ys)
                   (cons (car ys) (ins (cdr ys)))))))))))
 
+(def (%elq-all-positive-strides? (strides : :vector)) => :boolean
+  (let ((nl (vector-length strides)))
+    (and (fx> nl 0)
+         (let lp ((l 0))
+           (cond
+             ((fx>= l nl) #t)
+             ((<= (:- (vector-ref strides l) :integer) 0) #f)
+             (else (lp (fx+ l 1))))))))
+
 ;; Exact 1:1 implementation of Lean 4 `allocateEntropyLayerCaps`:
 ;;   1. Fail-closed to `#f` when envelope invalid (`top-k <= 0`, `cap-min < top-k`,
-;;      `cap-max > n-experts`, `cap-min > cap-max`, or `baseBytes > totalBudgetBytes`).
+;;      `cap-max > n-experts`, `cap-min > cap-max`, any `stride <= 0`,
+;;      `total-budget-bytes < 0`, or `baseBytes > totalBudgetBytes`).
 ;;   2. Seeds every layer at `cap-min`, runs proportional extra-slot pass guarded by
 ;;      `remBytes`, then runs 1-by-1 rounding remainder pass ordered by weight desc.
 (def (%elq-allocate-caps
@@ -192,6 +213,8 @@
   (let ((nl (vector-length weights)))
     (cond
       ((or (fx<= nl 0) (not (fx= nl (vector-length strides)))
+           (< total-budget-bytes 0)
+           (not (%elq-all-positive-strides? strides))
            (fx<= top-k 0) (fx< cap-min top-k)
            (fx> cap-max n-experts) (fx> cap-min cap-max))
        #f)
@@ -323,17 +346,24 @@
        old-caps-vec new-caps-vec strides-vec
        total-budget-bytes submit-epoch comp-epoch (hyst : :fixnum)) => :boolean
   (let ((nl (vector-length strides-vec)))
-    (and (vector? old-caps-vec) (vector? new-caps-vec)
+    (and (fx> nl 0)
+         (vector? old-caps-vec) (vector? new-caps-vec)
          (fx= (vector-length old-caps-vec) nl)
          (fx= (vector-length new-caps-vec) nl)
+         (>= total-budget-bytes 0)
+         (%elq-all-positive-strides? strides-vec)
          (fx<= submit-epoch comp-epoch)
-         (<= (%elq-wired-bytes new-caps-vec strides-vec) total-budget-bytes)
-         (let lp ((l 0) (max-d 0))
+         (let lp ((l 0) (max-d 0) (wired 0))
            (if (fx>= l nl)
-             (fx>= max-d hyst)
-             (let ((d (fxabs (fx- (:- (vector-ref new-caps-vec l) :fixnum)
-                                  (:- (vector-ref old-caps-vec l) :fixnum)))))
-               (lp (fx+ l 1) (fxmax max-d d))))))))
+             (and (<= wired total-budget-bytes) (fx>= max-d hyst))
+             (let ((oc (:- (vector-ref old-caps-vec l) :fixnum))
+                   (nc (:- (vector-ref new-caps-vec l) :fixnum))
+                   (st (:- (vector-ref strides-vec l) :integer)))
+               (if (or (fx< oc 0) (fx< nc 1))
+                 #f
+                 (lp (fx+ l 1)
+                     (fxmax max-d (fxabs (fx- nc oc)))
+                     (+ wired (* nc st))))))))))
 
 (without-observation
   (lambda ()
@@ -370,7 +400,8 @@
                   _layer-weights-vec layer-strides-vec
                   total-budget-bytes n-experts top-k)
       (let ((nl (vector-length layer-strides-vec)))
-        (if (or (fx<= nl 0) (fx<= top-k 0))
+        (if (or (fx<= nl 0) (fx<= top-k 0) (< total-budget-bytes 0)
+                (not (%elq-all-positive-strides? layer-strides-vec)))
           #f
           (let* ((sum-st (let lp ((l 0) (s 0))
                            (if (fx>= l nl) s (lp (fx+ l 1) (+ s (:- (vector-ref layer-strides-vec l) :integer))))))
@@ -385,16 +416,19 @@
                   (policy (prototype EntropyWeightedLayerQuotaPolicy.))
                   layer-weights-vec layer-strides-vec
                   total-budget-bytes n-experts top-k)
-      (let* ((nl     (vector-length layer-strides-vec))
-             (sum-st (let lp ((l 0) (s 0))
-                       (if (fx>= l nl) s (lp (fx+ l 1) (+ s (:- (vector-ref layer-strides-vec l) :integer))))))
-             (u-cap  (if (> sum-st 0) (min n-experts (quotient total-budget-bytes sum-st)) 0))
-             (cmin   (fxmax top-k (fxmin (:- u-cap :fixnum) (:- (.@ policy min-layer-cap) :fixnum))))
-             (rmax   (:- (quotient (* u-cap (:- (.@ policy max-layer-cap-ratio-q16) :fixnum)) +elq-q16-one+) :fixnum))
-             (cmax   (fxmin n-experts (fxmax cmin rmax))))
-        (%elq-allocate-caps
-          layer-weights-vec layer-strides-vec total-budget-bytes
-          n-experts top-k cmin cmax)))
+      (if (or (< total-budget-bytes 0)
+              (not (%elq-all-positive-strides? layer-strides-vec)))
+        #f
+        (let* ((nl     (vector-length layer-strides-vec))
+               (sum-st (let lp ((l 0) (s 0))
+                         (if (fx>= l nl) s (lp (fx+ l 1) (+ s (:- (vector-ref layer-strides-vec l) :integer))))))
+               (u-cap  (if (> sum-st 0) (min n-experts (quotient total-budget-bytes sum-st)) 0))
+               (cmin   (fxmax top-k (fxmin (:- u-cap :fixnum) (:- (.@ policy min-layer-cap) :fixnum))))
+               (rmax   (:- (quotient (* u-cap (:- (.@ policy max-layer-cap-ratio-q16) :fixnum)) +elq-q16-one+) :fixnum))
+               (cmax   (fxmin n-experts (fxmax cmin rmax))))
+          (%elq-allocate-caps
+            layer-weights-vec layer-strides-vec total-budget-bytes
+            n-experts top-k cmin cmax))))
 
     (.defmethod (layer-quota-policy-rebalance-admissible?
                   (_policy (prototype PercentageQuotaEnvelopePolicy.))
@@ -438,6 +472,135 @@
       (%elq-select-cross-scope-defaults
         scope-hists fallback-scores default-cap n-experts
         (:- (.@ policy cross-scope-min-support) :fixnum)))))
+
+;; ============================================================================
+;; 4. Revision-Guarded `Std.Protocols.DispatchGuard` Dispatchers (All 8 Generics)
+;; ============================================================================
+
+(def %elq-guard-entropy   (make-clos-revision-guard layer-quota-policy-shannon-entropy-q16$clos-generic))
+(def %elq-guard-weight    (make-clos-revision-guard layer-quota-policy-layer-weight$clos-generic))
+(def %elq-guard-alloc     (make-clos-revision-guard layer-quota-policy-allocate-caps$clos-generic))
+(def %elq-guard-wired     (make-clos-revision-guard layer-quota-policy-wired-bytes$clos-generic))
+(def %elq-guard-shrink    (make-clos-revision-guard layer-quota-policy-shrink-mid-caps$clos-generic))
+(def %elq-guard-rebal     (make-clos-revision-guard layer-quota-policy-rebalance-admissible?$clos-generic))
+(def %elq-guard-defcap    (make-clos-revision-guard layer-quota-policy-default-cap$clos-generic))
+(def %elq-guard-cross     (make-clos-revision-guard layer-quota-policy-select-cross-scope-default-experts$clos-generic))
+
+(def (%elq-default-policy? policy) => :boolean
+  (eq? policy EntropyWeightedLayerQuotaPolicy.))
+
+(def (%elq-base-policy? policy) => :boolean
+  (eq? policy PercentageQuotaEnvelopePolicy.))
+
+(def (layer-quota-policy-shannon-entropy-q16-guarded policy counts-s32)
+  (if (and (or (%elq-default-policy? policy) (%elq-base-policy? policy))
+           (clos-dispatch-guard-coherent? %elq-guard-entropy))
+    (%elq-shannon-entropy-q16 counts-s32)
+    (layer-quota-policy-shannon-entropy-q16 policy counts-s32)))
+
+(def (layer-quota-policy-layer-weight-guarded policy counts-s32 cold-misses)
+  (cond
+    ((and (%elq-default-policy? policy) (clos-dispatch-guard-coherent? %elq-guard-weight))
+     (%elq-layer-weight
+       counts-s32 cold-misses
+       (:- (.@ policy entropy-gamma-q16) :fixnum)
+       (:- (.@ policy cold-miss-boost-q16) :fixnum)))
+    ((and (%elq-base-policy? policy) (clos-dispatch-guard-coherent? %elq-guard-weight))
+     (%elq-layer-weight counts-s32 cold-misses 131072 32768))
+    (else
+     (layer-quota-policy-layer-weight policy counts-s32 cold-misses))))
+
+(def (layer-quota-policy-wired-bytes-guarded policy caps-vec strides-vec)
+  (if (and (or (%elq-default-policy? policy) (%elq-base-policy? policy))
+           (clos-dispatch-guard-coherent? %elq-guard-wired))
+    (%elq-wired-bytes caps-vec strides-vec)
+    (layer-quota-policy-wired-bytes policy caps-vec strides-vec)))
+
+(def (layer-quota-policy-shrink-mid-caps-guarded policy old-caps-vec new-caps-vec)
+  (if (and (or (%elq-default-policy? policy) (%elq-base-policy? policy))
+           (clos-dispatch-guard-coherent? %elq-guard-shrink))
+    (let* ((n (fxmin (vector-length old-caps-vec) (vector-length new-caps-vec)))
+           (v (make-vector n 0)))
+      (do ((i 0 (fx+ i 1))) ((fx>= i n) v)
+        (vector-set! v i (fxmin (:- (vector-ref old-caps-vec i) :fixnum)
+                                (:- (vector-ref new-caps-vec i) :fixnum)))))
+    (layer-quota-policy-shrink-mid-caps policy old-caps-vec new-caps-vec)))
+
+(def (layer-quota-policy-allocate-caps-guarded
+       policy layer-weights-vec layer-strides-vec total-budget-bytes n-experts top-k)
+  (cond
+    ((and (%elq-default-policy? policy) (clos-dispatch-guard-coherent? %elq-guard-alloc))
+     (if (or (< total-budget-bytes 0)
+             (not (%elq-all-positive-strides? layer-strides-vec)))
+       #f
+       (let* ((nl     (vector-length layer-strides-vec))
+              (sum-st (let lp ((l 0) (s 0))
+                        (if (fx>= l nl) s (lp (fx+ l 1) (+ s (:- (vector-ref layer-strides-vec l) :integer))))))
+              (u-cap  (if (> sum-st 0) (min n-experts (quotient total-budget-bytes sum-st)) 0))
+              (cmin   (fxmax top-k (fxmin (:- u-cap :fixnum) (:- (.@ policy min-layer-cap) :fixnum))))
+              (rmax   (:- (quotient (* u-cap (:- (.@ policy max-layer-cap-ratio-q16) :fixnum)) +elq-q16-one+) :fixnum))
+              (cmax   (fxmin n-experts (fxmax cmin rmax))))
+         (%elq-allocate-caps
+           layer-weights-vec layer-strides-vec total-budget-bytes
+           n-experts top-k cmin cmax))))
+    ((and (%elq-base-policy? policy) (clos-dispatch-guard-coherent? %elq-guard-alloc))
+     (let ((nl (vector-length layer-strides-vec)))
+       (if (or (fx<= nl 0) (fx<= top-k 0) (< total-budget-bytes 0)
+               (not (%elq-all-positive-strides? layer-strides-vec)))
+         #f
+         (let* ((sum-st (let lp ((l 0) (s 0))
+                          (if (fx>= l nl) s (lp (fx+ l 1) (+ s (:- (vector-ref layer-strides-vec l) :integer))))))
+                (u-cap  (if (> sum-st 0) (min n-experts (quotient total-budget-bytes sum-st)) 0)))
+           (if (< u-cap top-k)
+             #f
+             (make-vector nl (:- u-cap :fixnum)))))))
+    (else
+     (layer-quota-policy-allocate-caps
+       policy layer-weights-vec layer-strides-vec total-budget-bytes n-experts top-k))))
+
+(def (layer-quota-policy-rebalance-admissible-guarded?
+       policy old-caps-vec new-caps-vec strides-vec
+       total-budget-bytes submit-epoch comp-epoch)
+  (cond
+    ((and (%elq-default-policy? policy) (clos-dispatch-guard-coherent? %elq-guard-rebal))
+     (%elq-rebalance-admissible?
+       old-caps-vec new-caps-vec strides-vec total-budget-bytes submit-epoch comp-epoch
+       (:- (.@ policy rebalance-hysteresis-slots) :fixnum)))
+    ((and (%elq-base-policy? policy) (clos-dispatch-guard-coherent? %elq-guard-rebal))
+     (%elq-rebalance-admissible?
+       old-caps-vec new-caps-vec strides-vec total-budget-bytes submit-epoch comp-epoch 2))
+    (else
+     (layer-quota-policy-rebalance-admissible?
+       policy old-caps-vec new-caps-vec strides-vec total-budget-bytes submit-epoch comp-epoch))))
+
+(def (layer-quota-policy-default-cap-guarded policy layer-cap)
+  (cond
+    ((and (%elq-default-policy? policy) (clos-dispatch-guard-coherent? %elq-guard-defcap))
+     (compute-default-scope-cap
+       (:- layer-cap :fixnum)
+       (:- (.@ policy min-default-slots) :fixnum)
+       (:- (.@ policy default-scope-pct-q16) :fixnum)))
+    ((and (%elq-base-policy? policy) (clos-dispatch-guard-coherent? %elq-guard-defcap))
+     (compute-default-scope-cap
+       (:- layer-cap :fixnum)
+       4
+       (:- (.@ policy default-scope-pct-q16) :fixnum)))
+    (else
+     (layer-quota-policy-default-cap policy layer-cap))))
+
+(def (layer-quota-policy-select-cross-scope-default-experts-guarded
+       policy scope-hists fallback-scores default-cap n-experts)
+  (cond
+    ((and (%elq-default-policy? policy) (clos-dispatch-guard-coherent? %elq-guard-cross))
+     (%elq-select-cross-scope-defaults
+       scope-hists fallback-scores default-cap n-experts
+       (:- (.@ policy cross-scope-min-support) :fixnum)))
+    ((and (%elq-base-policy? policy) (clos-dispatch-guard-coherent? %elq-guard-cross))
+     (%elq-select-cross-scope-defaults
+       scope-hists fallback-scores default-cap n-experts 2))
+    (else
+     (layer-quota-policy-select-cross-scope-default-experts
+       policy scope-hists fallback-scores default-cap n-experts))))
 
 (def (entropy-layer-quota-policy-slot-dependencies
        (policy : :t := EntropyWeightedLayerQuotaPolicy.)) => :list

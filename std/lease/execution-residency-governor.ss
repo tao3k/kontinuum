@@ -25,6 +25,9 @@
         (only-in :clan/poo/object .def .@ .o .call)
         (only-in :clan/poo/mop .defgeneric prototype)
         (only-in :tao3k/kontinuum/std/protocols/objects defmethod/tracked)
+        (only-in :tao3k/kontinuum/std/protocols/dispatch-guard
+                 make-clos-dual-channel-guard
+                 clos-dispatch-guard-coherent?)
         (only-in "slice-residency-governor.ss"
                  slice-residency-state)
         :tao3k/kontinuum/std/contracts/execution-platform-port-capability)
@@ -35,18 +38,20 @@
   ExecutionResidencyPolicy.
   DefaultExecutionResidencyPolicy.
   ;; Tracked CLOS-MOP generic operations
-  exec-residency-mode
-  exec-residency-decode-wave-admit?
-  exec-residency-decode-gamma
-  exec-residency-prewarm-admit?
-  exec-residency-engine-batch-admit?
-  exec-residency-dram-restore-admit?
-  exec-residency-dram-reclaim-admit?
-  exec-residency-mcone-stratum-width
-  exec-residency-think-step-budget
-  exec-residency-ticket-wait-continue?
-  ;; Live state adapter & direct path helpers
+  exec-residency-mode exec-residency-mode$clos-generic
+  exec-residency-decode-wave-admit? exec-residency-decode-wave-admit?$clos-generic
+  exec-residency-decode-gamma exec-residency-decode-gamma$clos-generic
+  exec-residency-prewarm-admit? exec-residency-prewarm-admit?$clos-generic
+  exec-residency-engine-batch-admit? exec-residency-engine-batch-admit?$clos-generic
+  exec-residency-dram-restore-admit? exec-residency-dram-restore-admit?$clos-generic
+  exec-residency-dram-reclaim-admit? exec-residency-dram-reclaim-admit?$clos-generic
+  exec-residency-mcone-stratum-width exec-residency-mcone-stratum-width$clos-generic
+  exec-residency-think-step-budget exec-residency-think-step-budget$clos-generic
+  exec-residency-ticket-wait-continue? exec-residency-ticket-wait-continue?$clos-generic
+  ;; Live state adapter & dual-channel guarded dispatch helpers
   execution-residency-state
+  exec-residency-mode-guarded
+  exec-residency-dram-reclaim-admit-guarded?
   exec-residency-current-decode-wave-admit?
   exec-residency-current-decode-gamma
   exec-residency-current-prewarm-admit?
@@ -220,34 +225,43 @@
     ok?))
 
 ;; ============================================================================
-;; 3. Live Residency State Adapter & Generation-Guarded O(1) Hot-Path Helpers
+;; 3. Live Residency State Adapter & Dual-Channel `Std.Protocols.DispatchGuard`
 ;; ============================================================================
 
-;; Baseline CLOS-MOP generic generations & default policy slot values captured
-;; after initial `defmethod/tracked` registration: any custom policy OR any
-;; dynamic `.defmethod` extension bumps `generation` and transparently falls
-;; back to full CLOS-MOP dispatch.
-(def %er-gen-decode-admit  (:- (.@ (.@ exec-residency-decode-wave-admit?$clos-generic current) generation) :fixnum))
-(def %er-gen-decode-gamma  (:- (.@ (.@ exec-residency-decode-gamma$clos-generic current) generation) :fixnum))
-(def %er-gen-prewarm-admit (:- (.@ (.@ exec-residency-prewarm-admit?$clos-generic current) generation) :fixnum))
-(def %er-gen-engine-admit  (:- (.@ (.@ exec-residency-engine-batch-admit?$clos-generic current) generation) :fixnum))
-(def %er-gen-restore-admit (:- (.@ (.@ exec-residency-dram-restore-admit?$clos-generic current) generation) :fixnum))
-(def %er-gen-mcone-width   (:- (.@ (.@ exec-residency-mcone-stratum-width$clos-generic current) generation) :fixnum))
-(def %er-gen-think-budget  (:- (.@ (.@ exec-residency-think-step-budget$clos-generic current) generation) :fixnum))
-(def %er-gen-wait-continue (:- (.@ (.@ exec-residency-ticket-wait-continue?$clos-generic current) generation) :fixnum))
+;; Dual-channel `(clos-epoch-box-for, object-revision)` guards over all 10
+;; tracked CLOS-MOP generics: any custom policy, `defmethod/tracked`, OR raw
+;; `.defmethod` extension immediately invalidates coherence and falls back to
+;; full CLOS-MOP dispatch.
+(def %er-guard-mode           (make-clos-dual-channel-guard 'exec-residency-mode exec-residency-mode$clos-generic))
+(def %er-guard-decode-admit   (make-clos-dual-channel-guard 'exec-residency-decode-wave-admit? exec-residency-decode-wave-admit?$clos-generic))
+(def %er-guard-decode-gamma   (make-clos-dual-channel-guard 'exec-residency-decode-gamma exec-residency-decode-gamma$clos-generic))
+(def %er-guard-prewarm-admit  (make-clos-dual-channel-guard 'exec-residency-prewarm-admit? exec-residency-prewarm-admit?$clos-generic))
+(def %er-guard-engine-admit   (make-clos-dual-channel-guard 'exec-residency-engine-batch-admit? exec-residency-engine-batch-admit?$clos-generic))
+(def %er-guard-restore-admit  (make-clos-dual-channel-guard 'exec-residency-dram-restore-admit? exec-residency-dram-restore-admit?$clos-generic))
+(def %er-guard-reclaim-admit  (make-clos-dual-channel-guard 'exec-residency-dram-reclaim-admit? exec-residency-dram-reclaim-admit?$clos-generic))
+(def %er-guard-mcone-width    (make-clos-dual-channel-guard 'exec-residency-mcone-stratum-width exec-residency-mcone-stratum-width$clos-generic))
+(def %er-guard-think-budget   (make-clos-dual-channel-guard 'exec-residency-think-step-budget exec-residency-think-step-budget$clos-generic))
+(def %er-guard-wait-continue  (make-clos-dual-channel-guard 'exec-residency-ticket-wait-continue? exec-residency-ticket-wait-continue?$clos-generic))
 
-(def %er-l1-gamma-cap      (:- (.@ DefaultExecutionResidencyPolicy. l1-gamma-cap) :fixnum))
-(def %er-l2-gamma-cap      (:- (.@ DefaultExecutionResidencyPolicy. l2-gamma-cap) :fixnum))
-(def %er-l1-mcone-cap      (:- (.@ DefaultExecutionResidencyPolicy. l1-mcone-width-cap) :fixnum))
-(def %er-l2-mcone-cap      (:- (.@ DefaultExecutionResidencyPolicy. l2-mcone-width-cap) :fixnum))
-(def %er-l3-mcone-cap      (:- (.@ DefaultExecutionResidencyPolicy. l3-mcone-width-cap) :fixnum))
-(def %er-l2-think-floor    (:- (.@ DefaultExecutionResidencyPolicy. l2-think-floor) :fixnum))
-(def %er-l3-think-cap      (:- (.@ DefaultExecutionResidencyPolicy. l3-think-cap) :fixnum))
-(def %er-max-coop-yields   (:- (.@ DefaultExecutionResidencyPolicy. max-coop-yields) :fixnum))
-
-(def (%er-default-fast? pol gf (base-gen : :fixnum)) => :boolean
+(def (%er-default-guarded? pol guard) => :boolean
   (and (eq? pol DefaultExecutionResidencyPolicy.)
-       (fx= (:- (.@ (.@ gf current) generation) :fixnum) base-gen)))
+       (clos-dispatch-guard-coherent? guard)))
+
+(def (exec-residency-mode-guarded pol admit-gpu? mem-admit? plvl zero-gpu?)
+  (if (%er-default-guarded? pol %er-guard-mode)
+    (let ((lvl (%clamp-lvl plvl)))
+      (cond
+        (zero-gpu?                               'zero-gpu-reclaim-bypass)
+        ((or (not admit-gpu?) (not mem-admit?))  'fail-closed-breaker-deny)
+        ((fx>= lvl 2)                            'pressure-contracted-execution)
+        ((fx= lvl 1)                             'platform-bounded-execution)
+        (else                                    'full-platform-execution)))
+    (exec-residency-mode pol admit-gpu? mem-admit? plvl zero-gpu?)))
+
+(def (exec-residency-dram-reclaim-admit-guarded? pol admit-gpu? mem-admit? plvl) => :boolean
+  (if (%er-default-guarded? pol %er-guard-reclaim-admit)
+    (begin (%inc! *exec-res-reclaim-bypasses-b*) #t)
+    (if (exec-residency-dram-reclaim-admit? pol admit-gpu? mem-admit? plvl) #t #f)))
 
 ;; Adapts `slice-residency-state` (`(values admit-gpu? plvl mem-admit?)`)
 ;; into canonical `(values admit-gpu? mem-admit? plvl)`.
@@ -257,7 +271,7 @@
 
 (def (exec-residency-current-decode-wave-admit? (pol DefaultExecutionResidencyPolicy.)) => :boolean
   (let-values (((ag? ma? plvl) (execution-residency-state)))
-    (let ((ok? (if (%er-default-fast? pol exec-residency-decode-wave-admit?$clos-generic %er-gen-decode-admit)
+    (let ((ok? (if (%er-default-guarded? pol %er-guard-decode-admit)
                  (and ag? ma? (fx< (%clamp-lvl plvl) 3))
                  (if (exec-residency-decode-wave-admit? pol ag? ma? plvl) #t #f))))
       (unless ok? (%inc! *exec-res-decode-denials-b*))
@@ -266,21 +280,21 @@
 (def (exec-residency-current-decode-gamma (req-gamma : :fixnum)
                                        (pol DefaultExecutionResidencyPolicy.)) => :fixnum
   (let-values (((ag? ma? plvl) (execution-residency-state)))
-    (if (%er-default-fast? pol exec-residency-decode-gamma$clos-generic %er-gen-decode-gamma)
+    (if (%er-default-guarded? pol %er-guard-decode-gamma)
       (let* ((rg   (fxmax 0 req-gamma))
              (pg   (platform-max-gamma-cap))
              (base (fxmin rg pg))
              (lvl  (%clamp-lvl plvl)))
         (cond
           ((or (not ag?) (not ma?) (fx>= lvl 3)) 0)
-          ((fx= lvl 2) (fxmin base %er-l2-gamma-cap))
-          ((fx= lvl 1) (fxmin base %er-l1-gamma-cap))
+          ((fx= lvl 2) (fxmin base (:- (.@ pol l2-gamma-cap) :fixnum)))
+          ((fx= lvl 1) (fxmin base (:- (.@ pol l1-gamma-cap) :fixnum)))
           (else base)))
       (:- (exec-residency-decode-gamma pol req-gamma ag? ma? plvl) :fixnum))))
 
 (def (exec-residency-current-prewarm-admit? (pol DefaultExecutionResidencyPolicy.)) => :boolean
   (let-values (((ag? ma? plvl) (execution-residency-state)))
-    (let ((ok? (if (%er-default-fast? pol exec-residency-prewarm-admit?$clos-generic %er-gen-prewarm-admit)
+    (let ((ok? (if (%er-default-guarded? pol %er-guard-prewarm-admit)
                  (and ag? ma? (fx< (%clamp-lvl plvl) 2))
                  (if (exec-residency-prewarm-admit? pol ag? ma? plvl) #t #f))))
       (unless ok? (%inc! *exec-res-prewarm-skips-b*))
@@ -288,7 +302,7 @@
 
 (def (exec-residency-current-engine-batch-admit? (pol DefaultExecutionResidencyPolicy.)) => :boolean
   (let-values (((ag? ma? plvl) (execution-residency-state)))
-    (let ((ok? (if (%er-default-fast? pol exec-residency-engine-batch-admit?$clos-generic %er-gen-engine-admit)
+    (let ((ok? (if (%er-default-guarded? pol %er-guard-engine-admit)
                  (and ag? ma? (fx< (%clamp-lvl plvl) 3))
                  (if (exec-residency-engine-batch-admit? pol ag? ma? plvl) #t #f))))
       (unless ok? (%inc! *exec-res-engine-denials-b*))
@@ -296,7 +310,7 @@
 
 (def (exec-residency-current-dram-restore-admit? (pol DefaultExecutionResidencyPolicy.)) => :boolean
   (let-values (((ag? ma? plvl) (execution-residency-state)))
-    (let ((ok? (if (%er-default-fast? pol exec-residency-dram-restore-admit?$clos-generic %er-gen-restore-admit)
+    (let ((ok? (if (%er-default-guarded? pol %er-guard-restore-admit)
                  (and ag? ma? (fx< (%clamp-lvl plvl) 3))
                  (if (exec-residency-dram-restore-admit? pol ag? ma? plvl) #t #f))))
       (unless ok? (%inc! *exec-res-restore-denials-b*))
@@ -305,14 +319,14 @@
 (def (exec-residency-current-mcone-stratum-width (req-width : :fixnum)
                                               (pol DefaultExecutionResidencyPolicy.)) => :fixnum
   (let-values (((ag? ma? plvl) (execution-residency-state)))
-    (let ((w (if (%er-default-fast? pol exec-residency-mcone-stratum-width$clos-generic %er-gen-mcone-width)
+    (let ((w (if (%er-default-guarded? pol %er-guard-mcone-width)
                (let ((rw  (fxmax 0 req-width))
                      (lvl (%clamp-lvl plvl)))
                  (cond
                    ((or (not ag?) (not ma?)) 0)
-                   ((fx>= lvl 3) (fxmin rw %er-l3-mcone-cap))
-                   ((fx= lvl 2)  (fxmin rw %er-l2-mcone-cap))
-                   ((fx= lvl 1)  (fxmin rw %er-l1-mcone-cap))
+                   ((fx>= lvl 3) (fxmin rw (:- (.@ pol l3-mcone-width-cap) :fixnum)))
+                   ((fx= lvl 2)  (fxmin rw (:- (.@ pol l2-mcone-width-cap) :fixnum)))
+                   ((fx= lvl 1)  (fxmin rw (:- (.@ pol l1-mcone-width-cap) :fixnum)))
                    (else rw)))
                (:- (exec-residency-mcone-stratum-width pol req-width ag? ma? plvl) :fixnum))))
       (when (and (fx> req-width 0) (fx= w 0))
@@ -322,13 +336,13 @@
 (def (exec-residency-current-think-step-budget (req-steps : :fixnum)
                                             (pol DefaultExecutionResidencyPolicy.)) => :fixnum
   (let-values (((ag? ma? plvl) (execution-residency-state)))
-    (let ((b (if (%er-default-fast? pol exec-residency-think-step-budget$clos-generic %er-gen-think-budget)
+    (let ((b (if (%er-default-guarded? pol %er-guard-think-budget)
                (let ((rs  (fxmax 0 req-steps))
                      (lvl (%clamp-lvl plvl)))
                  (cond
                    ((or (not ag?) (not ma?)) 0)
-                   ((fx>= lvl 3) (fxmin rs %er-l3-think-cap))
-                   ((fx= lvl 2)  (fxmin rs (fxmax %er-l2-think-floor (fxquotient rs 2))))
+                   ((fx>= lvl 3) (fxmin rs (:- (.@ pol l3-think-cap) :fixnum)))
+                   ((fx= lvl 2)  (fxmin rs (fxmax (:- (.@ pol l2-think-floor) :fixnum) (fxquotient rs 2))))
                    (else rs)))
                (:- (exec-residency-think-step-budget pol req-steps ag? ma? plvl) :fixnum))))
       (when (fx< b req-steps)
@@ -339,10 +353,10 @@
                                                 (max-yields : :fixnum := 0)
                                                 (pol DefaultExecutionResidencyPolicy.)) => :boolean
   (let-values (((ag? ma? plvl) (execution-residency-state)))
-    (let ((ok? (if (%er-default-fast? pol exec-residency-ticket-wait-continue?$clos-generic %er-gen-wait-continue)
+    (let ((ok? (if (%er-default-guarded? pol %er-guard-wait-continue)
                  (let ((cap (if (and (fixnum? max-yields) (fx> max-yields 0))
                               max-yields
-                              %er-max-coop-yields)))
+                              (:- (.@ pol max-coop-yields) :fixnum))))
                    (and ag? ma? (fx< (%clamp-lvl plvl) 3) (fx< yield-count cap)))
                  (if (exec-residency-ticket-wait-continue? pol ag? ma? plvl yield-count max-yields) #t #f))))
       (unless ok? (%inc! *exec-res-wait-aborts-b*))
@@ -450,41 +464,48 @@
                    (lp)))))))))))
 
 ;; Release a generational token back into the free list (100% breaker-immune!).
-;; Verifies and advances `slot-gens` inside the SAME atomic CAS as `free-list`
-;; and `live-bufs`, closing concurrent double-release TOCTOU windows.
+;; Verifies a strictly positive live generation (`tgen > 0 && cur == tgen`) and
+;; clears `slot-gens[sid] := 0` (strict free-slot sentinel) inside the SAME
+;; atomic CAS as `free-list` and `live-bufs`, closing concurrent double-release
+;; and freed-generation forgery TOCTOU windows.
 (def (device-handle-pool-release-buf! (pool : device-handle-pool) (tok : device-handle-token)) => :boolean
   (let ((sid  (device-handle-token-slot-id tok))
         (tgen (device-handle-token-generation tok))
         (sb   (device-handle-pool-state-b pool)))
-    (let lp ()
-      (let* ((st    (atomic-box-ref sb (memory-order acquire)))
-             (sgens (:- (vector-ref st 8) :list))
-             (cur   (%slot-gens-get sgens sid)))
-        (if (not (fx= cur tgen))
-          #f
-          (let* ((nextb (:- (vector-ref st 0) :fixnum))
-                 (flist (vector-ref st 1))
-                 (liveb (:- (vector-ref st 2) :fixnum))
-                 (livew (:- (vector-ref st 3) :fixnum))
-                 (livep (:- (vector-ref st 4) :fixnum))
-                 (gen   (:- (vector-ref st 5) :fixnum))
-                 (recyc (:- (vector-ref st 6) :fixnum))
-                 (den   (:- (vector-ref st 7) :fixnum))
-                 (ng    (fx+ gen 1))
-                 (nxt   (vector nextb
-                                (cons (cons sid (device-handle-token-n-bytes tok)) flist)
-                                (fxmax 0 (fx- liveb 1))
-                                livew livep ng recyc den
-                                (%slot-gens-put sgens sid ng))))
-            (if (eq? (atomic-box-compare-and-swap! sb st nxt (memory-order acquire-release)) st)
-              #t
-              (lp))))))))
+    (if (fx<= tgen 0)
+      #f
+      (let lp ()
+        (let* ((st    (atomic-box-ref sb (memory-order acquire)))
+               (sgens (:- (vector-ref st 8) :list))
+               (cur   (%slot-gens-get sgens sid)))
+          (if (or (fx<= cur 0) (not (fx= cur tgen)))
+            #f
+            (let* ((nextb (:- (vector-ref st 0) :fixnum))
+                   (flist (vector-ref st 1))
+                   (liveb (:- (vector-ref st 2) :fixnum))
+                   (livew (:- (vector-ref st 3) :fixnum))
+                   (livep (:- (vector-ref st 4) :fixnum))
+                   (gen   (:- (vector-ref st 5) :fixnum))
+                   (recyc (:- (vector-ref st 6) :fixnum))
+                   (den   (:- (vector-ref st 7) :fixnum))
+                   (ng    (fx+ gen 1))
+                   (nxt   (vector nextb
+                                  (cons (cons sid (device-handle-token-n-bytes tok)) flist)
+                                  (fxmax 0 (fx- liveb 1))
+                                  livew livep ng recyc den
+                                  (%slot-gens-put sgens sid 0))))
+              (if (eq? (atomic-box-compare-and-swap! sb st nxt (memory-order acquire-release)) st)
+                #t
+                (lp)))))))))
 
 (def (device-handle-pool-valid-token? (pool : device-handle-pool) (tok : device-handle-token)) => :boolean
-  (let* ((st    (atomic-box-ref (device-handle-pool-state-b pool) (memory-order acquire)))
-         (sgens (:- (vector-ref st 8) :list))
-         (cur   (%slot-gens-get sgens (device-handle-token-slot-id tok))))
-    (fx= cur (device-handle-token-generation tok))))
+  (let ((tgen (device-handle-token-generation tok)))
+    (if (fx<= tgen 0)
+      #f
+      (let* ((st    (atomic-box-ref (device-handle-pool-state-b pool) (memory-order acquire)))
+             (sgens (:- (vector-ref st 8) :list))
+             (cur   (%slot-gens-get sgens (device-handle-token-slot-id tok))))
+        (and (fx> cur 0) (fx= cur tgen))))))
 
 (def (device-handle-pool-bind-weight! (pool : device-handle-pool)) => :fixnum
   (if (not (exec-residency-current-decode-wave-admit?))
@@ -539,7 +560,7 @@
   feature-name:        'execution-residency-governor
   policy:              DefaultExecutionResidencyPolicy.
   live-state:          execution-residency-state
-  mode:                exec-residency-mode
+  mode:                exec-residency-mode-guarded
   decode-wave-admit?:  exec-residency-current-decode-wave-admit?
   decode-gamma:        exec-residency-current-decode-gamma
   prewarm-admit?:      exec-residency-current-prewarm-admit?

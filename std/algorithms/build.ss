@@ -153,6 +153,7 @@
         "epistemic-state-algebra"
         "epistemic-sync-governor"
         "epistemic-tlb-slab"
+        "graph-diff-morphism-codec"
         "graph-diff-morphism"
         "interval-pruner"
         "features/interval-pruner/objects"

@@ -21,6 +21,9 @@
         (only-in :clan/poo/object .def .o .@ .+ .call .has? object?)
         (only-in :clan/poo/mop .defgeneric prototype)
         (only-in :tao3k/kontinuum/std/protocols/objects defmethod/tracked)
+        (only-in :tao3k/kontinuum/std/protocols/dispatch-guard
+                 make-clos-dual-channel-guard
+                 clos-dispatch-guard-coherent?)
         (only-in :tao3k/kontinuum/std/contracts/substrate-residency-port-capability
                  make-dispatch-residency-port-capability
                  register-dispatch-residency-port-capability!))
@@ -35,7 +38,8 @@
   DefaultDispatchPolicy.
   DispatchResidencyBase.
   DispatchResidencyPolicy.
-  classify-dispatch-residency-mode
+  classify-dispatch-residency-mode classify-dispatch-residency-mode$clos-generic
+  classify-dispatch-residency-mode-guarded
   dispatch-residency-replay-admissible?
   dispatch-residency-disk-hydrate-admissible?
   dispatch-residency-disk-prefetch-limit
@@ -121,6 +125,23 @@
       ((fx= pl 2) 'conservative-replay)
       ((fx= pl 1) 'pressure-contracted)
       (else 'adaptive-pareto))))
+
+(def %drg-classify-mode-guard
+  (make-clos-dual-channel-guard
+    'classify-dispatch-residency-mode
+    classify-dispatch-residency-mode$clos-generic))
+
+(def (classify-dispatch-residency-mode-guarded policy zero-gpu-bypass? gpu-admit? pressure-level)
+  (if (and (eq? policy DispatchResidencyPolicy.)
+           (clos-dispatch-guard-coherent? %drg-classify-mode-guard))
+    (let ((pl (if (fixnum? pressure-level) (:- pressure-level :fixnum) 0)))
+      (cond
+        (zero-gpu-bypass? 'zero-gpu-bypass)
+        ((or (not gpu-admit?) (fx>= pl 3)) 'fail-closed-deny)
+        ((fx= pl 2) 'conservative-replay)
+        ((fx= pl 1) 'pressure-contracted)
+        (else 'adaptive-pareto)))
+    (classify-dispatch-residency-mode policy zero-gpu-bypass? gpu-admit? pressure-level)))
 
 ;; Checkpoint prefix replay GPU admission (fail-closed under breaker OPEN / critical).
 (def (dispatch-residency-replay-admissible? (admitted? : :boolean)
@@ -249,7 +270,7 @@
   policy-adapts-box:        (make-atomic-fxbox 0)
   classify-mode:
   (lambda (zero-gpu-bypass? gpu-admit? pressure-level)
-    (classify-dispatch-residency-mode
+    (classify-dispatch-residency-mode-guarded
       (.@ self policy) zero-gpu-bypass? gpu-admit? pressure-level))
   record-replay-deny!:
   (lambda ()

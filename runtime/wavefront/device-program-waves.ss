@@ -55,9 +55,7 @@
 (def (%write-compute-rec! tape idx kind pso gx gy gz bx by bz bufs imms)
   (pack-gpu-dispatch-256b! tape idx kind pso gx gy gz bx by bz bufs imms))
 
-;; Pure Lean-bound GDN recurrent replay kernel selector (`recurReplayKernelForWidth` in
-;; `PhaseADeterministicLeverageSafety.lean`): selects register-resident `b1` (`n-acc = 1`)
-;; or `narrow-b` (`2 <= n-acc <= 16`, 4x faster than wide `mg_gdn_recurrence_b`) when `dk = 128`.
+;; Pure Lean-bound GDN recurrent replay kernel selector.
 (def (recur-replay-kernel-kind (n-acc : :fixnum) (dk : :fixnum)
                                (has-b1? : :boolean) (has-narrow? : :boolean)) => :symbol
   (cond
@@ -65,9 +63,7 @@
     ((and (fx>= n-acc 2) (fx<= n-acc 16) (fx= dk 128) has-narrow?) 'narrow-b)
     (else 'wide-b)))
 
-;; Pure Lean-bound Stage-4 concurrent GDN replay gate (`recurReplayStage4ConcurrentAdmissible`
-;; in `PhaseADeterministicLeverageSafety.lean`): admits concurrent Stage-4 dispatches iff a
-;; dedicated disjoint per-layer scratch `y_out` buffer covers `1 <= n-acc <= max-scratch-b`.
+;; Pure Lean-bound Stage-4 concurrent GDN replay gate.
 (def (recur-replay-stage4-concurrent-admissible?
        (n-gdn : :fixnum) (n-acc : :fixnum) (max-scratch-b : :fixnum)
        (has-scratch-buf? : :boolean)) => :boolean
@@ -127,23 +123,21 @@
           (else
            (let* ((y-str (* max-row tgt-b))
                   (tot   (* n-gdn y-str))
-                  (bid   (if (> tot 0) (gpu-prog-alloc-raw-buf! prog tot 1) -1)))
+                  (bid   (if (> tot 0)
+                           (with-catch (lambda (_e) -1) (lambda () (gpu-prog-alloc-raw-buf! prog tot 1)))
+                           -1)))
              (if (< bid 0)
                #f
                (begin
                  (when (>= old-bid 0)
+                   (gpu-prog-drain-pending-commit! prog)
                    (hash-clear! cache)
                    (gpu-prog-free-buf! prog old-bid))
                  (let ((v (vector (bitwise-ior +dev-buf-device+ bid) y-str tgt-b bid)))
                    (hash-put! cache 'recur-y-scratch v)
                    v))))))))))
 
-;; Stage-batched concurrent GDN replay emitter:
-;;   Stage 1 (concurrent, `cmp?` only): all per-layer `qkv` + `ba` row compacts -> 1 barrier
-;;   Stage 2 (concurrent): all `mg_gdn_conv1d_silu_b` across disjoint `(gdn-qkv[gi], conv_state[gi])` -> 1 barrier
-;;   Stage 3 (concurrent): all `mg_gdn_l2norm_qk_b` across disjoint `gdn-qkv[gi]` -> 1 barrier
-;;   Stage 4 (concurrent when `y-scratch` covers `n-acc`, else serial): all `mg_gdn_recurrence_{b1,narrow_b,b}`
-;;           with per-layer disjoint `y_out` slices (`0` WAW hazard, `0-ULP` identical `S_state`).
+;; Stage-batched concurrent GDN replay emitter (Stages 1..4).
 (def (%emit-gdn-stage-batched-replay!
        tape nd0 gdn-conv-ops gdn-l2-ops gdn-rec-ops
        gdn-qkv gdn-ba plan-b n-acc cmp?
@@ -255,15 +249,27 @@
      (gpu-prog-ensure-batch-capacity! prog n)
      (%ensure-recur-scanned! prog)
      (set! (gpu-program-wave-t0-ms prog) (%now-ms))
-     (when (gpu-program-has-moe? prog)
-       (let* ((mh   (%prog-max-moe-h prog))
-              (need (* n 8 mh 4)))
-         (when (> need (gpu-program-moe-tmp-bytes prog))
-           (let ((old (gpu-program-moe-tmp-buf prog))
-                 (nb  (gpu-prog-alloc-raw-buf! prog need 1)))
-             (set! (gpu-program-moe-tmp-buf prog) nb)
-             (set! (gpu-program-moe-tmp-bytes prog) need)
-             (when (>= old 0) (gpu-prog-free-buf! prog old))))))
+     (let ((moe-ok?
+            (if (gpu-program-has-moe? prog)
+              (let* ((mh   (%prog-max-moe-h prog))
+                     (need (* n 8 mh 4)))
+                (if (> need (gpu-program-moe-tmp-bytes prog))
+                  (let ((old (gpu-program-moe-tmp-buf prog))
+                        (nb  (with-catch (lambda (_e) -1) (lambda () (gpu-prog-alloc-raw-buf! prog need 1)))))
+                    (if (< nb 0)
+                      #f
+                      (begin
+                        (when (>= old 0)
+                          (gpu-prog-drain-pending-commit! prog)
+                          (gpu-prog-free-buf! prog old))
+                        (set! (gpu-program-moe-tmp-buf prog) nb)
+                        (set! (gpu-program-moe-tmp-bytes prog) need)
+                        #t)))
+                  #t))
+              #t)))
+       (if (not moe-ok?)
+         -6
+         (begin
      (let ((pbuf (%active-plan-buf prog)))
        (if plan-u8-opt
          (begin
@@ -339,7 +345,7 @@
                                 nv)))))
            (ple-gather-batch! (gpu-program-store prog) ple toks-s32 n out-f stride-f)
            (gpu-prog-write-f32! prog tbuf 0 out-f (* n stride-f)))))
-     0)))
+     0))))))
 
 (def (gpu-prog-end-wave! prog n run-lmhead advance-pos out-next-s32 meta4-u32)
   (if (<= n 0)
@@ -586,10 +592,7 @@
                                         (let ((e (car xs)))
                                           (if (and ro? (vector-ref e 2)) (lp (cdr xs) acc) (lp (cdr xs) (cons e acc))))))
                                     '()))
-                         ;; Fused 1-CB open-span snapshot (`do-snap? = #t` with `ro? = #t`):
-                         ;; verify left GDN `live` untouched at `pos0`, so prepending GDN `live -> snap`
-                         ;; blits into the SAME coalesced `MTLBlitCommandEncoder` eliminates the separate
-                         ;; pre-wave `gpu-prog-recur-snapshot!` Metal CB (`3 CB -> 2 CB`, `0-ULP` rewind!).
+                         ;; Fused 1-CB open-span snapshot (`do-snap? = #t` with `ro? = #t`).
                          (spairs  (if do-snap?
                                     (let lp ((xs (gpu-program-recur-entries prog)) (acc '()))
                                       (if (null? xs) (reverse acc)

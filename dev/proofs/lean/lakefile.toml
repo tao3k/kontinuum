@@ -63,6 +63,7 @@ roots = [
   "BeyondTransformerEdvm.DomainEquivalenceOracle.RooflineAndShannon",
   "BeyondTransformerEdvm.PendingCommitSagaDraftArbiterAndResidencyGovernanceLaw",
   "BeyondTransformerEdvm.EpochQuorumMonotonicitySessionCacheAndTieringDispatchLaw",
+  "BeyondTransformerEdvm.HandlePoolLivenessScratchSagaAndEntropyQuotaLaw",
   "BeyondTransformerEdvm.UnifiedLoopGraphEpistemicEvolutionLaw.Core",
   "BeyondTransformerEdvm.UnifiedLoopGraphEpistemicEvolutionLaw.BusinessProtocols",
   "BeyondTransformerEdvm.UnifiedLoopGraphEpistemicEvolutionLaw.SupplyChainAudit",
