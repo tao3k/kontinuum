@@ -199,6 +199,7 @@
         "features/suffix-automaton/objects"
         "tool-effect-and-causal-handoff"
         "turn-quiescent-config-governor"
+        "wave-execution-governor-serving-policy"
         "wave-execution-governor-policy"
         "serve-startup-budget-policy"
         "cold-boot-and-mmap-prefill-policy"

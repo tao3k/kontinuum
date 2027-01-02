@@ -46,6 +46,7 @@
         "stratum-prefix-gdn-keyframe-closure"
         "slab-residency-core-laws"
         "slab-residency-single-cb-closure"
+        "host-uma-process-lease-ledger"
         "host-uma-process-lease"
         "residency-headroom"
         "memory-floor-reclaim"
