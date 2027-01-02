@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "std-substrate-platform-port-cap-safety",
+  "description": "Adversarial trace attempting non-positive generation install or mistyped slice override in hermetic ports world",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "sliceCount": 8,
+        "badGenOrWrongCapAdmitted": false,
+        "portCapSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_bad_gen_or_wrong_cap",
+      "state": {
+        "sliceCount": 8,
+        "badGenOrWrongCapAdmitted": true,
+        "portCapSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

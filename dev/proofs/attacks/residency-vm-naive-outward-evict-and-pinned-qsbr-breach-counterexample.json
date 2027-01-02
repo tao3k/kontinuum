@@ -1,0 +1,31 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "residency-vm",
+  "kind": "optimization-refinement",
+  "property": "naive-outward-eviction-and-unpinned-qsbr-skip-preserve-vm-residency-safety",
+  "witness": {
+    "offset": 100,
+    "byteLen": 40000,
+    "pageSize": 16384,
+    "cpuSafeEpoch": 4,
+    "gpuFenceEpoch": 6,
+    "retireEpoch": 5,
+    "tlbMib": 9,
+    "latticeMib": 6,
+    "coreMib": 12,
+    "chipSlcMib": 32
+  },
+  "expected": {
+    "pinnedEvictAdmitted": false,
+    "staleQsbrEvictAdmitted": false,
+    "slcWithinQuota": false
+  },
+  "actual": {
+    "naiveOutwardEvictAllowed": true,
+    "naiveSlcTotalMib": 27
+  },
+  "provenance": {
+    "leanModule": "Kontinuum.VmResidencyZeroLegacySafety",
+    "leanTheorem": "residency_vm_naive_outward_evict_and_pinned_qsbr_breach_refuted"
+  }
+}

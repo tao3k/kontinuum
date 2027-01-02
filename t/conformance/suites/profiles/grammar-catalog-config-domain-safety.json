@@ -1,0 +1,36 @@
+{
+  "name": "grammar-catalog-config-domain-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/grammar_catalog_config_domain_safety_spec.qnt",
+  "main": "grammar_catalog_config_domain_safety_spec",
+  "sources": [
+    "profiles/config/grammar-catalog.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeCatalog' = if (rejectedCount < 0) true else unsafeCatalog,",
+    "mutant": "unsafeCatalog' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "bounded-lr-and-promotion-firewall-corner",
+      "predicate": "validatedCount >= 2 and rejectedCount >= 2 and maxLrStates >= 16 and maxProductions >= 8",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-traversal-id-or-r1-firewall-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "traversal-profile-id-or-unverified-r1-promotion-bypass",
+      "traceFile": "dev/proofs/attacks/grammar-catalog-config-domain-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

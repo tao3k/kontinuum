@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "runtime-emmu-graceful-drain-checkpoint-safety",
+  "description": "Adversarial trace attempting negative-epoch or forged-seal handoff ticket admission",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "drainStateCount": 4,
+        "negEpochOrForgedSealAdmitted": false,
+        "drainCheckpointSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_neg_epoch_or_forged_seal",
+      "state": {
+        "drainStateCount": 4,
+        "negEpochOrForgedSealAdmitted": true,
+        "drainCheckpointSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

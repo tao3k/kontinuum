@@ -1,0 +1,29 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "stateCode": 1,
+        "degreeLow": 2,
+        "degreeD": 4,
+        "degreeHigh": 6,
+        "maxPhysMb": 512,
+        "allowDefedImport": false,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_defed_leak_or_bad_id",
+      "state": {
+        "stateCode": 0,
+        "degreeLow": 6,
+        "degreeD": 3,
+        "degreeHigh": 2,
+        "maxPhysMb": 0,
+        "allowDefedImport": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "host-uma-weight-profile",
+  "kind": "theoretical-bound",
+  "property": "naive-spoof-and-packed-mtl-preserve-sparse-moe-working-set-bound",
+  "witness": {
+    "fileMib": 13771,
+    "kvScratchMib": 640,
+    "spoofExperts": 100000,
+    "spoofUsed": 1,
+    "gemmaExperts": 128,
+    "gemmaUsed": 8
+  },
+  "expected": {
+    "spoofActiveWsMib": 4083,
+    "packedMtlActiveWsMib": 14411,
+    "nonMmapActiveWsMib": 14411,
+    "gemmaSlicedActiveWsMib": 4901
+  },
+  "actual": {
+    "spoofActiveWsMib": 2707,
+    "packedMtlActiveWsMib": 4901,
+    "nonMmapActiveWsMib": 4901,
+    "gemmaSlicedActiveWsMib": 1500
+  }
+}

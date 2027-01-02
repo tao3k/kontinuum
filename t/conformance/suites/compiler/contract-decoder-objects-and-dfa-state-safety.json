@@ -1,0 +1,36 @@
+{
+  "name": "contract-decoder-objects-and-dfa-state-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/contract_decoder_objects_and_dfa_state_safety_spec.qnt",
+  "main": "contract_decoder_objects_and_dfa_state_safety_spec",
+  "sources": [
+    "compiler/contract-decoder/objects.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (totalCost + costDelta > budgetLimit) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "contract-decoder-lr-mask-and-dependent-plan-corner",
+      "predicate": "stepCount >= 3 and totalCost >= 60 and totalCost <= budgetLimit and backtracks >= 1 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-empty-step-or-budget-overflow-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "empty-step-duplicate-name-or-budget-overflow-bypass",
+      "traceFile": "dev/proofs/attacks/contract-decoder-objects-and-dfa-state-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

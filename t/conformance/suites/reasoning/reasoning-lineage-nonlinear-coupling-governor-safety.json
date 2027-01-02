@@ -1,0 +1,36 @@
+{
+  "name": "reasoning-lineage-nonlinear-coupling-governor-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/reasoning_lineage_nonlinear_coupling_governor_safety_spec.qnt",
+  "main": "reasoning_lineage_nonlinear_coupling_governor_safety_spec",
+  "sources": [
+    "reasoning/lineage/nonlinear-coupling-governor.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = (unsafeObserved or false),",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "axiom-rehab-xor-canyon-and-lyapunov-corner",
+      "predicate": "axiomVersion >= 3 and rehabilitatedCount >= 2 and staleBanLeaks == 0 and not(domainAliasBypass) and contractSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-stale-ban-leak-or-domain-alias",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "stale-ban-leak-or-domain-alias-bypass",
+      "traceFile": "dev/proofs/attacks/reasoning-lineage-nonlinear-coupling-governor-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

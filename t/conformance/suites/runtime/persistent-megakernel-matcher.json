@@ -1,0 +1,36 @@
+{
+  "name": "persistent-megakernel-matcher",
+  "extends": [
+    "native-gxtest",
+    "trace-jit-spec",
+    "dom-bound",
+    "counterexample-replay"
+  ],
+  "main": "persistent_megakernel_lowering",
+  "sources": [
+    "runtime/wavefront/persistent-megakernel-matcher.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Runtime/persistent-megakernel-matcher-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "persistent-megakernel-matcher-collapse-corner",
+      "predicate": "lastOpsCollapsed >= 3 and lastDispatchesEmitted == 1 and occupancyViolationCount == 0",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "persistent-megakernel-matcher-master-safety",
+      "predicate": "invAll",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "persistent-megakernel-matcher-naive-unaligned-and-live-ydown"
+    }
+  ]
+}

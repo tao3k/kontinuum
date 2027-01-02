@@ -1,0 +1,41 @@
+{
+  "name": "reversible-epistemic-continuation",
+  "extends": [
+    "native-gxtest",
+    "dom-alg",
+    "dom-bound",
+    "witness-replay"
+  ],
+  "main": "reversible_epistemic_continuation_spec",
+  "sources": [
+    "std/algorithms/reversible-epistemic-continuation.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/std-wave-eighteen-reversible-continuation-and-fast-collapse-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "cone-rewind-corner",
+      "predicate": "coneRewinds >= 1",
+      "mode": "reach"
+    },
+    {
+      "name": "reversible-continuation-safety",
+      "predicate": "invAllSafety"
+    },
+    {
+      "name": "multi-cone-rewind-stress",
+      "predicate": "coneRewinds >= 2 and causalEpoch >= 3",
+      "mode": "reach",
+      "maxSamples": 800,
+      "maxSteps": 30,
+      "tier": "exploratory"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "reversible-cone-rewind-vs-full-recompute-cost",
+      "traceFile": "dev/proofs/attacks/reversible-cone-rewind-cost-counterexample.json"
+    }
+  ]
+}

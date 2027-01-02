@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "capacity": 4,
+        "usedSlots": 1,
+        "slotCount": 0,
+        "slotSum": 0,
+        "u60Max": 1000000,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_u60_wrap_or_bad_init",
+      "state": {
+        "capacity": 0,
+        "usedSlots": 5,
+        "slotCount": 1000001,
+        "slotSum": -1,
+        "u60Max": 1000000,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

@@ -3,9 +3,13 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 (import (only-in :clan/poo/object .def .o)
+        :tao3k/kontinuum/compiler/abi/interface-macro
         "types.ss"
+        "objects.ss"
         (prefix-in "objects.ss" impl.))
-(export AscentScheduler)
+(export AscentScheduler
+        (import: "types.ss")
+        (import: "objects.ss"))
 
 (.def AscentScheduler
   identity: 'ascent-scheduler
@@ -17,10 +21,11 @@
   (.o admissions: (.o)
       scope-contract: AscentSchedulerScopeType
       exports:
-      (.o create-ascent-scheduler: impl.create-ascent-scheduler
-          scheduler-update!: impl.scheduler-update!
-          scheduler-query-plan: impl.scheduler-query-plan
-          scheduler-query-invalidated: impl.scheduler-query-invalidated
-          scheduler-query-wave-formation: impl.scheduler-query-wave-formation
-          benchmark-ascent-incremental-ticks: impl.benchmark-ascent-incremental-ticks))
+      (export-impl-slots impl.
+        create-ascent-scheduler
+        scheduler-update!
+        scheduler-query-plan
+        scheduler-query-invalidated
+        scheduler-query-wave-formation
+        benchmark-ascent-incremental-ticks))
   features: (.o))

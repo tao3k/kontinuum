@@ -1,0 +1,14 @@
+{
+  "name": "lineage-pool-coherency",
+  "extends": "quint-itf-conformance",
+  "main": "lineage_pool_coherency_spec",
+  "sources": [
+    "std/algorithms/lineage-pool-core.ss",
+    "std/algorithms/lineage-pool.ss",
+    "std/algorithms/lineage-pool-session.ss"
+  ],
+  "fault": {
+    "anchor": "closeWins' = closeWins + 1,",
+    "mutant": "closeWins' = closeWins + 2,"
+  }
+}

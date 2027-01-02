@@ -1,0 +1,33 @@
+{
+  "name": "margin-certified-depth-exit",
+  "extends": [
+    "native-gxtest",
+    "dom-bound",
+    "dom-opt",
+    "witness-replay"
+  ],
+  "main": "margin_certified_depth_adaptive_exit_spec",
+  "sources": [
+    "std/algorithms/margin-certified-depth-exit.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/std-wave-twentysix-margin-certified-depth-exit-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "early-exit-savings-corner",
+      "predicate": "earlyExitTokens >= 1",
+      "mode": "reach"
+    },
+    {
+      "name": "zero-argmax-flip-safety",
+      "predicate": "invAllSafety"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "mcde-naive-uncertified-early-exit",
+      "traceFile": "dev/proofs/attacks/mcde-uncertified-early-exit-counterexample.json"
+    }
+  ]
+}

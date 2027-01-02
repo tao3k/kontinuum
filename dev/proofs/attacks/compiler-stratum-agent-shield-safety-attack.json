@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "compiler-stratum-agent-shield-safety",
+  "description": "Adversarial trace attempting out-of-bounds or non-monotonic stratum offsets in agent shield receipts",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "volatileTagCount": 7,
+        "oobOrNonMonoOffAdmitted": false,
+        "agentShieldSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_oob_or_nonmono_off",
+      "state": {
+        "volatileTagCount": 7,
+        "oobOrNonMonoOffAdmitted": true,
+        "agentShieldSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

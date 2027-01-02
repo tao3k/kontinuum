@@ -1,0 +1,23 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "execution-residency-governor",
+  "kind": "optimization-refinement",
+  "property": "naive-unguarded-exec-admit-under-high-pressure-and-stale-token-release",
+  "leanTheorem": "Kontinuum.ExecutionResidencyGovernorSafety.exec_unguarded_high_pressure_and_stale_release_refuted_constructively",
+  "witness": {
+    "highPressureLevel": 3,
+    "prewarmDenyLevel": 2,
+    "bufBytes": 4096
+  },
+  "expected": {
+    "decodeAdmittedAtL3": false,
+    "prewarmAdmittedAtL2": false,
+    "reclaimAlwaysAdmitted": true,
+    "staleDoubleReleaseAdmitted": false
+  },
+  "actual": {
+    "naiveDecodeAdmittedAtL3": true,
+    "naivePrewarmAdmittedAtL2": true,
+    "naiveStaleDoubleReleaseAdmitted": true
+  }
+}

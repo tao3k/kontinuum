@@ -1,0 +1,34 @@
+{
+  "name": "emmu-streaming-fabric-codec",
+  "extends": [
+    "native-gxtest",
+    "dom-alg",
+    "dom-bound",
+    "witness-replay"
+  ],
+  "main": "emmu_federated_fabric_spec",
+  "sources": [
+    "std/algorithms/epistemic-fabric-codec.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/algorithms/epistemic-fabric-codec-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "emmu-federated-fabric-park-and-cow-corner",
+      "predicate": "cowBranchReclaimed and leaseCloseCount == 1 and invAll",
+      "mode": "reach",
+      "maxSamples": 800,
+      "maxSteps": 30
+    },
+    {
+      "name": "emmu-federated-fabric-master-safety",
+      "predicate": "invAll"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "fabric-codec-cyclic-parent-and-tampered-mac-counterexample"
+    }
+  ]
+}

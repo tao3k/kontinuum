@@ -12,10 +12,10 @@ import subprocess
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--smp-gxi", required=True)
+    parser.add_argument("--toolchain-gxi", required=True)
     parser.add_argument("--semantic-gerbil", default="gerbil")
     parser.add_argument("--semantic-loadpath", required=True)
-    parser.add_argument("--native-loadpath", help="Run the positive-mask experiment with these SMP FFI modules")
+    parser.add_argument("--native-loadpath", help="Run the positive-mask experiment with these native FFI modules")
     parser.add_argument("--base-url", help="Exclusive Kontinuum server for the one-token quote-choice experiment")
     parser.add_argument("--metal-trace", type=Path, help="AUDIT_GPU log from that server")
     args = parser.parse_args()
@@ -27,23 +27,23 @@ def main():
         replay.prepare()
     here = Path(__file__).resolve().parent
     with subprocess.Popen(
-        [args.smp_gxi, "-:p2,max-heap=2G,debug=q", str(here / "resume.ss")],
+        [args.toolchain_gxi, "-:p2,max-heap=2G,debug=q", str(here / "resume.ss")],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
-    ) as smp:
+    ) as runtime_proc:
         try:
-            if not select.select([smp.stdout], [], [], 60)[0]:
+            if not select.select([runtime_proc.stdout], [], [], 60)[0]:
                 raise TimeoutError("actor did not publish a fact")
-            event = smp.stdout.readline()
+            event = runtime_proc.stdout.readline()
             if not event:
-                raise RuntimeError("SMP runtime closed before publishing")
+                raise RuntimeError("actor runtime closed before publishing")
             decision = subprocess.run(
                 [args.semantic_gerbil, "-:max-heap=2G,debug=q", str(here / "select.ss")],
                 input=event, stdout=subprocess.PIPE, text=True, check=True, timeout=120,
                 env=dict(os.environ, GERBIL_LOADPATH=args.semantic_loadpath),
             ).stdout
-            receipt, _ = smp.communicate(decision, timeout=60)
-            if smp.returncode:
-                raise RuntimeError(f"SMP runtime exited with status {smp.returncode}")
+            receipt, _ = runtime_proc.communicate(decision, timeout=60)
+            if runtime_proc.returncode:
+                raise RuntimeError(f"actor runtime exited with status {runtime_proc.returncode}")
             print(event + decision + receipt, end="")
             outcome = json.loads(receipt.splitlines()[-1])
             if args.base_url:
@@ -51,13 +51,13 @@ def main():
             if args.native_loadpath:
                 ids = " ".join(str(int(i)) for i in outcome["resumed"])
                 pairs = " ".join(f"({int(b)} {int(q)})" for b, q in outcome["eligible"])
-                subprocess.run([args.smp_gxi, "-:p2,max-heap=2G,debug=q", str(here / "native.ss")],
+                subprocess.run([args.toolchain_gxi, "-:p2,max-heap=2G,debug=q", str(here / "native.ss")],
                                input=f"(({ids}) ({pairs}))\n", text=True, check=True, timeout=120,
                                env=dict(os.environ, GERBIL_LOADPATH=args.native_loadpath))
         finally:
-            if smp.poll() is None:
-                smp.kill()
-                smp.wait()
+            if runtime_proc.poll() is None:
+                runtime_proc.kill()
+                runtime_proc.wait()
 
 
 if __name__ == "__main__":

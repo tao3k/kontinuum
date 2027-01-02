@@ -1,0 +1,36 @@
+{
+  "name": "models-mla-moe-geometry-and-routing-types-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/models_mla_moe_geometry_and_routing_types_safety_spec.qnt",
+  "main": "models_mla_moe_geometry_and_routing_types_safety_spec",
+  "sources": [
+    "models/mla-moe/types.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (kv <= 0 or rope <= 0 or rope % 2 != 0 or topk == 1 or topk < 0 or e <= 0 or k < 1 or k > e) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "dsa-sparse-moe-corner",
+      "predicate": "cfgIdx == 2 and kvLoraRank == 768 and qkRopeDim == 128 and sparseTopk == 16 and nExperts == 256 and kPerTok == 8 and routingKind == 1 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-odd-rope-or-bad-k",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "odd-rope-or-bad-k",
+      "traceFile": "dev/proofs/attacks/models-mla-moe-geometry-and-routing-types-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

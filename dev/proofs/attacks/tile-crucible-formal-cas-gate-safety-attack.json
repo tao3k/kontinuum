@@ -1,0 +1,44 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "tile-crucible-formal-cas-gate-safety",
+  "name": "path-traversal-duplicate-node-or-empty-proofs-bypass",
+  "depth": 2,
+  "initial": {
+    "totalUnits": 2,
+    "l1Hits": 0,
+    "l2Hits": 0,
+    "executedUnits": 2,
+    "duplicateIds": 0,
+    "pathTraversalBlocked": true,
+    "premiseOk": true,
+    "unsafeObserved": false
+  },
+  "steps": [
+    {
+      "action": "evaluateCasGate",
+      "state": {
+        "totalUnits": 2,
+        "l1Hits": 1,
+        "l2Hits": 1,
+        "executedUnits": 0,
+        "duplicateIds": 0,
+        "pathTraversalBlocked": true,
+        "premiseOk": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "buggy_cas_traversal_or_dup_node",
+      "state": {
+        "totalUnits": 2,
+        "l1Hits": 2,
+        "l2Hits": 1,
+        "executedUnits": 0,
+        "duplicateIds": 1,
+        "pathTraversalBlocked": false,
+        "premiseOk": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

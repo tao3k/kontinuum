@@ -1,0 +1,36 @@
+{
+  "name": "std-cache-domains-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/std_cache_domains_safety_spec.qnt",
+  "main": "std_cache_domains_safety_spec",
+  "sources": [
+    "std/cache/domains.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (cap <= 0 or ttl < 0 or pk < 1 or pk > 3) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "preintern-syms-and-domain-corner",
+      "predicate": "capacity == 128 and ttlMs == 5000 and prefixKind == 3 and metricCount == 7 and domainsSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-bad-prefix-or-cap",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "bad-prefix-or-cap",
+      "traceFile": "dev/proofs/attacks/std-cache-domains-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

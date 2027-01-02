@@ -1,0 +1,35 @@
+{
+  "name": "quant-codecs",
+  "extends": [
+    "native-gxtest",
+    "dom-opt",
+    "dom-bound",
+    "witness-replay"
+  ],
+  "main": "dtype_traits_quant_safety",
+  "spec": "dev/proofs/quint/dtype-traits-quant-safety/dtype_traits_quant_safety.qnt",
+  "sources": [
+    "std/algorithms/quant-codecs.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/algorithms/quant-codecs-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "dtype-traits-quant-multistep-corner",
+      "predicate": "stepCount > 5 and invAll",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "dtype-traits-quant-master-safety",
+      "predicate": "invAll"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "quant-codecs-naive-nan-overflow-and-unclamped-e8m0-counterexample"
+    }
+  ]
+}

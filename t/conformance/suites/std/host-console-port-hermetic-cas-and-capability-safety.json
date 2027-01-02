@@ -1,0 +1,36 @@
+{
+  "name": "host-console-port-hermetic-cas-and-capability-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/host_console_port_hermetic_cas_and_capability_safety_spec.qnt",
+  "main": "host_console_port_hermetic_cas_and_capability_safety_spec",
+  "sources": [
+    "std/contracts/host-console-port-capability.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (so < 0 or se < 0 or sr < 0 or nd < 0 or nd > 2) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "host-console-nested-hermetic-cas-and-stdin-eof-corner",
+      "predicate": "hermeticActive and stdoutWrites == 2 and stderrWrites == 2 and stdinRemaining == 0 and nestedDepth == 2 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-unregistered-id-nonproc-handler-or-posix-hermetic-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "unregistered-console-id-nonproc-handler-or-bad-stdin-bypass",
+      "traceFile": "dev/proofs/attacks/host-console-port-hermetic-cas-and-capability-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

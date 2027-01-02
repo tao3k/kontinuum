@@ -1,0 +1,36 @@
+{
+  "name": "runtime-emmu-audit-chain-policy-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/runtime_emmu_audit_chain_policy_safety_spec.qnt",
+  "main": "runtime_emmu_audit_chain_policy_safety_spec",
+  "sources": [
+    "runtime/emmu-kv/audit-chain-policy-reload.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "events-6-and-chain-corner",
+      "predicate": "eventKindCount == 6 and not(tamperOrStaleEpochAdmitted) and auditPolicySealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-tamper-or-stale-epoch",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "tamper-or-stale-epoch",
+      "traceFile": "dev/proofs/attacks/runtime-emmu-audit-chain-policy-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

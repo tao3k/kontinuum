@@ -1,0 +1,33 @@
+{
+  "name": "epistemic-gain-calibration-governor",
+  "extends": [
+    "native-gxtest",
+    "dom-opt",
+    "dom-bound",
+    "witness-replay"
+  ],
+  "spec": "dev/proofs/quint/epistemic_regime_calibration_and_bandit_spec.qnt",
+  "main": "epistemic_regime_calibration_and_bandit_spec",
+  "sources": [
+    "std/algorithms/epistemic-governor.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/algorithms/epistemic-governor-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "epistemic-regime-hot-jit-and-disjoint-edit-corner",
+      "predicate": "seenCount >= 3 and slcTries >= 1 and disjointEditsPreserved >= 1",
+      "mode": "reach"
+    },
+    {
+      "name": "epistemic-regime-calibration-master-safety",
+      "predicate": "invAllSafety"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "epistemic-governor-negative-roi-and-double-tax-counterexample"
+    }
+  ]
+}

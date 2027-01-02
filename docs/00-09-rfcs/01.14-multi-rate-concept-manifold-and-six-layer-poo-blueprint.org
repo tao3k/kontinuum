@@ -1,0 +1,109 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 01.14 RFC-0014: Multi-Rate Dynamic Concept Manifold, Exact Vocabulary Quotient & Six-Layer POO Blueprint
+#+PROPERTY: header-args :eval never-export
+#+startup: overview
+#+PROPERTY: ARTIFACT_CLASS rfc
+
+* 01.14 RFC-0014: Multi-Rate Dynamic Concept Manifold, Exact Vocabulary Quotient & Six-Layer POO Blueprint :rfc:sdd:
+:PROPERTIES:
+:ID: kont-rfc-0014
+:CUSTOM_ID: jd-01-14
+:JD_AREA: 00-09
+:JD_ID: 01.14
+:CONTRACT_REF: kontinuum.rfc.v1
+:ARTIFACT_KIND: rfc
+:PROPERTY_SCHEMA: kontinuum.sdd.rfc.v1
+:SDD_KIND: capability
+:SDD_STATUS: review
+:SDD_VIEWPOINT: compiler
+:SDD_PARENT: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+:SYSML_PACKAGE: KontinuumBeyondTransformerEdvm
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/BeyondTransformerEdvm/MultiRateConceptManifoldAndVocabQuotient.lean
+:QUINT_SPEC: dev/proofs/quint/beyond_transformer_evm_concept_spec.qnt
+:END:
+
+:RELATIONS:
+- UPSTREAM_INDEX :: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+- UPSTREAM_QUOTIENT_RFC :: [[id:kont-rfc-0005][01.05 RFC-0005 Four-Dimensional MIMO Megakernel & Quotient Rate-Distortion]]
+- PEER_EVM_RFC :: [[id:kont-rfc-0013][01.13 RFC-0013 Epistemic Virtual Memory & Spectral-Graph Page Table (SGPT)]]
+- SIX_LAYER_ARCH :: [[file:../30-39-architecture/31.01-six-layer-pure-scheme-and-poo-mop-foundation.org::#jd-31-01][31.01 Six-Layer Pure-Scheme Decoupled Foundation & POO/MOP Algebra]]
+- DYNAMIC_CONFIG_SPEC :: [[file:../40-49-specs/44.01-dynamic-config-poo-profiles-and-boot-plan.org::#jd-44-01][44.01 Four-Layer DynamicConfig & Live POO Profile Evolution]]
+- SYSML_CONTRACT :: [[file:../../dev/sysml/compiler/structural-context/beyond-transformer-edvm-constitution.sysml::KontinuumBeyondTransformerEdvm][KontinuumBeyondTransformerEdvm]]
+- LEAN_CONCEPT_SPAN_THEOREM :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/MultiRateConceptManifoldAndVocabQuotient.lean::certified_zero_entropy_span_coalescing_exact_and_dominant][certified_zero_entropy_span_coalescing_exact_and_dominant]]
+- LEAN_VOCAB_QUOTIENT_THEOREM :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/MultiRateConceptManifoldAndVocabQuotient.lean::vocab_quotient_maxwell_demon_exact_argmax][vocab_quotient_maxwell_demon_exact_argmax]]
+- LEAN_POO_RANK_THEOREM :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/SixLayerPooContractAndDynamicEnvelope.lean::edvm_six_layer_graph_strictly_ranked][edvm_six_layer_graph_strictly_ranked]]
+- LEAN_POO_MRO_THEOREM :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/SixLayerPooContractAndDynamicEnvelope.lean::edvm_mixin_mro_unique_and_order_preserving][edvm_mixin_mro_unique_and_order_preserving]]
+:END:
+
+Establishes the cross-stack synthesis of *Breaking the Rigid Subword Token Clock & `262K` LM-Head Bandwidth Wall Without Retraining* and the *Six-Layer Pure-Scheme POO/C4 Architectural Blueprint & Zero-Hardcoding Dynamic Envelope* for `Runtime.Edvm`.
+
+** 01.14.10 Core Thesis: Multi-Rate Concept Clocks and Zero-Hardcoding POO/C4 Runtime Contracts
+:PROPERTIES:
+:CUSTOM_ID: jd-01-14-10
+:END:
+
+#+begin_invariant
+Inference over frozen-weight large-vocabulary models MUST decouple compute frequency from static subword tokenization—coalescing DFA-certified zero-entropy spans ($m \ge 2, H_{\text{cond}} = 0$) into a single `1-CB` `M-Cone` sweep with **0 LM-Head DRAM reads** and projecting open-vocabulary steps via **Hierarchical Vocabulary Quotient + Maxwell's Demon cold-tail upper bound** (`0-ULP` exact argmax)—while governing all runtime mixins through a strictly ranked 6-layer pure-Scheme POO/C4 DAG and fail-closed `BeyondTransformerDynamicEnvelope` (**zero hardcoded magic constants**).
+#+end_invariant
+
+Calibration against `Law 15` (`01.06.93`, where a `262,144`-vocab `Q6_K` LM-Head reads `577.5 MB/step`, or `25.5%` of total active step weight) and `runtime/beyond-transformer/` uncovered four high-leverage structural bottlenecks closed by RFC-0014:
+
+1. *Rigid Subword Clock & Uncertified Heuristic Token-Skipping (=MCM-F2a=)*: Mainstream engines burn `m * (bodyBytes + lmHeadBytes)` across deterministic syntax closures, while heuristic confidence skippers omit DFA uniqueness and corrupt output distributions (`7777 != 9002`).
+2. *Static Top-$V_{\text{hot}}$ Vocabulary Truncation (=MCM-F2b=)*: Fixed shortlist heads (`FR-Spec`, static top-$K$ LM-Heads) omit cold-tail upper-bound verification and silently drop high-logit rare identifiers (`token 12 != rare token 241009`).
+3. *Unchecked Dynamic-Config Hot-Reload (=POO-F3a=)*: Mutating capsule or spectral bounds without closed-world envelope checks overflows `Bucket-1` (`90,000 B > 65,472 B`) or sets undamped $\rho_{\max} = D$.
+4. *Hardcoded Compile-Time Policy Thresholds (=POO-F3b=)*: Fixed compile-time capsule ceilings (`2048 B`) force `4x` chunk fragmentation on `6144 B` AST cartridges that fit natively inside `Bucket-1`.
+
+** 01.14.20 Multi-Rate Concept Manifold Laws & Six-Layer POO/C4 Architectural Blueprint
+:PROPERTIES:
+:CUSTOM_ID: jd-01-14-20
+:END:
+
+*** 2.1 Part I: Multi-Rate Dynamic Concept Manifold & Exact `0-ULP` Vocabulary Quotient
+
+1. *Zero-Conditional-Entropy Span Coalescing (`MCM-1`)*: Whenever `spanTokens >= 2`, `dfaUniqueContinuation = true`, and `conditionalEntropyMilliBits = 0`, `multiRateConceptStep` achieves exact `0-ULP` trajectory parity while saving $(m - 1) B_{\text{body}} + m B_{\text{head}} > 0$ DRAM bytes ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/MultiRateConceptManifoldAndVocabQuotient.lean::certified_zero_entropy_span_coalescing_exact_and_dominant][certified_zero_entropy_span_coalescing_exact_and_dominant]], refuting heuristic skipping in [[file:../../dev/proofs/lean/BeyondTransformerEdvm/MultiRateConceptManifoldAndVocabQuotient.lean::uncertified_heuristic_token_skip_distribution_drift_refuted][uncertified_heuristic_token_skip_distribution_drift_refuted]]).
+2. *Hierarchical Vocabulary Quotient + Maxwell's Demon Self-Check (`MCM-2`)*: Partitioning $\mathcal{V}$ into hot concept shortlist $\mathcal{V}_{\text{hot}}$ plus Cauchy-Schwarz / bitplane tail envelope `coldTailUpperLogit` guarantees **exact `0-ULP` argmax parity** with full-vocabulary projection—reading only `hotShortlistBytes + coarseEnvelopeBytes` whenever `coldTailUpperLogit < bestHotLogit` and streaming surviving cold equivalence clusters otherwise ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/MultiRateConceptManifoldAndVocabQuotient.lean::vocab_quotient_maxwell_demon_exact_argmax][vocab_quotient_maxwell_demon_exact_argmax]], multi-wave dominance [[file:../../dev/proofs/lean/BeyondTransformerEdvm/MultiRateConceptManifoldAndVocabQuotient.lean::vocab_quotient_multiwave_dram_strictly_dominates_full_lmhead][vocab_quotient_multiwave_dram_strictly_dominates_full_lmhead]], refuting static top-$V_{\text{hot}}$ truncation in [[file:../../dev/proofs/lean/BeyondTransformerEdvm/MultiRateConceptManifoldAndVocabQuotient.lean::static_top_k_vocab_truncation_misses_rare_identifier_refuted][static_top_k_vocab_truncation_misses_rare_identifier_refuted]]).
+
+*** 2.2 Part II: Six-Layer Pure-Scheme POO/C4 Blueprint & Zero-Hardcoding Dynamic Envelope
+
+1. *Verified Six-Layer Topological Rank & Unique C4 Mixin MRO (`POO-1`)*: Certifies strict downward dependency ranks (`Std.DimensionlessAlgebra [0] <- Profiles.DynamicEnvelope [1] <- Kernel.STileSuperWave [2] / Reasoning.CausalSgptAndConcept [3] <- Runtime.BeyondTransformerEdvm [4] <- Actuator.Blind13SymbolEdge [5]`) via `LeanPoo.C4.Ranked` ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/SixLayerPooContractAndDynamicEnvelope.lean::edvm_six_layer_graph_strictly_ranked][edvm_six_layer_graph_strictly_ranked]]) and proves unique order-preserving C4 linearization across `[QuaternaryPlasticityMixin, EpistemicVirtualMemoryMixin, TwoSidedBellmanMixin, MultiRateConceptMixin, EdvmBaseContract]` via `LeanPoo.C4.Precedence.Trace` ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/SixLayerPooContractAndDynamicEnvelope.lean::edvm_mixin_mro_unique_and_order_preserving][edvm_mixin_mro_unique_and_order_preserving]]).
+2. *Fail-Closed Dynamic Envelope & `O(1)` Mixin-Isolated Recertification (`POO-2..3`)*: `atomicReloadDynamicEnvelope` replaces static runtime constants with validated contract leases ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/SixLayerPooContractAndDynamicEnvelope.lean::fail_closed_dynamic_envelope_atomic_preservation][fail_closed_dynamic_envelope_atomic_preservation]], refuting unchecked reload `POO-F3a` and hardcoded ceilings `POO-F3b`), while `LeanPoo.Proof.closePending` recertifies live `.maxLemmaCapsuleBytes` tuning by checking **only 1 of 4** mixin obligations ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/SixLayerPooContractAndDynamicEnvelope.lean::dynamic_envelope_capsule_patch_selective_recertification][dynamic_envelope_capsule_patch_selective_recertification]]).
+
+** 01.14.30 Requirements & Scenarios
+:PROPERTIES:
+:CUSTOM_ID: jd-01-14-30
+:END:
+
+*** Requirement: DFA-Certified Zero-Entropy Span Coalescing and Maxwell's Demon Vocabulary Quotient
+:PROPERTIES:
+:ID: kont-rfc-0014-req-1
+:END:
+
+The concept manifold planner SHALL coalesce multi-token spans only under DFA-certified zero conditional entropy and SHALL enforce Maxwell's Demon cold-tail upper-bound verification before committing hot vocabulary shortlist argmax winners.
+
+**** Scenario: Structured JSON/AST Delimiter Span Followed by Rare Domain Identifier Token
+- WHEN a 3-token JSON/AST delimiter closure (`dfaUniqueContinuation = true, H_cond = 0`) precedes an open-vocabulary step whose rare cold identifier `241009` has `bestColdActualLogit = 215 <= coldTailUpperLogit = 230` exceeding `bestHotLogit = 140`
+- THEN the 3-token span SHALL coalesce into 1 body sweep with `0` LM-Head DRAM reads, and the open-vocabulary step SHALL trigger fail-closed cold-cluster streaming via Maxwell's Demon (`230 >= 140`) to return exact rare token `241009` (`0-ULP` parity).
+
+*** Requirement: Six-Layer POO/C4 Tier Acyclicity and Zero-Hardcoding Dynamic Envelope Leases
+:PROPERTIES:
+:ID: kont-rfc-0014-req-2
+:END:
+
+All Beyond-Transformer capsule, grace, spectral, and vocabulary shortlist parameters SHALL be injected via fail-closed `BeyondTransformerDynamicEnvelope` leases conforming to the ranked 6-layer pure-Scheme POO/C4 contract graph.
+
+**** Scenario: Live L2 Dynamic Envelope Upgrade vs Out-of-Envelope `Bucket-1` Overflow Patch
+- WHEN an L2 lease upgrades `maxLemmaCapsuleBytes` from `4096` to `16384` (`<= 65472`), followed by an invalid patch proposing `90000` (`> 65472`)
+- THEN the `16384` lease SHALL commit and recertify in `1/4` pending `LeanPoo` obligations, whereas the `90000` patch SHALL be rejected atomically leaving `16384` active.
+
+** 01.14.40 Formal Verification & Adversarial Falsification Closure
+:PROPERTIES:
+:CUSTOM_ID: jd-01-14-40
+:END:
+
+- *SysML v2 Structural Contract*: [[file:../../dev/sysml/compiler/structural-context/beyond-transformer-edvm-constitution.sysml::KontinuumBeyondTransformerEdvm][beyond-transformer-edvm-constitution.sysml]] (`REQ-EDVM-11`, `REQ-EDVM-12`).
+- *Lean 4 Mechanized Proofs & Constructive Refutations* ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/MultiRateConceptManifoldAndVocabQuotient.lean][MultiRateConceptManifoldAndVocabQuotient.lean]], [[file:../../dev/proofs/lean/BeyondTransformerEdvm/SixLayerPooContractAndDynamicEnvelope.lean][SixLayerPooContractAndDynamicEnvelope.lean]], umbrella [[file:../../dev/proofs/lean/BeyondTransformerEdvmSafety.lean][BeyondTransformerEdvmSafety.lean]], `0 sorry`, `0` custom axioms, `-DwarningAsError=true`): proves `MCM-1`, `MCM-2a`, `MCM-2b`, `POO-1a`, `POO-1b`, `POO-2`, `POO-3`, and constructive disproofs `MCM-F2a`, `MCM-F2b`, `POO-F3a`, `POO-F3b`.
+- *POO-Unified Quint Temporal Model & Red-Team Mutants* ([[file:../../dev/proofs/lean/QuintProjection/BeyondTransformerEvmConceptSpec.lean][BeyondTransformerEvmConceptSpec.lean]] -> [[file:../../dev/proofs/quint/beyond_transformer_evm_concept_spec.qnt][beyond_transformer_evm_concept_spec.qnt]]): verifies `invMultiRateConceptManifold` and `invSixLayerPooEnvelope`, killing `neg_uncertified_heuristic_token_skip_drift`, `neg_static_top_hot_vocab_drops_rare_symbol`, and `neg_unchecked_dynamic_envelope_overflows_bucket1`.

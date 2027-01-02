@@ -1,0 +1,36 @@
+{
+  "name": "tensor-ops",
+  "extends": [
+    "native-gxtest",
+    "dom-bound",
+    "counterexample-replay"
+  ],
+  "spec": "dev/proofs/quint/gdn-algebraic-cartridge/gdn_algebraic_cartridge.qnt",
+  "main": "gdn_algebraic_cartridge",
+  "sources": [
+    "std/ops/tensor-ops.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/ops/tensor-ops-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "gdn-algebraic-cartridge-regime-and-order-corner",
+      "predicate": "lastUsedWy and lastNonCommOk and composedKeys.length() >= 1",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "gdn-algebraic-cartridge-master-safety",
+      "predicate": "allInvariants",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "tensor-ops-naive-unfused-and-nan-argmax"
+    }
+  ]
+}

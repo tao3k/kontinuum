@@ -1,0 +1,36 @@
+{
+  "name": "server-causal-ir-serving-codec-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/server_causal_ir_serving_codec_safety_spec.qnt",
+  "main": "server_causal_ir_serving_codec_safety_spec",
+  "sources": [
+    "server/http-plane/causal-ir-serving-codec.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "lut-and-bitemporal-corner",
+      "predicate": "kleeneCount == 3 and precondCount == 6 and not(invertedOrOvfAdmitted) and codecSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-inverted-or-ovf-int",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "inverted-or-ovf-int",
+      "traceFile": "dev/proofs/attacks/server-causal-ir-serving-codec-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

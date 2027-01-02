@@ -1,0 +1,36 @@
+{
+  "name": "mla-moe-config-and-compression-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/mla_moe_config_and_compression_safety_spec.qnt",
+  "main": "mla_moe_config_and_compression_safety_spec",
+  "sources": [
+    "models/mla-moe/objects.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeConfig' = if (rejectedCount < 0) true else unsafeConfig,",
+    "mutant": "unsafeConfig' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "dsa-sparse-mla-q8-and-moe-routing-corner",
+      "predicate": "sparseTopkBlocks >= 2 and routedExperts >= 64 and slotBytes > 0 and rejectedCount >= 1",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-unknown-dtype-or-negative-compression-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "unknown-dtype-or-negative-compression-bypass",
+      "traceFile": "dev/proofs/attacks/mla-moe-config-and-compression-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "tempX100": 0,
+        "biasClamped": 0,
+        "topN": 0,
+        "paramsFinite": true,
+        "logprobValid": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_nan_bias_and_unbounded_fp",
+      "state": {
+        "tempX100": -10,
+        "biasClamped": 250,
+        "topN": 99,
+        "paramsFinite": false,
+        "logprobValid": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

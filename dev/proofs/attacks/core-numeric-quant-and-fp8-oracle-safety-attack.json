@@ -1,0 +1,41 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "core-numeric-quant-and-fp8-oracle-safety",
+  "name": "nan-logit-negative-eps-or-oob-fp8-scale-bypass",
+  "depth": 2,
+  "initial": {
+    "headDim": 8,
+    "ropeDim": 4,
+    "scaleCols": 2,
+    "colIdx": 0,
+    "blockCol": 4,
+    "finiteInputs": true,
+    "unsafeObserved": false
+  },
+  "steps": [
+    {
+      "action": "stepOracleGeometry",
+      "state": {
+        "headDim": 8,
+        "ropeDim": 6,
+        "scaleCols": 2,
+        "colIdx": 4,
+        "blockCol": 4,
+        "finiteInputs": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "buggy_nan_or_oob_scale_index",
+      "state": {
+        "headDim": 8,
+        "ropeDim": 10,
+        "scaleCols": 2,
+        "colIdx": 12,
+        "blockCol": 4,
+        "finiteInputs": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

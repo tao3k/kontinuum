@@ -1,0 +1,36 @@
+{
+  "name": "profiles-config-interface-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/profiles_config_interface_safety_spec.qnt",
+  "main": "profiles_config_interface_safety_spec",
+  "sources": [
+    "profiles/config/interface.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effUnk) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "exports-29-and-lut-corner",
+      "predicate": "exportCount == 29 and tagCount == 4 and not(unknownQuery) and interfaceSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-unk-export-or-tag",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "unk-export-or-tag",
+      "traceFile": "dev/proofs/attacks/profiles-config-interface-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

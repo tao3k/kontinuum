@@ -1,0 +1,23 @@
+{
+  "name": "safe-wave-execution-governor",
+  "description": "End-to-end compliant wave execution lifecycle across JSON-Proto validation, prewarm, prefill, lazy-load, and MoE spec ROI.",
+  "steps": [
+    {"op": "spec-bounds", "pwCap": 64, "mnCap": 512, "minTc": 256, "perL": 64, "probeM": 96, "corMax": 16, "minDl": 4, "maxTau": 2200},
+    {"op": "prewarm", "prewiredMoe": true, "nLayers": 30, "claimedCap": 64, "claimedTapeCache": 1920},
+    {"op": "prefill-cert", "prewiredMoe": true, "callerFloorRank": 0, "claimedCertRank": 0},
+    {"op": "prefill-cert", "prewiredMoe": true, "callerFloorRank": 2, "claimedCertRank": 2},
+    {"op": "prefill-phase", "fused": false, "runLm": false, "batch": 13, "alphaQ16": 16076, "claimedPrefill": true, "claimedSpine": 12},
+    {"op": "prefill-phase", "fused": false, "runLm": false, "batch": 13, "alphaQ16": 0, "claimedPrefill": true, "claimedSpine": -1},
+    {"op": "lazy-load", "promptMightEnum": false, "streamMightHdgs": false, "claimedLoaded": false},
+    {"op": "lazy-load", "promptMightEnum": true, "streamMightHdgs": false, "claimedLoaded": true},
+    {"op": "moe-spec", "rawB": 4, "rawDlen": 2, "hasMoe": true, "hasMtp": false, "usedTjit": false, "obsTauMilli": 1800, "claimedAdmit": false},
+    {"op": "moe-spec", "rawB": 5, "rawDlen": 4, "hasMoe": true, "hasMtp": false, "usedTjit": false, "obsTauMilli": 2000, "claimedAdmit": true},
+    {"op": "dense-arena", "hasMoe": false, "attached": false, "allowPack": true, "activeTurns": 0, "availMb": 16384, "estPackMb": 2350, "floorMb": 4096, "swapUsedMb": 5099, "press": 0, "maxIdleSwapMb": 12288, "claimedAdmit": true},
+    {"op": "natural-fork-dispatch", "turnAdm": true, "compilerReady": true, "prewiredMoe": false, "envCap": 0, "press": 0, "minPrewiredCap": 40, "claimedAdmit": true},
+    {"op": "natural-fork-dispatch", "turnAdm": true, "compilerReady": true, "prewiredMoe": true, "envCap": 29, "press": 0, "minPrewiredCap": 40, "claimedAdmit": false},
+    {"op": "decode-floor-rank", "prewiredMoe": true, "callerFloorRank": 0, "minPrewiredRank": 1, "claimedFloorRank": 1},
+    {"op": "pdrv-effective-cert", "floorRank": 1, "highSurprisal": false, "claimedPdrvRank": 1},
+    {"op": "pdrv-effective-cert", "floorRank": 2, "highSurprisal": false, "claimedPdrvRank": 2},
+    {"op": "pdrv-effective-cert", "floorRank": 0, "highSurprisal": true, "claimedPdrvRank": 1}
+  ]
+}

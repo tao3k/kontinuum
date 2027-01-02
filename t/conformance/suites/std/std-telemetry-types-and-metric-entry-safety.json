@@ -1,0 +1,36 @@
+{
+  "name": "std-telemetry-types-and-metric-entry-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/std_telemetry_types_and_metric_entry_safety_spec.qnt",
+  "main": "std_telemetry_types_and_metric_entry_safety_spec",
+  "sources": [
+    "std/telemetry/types.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (c < 0 or (c == 0 and (s != 0 or mx != 0 or lv != 0)) or (c > 0 and mx < lv) or mk != 15) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "metric-bitmask-mean-corner",
+      "predicate": "sampleCount == 4 and sumVal == 240 and maxVal == 90 and lastVal == 90 and alistMask == 15 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-phantom-or-max-drift",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "phantom-or-max-drift",
+      "traceFile": "dev/proofs/attacks/std-telemetry-types-and-metric-entry-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

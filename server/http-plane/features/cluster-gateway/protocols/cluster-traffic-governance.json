@@ -1,0 +1,19 @@
+{
+  "schema-version": "1.0",
+  "governance-id": "k8s-gie-traffic-fairness-canary-v1",
+  "extends": "kontinuum-emmu-v1",
+  "traffic-split-mode": "weighted-canary-affinity",
+  "canary-endpoint": "/admin/cluster/traffic/canary",
+  "fairness-endpoint": "/admin/cluster/traffic/fairness",
+  "governance-load-endpoint": "/admin/cluster/traffic/load",
+  "canary-header": "X-Router-Traffic-Lane",
+  "priority-header": "X-Inference-Priority",
+  "load-shed-header": "X-Router-Load-Shed",
+  "sheddable-max-cluster-inflight": 8,
+  "tenant-cluster-max-rpm": 6000,
+  "tenant-cluster-burst": 100,
+  "canary-weight-percent": 0,
+  "preserve-sticky-affinity-over-canary": true,
+  "forbid-shed-critical": true,
+  "emmu-native-only": true
+}

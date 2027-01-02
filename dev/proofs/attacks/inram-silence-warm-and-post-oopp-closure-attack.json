@@ -1,0 +1,50 @@
+{
+  "schemaVersion": "1.0",
+  "feature": "inram-silence-warm-and-post-oopp-closure",
+  "leanModule": "dev/proofs/lean/ShannonEntropyBpat/InRamSilenceWarmAndPostOoppClosureLaw.lean",
+  "quintSpec": "dev/proofs/quint/shannon-entropy-bpat/inram_silence_warm_and_post_oopp_closure_spec.qnt",
+  "attacks": [
+    {
+      "id": "CE-SW-1",
+      "name": "unpreemptible_inram_phase2_blocks_live_turn",
+      "theorem": "ce_sw_1_preemptible_inram_warm_sound",
+      "description": "In-RAM Phase 2b executes 4 synchronous GPU ops (prefill, forced-span, step1, step2) plus Phase 2c DFlash prime without checking silence-warm-should-yield-now?, blocking live Turn-1 arrival for 6.3-8.8s.",
+      "observable": "preemptibleRemainingOps(true, totalSteps, arrivedBefore) == 0 && postYieldKvPos(true, dirtyPos) == 0"
+    },
+    {
+      "id": "CE-SW-2",
+      "name": "random_prime_scatter_faults_128_cold_experts",
+      "theorem": "ce_sw_2_coherent_minimal_prime_sound",
+      "description": "Populating In-RAM warm-prime with pb=16 pseudo-random token IDs scatters routing across ~120/128 cold SSD experts across 30 layers, causing 6.3-8.8s synchronous GPU page-fault stalls; localized coherent pb<=8 preserves Grouped-GEMM PSOs while bounding distinct routes <= 4.",
+      "observable": "minGg <= inramMinimalPrimeBatch(planPb, minGg, 8, prs, true) <= max(minGg, 8) && coherentDistinctPrimeTokens(pb, 4) < pb"
+    },
+    {
+      "id": "CE-SW-3",
+      "name": "sync_advise_or_unbounded_bg_advise_under_pressure",
+      "theorem": "ce_sw_3_async_bg_advise_safe_and_zero_warm_tax",
+      "description": "Running MADV_WILLNEED synchronously adds nLayers*tLayer to warm latency, while running background advise during live turns or pressure triggers UMA swap; single-writer layer-prefetch-actor adds 0ms warm tax and fails closed on activeTurns>0, yield, or pressure>0.",
+      "observable": "bgAdviseAddedWarmMs == 0 && bgAdviseLayerAdmissible(true, false, activeTurns>0, 0, 0) == false && bgAdviseLayerAdmissible(true, false, 0, pressure>0, 0) == false"
+    },
+    {
+      "id": "CE-SW-4",
+      "name": "unbounded_dflash_post_chunk_win_serializes_4k_chunk2",
+      "theorem": "counterexample_unbounded_dflash_win_serializes_4k_chunk2",
+      "description": "On 4K OOPP prefill (3919 = 2048 + 1024 + 847), post-chunk window maxCtx-blockSize=1008 overlaps Chunk 2 (3072+1008>3919), draining the N=2 async Metal double-buffer and firing a wasted DFlash rebase immediately overwritten by Chunk 3 (reb=2, ctx=272). Bounding OOPP window to tailLen=256 restores full N=2 async pipelining on Chunk 2.",
+      "observable": "ooppChunkOverlapsSyncWin(2048, 1024, 3919, 1008) == true && ooppChunkOverlapsSyncWin(2048, 1024, 3919, 256) == false && ooppChunkOverlapsSyncWin(3072, 847, 3919, 256) == true"
+    },
+    {
+      "id": "CE-SW-5",
+      "name": "missing_comp_or_splitk_ind_cache_causes_wave0_cold_miss",
+      "theorem": "ce_sw_5_full_ind_cache_closure_zero_post_oopp_misses",
+      "description": "Phase-2a ind-cache prewarm only covered comp?=#f and pos in {0,256,1088}, causing 151ms/279ms cold Wave-0 b1 misses immediately after 4K/5K/8K OOPP prefill. Closing comp? in {#f,#t} x {0,256,1088,1536,2048} eliminates Wave-0 cold misses at 0 GPU submits.",
+      "observable": "indCachePrewarmed(false, 2, true, 4) == false && indCachePrewarmed(true, 4, true, 4) == true"
+    },
+    {
+      "id": "CE-SW-6",
+      "name": "delimited_yield_inside_commit_barrier_or_dead_wire",
+      "theorem": "ce_sw_6_delimited_overlap_safe_across_commit_barriers",
+      "description": "Wiring current-wave-actor-scheduler into live cold staging enables zero-copy one-shot delimited-continuation GPU/staging overlap iff hasActorSched && commitBarrierDepth==0, while failing closed to barrier-safe parallel sync whenever commitBarrierDepth>0.",
+      "observable": "selectLiveStagingMode(n, w, 0, true) == delimitedAsyncYield && selectLiveStagingMode(n, w, d>0, true) == barrierSafeParallelSync"
+    }
+  ]
+}

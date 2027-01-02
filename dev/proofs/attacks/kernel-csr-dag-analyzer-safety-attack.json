@@ -1,0 +1,49 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "kernel-csr-dag-analyzer-safety",
+  "name": "cyclic-spec-tree-or-truncated-buffer-oob",
+  "depth": 3,
+  "initial": {
+    "nodeCount": 1,
+    "bufLen": 4,
+    "rootValid": true,
+    "reachableCount": 1,
+    "cycleDetected": 0,
+    "oobAccesses": 0
+  },
+  "steps": [
+    {
+      "action": "append_child_node_1",
+      "state": {
+        "nodeCount": 2,
+        "bufLen": 4,
+        "rootValid": true,
+        "reachableCount": 2,
+        "cycleDetected": 0,
+        "oobAccesses": 0
+      }
+    },
+    {
+      "action": "append_child_node_2",
+      "state": {
+        "nodeCount": 3,
+        "bufLen": 4,
+        "rootValid": true,
+        "reachableCount": 3,
+        "cycleDetected": 0,
+        "oobAccesses": 0
+      }
+    },
+    {
+      "action": "buggy_admit_cycle_and_truncated_buffer",
+      "state": {
+        "nodeCount": 5,
+        "bufLen": 4,
+        "rootValid": true,
+        "reachableCount": 1,
+        "cycleDetected": 1,
+        "oobAccesses": 1
+      }
+    }
+  ]
+}

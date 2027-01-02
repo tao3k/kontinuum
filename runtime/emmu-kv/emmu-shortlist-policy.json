@@ -1,0 +1,11 @@
+{
+  "name": "default-emmu-shortlist",
+  "max-cap": 8192,
+  "static-core-target": 4096,
+  "prefix-hot-target": 2048,
+  "ast-id-target": 1024,
+  "enable-draft-mask": true,
+  "enable-target-greedy-cert": true,
+  "enable-target-stochastic-cert": true,
+  "require-strict-fallback": true
+}

@@ -1,0 +1,35 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "backendIdx": 1,
+        "pCores": 8,
+        "eCores": 4,
+        "totalCores": 12,
+        "cachelineBytes": 64,
+        "liveBlocks": 4,
+        "peakLiveBlocks": 8,
+        "cowCopyBlocks": 2,
+        "cowCopyBytes": 8192,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_non_pow2_cacheline_core_underflow_or_peak_below_live",
+      "state": {
+        "backendIdx": 99,
+        "pCores": 8,
+        "eCores": 4,
+        "totalCores": 6,
+        "cachelineBytes": 48,
+        "liveBlocks": 32,
+        "peakLiveBlocks": 8,
+        "cowCopyBlocks": 4,
+        "cowCopyBytes": 0,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

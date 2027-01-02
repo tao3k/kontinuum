@@ -1,0 +1,31 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "runtime-concurrency-topic-directory-objects-safety",
+  "description": "Adversarial attack claiming a non-positive delta mutated the COW count-alist or a raw mutex was acquired.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "keyCount": 0,
+        "casCommits": 0,
+        "nonPositiveDeltaAdmitted": false,
+        "mutexUsed": false,
+        "contractSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_nonpositive_delta_or_mutex_use",
+      "state": {
+        "keyCount": 1,
+        "casCommits": 1,
+        "nonPositiveDeltaAdmitted": true,
+        "mutexUsed": true,
+        "contractSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

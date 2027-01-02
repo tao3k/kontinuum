@@ -1,0 +1,84 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+name = "KontinuumProofs"
+version = "0.1.0"
+defaultTargets = []
+weakLeanArgs = ["-j2", "-M2048"]
+
+[[require]]
+name = "DeterministicEngineeringLean"
+git = "https://github.com/tao3k/deterministic-engineering.git"
+subDir = "languages-engineering/lean"
+rev = "94b279b8591dddc7492a9b0f10fa46c2eaaae059"
+
+[[lean_lib]]
+name = "DomainEquivalenceOracle"
+roots = [
+  "BeyondTransformerEdvm.MconeSessionCoherentNeuralResyncSoundness",
+  "BeyondTransformerEdvm.MconeNeuralSpineHorizonAndAsyncPrefetchSoundness",
+  "BeyondTransformerEdvm.MconeConcurrentRecurrenceAndNeuralForkSoundness",
+  "BeyondTransformerEdvm.MconeStreamingCalibratorAndZeroAllocTreeSoundness",
+  "BeyondTransformerEdvm.UnifiedSpeculativeSpacetimeAndCoexistentElasticMoeLaw",
+  "BeyondTransformerEdvm.QuaternaryGpuManifoldAndL0MorphismLaw",
+  "BeyondTransformerEdvm.Bucket3GpuFailoverAndHeterogeneousFederationLaw",
+  "BeyondTransformerEdvm.CrossVocabTargetedMarginAndFederatedL0Law",
+  "BeyondTransformerEdvm.BidirectionalFederationAndFailoverCadenceLaw",
+  "BeyondTransformerEdvm.ColdExpertTrimAndDaemonFederationLaw",
+  "BeyondTransformerEdvm.AsyncColdTrimAndGatewayFederationLaw",
+  "BeyondTransformerEdvm.WorkerTier1TrimAndCadenceLaw",
+  "BeyondTransformerEdvm.LumiBoundedRssAndNocacheSlabLaw",
+  "BeyondTransformerEdvm.OntologyIntentElasticHotloadLaw",
+  "BeyondTransformerEdvm.SplitSurgeAndSessionOntologyLaw",
+  "BeyondTransformerEdvm.SurgeRefreshAndMtpWaveLaw",
+  "BeyondTransformerEdvm.ElasticSurgeDflashAndMtpWidthLaw",
+  "BeyondTransformerEdvm.SurgeWaveUnionDagAndMidturnBlitLaw",
+  "BeyondTransformerEdvm.ElasticQ2DualTierSurgeLaw",
+  "BeyondTransformerEdvm.AdaptiveWaterfillQ2SpilloverLaw",
+  "BeyondTransformerEdvm.RateDistortionQ3SurgeAndGdnPrefixLaw",
+  "BeyondTransformerEdvm.TriTierZeroMissPyramidAndMmaSurgeLaw",
+  "BeyondTransformerEdvm.ZeroPingPongCalibratedPrunerAndResidentDflashLaw",
+  "BeyondTransformerEdvm.WavefrontBusinessInterfaceAndMopRefutationLaw",
+  "BeyondTransformerEdvm.AcceptancePreservingUnionCapAndSunkCostSpecLaw",
+  "BeyondTransformerEdvm.PyramidConservingSwapAndUnbiasedTau16Law",
+  "BeyondTransformerEdvm.EntropyBackoffSanctityAndPrunerCoherenceLaw",
+  "BeyondTransformerEdvm.ResidencyLifecycleCacheAndStep0RefutationLaw",
+  "BeyondTransformerEdvm.DualChannelClosCoherenceAndDflashTicketLaw",
+  "BeyondTransformerEdvm.EdvmControlPlaneSafetyAndRefutationLaw.CertAndCanary",
+  "BeyondTransformerEdvm.EdvmControlPlaneSafetyAndRefutationLaw.PyramidAndSlab",
+  "BeyondTransformerEdvm.EdvmControlPlaneSafetyAndRefutationLaw",
+  "BeyondTransformerEdvm.SingleStreamSuperwaveRooflineLaw.Core",
+  "BeyondTransformerEdvm.SingleStreamSuperwaveRooflineLaw",
+  "BeyondTransformerEdvm.HardwareRooflineAndShannonBreakthroughLaw.Core",
+  "BeyondTransformerEdvm.HardwareRooflineAndShannonBreakthroughLaw",
+  "BeyondTransformerEdvm.RegisterDirectRooflineAndShannonVelocityLaw.Core",
+  "BeyondTransformerEdvm.RegisterDirectRooflineAndShannonVelocityLaw",
+  "BeyondTransformerEdvm.QuadShuffleRooflineAndRenewalVelocityLaw.Core",
+  "BeyondTransformerEdvm.QuadShuffleRooflineAndRenewalVelocityLaw",
+  "BeyondTransformerEdvm.WarpAutonomousMoeAndDualPassSuperwaveLaw.Core",
+  "BeyondTransformerEdvm.WarpAutonomousMoeAndDualPassSuperwaveLaw.ProtocolDiscovery",
+  "BeyondTransformerEdvm.WarpAutonomousMoeAndDualPassSuperwaveLaw",
+  "BeyondTransformerEdvm.AdaptiveSwizzleAndWaveConfidenceLaw.Core",
+  "BeyondTransformerEdvm.AdaptiveSwizzleAndWaveConfidenceLaw.ProtocolDiscovery",
+  "BeyondTransformerEdvm.AdaptiveSwizzleAndWaveConfidenceLaw",
+  "BeyondTransformerEdvm.ContiguousQ6kShortlistAndDualSlotRooflineLaw.Core",
+  "BeyondTransformerEdvm.ContiguousQ6kShortlistAndDualSlotRooflineLaw.ProtocolDiscovery",
+  "BeyondTransformerEdvm.ContiguousQ6kShortlistAndDualSlotRooflineLaw",
+  "BeyondTransformerEdvm.DomainEquivalenceOracle.SpacetimeAndFederation",
+  "BeyondTransformerEdvm.DomainEquivalenceOracle.ElasticWavefrontSurge",
+  "BeyondTransformerEdvm.DomainEquivalenceOracle.RooflineAndShannon",
+  "BeyondTransformerEdvm.DomainEquivalenceOracle.UnifiedLoopGraphEvolution",
+  "BeyondTransformerEdvm.PendingCommitSagaDraftArbiterAndResidencyGovernanceLaw.Core",
+  "BeyondTransformerEdvm.PendingCommitSagaDraftArbiterAndResidencyGovernanceLaw",
+  "BeyondTransformerEdvm.EpochQuorumMonotonicitySessionCacheAndTieringDispatchLaw",
+  "BeyondTransformerEdvm.HandlePoolLivenessScratchSagaAndEntropyQuotaLaw",
+  "BeyondTransformerEdvm.MemoryFloorReclaimSagaHostUmaElasticAndHybridRouterLaw",
+  "BeyondTransformerEdvm.DramFabricActorPoolCacheAndSlabConservationLaw",
+  "BeyondTransformerEdvm.UnifiedLoopGraphEpistemicEvolutionLaw.Core",
+  "BeyondTransformerEdvm.UnifiedLoopGraphEpistemicEvolutionLaw.BusinessProtocols",
+  "BeyondTransformerEdvm.UnifiedLoopGraphEpistemicEvolutionLaw.StatefulProduct",
+  "BeyondTransformerEdvm.UnifiedLoopGraphEpistemicEvolutionLaw.StrengtheningAndItf",
+  "BeyondTransformerEdvm.UnifiedLoopGraphEpistemicEvolutionLaw.SupplyChainAudit",
+  "BeyondTransformerEdvm.UnifiedLoopGraphEpistemicEvolutionLaw",
+  "BeyondTransformerEdvm.DomainEquivalenceOracle"
+]

@@ -1,0 +1,29 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "epistemic-dyadic-tiered-uma",
+  "kind": "optimization-refinement",
+  "property": "naive-unchunked-prefill-and-active-focal-eviction-preserve-zero-recompile-and-uma-cap",
+  "witness": {
+    "totalTokens": 195,
+    "badChunkCap": 96,
+    "validChunkCap": 64,
+    "focalId": "focal-sec",
+    "newSlabBytes": 4096,
+    "activeBytes": 6144,
+    "maxSlabBytes": 8192
+  },
+  "expected": {
+    "badChunkAdmitted": false,
+    "validWaveCount": 4,
+    "evictedVictim": "cold-old",
+    "focalEvicted": false
+  },
+  "actual": {
+    "naiveRecompiles": 1,
+    "naiveFocalEvicted": true
+  },
+  "provenance": {
+    "leanModule": "Kontinuum.InferenceContextSystem.ZeroRecompileDyadicTieredUma",
+    "leanTheorem": "epistemic_dyadic_uma_naive_unchunked_and_active_evict_refuted"
+  }
+}

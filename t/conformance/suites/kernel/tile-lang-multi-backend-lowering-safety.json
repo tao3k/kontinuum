@@ -1,0 +1,36 @@
+{
+  "name": "tile-lang-multi-backend-lowering-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/tile_lang_multi_backend_lowering_safety_spec.qnt",
+  "main": "tile_lang_multi_backend_lowering_safety_spec",
+  "sources": [
+    "kernel/s-tile-lang/lowering.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeLowering' = if (rejectedCount < 0) true else unsafeLowering,",
+    "mutant": "unsafeLowering' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "five-backend-warp-and-slot-lowering-corner",
+      "predicate": "loweredCount >= 2 and rejectedCount >= 2 and lastWarpSize == 64 and lastSlot >= 4",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-negative-slot-or-bad-warp-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "negative-slot-zero-local-array-or-nonstring-backend-bypass",
+      "traceFile": "dev/proofs/attacks/tile-lang-multi-backend-lowering-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

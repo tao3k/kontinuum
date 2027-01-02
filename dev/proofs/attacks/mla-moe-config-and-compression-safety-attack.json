@@ -1,0 +1,49 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "mla-moe-config-and-compression-safety",
+  "name": "unknown-dtype-or-negative-compression-bypass",
+  "depth": 3,
+  "initial": {
+    "kvLoraRank": 512,
+    "qkRopeDim": 64,
+    "sparseTopkBlocks": 0,
+    "slotBytes": 1152,
+    "compressionX100": 2844,
+    "unsafeConfig": false
+  },
+  "steps": [
+    {
+      "action": "buildValidMlaConfig",
+      "state": {
+        "kvLoraRank": 512,
+        "qkRopeDim": 64,
+        "sparseTopkBlocks": 8,
+        "slotBytes": 612,
+        "compressionX100": 2844,
+        "unsafeConfig": false
+      }
+    },
+    {
+      "action": "buildValidMoeConfig",
+      "state": {
+        "kvLoraRank": 512,
+        "qkRopeDim": 64,
+        "sparseTopkBlocks": 8,
+        "slotBytes": 612,
+        "compressionX100": 2844,
+        "unsafeConfig": false
+      }
+    },
+    {
+      "action": "buggy_admit_unknown_dtype_and_negative_compression",
+      "state": {
+        "kvLoraRank": 512,
+        "qkRopeDim": 64,
+        "sparseTopkBlocks": 1,
+        "slotBytes": 0,
+        "compressionX100": -100,
+        "unsafeConfig": true
+      }
+    }
+  ]
+}

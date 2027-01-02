@@ -1,0 +1,41 @@
+{
+  "format": "leanpoo.attack-trace.v1",
+  "initial": {
+    "exitLayer": 30,
+    "rawMarginMilli": 12000,
+    "tailBoundMilli": 8800,
+    "riskLcbMnats": 20,
+    "earlyExited": true,
+    "prefixRecomp": 0,
+    "staleDredBleed": 0,
+    "unsafeObserved": false
+  },
+  "steps": [
+    {
+      "action": "stageMidLayerSiliconProbe",
+      "state": {
+        "exitLayer": 26,
+        "rawMarginMilli": 1817,
+        "tailBoundMilli": 26400,
+        "riskLcbMnats": 151,
+        "earlyExited": false,
+        "prefixRecomp": 0,
+        "staleDredBleed": 0,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "buggy_uncertified_lipschitz_depth_exit_and_dred_stale_bleed",
+      "state": {
+        "exitLayer": 26,
+        "rawMarginMilli": 1817,
+        "tailBoundMilli": 26400,
+        "riskLcbMnats": 151,
+        "earlyExited": true,
+        "prefixRecomp": 26,
+        "staleDredBleed": 1,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

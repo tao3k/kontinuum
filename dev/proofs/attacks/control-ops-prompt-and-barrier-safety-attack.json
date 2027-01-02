@@ -1,0 +1,45 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "control-ops-prompt-and-barrier-safety",
+  "name": "cross-barrier-shift-escape-or-double-cleanup",
+  "depth": 3,
+  "initial": {
+    "barrierDepth": 0,
+    "cleanupRuns": 0,
+    "cleanupExpected": 0,
+    "blockedShifts": 0,
+    "unsafeEscape": false
+  },
+  "steps": [
+    {
+      "action": "enterCommitBarrier",
+      "state": {
+        "barrierDepth": 1,
+        "cleanupRuns": 0,
+        "cleanupExpected": 0,
+        "blockedShifts": 0,
+        "unsafeEscape": false
+      }
+    },
+    {
+      "action": "blockCrossBarrierShift",
+      "state": {
+        "barrierDepth": 1,
+        "cleanupRuns": 0,
+        "cleanupExpected": 0,
+        "blockedShifts": 1,
+        "unsafeEscape": false
+      }
+    },
+    {
+      "action": "buggy_cross_barrier_shift_escape_and_double_cleanup",
+      "state": {
+        "barrierDepth": 1,
+        "cleanupRuns": 2,
+        "cleanupExpected": 1,
+        "blockedShifts": 1,
+        "unsafeEscape": true
+      }
+    }
+  ]
+}

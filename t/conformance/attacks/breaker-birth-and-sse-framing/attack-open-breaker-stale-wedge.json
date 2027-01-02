@@ -1,0 +1,5 @@
+{
+  "attackName": "open-breaker-stale-wedge",
+  "description": "After a transient burn-velocity spike opens the breaker and clears (burn=0, avail=12000), worker begin-chat MUST refresh live host telemetry before denying with ntoks=-99 so the worker cannot wedge permanently.",
+  "mode": "live-open-breaker-refresh-check"
+}

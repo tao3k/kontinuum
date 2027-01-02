@@ -1,0 +1,12 @@
+{
+  "subcommand": "kontinuum router",
+  "description": "Multi-node EMMU cluster router / Kubernetes GIE EPP coordinator CLI flags (REQ-IDWR-95, ADR-0138)",
+  "flags": [
+    { "flag": "--host",               "arg-hint": "ADDR",      "env-var": "", "group": "canonical", "adr": "REQ-IDWR-95", "summary": "Bind host address (default 127.0.0.1)" },
+    { "flag": "--port",               "arg-hint": "PORT",      "env-var": "", "group": "canonical", "adr": "REQ-IDWR-95", "summary": "Bind TCP listen port (default 19590)" },
+    { "flag": "--backends",           "arg-hint": "URL1,URL2", "env-var": "", "group": "canonical", "adr": "REQ-IDWR-95", "summary": "Comma-separated backend EMMU mesh node URLs (required)" },
+    { "flag": "--router-policy-file", "arg-hint": "FILE",      "env-var": "", "group": "canonical", "adr": "REQ-IDWR-95", "summary": "Optional JSON-proto cluster router policy override file" },
+    { "flag": "--admin-token",        "arg-hint": "SECRET",    "env-var": "", "group": "canonical", "adr": "REQ-IDWR-95",  "summary": "Bearer secret gating /admin/cluster/* endpoints (fail-closed when omitted)" },
+    { "flag": "--state-file",         "arg-hint": "FILE",      "env-var": "", "group": "canonical", "adr": "REQ-IDWR-101", "summary": "Optional SHA-256 sealed A/B control-plane snapshot file path" }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "tensor-ops",
+  "kind": "theoretical-bound",
+  "property": "naive-unfused-cost-and-nan-argmax-match-tensor-ops-contract",
+  "witness": {
+    "rows": 4,
+    "cols": 8,
+    "xfFlops": 6,
+    "expectedArgmaxIndex": 2
+  },
+  "expected": "naive unfused matvec traffic bound and NaN-unsafe argmax match tensor-ops fused contract",
+  "actual": "argmax-f32 returns deterministic smallest finite index 2 skipping NaNs and MatVecOp with epilogue matches fused-matvec-f32! at exact fused FLOP count"
+}

@@ -1,0 +1,60 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "id": "beyond-bandwidth-roofline-and-engineering-laws-attack",
+  "date": "2026-12-18",
+  "title": "First-Principles Dimensionless Roofline & Engineering Violation Classes (AR-7..AR-10)",
+  "observationPrinciple": "Machine-agnostic, model-agnostic dimensionless physical observables and structural conservation invariants (no hardcoded chip bandwidth, RAM size, or model byte constants)",
+  "violationClasses": [
+    {
+      "law": "AR-7a",
+      "id": "RED-NEG-AR-9",
+      "name": "Draft-Weight Bandwidth Inversion",
+      "observable": "eta_draft = W_draft_tot / W_act, bpatRatio = (1 + eta_draft + eta_kv) / E[L_acc]",
+      "violatedCondition": "1 + eta_draft + eta_kv >= E[L_acc] (specifically eta_draft > 0.25)",
+      "firstPrinciplesConsequence": "Multi-token verification is universally <= B=1 weight-only roofline on EVERY hardware bandwidth and EVERY model",
+      "requiredInvariant": "4 * W_draft_tot <= W_act AND 1024 * (W_act + W_draft_tot + W_kv) < accQ10 * W_act"
+    },
+    {
+      "law": "AR-7b",
+      "id": "RED-NEG-AR-10",
+      "name": "KV-Cache Bandwidth Dominance",
+      "observable": "eta_kv = W_kv / W_act",
+      "violatedCondition": "W_kv >= W_act (eta_kv >= 1.0)",
+      "firstPrinciplesConsequence": "Active KV traffic universally halves decode throughput (2 * tps(W_kv) <= tps(0)) regardless of chip or model",
+      "requiredInvariant": "4 * W_kv <= W_act via sparse/routed attention, quantized KV, or recurrent state compaction"
+    },
+    {
+      "law": "AR-8",
+      "id": "RED-NEG-AR-11-12",
+      "name": "Control-Plane Authority Conservation Violation",
+      "observable": "memDeficit = (requiredMem > availableMem), activeResidencyAuthorities",
+      "violatedCondition": "(not memDeficit AND activeAuthorities > 0) OR (memDeficit AND activeAuthorities >= 2)",
+      "firstPrinciplesConsequence": "Zero-deficit address spaces pay unnecessary residency/reconcile/syscall tax; deficit spaces suffer competing multi-manager thrash",
+      "requiredInvariant": "not memDeficit => activeAuthorities == 0 AND controlOverhead == 0; memDeficit => activeAuthorities == 1"
+    },
+    {
+      "law": "AR-9",
+      "id": "RED-NEG-AR-13-14",
+      "name": "Matrix-Unit Tile Starvation & Truncated Residency Fragmentation",
+      "observable": "tileOccupancy = (B * K) / (E * T), cpuLayerSyncs, microWaves, residentCap / E",
+      "violatedCondition": "B * K < E * T OR residentCap < E OR cpuLayerSyncs > 0 OR microWaves > 0",
+      "firstPrinciplesConsequence": "Prefill degenerates from compute-bound matrix-tile GEMM into memory-bound GEMV and host-synchronized cold micro-waves on ANY accelerator",
+      "requiredInvariant": "B * K >= E * T AND residentCap >= E AND cpuLayerSyncs == 0 AND microWaves == 0"
+    },
+    {
+      "law": "AR-10",
+      "id": "RED-NEG-AR-15-16",
+      "name": "Incomplete Causal Artifact Dependency Closure & Silent Fast-Path Degradation",
+      "observable": "uncoveredDeps = totalDeps - trackedDeps, dualStampCoherent, missingRequiredSymbols, strictContractDisposition",
+      "violatedCondition": "trackedDeps < totalDeps OR not binDigestMatch OR (strictFastPath AND missingHandle AND outcome == silentSlowFallback)",
+      "firstPrinciplesConsequence": "Compiled artifact cache serves stale binaries across emitter edits; missing fast-path PSOs degrade throughput silently without contract failure",
+      "requiredInvariant": "trackedDeps == totalDeps AND srcDigestMatch AND binDigestMatch AND missingRequiredSymbols == 0 AND strictMissing => rejectedFailClosed"
+    }
+  ],
+  "formalRefutationArtifacts": {
+    "leanProof": "dev/proofs/lean/InferenceContextSystem/BeyondBandwidthRooflineAndEngineeringLawsSafety.lean",
+    "leanQuintProjection": "dev/proofs/lean/QuintProjection/IcsRooflineAndEngineeringConstitutionSpec.lean",
+    "generatedQuint": "dev/proofs/quint/inference-context-system/ics_roofline_and_engineering_constitution_spec.qnt",
+    "sysmlContract": "dev/sysml/beyond-bandwidth-roofline-and-engineering-laws.sysml"
+  }
+}

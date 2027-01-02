@@ -1,0 +1,18 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "kind": "theoretical-bound",
+  "property": "hierarchical-ring-flat-memory-domination",
+  "claim": "An uncompacted flat milestone table uses no more active RAM than the fixed-slot hierarchical resume ring across arbitrary horizons",
+  "witness": {
+    "maxSlots": 8,
+    "slotBytes": 64,
+    "milestones": 9
+  },
+  "expected": {
+    "maxAllowedCost": 512
+  },
+  "actual": {
+    "observedOptCost": 576
+  },
+  "notes": "Lean 4 refuteCostDomination witness (HierarchicalLongHorizonResumeSafety.lean): at tight threshold m = maxSlots + 1 = 9 with slotBytes = 64, hierarchical ring active bytes <= 512 < 576 flat table bytes."
+}

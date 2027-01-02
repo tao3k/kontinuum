@@ -1,0 +1,36 @@
+{
+  "name": "model-graph-contract-and-mop-admissibility-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/model_graph_contract_and_mop_admissibility_safety_spec.qnt",
+  "main": "model_graph_contract_and_mop_admissibility_safety_spec",
+  "sources": [
+    "profiles/inference/model-graph-contract.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeProfile' = if (rejectedCount < 0) true else unsafeProfile,",
+    "mutant": "unsafeProfile' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "divisible-gdn-and-closed-enum-profile-corner",
+      "predicate": "admittedCount >= 3 and rejectedCount >= 2 and lastGdnNk == 8 and lastGdnNv == 48",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-bogus-mode-or-indivisible-gdn-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "bogus-mode-negative-softcap-or-indivisible-gdn-bypass",
+      "traceFile": "dev/proofs/attacks/model-graph-contract-and-mop-admissibility-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

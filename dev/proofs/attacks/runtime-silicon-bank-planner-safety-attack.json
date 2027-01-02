@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "runtime-silicon-bank-planner-safety",
+  "description": "Adversarial trace attempting negative cursor/byte admission or uncapped parked-wave overflow",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "segmentActionCount": 9,
+        "negCursorOrOvercapAdmitted": false,
+        "plannerSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_neg_cursor_or_overcap",
+      "state": {
+        "segmentActionCount": 9,
+        "negCursorOrOvercapAdmitted": true,
+        "plannerSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

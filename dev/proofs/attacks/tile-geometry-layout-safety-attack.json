@@ -1,0 +1,49 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "tile-geometry-layout-safety",
+  "name": "non-pow2-threads-per-row-shift-misindex",
+  "depth": 3,
+  "initial": {
+    "rows": 16,
+    "cols": 64,
+    "threads": 128,
+    "vecElems": 4,
+    "threadsPerRow": 16,
+    "roundTripMismatches": 0
+  },
+  "steps": [
+    {
+      "action": "configure_valid_plan_1",
+      "state": {
+        "rows": 32,
+        "cols": 64,
+        "threads": 256,
+        "vecElems": 4,
+        "threadsPerRow": 16,
+        "roundTripMismatches": 0
+      }
+    },
+    {
+      "action": "configure_valid_plan_2",
+      "state": {
+        "rows": 8,
+        "cols": 128,
+        "threads": 128,
+        "vecElems": 8,
+        "threadsPerRow": 16,
+        "roundTripMismatches": 0
+      }
+    },
+    {
+      "action": "buggy_admit_non_pow2_t_row_6",
+      "state": {
+        "rows": 16,
+        "cols": 24,
+        "threads": 120,
+        "vecElems": 4,
+        "threadsPerRow": 6,
+        "roundTripMismatches": 1
+      }
+    }
+  ]
+}

@@ -1,0 +1,53 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "looped-depth-config-and-slot-safety",
+  "name": "negative-hadamard-or-nonfinite-omega-admit",
+  "depth": 3,
+  "initial": {
+    "nLayers": 64,
+    "coreStart": 24,
+    "coreEnd": 40,
+    "maxPasses": 4,
+    "activePasses": 3,
+    "hadamardBlock": 1024,
+    "slotCollisions": 0
+  },
+  "steps": [
+    {
+      "action": "configure_looped_32",
+      "state": {
+        "nLayers": 32,
+        "coreStart": 8,
+        "coreEnd": 20,
+        "maxPasses": 3,
+        "activePasses": 2,
+        "hadamardBlock": 128,
+        "slotCollisions": 0
+      }
+    },
+    {
+      "action": "escalate_watermark_3",
+      "state": {
+        "nLayers": 32,
+        "coreStart": 8,
+        "coreEnd": 20,
+        "maxPasses": 3,
+        "activePasses": 2,
+        "hadamardBlock": 128,
+        "slotCollisions": 0
+      }
+    },
+    {
+      "action": "buggy_admit_negative_hadamard_and_oob_core",
+      "state": {
+        "nLayers": 32,
+        "coreStart": 8,
+        "coreEnd": 40,
+        "maxPasses": 3,
+        "activePasses": 4,
+        "hadamardBlock": -128,
+        "slotCollisions": 1
+      }
+    }
+  ]
+}

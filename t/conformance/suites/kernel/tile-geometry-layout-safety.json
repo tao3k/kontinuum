@@ -1,0 +1,36 @@
+{
+  "name": "tile-geometry-layout-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/tile_geometry_layout_safety_spec.qnt",
+  "main": "tile_geometry_layout_safety_spec",
+  "sources": [
+    "kernel/s-tile-lang/geometry-layout.ss"
+  ],
+  "fault": {
+    "anchor": "roundTripMismatches' = if (tr * ve != c) roundTripMismatches + 1 else roundTripMismatches,",
+    "mutant": "roundTripMismatches' = roundTripMismatches + 1,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "multi-pass-bank-conflict-free-coop-plan-corner",
+      "predicate": "rows == 64 and threads == 256 and numPasses == 4 and roundTripMismatches == 0 and invalidPlanRejects >= 1",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-roundtrip-mismatch-or-bank-conflict",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "non-pow2-threads-per-row-shift-misindex",
+      "traceFile": "dev/proofs/attacks/tile-geometry-layout-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

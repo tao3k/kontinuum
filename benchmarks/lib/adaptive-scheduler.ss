@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Hardware-Adaptive SMP Task Scheduler & Calibration Planner.
+;;; Hardware-Adaptive fan-out Task Scheduler & Calibration Planner.
 ;;;
 ;;; Replaces hardcoded million-scale constants with live host probing:
 ;;;   1. Queries P-cores, E-cores, total cores, RAM, L2 cache, and cacheline size.

@@ -1,0 +1,36 @@
+{
+  "name": "kernel-egraph-cps-mimo-crucible-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/kernel_egraph_cps_mimo_crucible_safety_spec.qnt",
+  "main": "kernel_egraph_cps_mimo_crucible_safety_spec",
+  "sources": [
+    "kernel/tile-crucible/egraph-cps-mimo-crucible.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "ops-8-and-0ulp-lut-corner",
+      "predicate": "operationCount == 8 and safeRewriteCount == 2 and not(nonAssocOrUnkOpAdmitted) and crucibleSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-non-assoc-or-unk-op",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "non-assoc-or-unk-op",
+      "traceFile": "dev/proofs/attacks/kernel-egraph-cps-mimo-crucible-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

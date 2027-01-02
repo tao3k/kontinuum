@@ -1,0 +1,17 @@
+{
+  "island-id": "distributed-protocol-bridge-reconcile",
+  "extends": "distributed-protocol-bridge-quorum",
+  "description": "ADR-0145 federated multi-session batch quorum evacuation, split-brain reconciliation & SSE stream transparent re-attach child POO delta overlay stacked onto distributed-protocol-bridge-quorum without mutating parent manifests (ADR-0147)",
+  "extra-order-constraints": [
+    { "before": "/v1/protocols/reconcile/telemetry",       "after": "/v1/protocols/" },
+    { "before": "/v1/protocols/reconcile/evacuate-batch",  "after": "/v1/protocols/" },
+    { "before": "/v1/protocols/reconcile/split-brain",     "after": "/v1/protocols/" },
+    { "before": "/v1/protocols/reconcile/stream-reattach", "after": "/v1/protocols/" }
+  ],
+  "extra-routes": [
+    { "path": "/v1/protocols/reconcile/telemetry",       "match": "exact", "methods": ["GET"],  "tenant-seal": "none",         "sse": false, "role": "bridge-primary-reconcile-get",  "adr": "ADR-0145" },
+    { "path": "/v1/protocols/reconcile/evacuate-batch",  "match": "exact", "methods": ["POST"], "tenant-seal": "required-u32", "sse": false, "role": "bridge-primary-reconcile-post", "adr": "ADR-0145" },
+    { "path": "/v1/protocols/reconcile/split-brain",     "match": "exact", "methods": ["POST"], "tenant-seal": "required-u32", "sse": false, "role": "bridge-primary-reconcile-post", "adr": "ADR-0145" },
+    { "path": "/v1/protocols/reconcile/stream-reattach", "match": "exact", "methods": ["POST"], "tenant-seal": "required-u32", "sse": false, "role": "bridge-primary-reconcile-post", "adr": "ADR-0145" }
+  ]
+}

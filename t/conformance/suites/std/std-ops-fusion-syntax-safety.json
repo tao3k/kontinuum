@@ -1,0 +1,36 @@
+{
+  "name": "std-ops-fusion-syntax-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/std_ops_fusion_syntax_safety_spec.qnt",
+  "main": "std_ops_fusion_syntax_safety_spec",
+  "sources": [
+    "std/ops/fusion-syntax.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = (unsafeObserved or false),",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "alphabet-8-eval-and-reject-corner",
+      "predicate": "alphabetSize == 8 and admittedPipes >= 1 and rejectedSpecs >= 1 and not(unverifiedOpOrBoundsBreachObserved) and fusionSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-unverified-op-or-bounds-breach",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "unadmitted-op-or-nonpositive-softcap-bypass",
+      "traceFile": "dev/proofs/attacks/std-ops-fusion-syntax-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

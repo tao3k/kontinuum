@@ -1,0 +1,38 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "regex-ast-byte-range-and-parser-safety",
+  "name": "json-safe-quote-leak-or-oob-repeat-bypass",
+  "depth": 3,
+  "initial": {
+    "jsonSafe": true,
+    "lastByteLo": 48,
+    "lastByteHi": 57,
+    "lastMinRepeat": 0,
+    "lastMaxRepeat": 4,
+    "unsafeLeak": false
+  },
+  "steps": [
+    {
+      "action": "parseValidPattern",
+      "state": {
+        "jsonSafe": true,
+        "lastByteLo": 48,
+        "lastByteHi": 57,
+        "lastMinRepeat": 1,
+        "lastMaxRepeat": 8,
+        "unsafeLeak": false
+      }
+    },
+    {
+      "action": "buggy_admit_unescaped_quote_and_oob_byte_or_negative_repeat",
+      "state": {
+        "jsonSafe": true,
+        "lastByteLo": 34,
+        "lastByteHi": 300,
+        "lastMinRepeat": -3,
+        "lastMaxRepeat": 999,
+        "unsafeLeak": true
+      }
+    }
+  ]
+}

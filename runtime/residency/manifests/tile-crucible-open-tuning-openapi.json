@@ -1,0 +1,2320 @@
+{
+  "openapi": "3.1.0",
+  "jsonSchemaDialect": "https://json-schema.org/draft/2020-12/schema",
+  "info": {
+    "title": "Kontinuum TileCrucible, Shannon Boundary & Declarative TileCatalog Open Tuning Protocol",
+    "version": "2026.12",
+    "summary": "Zero-redundancy open HTTP/1.1 + JSON control plane for external Weaver & Marlin tuners, turn-quiescent operator catalog hot-swap, four-layer tile-catalog governance, and R2-2 homogeneous-silicon federated capsule gossip.",
+    "license": {
+      "name": "Apache-2.0 AND LGPL-2.1-or-later"
+    }
+  },
+  "x-kontinuum-contract": {
+    "sdd-spec": "docs/40-49-specs/45.01-tile-crucible-shannon-boundary-and-open-tuning.org",
+    "lean-proofs": [
+      "dev/proofs/lean/ShannonBoundaryCapacityAndAntiHackingSafety.lean",
+      "dev/proofs/lean/TileCatalogGovernanceAndFederatedGossipSafety.lean"
+    ],
+    "quint-specs": [
+      "dev/proofs/quint/shannon-boundary-open-tuning/shannon_boundary_open_tuning.qnt",
+      "dev/proofs/quint/tile-catalog-config-governance/tile_catalog_config_governance.qnt"
+    ],
+    "quiescent-guarantees": {
+      "weight_reloads": 0,
+      "torn_reads": 0,
+      "hot_path_eval": false,
+      "cold_slots_immutable_online": [
+        "target-platform-id",
+        "max-sram-ceiling-bytes"
+      ],
+      "precedence_order": [
+        "cli-env",
+        "config-dir",
+        "workload-preset",
+        "base-defaults"
+      ],
+      "override_dominance": "user-case > evolution > base"
+    }
+  },
+  "paths": {
+    "/v1/tile-crucible/openapi.json": {
+      "get": {
+        "operationId": "getTileCrucibleOpenApiContract",
+        "summary": "Fetch this sealed OpenAPI 3.1 & JSON Schema 2020-12 external tuning contract.",
+        "responses": {
+          "200": {
+            "description": "Canonical OpenAPI 3.1 + JSON Schema 2020-12 document.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenApiSelfDocument"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/tile-crucible/telemetry": {
+      "get": {
+        "operationId": "getQuiescentCrucibleTelemetry",
+        "summary": "Read wait-free turn-quiescent catalog epoch, fence generation, zero-tear counters, and active solver calibration.",
+        "responses": {
+          "200": {
+            "description": "Live quiescent coordinator telemetry snapshot.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuiescentTelemetryResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/tile-crucible/verify-boundary": {
+      "post": {
+        "operationId": "verifyShannonWaveBoundary",
+        "summary": "Pre-price and validate a Three-Horizon Shannon boundary cut, 4D anti-reward-hacking distortion envelope, and Marlin/M-Cone epistemic envelope.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WaveBoundarySpec"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Wave boundary admitted by all Shannon capacity and 4D distortion gates.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerifyBoundaryResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed JSON or empty request body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Rejected fail-closed by Shannon cross-tier, CoW, codebook, 4D distortion, or Marlin/M-Cone gates.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerifyBoundaryResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/tile-crucible/measure-wave": {
+      "post": {
+        "operationId": "measureMultiOperatorWave",
+        "summary": "Profile real-data multi-operator wave boundary modes or three-tier EMMU residency migrations on blind-tape GPU/reference actuators.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MeasureWaveRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Measured wave-mode latencies or cross-tier EMMU migration comparison.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeasureWaveResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid wave dimension or actuator parameters.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown wave preset identifier.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Hardware actuator strictly requested (`require-hardware`) while unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/tile-crucible/capture-calibration": {
+      "post": {
+        "operationId": "captureHardwareCalibration",
+        "summary": "Capture 6-wave + 3-tier EMMU blind-tape hardware timings and emit an FNV-1a-sealed calibration snapshot.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaptureCalibrationRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "FNV-1a-sealed hardware calibration snapshot.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HardwareCalibrationSnapshot"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid calibration request parameters.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Live Metal hardware required (`require-hardware`) but unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/tile-crucible/recover-catalog": {
+      "post": {
+        "operationId": "recoverCrystallizedCatalog",
+        "summary": "Hot-recover an FNV-1a-sealed crystallized catalog bundle at turn quiescence or execute the 4-stage cold/hot/tamper recovery drill.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecoverCatalogRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Bundle verified and staged/committed (or full recovery drill passed).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SwapOrDrillResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing or malformed `bundle_dir` parameters.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Optimistic Epoch-CAS `expected_base_gen` conflict.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SwapOrDrillResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Tampered manifest/module FNV-1a digest or failed contract reconstruction.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SwapOrDrillResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/tile-crucible/adapt": {
+      "post": {
+        "operationId": "adaptAndHotswapCrucible",
+        "summary": "Run shadow-isolated Pareto sweep + optional Shannon boundary gate, then stage or commit crystallized operators strictly at turn quiescence.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdaptCrucibleRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Pareto winners crystallized and committed quiescently or staged for active turn close.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdaptCrucibleResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid crucible parameters.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown crucible preset name.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale `expected_base_gen` rejected by optimistic Epoch-CAS fence.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdaptCrucibleResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Shannon wave-boundary or Pareto crucible contract rejected fail-closed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/tile-crucible/stage-machine": {
+      "post": {
+        "operationId": "stageAdaptedMachineProfile",
+        "summary": "Validate external `dsl/tile-op-spec-v1` JSON operator specs & calibration overlay, staging or committing at turn quiescence.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StageMachineRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Machine profile contract verified and committed/staged.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SwapMutationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid staging request fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale `expected_base_gen` conflict.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SwapMutationResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Operator spec exceeded SRAM/MMA hardware ceiling or failed 5-backend AST synthesis.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/tile-crucible/rollback": {
+      "post": {
+        "operationId": "rollbackQuiescentCrucible",
+        "summary": "Revert active operator catalog to prior committed epoch with zero weight reloads and zero mid-turn tears.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyJsonObject"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Rolled back cleanly to previous catalog snapshot.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SwapMutationResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No prior epoch available or rollback deferred.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SwapMutationResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/tile-crucible/federated-capsule": {
+      "post": {
+        "operationId": "admitFederatedTileCatalogCapsule",
+        "summary": "Validate and admit a peer `dsl/federated-tile-catalog-capsule` through the 6-gate R2-2 homogeneous-silicon, dual-FNV-1a, and 5-backend shadow firewall.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FederatedCapsuleAdmissionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Homogeneous sealed Pareto-winning capsule admitted and staged/committed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FederatedCapsuleAdmissionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Empty or malformed JSON body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sender DID outside trusted `serve-ensemble` peer allowlist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FederatedCapsuleAdmissionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Blocked fail-closed by R2-2 silicon/SRAM mismatch, tampered FNV-1a seal, failed 5-backend lowering, or Pareto regression.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FederatedCapsuleAdmissionResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/config/tile-catalog": {
+      "get": {
+        "operationId": "getTileCatalogDomainConfig",
+        "summary": "Export active `tile-catalog` domain configuration (respecting `UserCase > Evolution > Base`).",
+        "responses": {
+          "200": {
+            "description": "Active `tile-catalog` configuration JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TileCatalogConfigDocument"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/config/tile-catalog/status": {
+      "get": {
+        "operationId": "getTileCatalogCoupledStatus",
+        "summary": "Inspect active `tile-catalog` generation, cold slots, formal seals, on-disk FNV-1a bundle digests, and coupled quiescent coordinator telemetry.",
+        "responses": {
+          "200": {
+            "description": "Sealed `tile-catalog` domain and quiescent coordinator status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TileCatalogAdminStatusResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "On-disk bundle missing required FNV-1a seals or mismatched silicon target.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TileCatalogAdminStatusResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/config/tile-catalog/schema": {
+      "get": {
+        "operationId": "getTileCatalogDomainSchema",
+        "summary": "Inspect POO slot types, cold-slot immutability list, aliases, and retired tombstones for `tile-catalog`.",
+        "responses": {
+          "200": {
+            "description": "Declarative domain schema metadata.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DomainSchemaMetadata"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/config/tile-catalog/plan": {
+      "post": {
+        "operationId": "planTileCatalogConfigPatch",
+        "summary": "Dry-run validate a `tile-catalog` JSON patch against cold-slot guards and coupled `doctor` Obligation E without mutating state.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TileCatalogConfigPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Patch satisfies all domain contracts, cold-slot immutability, and Obligation E preflight.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigPlanReceipt"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Patch rejected by cold-slot immutability, calibration bounds, or unsealed bundle preflight.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigPlanReceipt"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/config/tile-catalog/json": {
+      "post": {
+        "operationId": "reloadTileCatalogConfigJson",
+        "summary": "Atomically hot-reload `tile-catalog` configuration and synchronize `quiescent-catalog-coordinator` at turn quiescence (`0` tears, `0` weight reloads).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TileCatalogConfigPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Configuration promoted and synchronized into quiescent catalog coordinator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminMutationReceipt"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Rejected fail-closed (online cold-slot mutation, invalid bounds, or unsealed bundle directory).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminMutationReceipt"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/config/tile-catalog/rollback": {
+      "post": {
+        "operationId": "rollbackTileCatalogConfigAndCoordinator",
+        "summary": "Atomically roll back `tile-catalog` generation in `Runtime.config` and revert `quiescent-catalog-coordinator` epoch (`weight_reloads == 0`).",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyJsonObject"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Config generation and quiescent catalog coordinator rolled back coherently.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminMutationReceipt"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Already at initial generation (`active_gen == 1`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminMutationReceipt"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "OpenApiSelfDocument": {
+        "type": "object",
+        "required": [
+          "openapi",
+          "jsonSchemaDialect",
+          "info",
+          "paths",
+          "components"
+        ],
+        "properties": {
+          "openapi": {
+            "type": "string",
+            "const": "3.1.0"
+          },
+          "jsonSchemaDialect": {
+            "type": "string"
+          },
+          "info": {
+            "type": "object"
+          },
+          "paths": {
+            "type": "object"
+          },
+          "components": {
+            "type": "object"
+          }
+        }
+      },
+      "EmptyJsonObject": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "ErrorEnvelope": {
+        "type": "object",
+        "required": [
+          "ok",
+          "error"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": false
+          },
+          "error": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          }
+        }
+      },
+      "Fnv64Seal": {
+        "type": "string",
+        "pattern": "^fnv64:[0-9a-f]{16}$",
+        "description": "64-bit FNV-1a hexadecimal content seal."
+      },
+      "SolverCalibration": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "coalesced_narrow_factor",
+          "zero_shift_factor",
+          "fp32_epilogue_factor"
+        ],
+        "properties": {
+          "coalesced_narrow_factor": {
+            "type": "number",
+            "minimum": 0.25,
+            "maximum": 4.0
+          },
+          "zero_shift_factor": {
+            "type": "number",
+            "minimum": 0.25,
+            "maximum": 4.0
+          },
+          "fp32_epilogue_factor": {
+            "type": "number",
+            "minimum": 0.25,
+            "maximum": 4.0
+          }
+        }
+      },
+      "WaveBoundaryEdge": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sync_mode",
+          "prod_tier",
+          "cons_tier",
+          "residency_migration",
+          "sufficient_stat",
+          "prod_cow",
+          "cons_cow",
+          "combined_sram_bytes",
+          "combined_icache_ops",
+          "raw_bytes",
+          "projected_bytes",
+          "epistemic_min_bytes",
+          "preserved_epistemic_bytes"
+        ],
+        "properties": {
+          "sync_mode": {
+            "type": "string",
+            "enum": [
+              "fused-in-register",
+              "tile-lamport-overlap",
+              "completion-drain",
+              "anti-preempt-delayed"
+            ]
+          },
+          "prod_tier": {
+            "type": "string",
+            "enum": [
+              "hot-gpu",
+              "warm-uma",
+              "cold-bitplane",
+              "packstore"
+            ]
+          },
+          "cons_tier": {
+            "type": "string",
+            "enum": [
+              "hot-gpu",
+              "warm-uma",
+              "cold-bitplane",
+              "packstore"
+            ]
+          },
+          "residency_migration": {
+            "type": "string",
+            "enum": [
+              "no-migration-needed",
+              "emmu/zero-copy-uma-map",
+              "emmu/stream-bitplane-unpack",
+              "emmu/async-mmap-page-in",
+              "emmu/explicit-staged-transfer"
+            ]
+          },
+          "sufficient_stat": {
+            "type": "string",
+            "enum": [
+              "zero-bit-elided",
+              "closed-set-shortlist",
+              "super32-interval-cumulant",
+              "wy-lemma-cut",
+              "sparse-u32-index-map",
+              "full-tile"
+            ]
+          },
+          "prod_cow": {
+            "type": "boolean"
+          },
+          "cons_cow": {
+            "type": "boolean"
+          },
+          "combined_sram_bytes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 131072,
+            "description": "Must be <= 32768 when `sync_mode == fused-in-register`."
+          },
+          "combined_icache_ops": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 256,
+            "description": "Must be <= 64 when `sync_mode == fused-in-register`."
+          },
+          "raw_bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "projected_bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "epistemic_min_bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "preserved_epistemic_bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "num_tiles": {
+            "type": "integer",
+            "minimum": 1,
+            "default": 8
+          },
+          "per_tile_us": {
+            "type": "number",
+            "minimum": 0.0,
+            "default": 4.0
+          },
+          "sm_contention_us": {
+            "type": "number",
+            "minimum": 0.0,
+            "default": 0.0
+          }
+        }
+      },
+      "DistortionRiskEnvelope": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "batch_ulp_diff",
+          "cow_ulp_diff",
+          "ln_z_drift_milli",
+          "risk_milli_nats",
+          "ttft_regression_bps",
+          "vsync_slice_us",
+          "inflight_cmdbufs",
+          "host_jitter_pct"
+        ],
+        "properties": {
+          "batch_ulp_diff": {
+            "type": "integer",
+            "const": 0
+          },
+          "cow_ulp_diff": {
+            "type": "integer",
+            "const": 0
+          },
+          "ln_z_drift_milli": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 20
+          },
+          "risk_milli_nats": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 105
+          },
+          "ttft_regression_bps": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10300
+          },
+          "vsync_slice_us": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1500
+          },
+          "inflight_cmdbufs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2
+          },
+          "host_jitter_pct": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 15
+          }
+        }
+      },
+      "EpistemicCutEnvelope": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "marlin_cut_matched",
+          "marlin_grant_active",
+          "donor_rows_adopted",
+          "m_cone_parallel_holes",
+          "m_cone_overlap_count",
+          "gqa_fold_ratio"
+        ],
+        "properties": {
+          "schema": {
+            "type": "string",
+            "const": "dsl/epistemic-cut-envelope"
+          },
+          "marlin_cut_matched": {
+            "type": "boolean"
+          },
+          "marlin_grant_active": {
+            "type": "boolean"
+          },
+          "donor_rows_adopted": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "m_cone_parallel_holes": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "m_cone_overlap_count": {
+            "type": "integer",
+            "const": 0
+          },
+          "gqa_fold_ratio": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Effective matrix rows = m_cone_parallel_holes * gqa_fold_ratio (matrix knee >= 16)."
+          },
+          "verified_entropy_bits": {
+            "type": "number",
+            "minimum": 0.0
+          },
+          "elapsed_ms": {
+            "type": "number",
+            "minimum": 0.0
+          },
+          "nsr_zero_dram_pct": {
+            "type": "number",
+            "minimum": 0.0,
+            "maximum": 100.0
+          },
+          "l3_ecm_wakeups": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "WaveBoundarySpec": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "boundary_edges",
+          "distortion_envelope"
+        ],
+        "properties": {
+          "schema": {
+            "type": "string",
+            "const": "dsl/wave-boundary-spec"
+          },
+          "boundary_edges": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/WaveBoundaryEdge"
+            }
+          },
+          "distortion_envelope": {
+            "$ref": "#/components/schemas/DistortionRiskEnvelope"
+          },
+          "epistemic_envelope": {
+            "$ref": "#/components/schemas/EpistemicCutEnvelope"
+          }
+        }
+      },
+      "VerifyBoundaryResponse": {
+        "type": "object",
+        "required": [
+          "ok",
+          "admitted",
+          "reason"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "admitted": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "admitted",
+              "silent-cross-tier-edge-forbidden",
+              "redundant-same-tier-migration",
+              "destructive-stateful-cow-fusion-forbidden",
+              "megakernel-codebook-ceiling-exceeded",
+              "lossy-boundary-mutual-info-dropped",
+              "unmitigated-concurrent-sm-contention",
+              "batch-0ulp-invariance-violated",
+              "cow-rollback-0ulp-violated",
+              "softcap-partition-drift-exceeded",
+              "conformal-risk-ceiling-exceeded",
+              "ttft-regression-sla-violated",
+              "vsync-microquantum-budget-violated",
+              "host-jitter-threshold-exceeded",
+              "unauthorized-or-stale-marlin-donor",
+              "overlapping-m-cone-causal-race",
+              "malformed-wave-boundary-spec"
+            ]
+          },
+          "saved_Wait_us": {
+            "type": "number"
+          },
+          "entropy_waste_bytes_cut": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "verified_convergence_velocity": {
+            "type": "number",
+            "minimum": 0.0
+          }
+        }
+      },
+      "MeasureWaveRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "wave_preset": {
+            "type": "string",
+            "enum": [
+              "decode-shortlist",
+              "sparse-moe-gate-up-down",
+              "recurrent-gdn-cow",
+              "attention-super-prune",
+              "cold-bitplane-stream",
+              "packstore-async-mmap"
+            ],
+            "default": "decode-shortlist"
+          },
+          "compare_cross_tier": {
+            "type": "boolean",
+            "default": false
+          },
+          "compare_all_tiers": {
+            "type": "boolean",
+            "default": false
+          },
+          "actuator_mode": {
+            "type": "string",
+            "enum": [
+              "mock",
+              "hardware"
+            ],
+            "default": "mock"
+          },
+          "fallback_policy": {
+            "type": "string",
+            "enum": [
+              "pareto-model-when-unavailable",
+              "require-hardware"
+            ],
+            "default": "pareto-model-when-unavailable"
+          },
+          "batch_m": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 256
+          },
+          "dim_in": {
+            "type": "integer",
+            "minimum": 64,
+            "maximum": 16384
+          },
+          "dim_mid": {
+            "type": "integer",
+            "minimum": 64,
+            "maximum": 16384
+          },
+          "dim_out": {
+            "type": "integer",
+            "minimum": 64,
+            "maximum": 65536
+          },
+          "shortlist_k": {
+            "type": "integer",
+            "minimum": 8,
+            "maximum": 4096
+          },
+          "combined_sram_bytes": {
+            "type": "integer",
+            "minimum": 1024,
+            "maximum": 131072
+          },
+          "combined_icache_ops": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 256
+          },
+          "warmup_iters": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 16,
+            "default": 1
+          },
+          "timed_iters": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 32,
+            "default": 2
+          }
+        }
+      },
+      "MeasureWaveResponse": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": true
+          },
+          "winner_sync_mode": {
+            "type": "string"
+          },
+          "drain_baseline_us": {
+            "type": "number"
+          },
+          "winner_wave_us": {
+            "type": "number"
+          },
+          "speedup_vs_drain": {
+            "type": "number"
+          },
+          "transition_count": {
+            "type": "integer"
+          },
+          "total_staging_bytes_saved": {
+            "type": "integer"
+          },
+          "total_saved_migration_us": {
+            "type": "number"
+          },
+          "mode_receipts": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        }
+      },
+      "CaptureCalibrationRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "actuator_mode": {
+            "type": "string",
+            "enum": [
+              "mock",
+              "hardware"
+            ],
+            "default": "hardware"
+          },
+          "fallback_policy": {
+            "type": "string",
+            "enum": [
+              "pareto-model-when-unavailable",
+              "require-hardware"
+            ],
+            "default": "pareto-model-when-unavailable"
+          },
+          "out_path": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "warmup_iters": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 16,
+            "default": 1
+          },
+          "timed_iters": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 32,
+            "default": 2
+          }
+        }
+      },
+      "HardwareCalibrationSnapshot": {
+        "type": "object",
+        "required": [
+          "ok",
+          "schema",
+          "platform_id",
+          "capture_source",
+          "coalesced_narrow_factor",
+          "zero_shift_factor",
+          "fp32_epilogue_factor",
+          "calibration_digest"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": true
+          },
+          "schema": {
+            "type": "string",
+            "const": "dsl/crucible-hardware-calibration"
+          },
+          "platform_id": {
+            "type": "string"
+          },
+          "capture_source": {
+            "type": "string",
+            "enum": [
+              "live-apple-metal-hardware",
+              "deterministic-blind-tape-reference"
+            ]
+          },
+          "hardware_healthy": {
+            "type": "boolean"
+          },
+          "coalesced_narrow_factor": {
+            "type": "number",
+            "minimum": 0.25,
+            "maximum": 4.0
+          },
+          "zero_shift_factor": {
+            "type": "number",
+            "minimum": 0.25,
+            "maximum": 4.0
+          },
+          "fp32_epilogue_factor": {
+            "type": "number",
+            "minimum": 0.25,
+            "maximum": 4.0
+          },
+          "total_staging_bytes_saved": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "total_saved_migration_us": {
+            "type": "number",
+            "minimum": 0.0
+          },
+          "wave_lamport_latencies_us": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "dynamic_overlay_json": {
+            "type": "string"
+          },
+          "calibration_digest": {
+            "$ref": "#/components/schemas/Fnv64Seal"
+          }
+        }
+      },
+      "RecoverCatalogRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "bundle_dir"
+        ],
+        "properties": {
+          "bundle_dir": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "run_drill": {
+            "type": "boolean",
+            "default": false
+          },
+          "actuator_mode": {
+            "type": "string",
+            "enum": [
+              "mock",
+              "hardware"
+            ],
+            "default": "hardware"
+          },
+          "host_jitter_pct": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "default": 0
+          },
+          "expected_base_gen": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "QuiescentSwapReceipt": {
+        "type": "object",
+        "required": [
+          "admitted",
+          "outcome",
+          "epoch_id",
+          "fence_gen",
+          "platform_id",
+          "artifact_digest",
+          "weight_reloads",
+          "torn_reads",
+          "pending"
+        ],
+        "properties": {
+          "admitted": {
+            "type": "boolean"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "committed-quiescent",
+              "staged-for-quiescent-boundary",
+              "stale-base-gen-conflict",
+              "rejected-unsafe",
+              "rolled-back"
+            ]
+          },
+          "epoch_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "fence_gen": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "selected_route": {
+            "type": "string"
+          },
+          "platform_id": {
+            "type": "string"
+          },
+          "adaptation_tier": {
+            "type": "string"
+          },
+          "artifact_digest": {
+            "type": "string"
+          },
+          "promoted_op_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "kv_reusable": {
+            "type": "boolean"
+          },
+          "weight_reloads": {
+            "type": "integer",
+            "const": 0
+          },
+          "torn_reads": {
+            "type": "integer",
+            "const": 0
+          },
+          "pending": {
+            "type": "boolean"
+          }
+        }
+      },
+      "QuiescentTelemetryResponse": {
+        "type": "object",
+        "required": [
+          "active_epoch_id",
+          "active_fence_gen",
+          "active_platform_id",
+          "artifact_digest",
+          "quiescent",
+          "turn_active",
+          "weight_reloads",
+          "torn_reads",
+          "solver_calibration",
+          "available_presets"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "active_epoch_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "active_fence_gen": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "pinned_fence_gen": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "active_platform_id": {
+            "type": "string"
+          },
+          "adaptation_tier": {
+            "type": "string"
+          },
+          "artifact_digest": {
+            "type": "string"
+          },
+          "active_op_count": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "promoted_op_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "quiescent": {
+            "type": "boolean"
+          },
+          "has_pending_staged": {
+            "type": "boolean"
+          },
+          "turn_active": {
+            "type": "boolean"
+          },
+          "fence_think_open": {
+            "type": "boolean"
+          },
+          "immediate_commits": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "staged_deferrals": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "boundary_commits": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "rollbacks": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cas_conflicts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "weight_reloads": {
+            "type": "integer",
+            "const": 0
+          },
+          "torn_reads": {
+            "type": "integer",
+            "const": 0
+          },
+          "solver_calibration": {
+            "$ref": "#/components/schemas/SolverCalibration"
+          },
+          "available_presets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "openapi_digest": {
+            "$ref": "#/components/schemas/Fnv64Seal"
+          }
+        }
+      },
+      "SwapMutationResponse": {
+        "type": "object",
+        "required": [
+          "ok",
+          "swap_receipt",
+          "telemetry"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "swap_receipt": {
+            "$ref": "#/components/schemas/QuiescentSwapReceipt"
+          },
+          "telemetry": {
+            "$ref": "#/components/schemas/QuiescentTelemetryResponse"
+          }
+        }
+      },
+      "SwapOrDrillResponse": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "admitted": {
+            "type": "boolean"
+          },
+          "bundle_digest": {
+            "$ref": "#/components/schemas/Fnv64Seal"
+          },
+          "calibration_digest": {
+            "$ref": "#/components/schemas/Fnv64Seal"
+          },
+          "swap_receipt": {
+            "$ref": "#/components/schemas/QuiescentSwapReceipt"
+          },
+          "telemetry": {
+            "$ref": "#/components/schemas/QuiescentTelemetryResponse"
+          }
+        }
+      },
+      "AdaptCrucibleRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "preset": {
+            "type": "string",
+            "enum": [
+              "apple-silicon-combat",
+              "fused-rmsnorm-gemm",
+              "fused-rmsnorm-swiglu-ffn",
+              "fused-rope-shortlist",
+              "formal-verified",
+              "fused-sparse-moe-gate-up",
+              "fused-moe-mega-prefill",
+              "recurrent-gdn-cow-state",
+              "epistemic-super-attention"
+            ],
+            "default": "apple-silicon-combat"
+          },
+          "actuator_mode": {
+            "type": "string",
+            "enum": [
+              "mock",
+              "hardware"
+            ],
+            "default": "mock"
+          },
+          "fallback_policy": {
+            "type": "string",
+            "enum": [
+              "pareto-model-when-unavailable",
+              "require-hardware"
+            ],
+            "default": "pareto-model-when-unavailable"
+          },
+          "json_specs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Candidate `dsl/tile-op-spec-v1` JSON strings proposed by external Weaver/Marlin tuner."
+          },
+          "wave_boundary_spec": {
+            "$ref": "#/components/schemas/WaveBoundarySpec"
+          },
+          "crystallize_path": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "formal_cas_dir": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "warmup_iters": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 32,
+            "default": 1
+          },
+          "timed_iters": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 64,
+            "default": 2
+          },
+          "host_jitter_pct": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "default": 0
+          },
+          "expected_base_gen": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "producer_weights_id": {
+            "type": "integer",
+            "minimum": 1,
+            "default": 1
+          },
+          "kv_token_count": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 4096
+          }
+        }
+      },
+      "AdaptCrucibleResponse": {
+        "type": "object",
+        "required": [
+          "ok",
+          "outcome",
+          "artifact_digest",
+          "crucible_id",
+          "pareto_winner_count",
+          "promoted_op_count",
+          "llm_feedback",
+          "swap_receipt",
+          "telemetry"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "artifact_digest": {
+            "type": "string"
+          },
+          "crucible_id": {
+            "type": "string"
+          },
+          "candidate_count": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "trials_executed": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "pareto_winner_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "promoted_op_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "formal_cas_tier": {
+            "type": "string"
+          },
+          "hardware_dispatches": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "compiled_psos": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "llm_feedback": {
+            "type": "object",
+            "description": "Single canonical open feedback object (zero legacy versioned variants)."
+          },
+          "swap_receipt": {
+            "$ref": "#/components/schemas/QuiescentSwapReceipt"
+          },
+          "telemetry": {
+            "$ref": "#/components/schemas/QuiescentTelemetryResponse"
+          }
+        }
+      },
+      "StageMachineRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "dynamic_overlay_json": {
+            "type": "string"
+          },
+          "artifact_digest": {
+            "type": "string",
+            "minLength": 1
+          },
+          "ai_op_specs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "verified": {
+            "type": "boolean",
+            "default": true
+          },
+          "pareto_gain": {
+            "type": "boolean",
+            "default": true
+          },
+          "host_jitter_pct": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "default": 0
+          },
+          "expected_base_gen": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "FederatedTileCatalogCapsule": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "sender_did",
+          "target_platform_id",
+          "max_sram_ceiling_bytes",
+          "epoch_id",
+          "pareto_speedup_bps",
+          "coalesced_narrow_factor",
+          "zero_shift_factor",
+          "fp32_epilogue_factor",
+          "dynamic_overlay_json",
+          "calibration_digest",
+          "promoted_content_keys",
+          "promoted_op_specs",
+          "bundle_digest",
+          "capsule_seal"
+        ],
+        "properties": {
+          "schema": {
+            "type": "string",
+            "const": "dsl/federated-tile-catalog-capsule"
+          },
+          "sender_did": {
+            "type": "string",
+            "minLength": 1
+          },
+          "target_platform_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "max_sram_ceiling_bytes": {
+            "type": "integer",
+            "minimum": 8192,
+            "maximum": 65536
+          },
+          "epoch_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "pareto_speedup_bps": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "coalesced_narrow_factor": {
+            "type": "number",
+            "minimum": 0.25,
+            "maximum": 4.0
+          },
+          "zero_shift_factor": {
+            "type": "number",
+            "minimum": 0.25,
+            "maximum": 4.0
+          },
+          "fp32_epilogue_factor": {
+            "type": "number",
+            "minimum": 0.25,
+            "maximum": 4.0
+          },
+          "dynamic_overlay_json": {
+            "type": "string"
+          },
+          "calibration_digest": {
+            "$ref": "#/components/schemas/Fnv64Seal"
+          },
+          "promoted_content_keys": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "promoted_op_specs": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "bundle_digest": {
+            "$ref": "#/components/schemas/Fnv64Seal"
+          },
+          "capsule_seal": {
+            "$ref": "#/components/schemas/Fnv64Seal"
+          }
+        }
+      },
+      "FederatedCapsuleAdmissionRequest": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/FederatedTileCatalogCapsule"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "capsule"
+            ],
+            "properties": {
+              "capsule": {
+                "$ref": "#/components/schemas/FederatedTileCatalogCapsule"
+              },
+              "local_did": {
+                "type": "string"
+              },
+              "trusted_peer_dids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "local_baseline_bps": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100000,
+                "default": 10000
+              },
+              "host_jitter_pct": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100,
+                "default": 0
+              }
+            }
+          }
+        ]
+      },
+      "FederatedCapsuleAdmissionResponse": {
+        "type": "object",
+        "required": [
+          "ok",
+          "admitted",
+          "outcome",
+          "sender_did",
+          "local_platform_id",
+          "peer_platform_id",
+          "local_sram_ceiling_bytes",
+          "peer_sram_ceiling_bytes",
+          "verified_op_count",
+          "verified_backends_count",
+          "weight_reloads",
+          "torn_reads"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "admitted": {
+            "type": "boolean"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "committed-quiescent",
+              "staged-for-quiescent-boundary",
+              "heterogeneous-silicon-catalog-rejected",
+              "sram-ceiling-mismatch-rejected",
+              "untrusted-ensemble-peer-did",
+              "self-loopback-capsule-ignored",
+              "federated-capsule-seal-mismatch",
+              "bundle-digest-mismatch",
+              "invalid-calibration-envelope",
+              "local-shadow-synthesis-rejected",
+              "no-pareto-gain-over-local",
+              "duplicate-capsule-replay-ignored"
+            ]
+          },
+          "sender_did": {
+            "type": "string"
+          },
+          "local_platform_id": {
+            "type": "string"
+          },
+          "peer_platform_id": {
+            "type": "string"
+          },
+          "local_sram_ceiling_bytes": {
+            "type": "integer"
+          },
+          "peer_sram_ceiling_bytes": {
+            "type": "integer"
+          },
+          "peer_pareto_speedup_bps": {
+            "type": "integer"
+          },
+          "local_baseline_bps": {
+            "type": "integer"
+          },
+          "verified_op_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "verified_backends_count": {
+            "type": "integer",
+            "enum": [
+              0,
+              5
+            ]
+          },
+          "bundle_digest": {
+            "type": "string"
+          },
+          "capsule_seal": {
+            "type": "string"
+          },
+          "active_epoch_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "pending_quiescent": {
+            "type": "boolean"
+          },
+          "evolution_layer_updated": {
+            "type": "boolean"
+          },
+          "weight_reloads": {
+            "type": "integer",
+            "const": 0
+          },
+          "torn_reads": {
+            "type": "integer",
+            "const": 0
+          },
+          "telemetry": {
+            "$ref": "#/components/schemas/QuiescentTelemetryResponse"
+          }
+        }
+      },
+      "TileCatalogConfigDocument": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "profile-id",
+          "target-platform-id",
+          "max-sram-ceiling-bytes",
+          "catalog-bundle-dir",
+          "coalesced-narrow-factor",
+          "zero-shift-factor",
+          "fp32-epilogue-factor",
+          "drift-threshold-bps",
+          "auto-persist-cadence-promotions",
+          "require-bundle-digest-seal",
+          "turn-pin-catalog-snapshot",
+          "zero-hot-path-eval"
+        ],
+        "properties": {
+          "profile-id": {
+            "type": "string"
+          },
+          "target-platform-id": {
+            "type": "string",
+            "readOnly": true
+          },
+          "max-sram-ceiling-bytes": {
+            "type": "integer",
+            "minimum": 8192,
+            "maximum": 65536,
+            "readOnly": true
+          },
+          "catalog-bundle-dir": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "coalesced-narrow-factor": {
+            "type": "number",
+            "minimum": 0.25,
+            "maximum": 4.0
+          },
+          "zero-shift-factor": {
+            "type": "number",
+            "minimum": 0.25,
+            "maximum": 4.0
+          },
+          "fp32-epilogue-factor": {
+            "type": "number",
+            "minimum": 0.25,
+            "maximum": 4.0
+          },
+          "drift-threshold-bps": {
+            "type": "integer",
+            "minimum": 10100,
+            "maximum": 30000
+          },
+          "auto-persist-cadence-promotions": {
+            "type": "boolean"
+          },
+          "require-bundle-digest-seal": {
+            "type": "boolean",
+            "const": true
+          },
+          "turn-pin-catalog-snapshot": {
+            "type": "boolean",
+            "const": true
+          },
+          "zero-hot-path-eval": {
+            "type": "boolean",
+            "const": true
+          }
+        }
+      },
+      "TileCatalogConfigPatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Online hot-swappable `tile-catalog` patch. Cold slots (`target-platform-id`, `max-sram-ceiling-bytes`) are immutable online and omitted here.",
+        "properties": {
+          "catalog-bundle-dir": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "bundle-dir": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "coalesced-narrow-factor": {
+            "type": "number",
+            "minimum": 0.25,
+            "maximum": 4.0
+          },
+          "zero-shift-factor": {
+            "type": "number",
+            "minimum": 0.25,
+            "maximum": 4.0
+          },
+          "fp32-epilogue-factor": {
+            "type": "number",
+            "minimum": 0.25,
+            "maximum": 4.0
+          },
+          "drift-threshold-bps": {
+            "type": "integer",
+            "minimum": 10100,
+            "maximum": 30000
+          },
+          "pareto-drift-bps": {
+            "type": "integer",
+            "minimum": 10100,
+            "maximum": 30000
+          },
+          "auto-persist-cadence-promotions": {
+            "type": "boolean"
+          }
+        }
+      },
+      "TileCatalogAdminStatusResponse": {
+        "type": "object",
+        "required": [
+          "ok",
+          "domain",
+          "active_gen",
+          "target_platform_id",
+          "max_sram_ceiling_bytes",
+          "cold_slots",
+          "catalog_bundle_dir",
+          "drift_threshold_bps",
+          "solver_calibration",
+          "formal_seals",
+          "on_disk_bundle"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "domain": {
+            "type": "string",
+            "const": "tile-catalog"
+          },
+          "active_gen": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "target_platform_id": {
+            "type": "string"
+          },
+          "max_sram_ceiling_bytes": {
+            "type": "integer",
+            "minimum": 8192,
+            "maximum": 65536
+          },
+          "cold_slots": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "catalog_bundle_dir": {
+            "type": "string"
+          },
+          "bundle_configured": {
+            "type": "boolean"
+          },
+          "drift_threshold_bps": {
+            "type": "integer",
+            "minimum": 10100,
+            "maximum": 30000
+          },
+          "auto_persist_cadence_promotions": {
+            "type": "boolean"
+          },
+          "solver_calibration": {
+            "$ref": "#/components/schemas/SolverCalibration"
+          },
+          "formal_seals": {
+            "type": "object",
+            "required": [
+              "require_bundle_digest_seal",
+              "turn_pin_catalog_snapshot",
+              "zero_hot_path_eval"
+            ],
+            "properties": {
+              "require_bundle_digest_seal": {
+                "type": "boolean",
+                "const": true
+              },
+              "turn_pin_catalog_snapshot": {
+                "type": "boolean",
+                "const": true
+              },
+              "zero_hot_path_eval": {
+                "type": "boolean",
+                "const": true
+              }
+            }
+          },
+          "on_disk_bundle": {
+            "type": "object",
+            "required": [
+              "manifest_present",
+              "calibration_present",
+              "bundle_digest",
+              "calibration_digest",
+              "platform_homogeneous_match",
+              "preflight_sealed_ok"
+            ],
+            "properties": {
+              "manifest_present": {
+                "type": "boolean"
+              },
+              "calibration_present": {
+                "type": "boolean"
+              },
+              "bundle_digest": {
+                "type": "string"
+              },
+              "calibration_digest": {
+                "type": "string"
+              },
+              "calibration_digests_match": {
+                "type": "boolean"
+              },
+              "manifest_platform_id": {
+                "type": "string"
+              },
+              "platform_homogeneous_match": {
+                "type": "boolean"
+              },
+              "capture_source": {
+                "type": "string"
+              },
+              "epoch_count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "unique_op_count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "promoted_content_keys": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "preflight_sealed_ok": {
+                "type": "boolean"
+              }
+            }
+          },
+          "quiescent_coordinator": {
+            "$ref": "#/components/schemas/QuiescentTelemetryResponse"
+          }
+        }
+      },
+      "DomainSchemaMetadata": {
+        "type": "object",
+        "required": [
+          "domain_id",
+          "schema_version",
+          "cold_slots"
+        ],
+        "properties": {
+          "domain_id": {
+            "type": "string",
+            "const": "tile-catalog"
+          },
+          "schema_version": {
+            "type": "integer",
+            "const": 1
+          },
+          "cold_slots": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "slots": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        }
+      },
+      "ConfigPlanReceipt": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "domain": {
+            "type": "string"
+          },
+          "doctor_ok": {
+            "type": "boolean"
+          },
+          "next_bundle_digest": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          }
+        }
+      },
+      "AdminMutationReceipt": {
+        "type": "object",
+        "required": [
+          "ok",
+          "active_gen",
+          "detail"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "active_gen": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "detail": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

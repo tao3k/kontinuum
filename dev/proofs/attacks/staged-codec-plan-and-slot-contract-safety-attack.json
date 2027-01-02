@@ -1,0 +1,35 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "staged-codec-plan-and-slot-contract-safety",
+  "name": "empty-codec-id-slice-mismatch-or-oob-hole-bypass",
+  "depth": 2,
+  "initial": {
+    "validatedCount": 1,
+    "rejectedCount": 0,
+    "lastHoleCount": 0,
+    "lastSliceCount": 1,
+    "unsafePlan": false
+  },
+  "steps": [
+    {
+      "action": "admitValidPlan",
+      "state": {
+        "validatedCount": 2,
+        "rejectedCount": 0,
+        "lastHoleCount": 2,
+        "lastSliceCount": 3,
+        "unsafePlan": false
+      }
+    },
+    {
+      "action": "buggy_admit_empty_codec_id_slice_mismatch_or_oob_hole",
+      "state": {
+        "validatedCount": 3,
+        "rejectedCount": 0,
+        "lastHoleCount": 2,
+        "lastSliceCount": 2,
+        "unsafePlan": true
+      }
+    }
+  ]
+}

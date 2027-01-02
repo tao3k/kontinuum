@@ -1,0 +1,24 @@
+{
+  "name": "staging-async-pd-treerace-e2e",
+  "extends": [
+    "native-gxtest",
+    "dom-conv",
+    "dom-bound"
+  ],
+  "main": "fabric_backends_and_oneshot_spec",
+  "maxSteps": 20,
+  "sources": [
+    "server/actor-protocol/features/staging-transport/pd-tree-race.ss",
+    "server/actor-protocol/features/staging-transport/ensemble-wire-adapter.ss",
+    "server/actor-protocol/features/staging-transport/pd-staging-handoff.ss",
+    "server/actor-protocol/features/staging-transport/federation-gossip-cadence.ss",
+    "server/actor-protocol/serve-ensemble.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Server/staging-async-pd-treerace-e2e-test.ss"
+  ],
+  "fault": {
+    "anchor": "(checkedOutSlabs == parkedFibers),",
+    "mutant": "(checkedOutSlabs >= 0),"
+  }
+}

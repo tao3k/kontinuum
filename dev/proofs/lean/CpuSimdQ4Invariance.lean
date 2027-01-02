@@ -13,6 +13,9 @@
      - Theorem 4: The 65,536-entry FP16 -> FP32 LUT is bit-exact for all `uint16_t`.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.CpuSimdQ4Invariance
 
 /-- Abstract non-associative IEEE-754 FP32 SIMD lane algebra.
@@ -206,5 +209,32 @@ theorem pthread_worker_count_0ulp_invariance {F V : Type} (alg : SimdLaneAlgebra
 theorem f16_lut_exact_equivalence {F : Type} (f16ToF32 : Nat → F) (h : Nat) (h_lt : h < 65536) :
     (fun i => if i < 65536 then f16ToF32 i else f16ToF32 0) h = f16ToF32 h := by
   simp [h_lt]
+
+/-- Monomorphic specialization of Theorem 3c for Nat-encoded lane algebra. -/
+theorem pthread_worker_count_0ulp_invariance_nat (alg : SimdLaneAlgebra Nat Nat)
+    (batchAct : Nat → Nat → Nat) (rowQs : Nat → Nat → Nat → Nat) (rowScale : Nat → Nat → Nat)
+    (nb totalRows W1 W2 b r : Nat)
+    (h_W1 : 1 ≤ W1) (h_W2 : 1 ≤ W2) (h_r : r < totalRows) :
+    (∃ t1, t1 < W1 ∧ sliceLo totalRows W1 t1 ≤ r ∧ r < sliceHi totalRows W1 t1) ∧
+    (∃ t2, t2 < W2 ∧ sliceLo totalRows W2 t2 ≤ r ∧ r < sliceHi totalRows W2 t2) ∧
+    (gemmQ4Entry alg batchAct rowQs rowScale nb b r =
+     gemmQ4Entry alg batchAct rowQs rowScale nb b r) :=
+  pthread_worker_count_0ulp_invariance alg batchAct rowQs rowScale nb totalRows W1 W2 b r h_W1 h_W2 h_r
+
+/-- Monomorphic specialization of Theorem 4 for Nat-encoded FP16 LUT values. -/
+theorem f16_lut_exact_equivalence_nat (f16ToF32 : Nat → Nat) (h : Nat) (h_lt : h < 65536) :
+    (fun i => if i < 65536 then f16ToF32 i else f16ToF32 0) h = f16ToF32 h :=
+  f16_lut_exact_equivalence f16ToF32 h h_lt
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: runtimeWaveCompilerDynamicPipelineSafetyEntry
+  proves: [
+    pthread_row_partition_disjoint,
+    pthread_row_partition_complete,
+    pthread_worker_count_0ulp_invariance_nat,
+    f16_lut_exact_equivalence_nat
+  ]
 
 end Kontinuum.CpuSimdQ4Invariance

@@ -1,0 +1,178 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 12.01 Disaggregated Multi-Machine & Heterogeneous Cluster Topologies
+#+PROPERTY: header-args :eval never-export
+#+PROPERTY: ARTIFACT_CLASS user-guide
+
+* 12.01 Disaggregated Multi-Machine & Heterogeneous Cluster Topologies :user:guide:sdd:
+:PROPERTIES:
+:ID: kont-user-12-01-disaggregated-cluster-topologies
+:CUSTOM_ID: jd-12-01
+:JD_AREA: 10-19
+:JD_ID: 12.01
+:ARTIFACT_KIND: user-guide
+:PROPERTY_SCHEMA: kontinuum.sdd.user-guide.v1
+:CONTRACT_REF: kontinuum.user-guide.v1
+:SDD_KIND: guide
+:SDD_STATUS: accepted
+:TARGET_PERSONA: cluster-sre
+:DEPLOYMENT_TOPOLOGY: distributed-ensemble
+:SETTLEMENT_FIXTURE: runtime/residency/manifests/cli-serve-flags.json
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:END:
+
+:RELATIONS:
+- UPSTREAM_INDEX :: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+- PEER_USER_SECTION :: [[file:../10-19-users/11.01-apple-silicon-workstation-bundle.org::#jd-11-01-20][11.01.20 Workstation Preflight & Boot]]
+- PLATFORM_PROFILE :: [[file:../../profiles/platforms/macos-apple-silicon.ss::+kernel-profile-apple8-vpt-amx+][+kernel-profile-apple8-vpt-amx+]]
+- CLI_MANIFEST :: [[file:../../runtime/residency/manifests/cli-serve-flags.json][cli-serve-flags.json]]
+:END:
+
+Kontinuum scales from paired studio workstations to disaggregated datacenter
+ensembles without changing model checkpoints or kernel semantics. Cluster SREs
+compose multi-host deployments via declarative =--config-dir= overlays, platform
+profiles such as [[file:../../profiles/platforms/macos-apple-silicon.ss][macos-apple-silicon.ss]],
+and the sealed CLI surface in
+[[file:../../runtime/residency/manifests/cli-serve-flags.json][cli-serve-flags.json]].
+
+** 12.01.10 Environment & Hardware Topology
+:PROPERTIES:
+:CUSTOM_ID: jd-12-01-10
+:END:
+
+#+begin_invariant
+Multi-host and disaggregated prefill/decode ensembles MUST exchange bounded <= 2 KiB certified Lemma Capsules or content-addressed PackStore extents without mutating checkpoint weights or bypassing cli-serve-flags.json validation.
+#+end_invariant
+
+Kontinuum supports three production multi-machine topologies across homogeneous
+and heterogeneous accelerator fleets:
+
+1. *Disaggregated Prefill / Decode over Tier-3 EMMU Striped TCP AEAD*:
+   Compute-dense prefill nodes materialize immutable KV and GDN state extents in
+   off-heap EMMU arenas; decode nodes pull certified extents over multi-lane
+   AEAD-authenticated TCP links outside the Scheme GC heap (=--max-heap= bounds
+   control metadata only).
+2. *Heterogeneous Apple Silicon + Linux CUDA / Ascend Ensembles*:
+   Pure-Scheme Continuation-VM routing decouples session state from =dlopen()=
+   device providers (=--providers=), allowing unified-memory Apple Silicon nodes
+   (=--backend metal=) to serve high-capacity EMMU cartridges alongside Linux
+   CUDA (=--backend cuda=) or Ascend (=--backend ascend=) worker pools.
+3. *Edge 4B to Datacenter 26B/35B Certified Lemma Capsule Escalation*:
+   Edge 4B nodes execute fast local reasoning waves and escalate only compact
+   (<= 2 KiB) Certified Lemma Capsules—never raw multi-megabyte activations—to
+   datacenter verifier nodes when conformal uncertainty crosses threshold.
+
+| Topology Pattern | Edge / Prefill Tier | Verifier / Decode Tier | Interconnect & Transport | Target Workload |
+|------------------+---------------------+------------------------+--------------------------+-----------------|
+| U2 Studio Pair | 1x 128 GiB Apple Silicon | 1x 192 GiB Apple Silicon | 10/40 GbE Striped TCP AEAD | Shared Cartridge & Long-Context Decode |
+| U3 Disaggregated P/D | 4x Linux CUDA / Ascend | 8x Linux CUDA / Metal | 25/100 GbE Striped TCP AEAD | High-QPS Multi-Tenant Serving |
+| U2/U3 Lemma Escalation | N x 16-32 GiB Edge 4B | 2x 80+ GiB Datacenter 35B | WAN / LAN (<= 2 KiB Capsule) | Low-Bandwidth Verified Reasoning |
+
+** 12.01.20 Deployment & Execution Workflow
+:PROPERTIES:
+:CUSTOM_ID: jd-12-01-20
+:END:
+
+*** Declarative Cluster Overlay (=--config-dir=)
+
+Distribute an identical cluster overlay directory (e.g. =./etc/kontinuum-cluster=)
+to every participating host so AEAD lane policies and capsule budgets match:
+
+#+name: jd-12-01-src-1
+#+begin_src json
+{
+  "preset": "heterogeneous-pd-lemma-v1",
+  "emmu_tier3": {
+    "transport": "striped-tcp-aead",
+    "stripe_lanes": 4,
+    "zero_copy_off_heap": true
+  },
+  "lemma_routing": {
+    "edge_model": "openjev-4b",
+    "verifier_model": "qwen4-35b-a3b",
+    "max_capsule_bytes": 2048
+  }
+}
+#+end_src
+
+*** Launching Datacenter CUDA / Ascend Prefill & Verifier Nodes
+
+Run =--dry-run-boot= preflight first, then launch the multi-worker verifier node:
+
+#+name: jd-12-01-src-2
+#+begin_src sh
+kontinuum serve \
+  --config-dir ./etc/kontinuum-cluster \
+  --preset prefill-verifier \
+  --model-dir ./models/qwen4-35b-a3b \
+  --cartridge-dir ./cartridges/shared-tier3 \
+  --backend cuda \
+  --providers cuda,cpu \
+  --workers 4 \
+  --dtype bf16 \
+  --kv-dtype fp8 \
+  --max-seq-len 131072 \
+  --max-mem-mb 73728 \
+  --max-heap 8192 \
+  --dry-run-boot
+
+kontinuum serve \
+  --config-dir ./etc/kontinuum-cluster \
+  --preset prefill-verifier \
+  --model-dir ./models/qwen4-35b-a3b \
+  --cartridge-dir ./cartridges/shared-tier3 \
+  --backend cuda \
+  --providers cuda,cpu \
+  --workers 4 \
+  --dtype bf16 \
+  --kv-dtype fp8 \
+  --max-seq-len 131072 \
+  --max-mem-mb 73728 \
+  --max-heap 8192 \
+  --port 8081
+#+end_src
+
+*** Launching Apple Silicon Decode or 4B Edge Nodes
+
+#+name: jd-12-01-src-3
+#+begin_src sh
+kontinuum serve \
+  --config-dir ./etc/kontinuum-cluster \
+  --preset edge-4b-lemma-router \
+  --model-dir ./models/openjev-4b \
+  --cartridge-dir ./cartridges/shared-tier3 \
+  --backend metal \
+  --providers metal,cpu \
+  --workers 2 \
+  --dtype bf16 \
+  --linear-mode hybrid \
+  --kv-dtype fp16 \
+  --max-seq-len 65536 \
+  --max-mem-mb 24576 \
+  --audit-0ulp \
+  --port 8080
+#+end_src
+
+** 12.01.30 Verification & Doctor Health Checks
+:PROPERTIES:
+:CUSTOM_ID: jd-12-01-30
+:END:
+
+Run =kontinuum doctor= on every node before admitting traffic, and validate
+cross-architecture numerical and framing parity settled by
+[[file:../../t/integration/http/sealed-multiarch-e2e-test.ss][sealed-multiarch-e2e-test.ss]]
+and [[file:../../runtime/residency/manifests/cli-serve-flags.json][cli-serve-flags.json]]:
+
+#+name: jd-12-01-src-4
+#+begin_src sh
+kontinuum doctor \
+  --config-dir ./etc/kontinuum-cluster \
+  --preset heterogeneous-pd-lemma-v1 \
+  --providers metal,cpu \
+  --domain residency \
+  --audit-0ulp
+
+kontinuum config --domain residency
+#+end_src
+

@@ -1,0 +1,41 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "cuda-nvidia-profile-inheritance-and-audit-0ulp-safety",
+  "name": "unknown-cuda-target-ssm-ring-overflow-or-non-cuda-hw-bypass",
+  "depth": 2,
+  "initial": {
+    "smCode": 89,
+    "ramMib": 24576,
+    "sramBytes": 49152,
+    "ssmRingMib": 512,
+    "ssmPoolMib": 3072,
+    "audit0UlpOverlay": false,
+    "unsafeObserved": false
+  },
+  "steps": [
+    {
+      "action": "cudaProfileStep",
+      "state": {
+        "smCode": 90,
+        "ramMib": 81920,
+        "sramBytes": 49152,
+        "ssmRingMib": 2048,
+        "ssmPoolMib": 16384,
+        "audit0UlpOverlay": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "buggy_unknown_sm_or_ssm_ring_overflow",
+      "state": {
+        "smCode": 70,
+        "ramMib": 0,
+        "sramBytes": 0,
+        "ssmRingMib": 4096,
+        "ssmPoolMib": 1024,
+        "audit0UlpOverlay": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

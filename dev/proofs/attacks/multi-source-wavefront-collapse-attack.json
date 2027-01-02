@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "law": "MultiSourceWavefrontCollapseLaw",
+  "stage": "C",
+  "attacks": [
+    {
+      "id": "C-ATK-1",
+      "name": "gdn-zero-blit-slot-overflow",
+      "vector": "Attempt to extend MTP spine + graft aux branches past GDN Zero-Blit cap 8",
+      "expected": "wavefrontVerifyWidthCap clamps recurrent verifyCap <= 8; C2/C3 clamp finN <= verifyCap"
+    },
+    {
+      "id": "C-ATK-2",
+      "name": "non-1cb-overram-width-explosion",
+      "vector": "Attempt to unlock B = 8 on Over-RAM when splitIndReady = false and inRam = false",
+      "expected": "C1 fail-closed returns <= 2"
+    },
+    {
+      "id": "C-ATK-3",
+      "name": "isolated-mtp-slot-starvation",
+      "vector": "Cap warm Split-Ind MTP verification at hw-cap = 4 with 0 AST/Suffix extension/grafting",
+      "expected": "Refuted by counterexample_isolated_mtp_vs_multisource_collapse: saturating 8/8 slots in the same 1-CB wave adds 0 extra GPU draft calls"
+    }
+  ]
+}

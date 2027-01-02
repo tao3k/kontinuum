@@ -1,0 +1,63 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "suite": "kontinuum-bitemporal-ascent-version-lattice-and-incremental-dred",
+  "lean_module": "Reasoning.EfficiencyCeilingHalting.BitemporalAscentVersionLatticeAndIncrementalDredCalculus",
+  "quint_spec": "dev/proofs/quint/bitemporal_ascent_version_lattice_incremental_dred_spec.qnt",
+  "refutations": [
+    {
+      "id": "refutation-91-single-slot-version-loss-and-future-leak",
+      "theorem": "refutation_91_single_slot_drops_middle_and_unfenced_leaks_future",
+      "rectification_theorems": [
+        "theorem_91a_zero_future_timestamp_leakage",
+        "theorem_91b_intermediate_version_preservation_and_disjoint_partition",
+        "theorem_91c_unique_chronological_frontier"
+      ],
+      "witness": {
+        "entity": "vehicle",
+        "versions": [
+          { "val": "Zyvanta Sedan", "ts": 10 },
+          { "val": "Therwyn Compact", "ts": 20 },
+          { "val": "Xylorim Scooter", "ts": 30 }
+        ],
+        "cutoff_ts": 20,
+        "naive_single_slot_retained": 1,
+        "dropped_intermediate_version": "Therwyn Compact",
+        "unfenced_future_leak": "Xylorim Scooter",
+        "ascent_visible_at_20": ["Zyvanta Sedan", "Therwyn Compact"],
+        "ascent_latest_at_20": "Therwyn Compact",
+        "ascent_future_blocked_at_20": ["Xylorim Scooter"]
+      }
+    },
+    {
+      "id": "refutation-92-naive-monotone-reuse-zombie-leak",
+      "theorem": "refutation_92_naive_monotone_reuse_leaks_zombie_on_retraction",
+      "rectification_theorems": [
+        "theorem_92a_incremental_session_exact_equivalence",
+        "theorem_92b_orthogonal_component_reuse_count"
+      ],
+      "witness": {
+        "epoch_before": 1,
+        "epoch_after": 2,
+        "event": "tombstoned_retraction",
+        "naive_monotone_active_atom": true,
+        "stratified_retracted_active_atom": false,
+        "orthogonal_reuse_preserved_components": 2
+      }
+    },
+    {
+      "id": "refutation-93-flat-unpaired-gotcha-drops-resolution",
+      "theorem": "refutation_93_flat_unpaired_witness_drops_resolution",
+      "rectification_theorems": [
+        "theorem_93a_gotcha_resolution_disjoint_completeness",
+        "theorem_93b_gotcha_link_soundness_and_refinement"
+      ],
+      "witness": {
+        "warning_node": "traj_lmev2_gotcha_fail",
+        "resolution_node": "traj_lmev2_gotcha_succ",
+        "edge_kind": "CONTRADICTS",
+        "flat_renderer_emitted_resolution": false,
+        "ascent_gotcha_resolution_pair_emitted": true
+      }
+    }
+  ]
+}

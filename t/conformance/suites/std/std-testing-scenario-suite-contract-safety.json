@@ -1,0 +1,36 @@
+{
+  "name": "std-testing-scenario-suite-contract-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/std_testing_scenario_suite_contract_safety_spec.qnt",
+  "main": "std_testing_scenario_suite_contract_safety_spec",
+  "sources": [
+    "std/testing/scenario-suite-contract.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "routes-5-and-verdict-corner",
+      "predicate": "admittedRouteCount == 5 and not(unadmittedRouteOrVerdictDriftObserved) and contractSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-unadmitted-route-or-verdict-drift",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "unadmitted-route-or-verdict-drift",
+      "traceFile": "dev/proofs/attacks/std-testing-scenario-suite-contract-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+#+TITLE: Quaternary Right-Affine Hybrid Causal Manifold and Continuation-Cone Plasticity
+#+STARTUP: content
+
+* Problem Statement and Q4-2026 Frontier Falsification
+
+Mainstream hybrid recurrent-attention models (`Gated-DeltaNet + Short-Conv1D + GQA + Sparse-MoE`) and test-time training (`TTT`) extensions remain trapped in a monotonic append-only sequence assumption:
+
+- *Destructive Seam Reset vs. Premise Excision (`ReSink`, `arXiv:2612.32186`, Dec 2026)*: Re-evaluating boundary sinks from a zeroed recurrent state avoids repetition collapse under sliding-window KV eviction, yet destructively discards middle clauses and cannot excise a contradicted premise $G_1$ from a dependent chain $c_0 \to G_1 \to G_2$ without either corrupting downstream state or re-prefilling from token zero.
+- *Second-Order Hessian Retraction Taint (`uTTT` `arXiv:2610.05484`, `Select-TTT` `arXiv:2610.36794`, `TTT Target Interactions` `arXiv:2612.29462`, Dec 2026)*: Mutating a shared or in-place fast-weight matrix across speculative branches introduces non-commutative Hessian cross-target coupling ($\eta_{\text{hess}} \Delta_1 \Delta_2 \neq 0$). Subtracting $\Delta_1$ upon speculative rollback leaves non-zero floating-point residue on surviving sibling branches and the read-only base backbone $W_0$.
+
+* Algebraic Law: Quaternary Right-Affine Semigroup and Cone-Isolated `LoRA-WY`
+
+Kontinuum's Epistemic Dynamical Virtual Machine (`EDVM`) replaces flat sequence histories with an associative quaternary cut indexed by delimited `SRFI-226` continuation nodes $c$:
+$$\Sigma_c^{(4)} = \bigl(S_c^{\text{fast}},\; R_c^{\text{conv}},\; \mathcal{T}_c^{\text{emuu}},\; \Delta\Theta_c^{\text{TTT}}\bigr)$$
+
+1. *Right-Affine `Gated-DeltaNet` Operator Composition*: Each causal clause induces a right-affine transition $(M_G, \Delta_G)$ acting on per-head state matrices via $S_{\text{out}} = M_G S_{\text{in}} + \Delta_G$, with associative composition $(M_1, \Delta_1) \odot (M_2, \Delta_2) = (M_2 M_1,\; M_2 \Delta_1 + \Delta_2)$.
+2. *Surgical `O(w_{\text{conv}} - 1)` Seam Restitching*: Each clause caches only its first $w_{\text{conv}} - 1$ pre-convolution boundary taps alongside the interior right-affine operator $(M_{\text{interior}}, \Delta_{\text{interior}})$. Excising an interior clause $G_1$ restitches solely the $w_{\text{conv}} - 1$ seam tokens of $G_2$ against $R_{c_0}^{\text{conv}}$ and jumps across arbitrary interior length in $O(1)$ right-affine matrix application.
+3. *`SRFI-226` Continuation-Cone `SI-Plasticity`*: Base weights $W_0$ remain strictly immutable (`mmap` read-only). Uncommitted adaptations $\Delta\Theta_c^{\text{TTT}}$ execute as cone-local rank-$r$ ($4r < D$) `LoRA-WY` post-projection epilogues under Frobenius trust-ball projection, guaranteeing `0-ULP` rollback isolation (`hessian_retraction_taint_ulp == 0`). Consolidation into a shared `SkillCartridge` requires turn quiescence, `:gerbil-ascent` consistency, conformal risk $R^{\text{LCB}} \le \tau_{\text{cert}}$, and native `< 20 ns` `LeanPoo.FFI` obligation closure.
+
+* Four-Plane Formal and Silicon Evidence Chain
+
+| Verification Plane | Repository Artifact | Mechanized Obligation |
+|--------------------+---------------------+-----------------------|
+| SysML v2 Contract | [[file:../sysml/compiler/structural-context/beyond-transformer-edvm-constitution.sysml][beyond-transformer-edvm-constitution.sysml]] | `REQ-EDVM-1`, `REQ-EDVM-2`, `REQ-EDVM-22`, `EdvmConstitutionAdmitted` |
+| Lean 4 Theorems | [[file:../proofs/lean/BeyondTransformerEdvm/QuaternaryStateAndAcidPlasticity.lean][QuaternaryStateAndAcidPlasticity.lean]], [[file:../proofs/lean/BeyondTransformerEdvm/FrontierLiteratureFalsificationAndSubsumption.lean][FrontierLiteratureFalsificationAndSubsumption.lean]] | `quaternary_semigroup_action_homomorphism`, `si_plasticity_orthogonal_excision_zero_taint`, `srfi226_si_plasticity_cone_isolation_eliminates_hessian_cross_target_taint` |
+| Quint Protocol | [[file:../proofs/quint/beyond_transformer_edvm_spec.qnt][beyond_transformer_edvm_spec.qnt]] | `positiveEdvmFiveDimLifecycleTest` + negative rollback/risk mutants |
+| IEEE-754 CBMC | [[file:../proofs/cbmc/quaternary-state-surgery-c11/harness.c][quaternary-state-surgery-c11/harness.c]] | Bit-precise `--floatbv` seam-restitch equivalence and `closePending` mask isolation |
+| Live Runtime | [[file:../../runtime/edvm/ssm-algebra.ss][ssm-algebra.ss]], [[file:../../runtime/edvm/ssm-manifold.ss][ssm-manifold.ss]], [[file:../../runtime/edvm/manifold-state.ss][manifold-state.ss]] | Real multi-layer `HybridSsm` (`SSSG`) `0-ULP` DAG `DRed` excision, seam surgery, and multi-cone `LoRA-WY` forward epilogue |
+
+* Unified Persistent Tri-Silicon Wavefront Epilogue Lowering (Section 31.10.47)
+
+Coupled with the modular SysML v2 contract `edvm-wavefront-lowering-and-fabric-orchestrator.sysml` (`REQ-EDVM-51`), `Kernel.bitplane-dma` (`+wavefront-epilogue-lowering`, `KERNEL_IMPORTS_HIGHER == 0`) lowers verified `Super32`, optional optical `CXL/UB`, and outward Cauchy-Schwarz `LM-Head` epilogue descriptors into one GF(2) `rotl60`-sealed `256B` persistent wavefront frame across `Metal 3 / CUDA / Ascend` with `0B` inter-stage HBM spill, SRAM headroom certification, and `0-ULP` parity.
+
+Run =just paper edvm-causal-manifold-and-cone-plasticity= to verify every formal anchor, CBMC `--floatbv` proof, and the live multi-layer `HybridSsm` forward crucible.

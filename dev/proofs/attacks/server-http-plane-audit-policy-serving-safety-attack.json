@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "routeTag": 1,
+        "eventKindTag": 6,
+        "detailLen": 11,
+        "detailClean": true,
+        "httpStatus": 200,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_crlf_detail_and_unknown_event_kind",
+      "state": {
+        "routeTag": 3,
+        "eventKindTag": 99,
+        "detailLen": 2048,
+        "detailClean": false,
+        "httpStatus": 999,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

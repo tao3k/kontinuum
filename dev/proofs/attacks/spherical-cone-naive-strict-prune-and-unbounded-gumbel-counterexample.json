@@ -1,0 +1,23 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "spherical-cone-gumbel",
+  "kind": "algebraic-law",
+  "property": "naive-strict-gt-cone-prune-and-untruncated-gumbel-preserve-zero-ulp-argmax",
+  "witness": {
+    "ubs": [5, 5, 2],
+    "gamma": 5,
+    "maxValScaled": 15,
+    "tempScaled": 10
+  },
+  "expected": {
+    "survivingCones": [0, 1],
+    "truncatedLeMax": true
+  },
+  "actual": {
+    "naiveStrictSurvivors": []
+  },
+  "provenance": {
+    "leanModule": "Kontinuum.ZeroGraphExactPruningAndCompactionSafety",
+    "leanTheorem": "spherical_cone_naive_strict_prune_and_unbounded_gumbel_refuted"
+  }
+}

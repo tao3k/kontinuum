@@ -1,0 +1,36 @@
+{
+  "name": "epistemic-radix-batch-tenant",
+  "extends": [
+    "native-gxtest",
+    "ics-spec",
+    "dom-bound",
+    "counterexample-replay"
+  ],
+  "main": "ics_radix_prefix_batch_multi_tenant_emmu_kv_spec",
+  "sources": [
+    "reasoning/temporal-causality/epistemic-radix-batch-tenant-policy.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Reasoning/epistemic-radix-batch-tenant-policy-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "radix-prefix-batch-and-multitenant-isolation-corner",
+      "predicate": "steinerRootsMaterialized >= 1 and radixPrefixStitchHits >= 1 and crossTenantHitErr == 0",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "radix-prefix-batch-and-multitenant-master-safety",
+      "predicate": "invAll",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "epistemic-radix-batch-naive-arrival-and-cross-tenant"
+    }
+  ]
+}

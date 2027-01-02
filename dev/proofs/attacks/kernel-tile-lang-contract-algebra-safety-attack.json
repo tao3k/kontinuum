@@ -1,0 +1,33 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "tileM": 16,
+        "tileN": 32,
+        "stripeN": 32,
+        "tileK": 32,
+        "bankPad": 4,
+        "warpsPerTg": 4,
+        "sramBytes": 3456,
+        "liveAcc": 2,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_divzero_warps_and_negative_sram",
+      "state": {
+        "tileM": -8,
+        "tileN": 32,
+        "stripeN": 64,
+        "tileK": 32,
+        "bankPad": -4,
+        "warpsPerTg": 0,
+        "sramBytes": -1,
+        "liveAcc": 0,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

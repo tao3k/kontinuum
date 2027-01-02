@@ -1,0 +1,36 @@
+{
+  "name": "std-semantic-judge-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/std_semantic_judge_safety_spec.qnt",
+  "main": "std_semantic_judge_safety_spec",
+  "sources": [
+    "std/testing/semantic-judge.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "paired-swap-and-lut-corner",
+      "predicate": "protocolCount == 3 and kindCount == 3 and not(biasFlipOrBadKindAdmitted) and judgeSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-bias-flip-or-bad-kind",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "bias-flip-or-bad-kind",
+      "traceFile": "dev/proofs/attacks/std-semantic-judge-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

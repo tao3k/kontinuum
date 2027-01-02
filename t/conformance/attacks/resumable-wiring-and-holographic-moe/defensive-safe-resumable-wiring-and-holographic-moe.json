@@ -1,0 +1,10 @@
+{
+  "expectRejected": false,
+  "states": [
+    { "action": "safeTurnRelease", "alreadyReleased": false, "activeTurns": 1, "expectTurns": 0 },
+    { "action": "safeWiringResumeAndAdvance", "hasGguf": true, "activeThreads": 0, "activeTurns": 0, "availRamMb": 12288, "floorRamMb": 8192, "cursorMb": 32, "sliceMb": 32, "totalMb": 1465, "expectCursor": 64 },
+    { "action": "safeHolographicAttach", "hasMoe": true, "alreadyAttached": false, "activeTurns": 0, "availRamMb": 12288, "floorRamMb": 8192, "totalBufBytes": 6872 },
+    { "action": "safeTurnIsolation", "corouterAttached": true, "turnActive": true, "slcCleared": true },
+    { "action": "safeTeardown", "tapLive": false, "corouterLive": false, "sessionOpen": false }
+  ]
+}

@@ -1,0 +1,98 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 22.01 POO Composite Neural Operators & Residency Strata Assembly
+#+PROPERTY: header-args :eval never-export
+#+PROPERTY: ARTIFACT_CLASS contrib-guide
+
+* 22.01 POO Composite Neural Operators & Residency Strata Assembly :contrib:guide:sdd:
+:PROPERTIES:
+:ID: kont-contrib-22-01-poo-composite-operators
+:CUSTOM_ID: jd-22-01
+:JD_AREA: 20-29
+:JD_ID: 22.01
+:ARTIFACT_KIND: contrib-guide
+:PROPERTY_SCHEMA: kontinuum.sdd.contrib-guide.v1
+:CONTRACT_REF: kontinuum.contrib-guide.v1
+:SDD_KIND: guide
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: kernel
+:ABSTRACTION_LEVEL: poo-composition
+:POO_CONTRACT: runtime/residency/composable-residency-mesh.ss::ComposedStrataMesh.
+:SETTLEMENT_FIXTURE: t/yanxu/Kernel/tile-pipeline/tile-pipeline-test.ss
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:END:
+
+:RELATIONS:
+- UPSTREAM_INDEX :: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+- PEER_SPEC_SECTION :: [[file:../40-49-specs/41.02-emmu-gpu-vpt-and-expert-residency-mesh.org::#jd-41-02-10][41.02.10 Composable Expert Residency Mesh]]
+- POO_PROTOTYPE :: [[file:../../runtime/residency/composable-residency-mesh.ss::ComposedStrataMesh.][ComposedStrataMesh.]]
+- SETTLEMENT_GATE :: [[file:../../t/yanxu/Kernel/tile-pipeline/tile-pipeline-test.ss][tile-pipeline-test.ss]]
+:END:
+
+Johnny.Decimal =22.01= (=poo-composition=) covers assembling composite neural operators (hybrid
+GDN + GQA/MLA blocks, MoE routing pipelines, and multi-tier residency meshes) by
+composing existing Prototype-Oriented Object (POO) operator prototypes without
+writing raw GPU shaders or C11 headers.
+
+** 22.01.10 Abstraction Boundary & Ownership Contract
+:PROPERTIES:
+:CUSTOM_ID: jd-22-01-10
+:END:
+
+#+begin_invariant
+Category 22 (poo-composition) contributors MUST assemble composite neural blocks via native :clan/poo/object (.def, .o bind-these: #f, .mix) without adding C11/GPU shader code or v1/v2 compatibility shims.
+#+end_invariant
+
+1. *Pure Native =:clan/poo/object= Algebra (Lazy & Hash-Memoized Core)*:
+   Construct composite operators and runtime residency prototypes via =.def=,
+   =.o=, =(:: @ ParentProto.)=, and =.mix= following
+   [[file:../../runtime/residency/composable-residency-mesh.ss::ComposedStrataMesh.][ComposedStrataMesh.]],
+   [[file:../../runtime/wavefront/layer-residency-pipeline.ss::WaveLayerResidency.][WaveLayerResidency.]],
+   and [[file:../../kernel/tile-pipeline/graph-pipeline-objects.ss][graph-pipeline-objects.ss]].
+   Leverage POO's built-in lazy slot evaluation and O(1) hash-table memoization
+   for hot runtime descriptors with selective per-layer epoch invalidation
+   (isomorphic to =LeanPoo.Proof.closePending=), eliminating imperative per-wave
+   recomputation and global cache flushes.
+2. *Lexical Slot Hygiene*: When constructing a POO object inside a =let= scope
+   where local variables share slot names, pass =bind-these: #f= as the first
+   argument to =(.o bind-these: #f ...)= to avoid cyclic self-reference.
+3. *Zero Compatibility Shims, No Python, Thin Blind GPU-C Boundary*: Evolve
+   prototypes directly in place (never add =v1=/=v2= adapter wrappers or Python
+   runtime loops; C/Objective-C is strictly confined to the blind GPU/hardware
+   actuator in =csrc/backends/=) and keep every =.ss= module strictly under 800 lines.
+
+** 22.01.20 Authoring Pattern & POO Implementation
+:PROPERTIES:
+:CUSTOM_ID: jd-22-01-20
+:END:
+
+#+name: jd-22-01-src-1
+#+begin_src scheme
+(import (only-in :clan/poo/object .def .o .ref)
+        (only-in :tao3k/kontinuum/runtime/residency/composable-residency-mesh
+                 ComposedStrataMesh.
+                 mesh-register-stratum))
+
+(.def (HybridGdnMoeBlock. @ [ComposedStrataMesh.])
+  attn-mode: 'super32-epistemic
+  recurrent-mode: 'chunked-wy-gdn
+  shared-expert-dtype: 'q8_0
+  routed-expert-dtype: 'q4_k)
+
+(def (instantiate-layer-mesh layer-idx hot-budget-bytes)
+  (.o bind-these: #f
+      (:: @ HybridGdnMoeBlock.)
+      layer-index: layer-idx
+      hot-slc-bytes: hot-budget-bytes))
+#+end_src
+
+** 22.01.30 Settlement Gate & Adversarial Verification
+:PROPERTIES:
+:CUSTOM_ID: jd-22-01-30
+:END:
+
+All 22.01 composite operators MUST prove prototype slot totality, algebraic
+composition determinism, and pipeline shape invariants via
+[[file:../../t/yanxu/Kernel/tile-pipeline/tile-pipeline-test.ss][tile-pipeline-test.ss]].
+

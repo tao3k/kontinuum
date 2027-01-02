@@ -1,0 +1,35 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "container-bounds-and-lineage-cluster-oracle-safety",
+  "name": "header-wraparound-oob-lcp-or-negative-flag-bypass",
+  "depth": 2,
+  "initial": {
+    "checkedHeaders": 1,
+    "alignedOffsets": 1,
+    "clustersBuilt": 0,
+    "rejectedInputs": 0,
+    "unsafeBounds": false
+  },
+  "steps": [
+    {
+      "action": "acceptHeader",
+      "state": {
+        "checkedHeaders": 2,
+        "alignedOffsets": 1,
+        "clustersBuilt": 0,
+        "rejectedInputs": 0,
+        "unsafeBounds": false
+      }
+    },
+    {
+      "action": "buggy_admit_header_wraparound_negative_max_blks_or_negative_flags",
+      "state": {
+        "checkedHeaders": 3,
+        "alignedOffsets": 1,
+        "clustersBuilt": 1,
+        "rejectedInputs": 0,
+        "unsafeBounds": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "std-substrate-residency-port-cap-safety",
+  "description": "Adversarial trace attempting negative budget or negative pressure-level admission on residency ports",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "residencySliceCount": 5,
+        "negBudgetOrPlvlAdmitted": false,
+        "portCapSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_neg_budget_or_plvl",
+      "state": {
+        "residencySliceCount": 5,
+        "negBudgetOrPlvlAdmitted": true,
+        "portCapSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

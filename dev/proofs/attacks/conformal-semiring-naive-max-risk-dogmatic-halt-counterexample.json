@@ -1,0 +1,19 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "think-risk-conformal-semiring",
+  "kind": "algebraic-law",
+  "property": "naive-max-risk-dogmatic-halt-ignores-additive-boole-union-and-ood-saturation",
+  "leanTheorem": "EpistemicMvccThreeAxiomsRedBlue.conformal_semiring_naive_max_risk_dogmatic_halt_refuted",
+  "witness": {
+    "chainLength": 20,
+    "stepRiskMilli": 73,
+    "tauCertMilli": 105,
+    "oodMahalX100": 450,
+    "oodMaxX100": 300,
+    "lineageEpoch": 7,
+    "staleEpoch": 5,
+    "culpritCutPos": 42
+  },
+  "expected": "additive Boole union semiring rejects 20x73=1460 > 105, saturates OOD risk to top32, drops stale-epoch facts, and identifies maximal-risk culprit cut-pos",
+  "actual": "naive max-risk dogmatic halt admits 20-step chain because maxRisk=73 <= 105 despite union failure bound 1460 > 105"
+}

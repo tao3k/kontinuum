@@ -1,0 +1,140 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Branch-Complete Pure PBT Suite for `std/ops/tensor-ops.ss`.
+
+(import :std/test
+        (only-in :clan/poo/object .cc .@)
+        :tao3k/kontinuum/std/types/objects
+        :tao3k/kontinuum/std/ops/tensor-ops)
+
+(export tensor-ops-pure-pbt-test)
+
+(def (%approx= a b (tol 1e-4))
+  (<= (abs (- a b)) tol))
+
+(def tensor-ops-pure-pbt-test
+  (test-suite "tensor-ops-pure-pbt-test"
+    (test-case "dot, l2-norm-sq, axpy, scaled-add, silu, swiglu, and NaN-safe argmax"
+      (let ((a (f32vector 9.0 1.0 2.0 3.0))
+            (b (f32vector 8.0 4.0 5.0 6.0))
+            (y (f32vector 7.0 10.0 20.0 30.0))
+            (o (f32vector 0.0 0.0 0.0 0.0)))
+        (check (%approx= (dot-f32 a 1 b 1 3) 32.0) => #t)
+        (check (%approx= (l2-norm-sq-f32 a 1 a 1 3) 14.0) => #t)
+        (axpy-f32! 2.0 a 1 y 1 3)
+        (check (%approx= (f32vector-ref y 0) 7.0) => #t)
+        (check (%approx= (f32vector-ref y 1) 12.0) => #t)
+        (check (%approx= (f32vector-ref y 2) 24.0) => #t)
+        (check (%approx= (f32vector-ref y 3) 36.0) => #t)
+        (scaled-add-f32! a 1 b 1 o 1 3 2.0 -1.0)
+        (check (%approx= (f32vector-ref o 1) -2.0) => #t)
+        (check (%approx= (f32vector-ref o 2) -1.0) => #t)
+        (check (%approx= (f32vector-ref o 3) 0.0) => #t)
+        (check (%approx= (silu-f64 0.0) 0.0) => #t)
+        (swiglu-f32! (f32vector 0.0 2.0) 0 (f32vector 5.0 3.0) 0 o 0 2)
+        (check (%approx= (f32vector-ref o 0) 0.0) => #t)
+        (check (%approx= (f32vector-ref o 1) (* (silu-f64 2.0) 3.0)) => #t)
+        ;; Argmax: empty -> -1, all-NaN -> -1, ties -> smallest finite index, negatives handled
+        (check (argmax-f32 (f32vector 1.0) 0 0) => -1)
+        (check (argmax-f32 (f32vector +nan.0 +inf.0) 0 2) => -1)
+        (check (argmax-f32 (f32vector 99.0 +nan.0 -5.0 3.5 +nan.0 3.5) 1 5) => 2)
+        (check (argmax-f32 (f32vector -10.0 -2.0 -8.0) 0 3) => 1)))
+
+    (test-case "rmsnorm, unit rmsnorm, softmax stability, rope-neox, and fused matvec"
+      (let* ((x (f32vector 3.0 4.0 0.0 5.0))
+             (w (f32vector 2.0 0.5))
+             (out (make-f32vector 4 7.0)))
+        ;; n=0 no-op guard
+        (rmsnorm-f32! x 0 w 0 out 0 0 1e-5)
+        (check (%approx= (f32vector-ref out 0) 7.0) => #t)
+        (rmsnorm-unit-f32! x 0 out 0 0 1e-6)
+        (check (%approx= (f32vector-ref out 0) 7.0) => #t)
+        (softmax-f32! x 0 out 0 0)
+        (check (%approx= (f32vector-ref out 0) 7.0) => #t)
+        ;; Row RMSNorm
+        (let ((r (rmsnorm-rows-f32 x w 2 2 0.0)))
+          ;; Row 0: [3,4], rms = sqrt(12.5)
+          (let ((rms0 (sqrt 12.5)))
+            (check (%approx= (f32vector-ref r 0) (* (/ 3.0 rms0) 2.0)) => #t)
+            (check (%approx= (f32vector-ref r 1) (* (/ 4.0 rms0) 0.5)) => #t)))
+        ;; Unit RMSNorm rows
+        (rmsnorm-unit-rows-f32! x out 2 2 0.0)
+        (check (%approx= (f32vector-ref out 3) (/ 5.0 (sqrt 12.5))) => #t)
+        ;; Numerically stable softmax on large logits
+        (let ((lg (f32vector 1000.0 1001.0 999.0))
+              (sm (make-f32vector 3 0.0)))
+          (softmax-f32! lg 0 sm 0 3)
+          (check (%approx= (+ (f32vector-ref sm 0) (f32vector-ref sm 1) (f32vector-ref sm 2)) 1.0) => #t)
+          (check (> (f32vector-ref sm 1) (f32vector-ref sm 0)) => #t)
+          (check (> (f32vector-ref sm 0) (f32vector-ref sm 2)) => #t))
+        ;; RoPE preserves vector L2 norm and is identity at pos=0
+        (let ((rx (f32vector 1.0 2.0 3.0 4.0))
+              (ro (make-f32vector 4 0.0)))
+          (rope-neox-f32! rx 0 ro 0 4 0 10000.0)
+          (check (%approx= (f32vector-ref ro 0) 1.0) => #t)
+          (check (%approx= (f32vector-ref ro 2) 3.0) => #t)
+          (rope-neox-f32! rx 0 ro 0 4 3 10000.0)
+          (check (%approx= (l2-norm-sq-f32 ro 0 ro 0 4) (l2-norm-sq-f32 rx 0 rx 0 4)) => #t)
+          (check (not (%approx= (f32vector-ref ro 0) 1.0 1e-2)) => #t))
+        ;; Matvec + Fused Matvec + partial row slice
+        (let ((mw (f32vector 1.0 2.0 -1.0 3.0 4.0 5.0))
+              (vx (f32vector 2.0 1.0))
+              (mo (f32vector 9.0 9.0 9.0)))
+          (matvec-rows-f32! mw vx mo 2 1 2)
+          (check (%approx= (f32vector-ref mo 0) 9.0) => #t)
+          (check (%approx= (f32vector-ref mo 1) 1.0) => #t)
+          (check (%approx= (f32vector-ref mo 2) 9.0) => #t)
+          (matvec-f32! mw vx mo 3 2)
+          (check (%approx= (f32vector-ref mo 0) 4.0) => #t)
+          (check (%approx= (f32vector-ref mo 2) 13.0) => #t)
+          (fused-matvec-f32! mw vx mo 3 2 '((scale 2.0) (bias 1.0)))
+          (check (%approx= (f32vector-ref mo 0) 9.0) => #t)
+          (check (%approx= (f32vector-ref mo 1) 3.0) => #t)
+          (check (%approx= (f32vector-ref mo 2) 27.0) => #t))))
+
+    (test-case "Native POO TensorOpProto hierarchy, CLOS multi-dispatch, and TensorOps engine"
+      (let* ((xf     '((scale 2.0) (bias 1.0)))
+             (dot-xf (.cc DotOp. transforms: xf))
+             (ax-xf  (.cc AxpyOp. transforms: xf))
+             (rn-xf  (.cc RmsNormOp. transforms: xf))
+             (sg-xf  (.cc SwiGluOp. transforms: xf))
+             (sm-xf  (.cc SoftmaxOp. transforms: xf))
+             (mv-xf  (.cc MatVecOp. transforms: xf))
+             (ft-xf  (.cc FusedTransformOp. transforms: xf)))
+        ;; FLOPs (scalar, pair, negative clamp)
+        (check (tensor-op-flops TensorOpProto. 4) => 4)
+        (check (tensor-op-flops TensorOpProto. '(4 . 8)) => 4)
+        (check (tensor-op-flops TensorOpProto. -5) => 0)
+        (check (tensor-op-flops dot-xf 4) => 10)
+        (check (tensor-op-flops mv-xf '(3 . 4)) => 30)
+        (check (tensor-op-flops mv-xf 4) => 10)
+        (check (tensor-op-flops ft-xf 5) => 10)
+        ;; Multi-dispatch .apply-f32 with and without transforms
+        (let ((a (f32vector 1.0 2.0))
+              (b (f32vector 3.0 4.0))
+              (y (f32vector 1.0 1.0))
+              (o (make-f32vector 2 0.0)))
+          (check (%approx= (tensor-op-apply DotOp. F32DType. (list a 0 b 0 2)) 11.0) => #t)
+          (check (%approx= (tensor-op-apply dot-xf F32DType. (list a 0 b 0 2)) 23.0) => #t)
+          (tensor-op-apply ax-xf F32DType. (list 1.0 a 0 y 0 2))
+          (check (%approx= (f32vector-ref y 0) 5.0) => #t)
+          (check (%approx= (f32vector-ref y 1) 7.0) => #t)
+          (tensor-op-apply rn-xf F32DType. (list (f32vector 3.0 4.0) 0 (f32vector 1.0 1.0) 0 o 0 2 0.0))
+          (check (> (f32vector-ref o 1) (f32vector-ref o 0)) => #t)
+          (tensor-op-apply sg-xf F32DType. (list (f32vector 0.0 1.0) 0 (f32vector 2.0 2.0) 0 o 0 2))
+          (check (%approx= (f32vector-ref o 0) 1.0) => #t)
+          (tensor-op-apply sm-xf F32DType. (list (f32vector 0.0 0.0) 0 o 0 2))
+          (check (%approx= (f32vector-ref o 0) 2.0) => #t)
+          (tensor-op-apply MatVecOp. F32DType. (list (f32vector 1.0 2.0 3.0 4.0) (f32vector 1.0 1.0) o 2 2))
+          (check (%approx= (f32vector-ref o 0) 3.0) => #t)
+          (tensor-op-apply mv-xf F32DType. (list (f32vector 1.0 2.0 3.0 4.0) (f32vector 1.0 1.0) o 2 2))
+          (check (%approx= (f32vector-ref o 0) 7.0) => #t)
+          (tensor-op-apply ft-xf F32DType. (list a 0 o 0 2))
+          (check (%approx= (f32vector-ref o 0) 3.0) => #t)
+          (check (%approx= (f32vector-ref o 1) 5.0) => #t)
+          ;; Canonical TensorOps. engine prototype
+          (check (.@ TensorOps. feature-name) => 'tensor-ops)
+          (check ((.@ TensorOps. op-flops) mv-xf '(2 . 3)) => 16)
+          (check (%approx= ((.@ TensorOps. apply-op) dot-xf F32DType. (list a 0 b 0 2)) 23.0) => #t))))))

@@ -1,0 +1,7 @@
+{
+  "name": "moe-no-mtp-negative-roi-speculation",
+  "description": "RED-NEG-WEG-5: Sparse-MoE without native MTP or Trace-JIT admits negative-ROI B=4 wave with high tau=2600.",
+  "steps": [
+    {"op": "moe-spec", "rawB": 4, "rawDlen": 4, "hasMoe": true, "hasMtp": false, "usedTjit": false, "obsTauMilli": 2600, "claimedAdmit": true}
+  ]
+}

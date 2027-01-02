@@ -1,0 +1,38 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "tokenizer-and-ternary-oracle-boundary-safety",
+  "name": "oob-ptq1-trit-negative-ssm-or-negative-cuda-flags-bypass",
+  "depth": 2,
+  "initial": {
+    "bpeByte": 65,
+    "tritIdx": 0,
+    "ssmSlabBytes": 64,
+    "cudaFlags": 1048576,
+    "q2tAllowed": true,
+    "unsafeObserved": false
+  },
+  "steps": [
+    {
+      "action": "checkValidTritAndSlab",
+      "state": {
+        "bpeByte": 65,
+        "tritIdx": 127,
+        "ssmSlabBytes": 4096,
+        "cudaFlags": 1048576,
+        "q2tAllowed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "buggy_oob_trit_negative_ssm_or_negative_cuda_flags",
+      "state": {
+        "bpeByte": 65,
+        "tritIdx": 130,
+        "ssmSlabBytes": -64,
+        "cudaFlags": -1,
+        "q2tAllowed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

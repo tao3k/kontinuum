@@ -1,0 +1,36 @@
+{
+  "name": "reasoning-epoch-quorum-consensus-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/reasoning_epoch_quorum_consensus_safety_spec.qnt",
+  "main": "reasoning_epoch_quorum_consensus_safety_spec",
+  "sources": [
+    "reasoning/evolution/epoch-quorum-consensus.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "invs-10-and-seal-corner",
+      "predicate": "frozenInvariantCount == 10 and not(subQuorumOrEquivocationAdmitted) and epochQuorumSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-subq-or-equiv-admit",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "subq-or-equiv-admit",
+      "traceFile": "dev/proofs/attacks/reasoning-epoch-quorum-consensus-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

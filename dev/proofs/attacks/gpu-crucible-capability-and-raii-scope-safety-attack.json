@@ -1,0 +1,41 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "gpu-crucible-capability-and-raii-scope-safety",
+  "name": "duplicate-scope-double-free-oob-xfer-or-short-dispatch-bypass",
+  "depth": 2,
+  "initial": {
+    "registered": true,
+    "liveBufs": 1,
+    "freedBufs": 0,
+    "totalTracked": 1,
+    "lastXferMode": 1,
+    "lastDispatchOps": 1,
+    "unsafeObserved": false
+  },
+  "steps": [
+    {
+      "action": "unwindValidScope",
+      "state": {
+        "registered": true,
+        "liveBufs": 0,
+        "freedBufs": 1,
+        "totalTracked": 1,
+        "lastXferMode": 1,
+        "lastDispatchOps": 1,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "buggy_double_free_oob_xfer_or_short_dispatch",
+      "state": {
+        "registered": true,
+        "liveBufs": 0,
+        "freedBufs": 2,
+        "totalTracked": 1,
+        "lastXferMode": 9,
+        "lastDispatchOps": -1,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

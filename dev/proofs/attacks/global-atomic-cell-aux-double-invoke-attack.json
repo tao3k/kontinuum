@@ -1,0 +1,24 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "depth": 2,
+  "init": {
+    "auxArmed": 1,
+    "auxExecutions": 0
+  },
+  "steps": [
+    {
+      "action": "aux-claim-first",
+      "state": {
+        "auxArmed": 0,
+        "auxExecutions": 1
+      }
+    },
+    {
+      "action": "raw-box-aux-thunk-double-invoke-race",
+      "state": {
+        "auxArmed": 0,
+        "auxExecutions": 2
+      }
+    }
+  ]
+}

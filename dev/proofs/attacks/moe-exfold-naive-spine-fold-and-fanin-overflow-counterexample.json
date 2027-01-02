@@ -1,0 +1,14 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "moe-exfold-tripath",
+  "kind": "optimization-refinement",
+  "property": "naive-unprotected-exfold-and-uncapped-fanin-preserve-spine-and-audit-zero-ulp",
+  "leanTheorem": "KontinuumEmmuEpistemicBypassExfold.moe_exfold_naive_spine_fold_and_fanin_overflow_refuted",
+  "witness": {
+    "tauFoldBps": 150,
+    "maxFoldFanin": 2,
+    "protectedTok": 1,
+    "hotExpert": 1,
+    "lossBps": 50
+  }
+}

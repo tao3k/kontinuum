@@ -1,0 +1,4 @@
+{
+  "max-abs-err-budget": 0.75,
+  "entropy-floor-bytes": 9453568
+}

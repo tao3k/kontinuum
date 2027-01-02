@@ -1,0 +1,13 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "dual-slot-async-pipeline",
+  "kind": "optimization-refinement",
+  "property": "naive-unclaimed-double-gpu-and-unmasked-pack-match-dual-slot",
+  "witness": {
+    "state": 3,
+    "slot": 1,
+    "epoch": 7
+  },
+  "expected": "naive unguarded dual-slot shortcut admits simultaneous exclusive GPU execution on both slots and corrupts packed slot/epoch fields",
+  "actual": "live dual-slot-exec! rejects concurrent exclusive GPU claim on slot 1 while slot 0 owns GPU and pipe-pack-word preserves lossless bijection"
+}

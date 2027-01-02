@@ -1,0 +1,18 @@
+{
+  "$schema": "kontinuum.conformance.suite.v1",
+  "name": "staging-emmu-kv-codec-and-c11-actuator",
+  "spec": "docs/40-49-specs/48.02-universal-staging-ring-shannon-roofline-abi.org",
+  "lean_proof": "dev/proofs/lean/FabricBackendsAndOneshotSafety.lean",
+  "quint_spec": "dev/proofs/quint/fabric_backends_and_oneshot_spec.qnt",
+  "test_file": "t/yanxu/Server/staging-emmu-kv-codec-and-c11-actuator-test.ss",
+  "invariants": [
+    "staging_kv_codec_monotonic_and_audit0ulp_inviolable",
+    "dual_blind_edge_ffi_boundary_bounded",
+    "forged_audit0ulp_lossy_downgrade_refuted",
+    "kv_codec_decode_plane_a_overrun_refuted"
+  ],
+  "quint_mutants": [
+    "neg_kv_codec_forged_audit0ulp_downgrade",
+    "neg_kv_codec_decode_plane_a_overrun"
+  ]
+}

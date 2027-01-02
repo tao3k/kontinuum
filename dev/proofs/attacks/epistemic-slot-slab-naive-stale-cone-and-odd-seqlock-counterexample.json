@@ -1,0 +1,15 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "epistemic-slot-slab",
+  "kind": "algebraic-law",
+  "property": "naive-unmasked-cone-and-odd-seqlock-preserve-still-slab-freshness-law",
+  "witness": {
+    "staleBit": 7,
+    "cleanBit": 3,
+    "stampedEpoch": 10,
+    "slotWorldEpoch": 9,
+    "contentionSlot": 3
+  },
+  "expected": "staleConeRejectedAndOddSeqlockFailClosed",
+  "actual": "naiveReadAcceptsStaleConeAndTornOddSeqlock"
+}

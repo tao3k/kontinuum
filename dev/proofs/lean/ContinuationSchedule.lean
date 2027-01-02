@@ -1,5 +1,9 @@
--- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 import Std
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.AlgorithmicRefutation
+import LiveRefutationReceipts
+
+-- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 namespace Kontinuum.ContinuationSchedule
 
@@ -378,5 +382,49 @@ theorem workload_crossover (clean branched : Nat) :
     9 * (clean + branched) < 13 * branched := by
   change clean * 19 + branched * 26 < clean * 10 + branched * 30 ↔ _
   omega
+
+/-! ### Constructive Cost-Domination Refutation & Real Code Contract -/
+
+def scheduleNonEmptyBranchPrecond (hasBranch : Bool) : Bool :=
+  hasBranch
+
+def scheduleAlwaysReplayCost (hasBranch : Bool) : Nat :=
+  if hasBranch then (layoutTime (exampleProfile 6) .replay [siblings 0]).getD 99 else 10
+
+def scheduleJointOptimalCost (hasBranch : Bool) : Nat :=
+  if hasBranch then (joint (exampleProfile 6) [siblings 0]).getD 99 else 10
+
+/-- Constructive disproof (`LeanPoo.Verification.AlgorithmicRefutation`):
+    a naive fixed `always-replay` policy fails to dominate the joint
+    `(layout, dispatch-width)` optimum (`30 > 26` on `[siblings 0]`), matching
+    `kernel/tile-schedule/funcs.ss` and `kernel/tile-schedule/online-solver.ss`. -/
+theorem online_continuation_schedule_naive_fixed_layout_cost_refuted :
+    ¬ (∀ b, scheduleNonEmptyBranchPrecond b = true →
+        scheduleAlwaysReplayCost b ≤ scheduleJointOptimalCost b) :=
+  LeanPoo.Verification.refuteCostDomination_disproves
+    [true]
+    scheduleNonEmptyBranchPrecond
+    scheduleAlwaysReplayCost
+    scheduleJointOptimalCost
+    true
+    rfl
+
+section RealCodeBinding
+
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Verification
+open Kontinuum.LiveRefutationReceipts
+
+bind_code_contract onlineContinuationScheduleContract
+  entry:          onlineContinuationScheduleEntry
+  require_probes: [conformanceProbe "online-continuation-schedule:quint-loader-check",
+                   goalAttackProbe "online-continuation-schedule:goal:online-continuation-schedule-fairness-corner",
+                   goalAttackProbe "online-continuation-schedule:goal:online-continuation-schedule-master-safety",
+                   theoreticalBoundRefuteProbe "online-continuation-schedule:attack:online-continuation-schedule-naive-fixed-layout-cost-domination"]
+  proves:         [online_continuation_schedule_naive_fixed_layout_cost_refuted,
+                   coupled_example,
+                   no_universal_layout]
+
+end RealCodeBinding
 
 end Kontinuum.ContinuationSchedule

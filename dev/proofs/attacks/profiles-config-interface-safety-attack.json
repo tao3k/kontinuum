@@ -1,0 +1,29 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "profiles-config-interface-safety",
+  "description": "Adversarial trace attempting unknown Profiles.Config export resolution and bogus tag admission",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "exportCount": 29,
+        "tagCount": 4,
+        "unknownQuery": false,
+        "interfaceSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_unk_export_or_tag",
+      "state": {
+        "exportCount": 29,
+        "tagCount": 4,
+        "unknownQuery": true,
+        "interfaceSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

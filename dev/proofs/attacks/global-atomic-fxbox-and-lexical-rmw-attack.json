@@ -1,0 +1,26 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "initial": {
+    "xorBit": 0,
+    "xorCommits": 0,
+    "lostXors": 0
+  },
+  "steps": [
+    {
+      "action": "thread-a-xor-store",
+      "state": {
+        "xorBit": 1,
+        "xorCommits": 1,
+        "lostXors": 0
+      }
+    },
+    {
+      "action": "fxbox-xor-lost-digest-race",
+      "state": {
+        "xorBit": 1,
+        "xorCommits": 2,
+        "lostXors": 1
+      }
+    }
+  ]
+}

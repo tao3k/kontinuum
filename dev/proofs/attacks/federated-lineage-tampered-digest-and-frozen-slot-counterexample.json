@@ -1,0 +1,14 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "bitemporal-federated-lineage",
+  "kind": "algebraic-law",
+  "property": "naive-federated-import-accepts-tampered-digest-and-mutated-frozen-slots",
+  "leanTheorem": "Kontinuum.BitemporalEvidenceLineageAuditMeshQuotaSafety.federated_lineage_naive_unsigned_and_frozen_slot_bypass_refuted",
+  "witness": {
+    "sourcePeerId": "peer-rogue-1",
+    "localPeerId": "peer-local-0",
+    "tamperedParityPct": 95,
+    "tamperedDriftPpm": 120,
+    "reportedSpeedupMilli": 2600
+  }
+}

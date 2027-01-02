@@ -1,0 +1,33 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "server-http-plane-emmu-graceful-drain-serving-safety",
+  "description": "Adversarial attack claiming an unadmitted graceful-drain route or malformed non-string body bypassed fail-closed serving checks.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "admittedRoutes": 4,
+        "dispatchedCalls": 0,
+        "lastHttpStatus": 200,
+        "unadmittedRouteBypass": false,
+        "badBodyBypass": false,
+        "contractSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_unadmitted_drain_route_or_bad_body",
+      "state": {
+        "admittedRoutes": 4,
+        "dispatchedCalls": 1,
+        "lastHttpStatus": 200,
+        "unadmittedRouteBypass": true,
+        "badBodyBypass": true,
+        "contractSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

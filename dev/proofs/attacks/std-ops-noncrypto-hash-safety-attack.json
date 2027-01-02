@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "bufLen": 32,
+        "sliceStart": 0,
+        "sliceEnd": 16,
+        "leBytes": 4,
+        "parityOk": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_inverted_slice_or_nbytes",
+      "state": {
+        "bufLen": 32,
+        "sliceStart": 20,
+        "sliceEnd": 8,
+        "leBytes": 9,
+        "parityOk": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

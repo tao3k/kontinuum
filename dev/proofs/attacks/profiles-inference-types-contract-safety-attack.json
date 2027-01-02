@@ -1,0 +1,29 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "softPct": 65,
+        "hardPct": 80,
+        "critPct": 92,
+        "matrixRows": 2,
+        "slotsBijective": true,
+        "uniqueDtypes": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_dup_dtype_and_inverted_watermark",
+      "state": {
+        "softPct": 85,
+        "hardPct": 80,
+        "critPct": 92,
+        "matrixRows": 2,
+        "slotsBijective": false,
+        "uniqueDtypes": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

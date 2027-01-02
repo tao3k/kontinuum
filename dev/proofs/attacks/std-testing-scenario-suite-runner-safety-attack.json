@@ -1,0 +1,31 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "std-testing-scenario-suite-runner-safety",
+  "description": "Adversarial attack claiming an unadmitted HTTP method or out-of-range TCP port was admitted by the scenario suite runner.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "admittedMethods": 2,
+        "evaluatedAssertions": 0,
+        "unadmittedMethodObserved": false,
+        "portOobObserved": false,
+        "contractSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_unadmitted_method_or_port_oob",
+      "state": {
+        "admittedMethods": 2,
+        "evaluatedAssertions": 1,
+        "unadmittedMethodObserved": true,
+        "portOobObserved": true,
+        "contractSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

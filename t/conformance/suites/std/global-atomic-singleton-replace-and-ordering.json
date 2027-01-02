@@ -1,0 +1,37 @@
+{
+  "name": "global-atomic-singleton-replace-and-ordering",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/global_atomic_singleton_replace_and_ordering_safety_spec.qnt",
+  "main": "global_atomic_singleton_replace_and_ordering_safety_spec",
+  "sources": [
+    "std/ops/atomic-cell-ops.ss",
+    "std/types/still-slab.ss"
+  ],
+  "fault": {
+    "anchor": "loserDiscards'     = loserDiscards + 1,",
+    "mutant": "loserDiscards'     = loserDiscards,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "singleton-replace-phase-and-ordering-corner",
+      "predicate": "singletonPresent and initWinners == 1 and loserDiscards >= 1 and replacedCount >= 2 and disposedCount == replacedCount and phaseCommits >= 2 and observedEpoch >= 2",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-singleton-leak-double-free-or-stale-read",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "unlocked-lazy-singleton-split-brain-leak",
+      "traceFile": "dev/proofs/attacks/global-atomic-singleton-replace-and-ordering-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

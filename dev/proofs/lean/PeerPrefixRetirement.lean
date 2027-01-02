@@ -1,6 +1,9 @@
 -- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 import Std
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
 
 namespace Kontinuum.PeerPrefixRetirement
 
@@ -122,4 +125,75 @@ theorem child_beats_host_feedback (setup root gap feedback child adopt : Nat) :
 #print axioms overlap_limit
 #print axioms first_cut_improves
 #print axioms child_beats_host_feedback
+/-- `models/llama/types.ss` contract predicate: exact GQA head divisibility,
+    even `headDim`, no QKV bias or QK norm, and exact per-token KV footprint. -/
+def llamaTypesAndGqaAdmissible
+    (nl hd nh nk eb kvb : Nat) (qkvb qkn : Bool) : Bool :=
+  (nl > 0) && (hd > 0) && (nh > 0) && (nk > 0) &&
+  (hd % nh == 0) && (nh % nk == 0) && ((hd / nh) % 2 == 0) &&
+  (!qkvb) && (!qkn) &&
+  (eb == 1 || eb == 2 || eb == 4) &&
+  (kvb == 2 * nl * nk * (hd / nh) * eb)
+
+theorem llamaTypesAndGqaFailClosed
+    (nl hd nh nk eb kvb : Nat) (qkvb qkn : Bool)
+    (h : llamaTypesAndGqaAdmissible nl hd nh nk eb kvb qkvb qkn = true) :
+    hd % nh = 0 ∧ nh % nk = 0 ∧ qkvb = false ∧ qkn = false := by
+  simp only [llamaTypesAndGqaAdmissible, Bool.and_eq_true, decide_eq_true_eq,
+             beq_iff_eq, Bool.not_eq_true'] at h
+  exact ⟨h.1.1.1.1.1.1.2, h.1.1.1.1.1.2, h.1.1.1.2, h.1.1.2⟩
+
+private def buggyLlamaTypesStep :
+    (Nat × Bool × Bool) → List (String × (Nat × Bool × Bool))
+  | (8, false, false) => [("buggy_bad_gqa_or_bias", (5, true, true))]
+  | _ => []
+
+private def buggyLlamaTypesSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Bool × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (8, false, false))
+    [(8, false, false), (5, true, true)]
+    buggyLlamaTypesStep
+
+theorem backwardSearchRefutesLlamaTypesBypass :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyLlamaTypesSys [(5, true, true)] 4 16 = .refuted t ∧
+      t.finalState = (5, true, true) :=
+  ⟨{ initial := (8, false, false),
+     steps := [("buggy_bad_gqa_or_bias", (5, true, true))] },
+   by native_decide, rfl⟩
+
+private def fixedLlamaTypesStep :
+    (Nat × Bool × Bool) → List (String × (Nat × Bool × Bool))
+  | (8, false, false) => [("select70bFp8", (8, false, false))]
+  | _ => []
+
+private def fixedLlamaTypesSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Bool × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (8, false, false))
+    [(8, false, false), (5, true, true)]
+    fixedLlamaTypesStep
+
+theorem backwardSearchProvesLlamaTypesBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedLlamaTypesSys [(5, true, true)] 6 32).isRefuted = false :=
+  rfl
+
+#guard llamaTypesAndGqaAdmissible 80 8192 64 8 1 163840 false false == true
+#guard llamaTypesAndGqaAdmissible 32 4096 32 5 2 0 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: modelsLlamaTypesAndGqaSafetyEntry
+  proves: [
+    next_improves,
+    overlap_limit,
+    first_cut_improves,
+    child_beats_host_feedback,
+    llamaTypesAndGqaFailClosed,
+    backwardSearchRefutesLlamaTypesBypass,
+    backwardSearchProvesLlamaTypesBypassUnreachable
+  ]
+
 end Kontinuum.PeerPrefixRetirement

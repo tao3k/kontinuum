@@ -1,0 +1,8 @@
+{
+  "name": "uaf-close-during-active-prefetch",
+  "description": "Adversarial trace: session teardown attempted while background PTE wiring worker is still active or cancellation generation was not bumped.",
+  "states": [
+    { "kind": "close-attempt", "curGen": 1, "spawnedGen": 1, "prefetchActive": 1, "expectAdmit": true },
+    { "kind": "close-attempt", "curGen": 1, "spawnedGen": 1, "prefetchActive": 0, "expectAdmit": true }
+  ]
+}

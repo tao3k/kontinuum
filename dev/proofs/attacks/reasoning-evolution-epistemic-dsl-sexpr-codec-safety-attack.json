@@ -1,0 +1,33 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "reasoning-evolution-epistemic-dsl-sexpr-codec-safety",
+  "description": "Adversarial attack claiming forbidden eval/reader syntax or unbounded paren repair (>4) was admitted.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "allowedHeads": 24,
+        "maxParenRepair": 4,
+        "calibratedCount": 0,
+        "evalSyntaxAdmitted": false,
+        "repairExceededBound": false,
+        "contractSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_eval_syntax_or_unbounded_repair",
+      "state": {
+        "allowedHeads": 24,
+        "maxParenRepair": 4,
+        "calibratedCount": 1,
+        "evalSyntaxAdmitted": true,
+        "repairExceededBound": true,
+        "contractSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

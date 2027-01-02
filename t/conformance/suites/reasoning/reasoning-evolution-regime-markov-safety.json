@@ -1,0 +1,36 @@
+{
+  "name": "reasoning-evolution-regime-markov-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/reasoning_evolution_regime_markov_safety_spec.qnt",
+  "main": "reasoning_evolution_regime_markov_safety_spec",
+  "sources": [
+    "reasoning/evolution/regime-markov-predictor.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (rc < 4 or pc < 1 or pu < 0 or pu > pc or al < 0 or al > 100 or cf < 0 or cf > 100 or not(ok)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "backoff-sybil-and-convex-corner",
+      "predicate": "rowCap == 16 and peerCap == 2 and peerUsed == 2 and alphaX100 == 50 and confX100 == 100 and invariantsOk and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-bad-id-or-sybil-breach",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "bad-id-or-sybil-breach",
+      "traceFile": "dev/proofs/attacks/reasoning-evolution-regime-markov-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "name": "profiles-inference-model-spec-contracts-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/profiles_inference_model_spec_contracts_safety_spec.qnt",
+  "main": "profiles_inference_model_spec_contracts_safety_spec",
+  "sources": [
+    "profiles/inference/model-spec-contracts.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (nh % nkv != 0 or dw > xw or xw > mw or (moe and (nre <= 0 or nept > nre))) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "gemma4-moe-spec-and-idx-corner",
+      "predicate": "nHeads == 16 and nKvHeads == 8 and nRoutedExperts == 128 and nExpertsPerTok == 8 and isMoe and defaultWin == 6 and maxWin == 6 and maxW == 6 and uniqueBindings == 3 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-bad-gqa-moe-or-dup-bind",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "bad-gqa-moe-or-dup-bind",
+      "traceFile": "dev/proofs/attacks/profiles-inference-model-spec-contracts-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

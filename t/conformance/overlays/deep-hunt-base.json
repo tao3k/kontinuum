@@ -1,0 +1,4 @@
+{
+  "extends": "../refutation-suite.json",
+  "defaultProfile": "agent-hunt"
+}

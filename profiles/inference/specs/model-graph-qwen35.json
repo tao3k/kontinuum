@@ -1,0 +1,14 @@
+{
+  "arch": "qwen35",
+  "metadata-prefix": "qwen35",
+  "residual-mode": "standard",
+  "attention-mode": "hybrid-gdn-qsa",
+  "ffn-mode": "dense-swiglu",
+  "tie-lm-head": true,
+  "chat-template": "qwen4-chatml",
+  "template-tokens": [248045, 248046, 248068, 248069],
+  "eos-ids": [248046, 248044],
+  "gdn-nk": 16,
+  "gdn-nv": 32,
+  "gdn-dk": 128
+}

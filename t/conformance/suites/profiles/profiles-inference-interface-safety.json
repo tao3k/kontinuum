@@ -1,0 +1,36 @@
+{
+  "name": "profiles-inference-interface-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/profiles_inference_interface_safety_spec.qnt",
+  "main": "profiles_inference_interface_safety_spec",
+  "sources": [
+    "profiles/inference/interface.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (ec != 73 or tc != 4 or not(known) or not(sealed)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "export-lut-and-seal-corner",
+      "predicate": "exportCount == 73 and tagCount == 4 and slotKnown and interfaceSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-unknown-slot-or-unsealed",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "unknown-slot-or-unsealed",
+      "traceFile": "dev/proofs/attacks/profiles-inference-interface-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

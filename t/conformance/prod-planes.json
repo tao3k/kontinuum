@@ -1,0 +1,29 @@
+{
+  "schema": "lean-poo.domain-inventory.v1",
+  "prodRoots": [
+    "runtime",
+    "std",
+    "reasoning",
+    "kernel",
+    "models",
+    "server",
+    "compiler",
+    "sdk"
+  ],
+  "schemeSuffixes": [
+    ".ss"
+  ],
+  "schemeCommentPrefixes": [
+    ";"
+  ],
+  "attackSchemaRegistry": {
+    "counterexample.v1": "constructive-algorithmic-witness",
+    "attack-trace.v1": "adversarial-trace-replay"
+  },
+  "$sealed": [
+    "prodRoots",
+    "schemeSuffixes",
+    "schemeCommentPrefixes",
+    "attackSchemaRegistry"
+  ]
+}

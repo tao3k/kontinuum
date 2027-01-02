@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "globalSedId": 1,
+        "overrideKind": 0,
+        "activeSedId": 1,
+        "casWins": 1,
+        "remoteRegId": 1,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_scoped_disable_leaks_global_port",
+      "state": {
+        "globalSedId": 1,
+        "overrideKind": 1,
+        "activeSedId": 1,
+        "casWins": 1,
+        "remoteRegId": 1,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

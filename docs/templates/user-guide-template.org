@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 11.00 User Guide Template: Workstation & Topology Operations
+#+PROPERTY: ARTIFACT_CLASS template
+
+* 11.00 User Guide Template: Workstation & Topology Operations :template:sdd:
+:PROPERTIES:
+:ID: kont-template-user-guide
+:CUSTOM_ID: jd-11-00
+:JD_AREA: 10-19
+:JD_ID: 11.00
+:ARTIFACT_KIND: template
+:PROPERTY_SCHEMA: kontinuum.sdd.template.v1
+:SDD_KIND: guide
+:SDD_STATUS: draft
+:TARGET_PERSONA: workstation-operator
+:DEPLOYMENT_TOPOLOGY: workstation-bundle
+:SETTLEMENT_FIXTURE: runtime/residency/manifests/cli-serve-flags.json
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:END:
+
+:RELATIONS:
+- UPSTREAM_INDEX :: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+- CLI_MANIFEST :: [[file:../../runtime/residency/manifests/cli-serve-flags.json][cli-serve-flags.json]]
+- PLATFORM_SPEC :: [[file:../../profiles/platforms/macos-apple-silicon.ss::+kernel-profile-apple8-vpt-amx+][macos-apple-silicon.ss]]
+:END:
+
+** 11.00.10 Environment & Hardware Topology
+:PROPERTIES:
+:CUSTOM_ID: jd-11-00-topology
+:END:
+
+#+begin_invariant
+All documented =kontinuum= CLI flags MUST resolve against
+=runtime/residency/manifests/cli-serve-flags.json=, and wired unified-memory
+budgets MUST clear =--dry-run-boot= prior to weight =mmap=.
+#+end_invariant
+
+** 11.00.20 Deployment & Execution Workflow
+:PROPERTIES:
+:CUSTOM_ID: jd-11-00-workflow
+:END:
+
+#+name: user-template-boot-cmd
+#+begin_src sh
+kontinuum serve --model ./models/qwen4-35b-a3b --backend metal --dry-run-boot
+#+end_src
+
+** 11.00.30 Verification & Doctor Health Checks
+:PROPERTIES:
+:CUSTOM_ID: jd-11-00-verification
+:END:
+
+- [[file:../../runtime/residency/manifests/cli-serve-flags.json][cli-serve-flags.json]]

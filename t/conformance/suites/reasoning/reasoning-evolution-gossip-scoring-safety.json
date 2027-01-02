@@ -1,0 +1,36 @@
+{
+  "name": "reasoning-evolution-gossip-scoring-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/reasoning_evolution_gossip_scoring_safety_spec.qnt",
+  "main": "reasoning_evolution_gossip_scoring_safety_spec",
+  "sources": [
+    "reasoning/evolution/gossip-scoring.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "score-100-and-quarantine-corner",
+      "predicate": "maxPeerScoreCap == 100 and not(quarantineEscapeOrSilentParseObserved) and gossipScoringSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-quarantine-escape-or-silent-parse",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "quarantine-escape-or-silent-parse",
+      "traceFile": "dev/proofs/attacks/reasoning-evolution-gossip-scoring-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

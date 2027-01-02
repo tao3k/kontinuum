@@ -1,0 +1,15 @@
+{
+  "name": "zero-ulp-union-truncation",
+  "expectRejected": true,
+  "steps": [
+    {
+      "op": "prefill-union-cap",
+      "fused": false,
+      "isPf": true,
+      "sc": 48,
+      "alphaQ16": 0,
+      "maxColdUnion": 16,
+      "claimedUnionCap": 16
+    }
+  ]
+}

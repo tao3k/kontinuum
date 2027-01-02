@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "portNum": 8080,
+        "httpStatus": 200,
+        "maxFailover": 2,
+        "hopByHopFiltered": true,
+        "emmuNativeOnly": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_bad_port_and_status_overflow",
+      "state": {
+        "portNum": 70000,
+        "httpStatus": 999,
+        "maxFailover": -1,
+        "hopByHopFiltered": false,
+        "emmuNativeOnly": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

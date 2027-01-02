@@ -1,0 +1,49 @@
+{
+  "catalog": "coupled-rate-distortion-phase-transition",
+  "leanModule": "Kontinuum.CoupledRateDistortionPhaseTransitionLaw",
+  "quintModule": "coupled_rate_distortion_phase_transition_spec",
+  "attacks": [
+    {
+      "id": "CRD-ATK-1",
+      "name": "LegacyKernelFloorInversion",
+      "description": "Legacy mg_moe_split_ind_plan drops active (39322) to 32768 while clamping calm (36045) at 36045 and ultra-calm at 32768, inverting RateDistortionContractMixin.",
+      "theorem": "legacy_plan_floor_non_monotone_counterexample",
+      "mitigation": "monotone_row_admitted_antitone_in_bounded_kl"
+    },
+    {
+      "id": "CRD-ATK-2",
+      "name": "HardcodedNoTop1FloorNeutralizesUltraCalm",
+      "description": "Hardcoding bkl_mass rescue to 39322 (60%) regardless of live Shannon entropy causes repeated misses whenever top1 is cold during ultra-calm waves.",
+      "theorem": "monotone_bkl_no_top1_exact_strata",
+      "mitigation": "monotone_bkl_no_top1_floor_monotone"
+    },
+    {
+      "id": "CRD-ATK-3",
+      "name": "Tier2BlindSelectionOverstages",
+      "description": "Checking only Tier-1 e2s during Plan(m) miss-resume re-stages experts already bound in the Tier-2 staging ring, triggering redundant SSD/mmap copies and ring evictions.",
+      "theorem": "tier2_blind_selection_overstages_counterexample",
+      "mitigation": "tier2_aware_staging_le_t1_only"
+    },
+    {
+      "id": "CRD-ATK-4",
+      "name": "DeferredOracleExitBurnsInfeasibleOverramMtp",
+      "description": "Deferring oracle-impossible fast-exit past Wave 1 lets infeasible Over-RAM MTP (210ms/wave vs 68ms B=1) burn dozens of negative-ROI waves and drag E2E decode down.",
+      "theorem": "wave1_oracle_fast_exit_stops_infeasible_overram_mtp",
+      "mitigation": "wave1_oracle_fast_exit_exact_boundary"
+    },
+    {
+      "id": "CRD-ATK-5",
+      "name": "UnboundedHighEntropyMtpRollout",
+      "description": "Rolling out wide B=4 MTP chains during high-entropy active waves inflates wasted verify compute instead of scaling rollout width with RateDistortionContractMixin.",
+      "theorem": "entropy_coupled_mtp_rollout_monotone_and_bounded",
+      "mitigation": "entropy_coupled_mtp_rollout_monotone_and_bounded"
+    },
+    {
+      "id": "CRD-ATK-6",
+      "name": "SlabOnlyBytesOmitsPleAndOverlay",
+      "description": "Computing total model bytes from only nl*E*slice + denseKv omits Cold PLE embeddings and companion MTP overlays (22.7 GiB vs 35.6 GiB on 32 GiB RAM), falsely disabling MADV_DONTNEED and causing host swapouts.",
+      "theorem": "slab_only_bytes_misclassifies_ple_overram_counterexample",
+      "mitigation": "effective_backing_bytes_dominates_total_file"
+    }
+  ]
+}

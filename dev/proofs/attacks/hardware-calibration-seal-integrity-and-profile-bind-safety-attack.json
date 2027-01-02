@@ -1,0 +1,33 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "wavesCaptured": 6,
+        "tiersCaptured": 3,
+        "warmupIters": 0,
+        "timedIters": 1,
+        "sealIntact": true,
+        "overlayBound": true,
+        "requireHw": false,
+        "hwHealthy": false,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_tampered_overlay_seal_or_offline_require_hw_bypass",
+      "state": {
+        "wavesCaptured": 6,
+        "tiersCaptured": 3,
+        "warmupIters": -1,
+        "timedIters": 0,
+        "sealIntact": false,
+        "overlayBound": false,
+        "requireHw": true,
+        "hwHealthy": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

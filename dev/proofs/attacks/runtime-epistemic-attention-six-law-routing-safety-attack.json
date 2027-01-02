@@ -1,0 +1,31 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "runtime-epistemic-attention-six-law-routing-safety",
+  "description": "Adversarial attack claiming an OOB blocklist or negative-ROI Maxwell observer bypassed six-law strict zero-ULP routing.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "routedDispatches": 0,
+        "strictLockViolations": 0,
+        "oobBlockHits": 0,
+        "maxwellDeficitHits": 0,
+        "contractSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_oob_blocklist_or_maxwell_deficit_admit",
+      "state": {
+        "routedDispatches": 1,
+        "strictLockViolations": 1,
+        "oobBlockHits": 1,
+        "maxwellDeficitHits": 1,
+        "contractSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

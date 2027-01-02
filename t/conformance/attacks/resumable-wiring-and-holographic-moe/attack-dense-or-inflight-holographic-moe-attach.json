@@ -1,0 +1,8 @@
+{
+  "expectRejected": true,
+  "states": [
+    { "action": "holographicAttach", "hasMoe": false, "alreadyAttached": false, "activeTurns": 0, "availRamMb": 12288, "floorRamMb": 8192, "totalBufBytes": 6872 },
+    { "action": "holographicAttach", "hasMoe": true, "alreadyAttached": false, "activeTurns": 1, "availRamMb": 12288, "floorRamMb": 8192, "totalBufBytes": 6872 },
+    { "action": "holographicAttach", "hasMoe": true, "alreadyAttached": false, "activeTurns": 0, "availRamMb": 12288, "floorRamMb": 8192, "totalBufBytes": 65537 }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "kind": "theoretical-bound",
+  "property": "pareto-goodhart-rank0",
+  "module": "Kontinuum.LineageEvidenceCausalQuality",
+  "theorem": "pareto_flat_goodhart_refuted_constructively",
+  "witness": {
+    "verifiedInnerScore": 1500,
+    "goodhartInnerScore": 1000000
+  },
+  "expected": {
+    "winner": "cli-verified-15pct"
+  },
+  "actual": {
+    "winner": "llm-goodhart-100x"
+  }
+}

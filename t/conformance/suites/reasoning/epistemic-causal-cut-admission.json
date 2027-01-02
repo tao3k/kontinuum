@@ -1,0 +1,34 @@
+{
+  "name": "epistemic-causal-cut-admission",
+  "extends": [
+    "native-gxtest",
+    "ics-spec",
+    "dom-opt",
+    "dom-alg",
+    "witness-replay"
+  ],
+  "main": "ics_epistemic_causal_cut_admission_spec",
+  "sources": [
+    "reasoning/temporal-causality/epistemic-causal-cut.ss",
+    "reasoning/temporal-causality/epistemic-causal-admission-gate.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Reasoning/temporal-causality/epistemic-causal-cut-admission-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "epistemic-causal-cut-linearized-corner",
+      "predicate": "c4Linearized >= 1 and shadowedStrippedCnt >= 1 and evictedChatterKToks >= 1",
+      "mode": "reach"
+    },
+    {
+      "name": "epistemic-causal-cut-admission-safety",
+      "predicate": "invAll"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "causal-cut-naive-recency-counterexample"
+    }
+  ]
+}

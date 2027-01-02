@@ -1,0 +1,36 @@
+{
+  "name": "runtime-emmu-kv-arena-runtime-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/runtime_emmu_kv_arena_runtime_safety_spec.qnt",
+  "main": "runtime_emmu_kv_arena_runtime_safety_spec",
+  "sources": [
+    "runtime/emmu-kv/emmu-arena-runtime.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (mb <= 0 or bb <= 0 or bb > 67108864 or vs <= 0 or st < 0 or not(sealed)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "arena-dfa-and-bitset-corner",
+      "predicate": "maxBlocks == 16 and blockBytes == 256 and vocabSize == 256 and dfaState == 2 and opsSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-bad-dim-or-neg-state",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "bad-dim-or-neg-state",
+      "traceFile": "dev/proofs/attacks/runtime-emmu-kv-arena-runtime-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

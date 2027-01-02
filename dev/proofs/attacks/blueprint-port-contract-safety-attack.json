@@ -1,0 +1,45 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "blueprint-port-contract-safety",
+  "name": "negative-saved-dispatch-or-dangling-cross-tier-admit",
+  "depth": 3,
+  "initial": {
+    "nodeCount": 1,
+    "unfusedNodes": 1,
+    "fusedNodes": 1,
+    "savedDispatches": 0,
+    "silentCrossTier": 0
+  },
+  "steps": [
+    {
+      "action": "add_dps_fused_node",
+      "state": {
+        "nodeCount": 2,
+        "unfusedNodes": 3,
+        "fusedNodes": 2,
+        "savedDispatches": 1,
+        "silentCrossTier": 0
+      }
+    },
+    {
+      "action": "add_cow_migrated_node",
+      "state": {
+        "nodeCount": 3,
+        "unfusedNodes": 4,
+        "fusedNodes": 3,
+        "savedDispatches": 1,
+        "silentCrossTier": 0
+      }
+    },
+    {
+      "action": "buggy_admit_negative_saved_and_dangling_edge",
+      "state": {
+        "nodeCount": 3,
+        "unfusedNodes": 2,
+        "fusedNodes": 5,
+        "savedDispatches": -3,
+        "silentCrossTier": 1
+      }
+    }
+  ]
+}

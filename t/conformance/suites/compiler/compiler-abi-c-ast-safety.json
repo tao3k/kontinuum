@@ -1,0 +1,36 @@
+{
+  "name": "compiler-abi-c-ast-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/compiler_abi_c_ast_safety_spec.qnt",
+  "main": "compiler_abi_c_ast_safety_spec",
+  "sources": [
+    "compiler/abi/c-ast.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "luts-and-flatten-corner",
+      "predicate": "lutCount == 5 and not(nanNegUOrBadScopeAdmitted) and cAstSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-nan-neg-u-or-bad-scope",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "nan-neg-u-or-bad-scope",
+      "traceFile": "dev/proofs/attacks/compiler-abi-c-ast-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

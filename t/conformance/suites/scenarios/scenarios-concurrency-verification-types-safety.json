@@ -1,0 +1,36 @@
+{
+  "name": "scenarios-concurrency-verification-types-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/scenarios_concurrency_verification_types_safety_spec.qnt",
+  "main": "scenarios_concurrency_verification_types_safety_spec",
+  "sources": [
+    "scenarios/concurrency-verification/types.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "schemas-3-and-lut-corner",
+      "predicate": "reportSchemaCount == 3 and not(leakLieOrMultiWinnerObserved) and concurrencyTypesSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-leak-lie-or-multi",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "leak-lie-or-multi",
+      "traceFile": "dev/proofs/attacks/scenarios-concurrency-verification-types-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

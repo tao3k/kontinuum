@@ -1,0 +1,36 @@
+{
+  "name": "serve-dev-startup-and-accept-liveness-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/serve_dev_startup_and_accept_liveness_spec.qnt",
+  "main": "serve_dev_startup_and_accept_liveness_spec",
+  "sources": [
+    "std/algorithms/serve-startup-budget-policy.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (vc == 0 and (not(o1Ok) or not(accOk) or not(catSym) or not(umaOk))) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "silent-accept-loop-death-rejected-corner",
+      "predicate": "listenOpen and faultOccurred and not(loopAlive) and verdictCode == 2 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 400,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-silent-hang-or-ghost-wait-admission",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 400,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "admit-dead-accept-loop-and-ghost-wait-silent-hang",
+      "traceFile": "dev/proofs/attacks/serve-dev-startup-and-accept-liveness-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

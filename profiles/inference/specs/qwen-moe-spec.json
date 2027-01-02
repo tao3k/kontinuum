@@ -1,0 +1,15 @@
+{
+  "profile-id": "qwen4-moe-mtp-spec",
+  "max-w": 6,
+  "default-window": 6,
+  "max-window": 6,
+  "ssm-ring-max-mib": 256,
+  "w-candidates": [
+    2,
+    4,
+    6
+  ],
+  "max-verify-rows": 64,
+  "ple-prefetch-q-cap": 16,
+  "moe-unique-expert-cap": 24
+}

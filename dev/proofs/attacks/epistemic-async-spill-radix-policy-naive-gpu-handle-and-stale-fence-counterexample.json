@@ -1,0 +1,18 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "epistemic-async-spill-radix-policy",
+  "kind": "optimization-refinement",
+  "property": "naive-ungated-async-spill-admits-gpu-handle-and-defeated-commit",
+  "witness": {
+    "gpuHandlesHeld": 1,
+    "speculativeGpuBytes": 0,
+    "inflightHostBytes": 128,
+    "jobHostBytes": 64,
+    "maxCapBytes": 256,
+    "tenantId": "tenant-a",
+    "graphEpoch": 7,
+    "defeatedEntity": "stratum-defeated"
+  },
+  "expected": "naive ungated async spill enqueues jobs holding live GPU handles and commits defeated strata",
+  "actual": "live async-spill-admit-enqueue rejects gpu-handles-held=1 with reject-gpu-handle-held and async-spill-evaluate-commit-fence cancels defeated strata with cancel-dred-defeated"
+}

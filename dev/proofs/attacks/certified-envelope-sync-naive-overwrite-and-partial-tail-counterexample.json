@@ -1,0 +1,17 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "certified-envelope-sync",
+  "kind": "theoretical-bound",
+  "property": "naive-incremental-sync-skips-prefix-overwrite-and-partial-tail-block",
+  "witness": {
+    "overwritePos": 2560,
+    "curPrefixEpoch": 2,
+    "envPrefixEpoch": 1,
+    "partialIndexed": 3503,
+    "partialPos": 3520,
+    "expectedStartBlk": 109,
+    "expectedEndBlk": 110
+  },
+  "expected": "naive incremental sync skips full rebuild on equal-length prefix overwrite and starts partial tail block at ceil=110",
+  "actual": "plan-incremental-env-sync returns full-rebuild on equal-length prefix-epoch mismatch and incremental range (109 . 110) covering 1 tail block instead of rebuilding all 110 blocks"
+}

@@ -1,0 +1,36 @@
+{
+  "name": "runtime-config-dynamic-config-coupled-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/runtime_config_dynamic_config_coupled_safety_spec.qnt",
+  "main": "runtime_config_dynamic_config_coupled_safety_spec",
+  "sources": [
+    "runtime/config/dynamic-config-coupled.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = (unsafeObserved or false),",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "coupled-digest-vsync-and-sram-envelope-corner",
+      "predicate": "checkedObligations >= 3 and rollingCold < minLayers and cpsSram <= tileSram and contractSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-vsync-breach-or-sram-overflow",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "vsync-breach-or-sram-overflow-bypass",
+      "traceFile": "dev/proofs/attacks/runtime-config-dynamic-config-coupled-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

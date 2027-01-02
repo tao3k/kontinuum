@@ -1,0 +1,36 @@
+{
+  "name": "stratum-ascent-engine-fixpoint-and-guard-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/stratum_ascent_engine_fixpoint_and_guard_safety_spec.qnt",
+  "main": "stratum_ascent_engine_fixpoint_and_guard_safety_spec",
+  "sources": [
+    "compiler/stratum-graph-kv/ascent-engine.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (memoEpoch < 0) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "ascent-fixpoint-pic-and-epoch-memo-corner",
+      "predicate": "memoEpoch >= 1 and activeNodes >= 2 and picEligible >= 1 and spineHash >= 42 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-stale-memo-hit-or-negative-spine-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "stale-post-reset-memo-or-negative-spine-hash-bypass",
+      "traceFile": "dev/proofs/attacks/stratum-ascent-engine-fixpoint-and-guard-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

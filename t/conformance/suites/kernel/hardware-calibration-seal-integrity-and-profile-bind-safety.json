@@ -1,0 +1,36 @@
+{
+  "name": "hardware-calibration-seal-integrity-and-profile-bind-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/hardware_calibration_seal_integrity_and_profile_bind_safety_spec.qnt",
+  "main": "hardware_calibration_seal_integrity_and_profile_bind_safety_spec",
+  "sources": [
+    "kernel/tile-crucible/hardware-calibration.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (wu < 0 or ti <= 0 or (req and not(hlth))) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "hardware-calibration-6wave-3tier-seal-and-require-hw-corner",
+      "predicate": "wavesCaptured == 6 and tiersCaptured == 3 and warmupIters == 2 and timedIters == 4 and sealIntact and overlayBound and requireHw and hwHealthy and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-tampered-overlay-seal-or-offline-require-hw-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "tampered-overlay-seal-or-offline-require-hw-bypass",
+      "traceFile": "dev/proofs/attacks/hardware-calibration-seal-integrity-and-profile-bind-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

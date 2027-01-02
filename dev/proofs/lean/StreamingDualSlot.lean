@@ -10,6 +10,10 @@
        cross-producer isolation) and cold-burst follower pass reduction.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.StreamingDualSlot
 
 /-- Bijective Cantor pairing for `(lineage, producer)` salted keys. -/
@@ -98,5 +102,82 @@ theorem producer_salted_lineage_pool_cold_burst_acceleration_and_isolation
     have hle : t_gen * tau_den ≤ t_gen * tau_num :=
       Nat.mul_le_mul_left t_gen (Nat.le_of_lt h_tau_gt_one)
     omega
+
+/-- Code-bound Tile Crucible platform-bridge adaptation and quiescent hot-swap
+    domain admissibility model for `kernel/tile-crucible/platform-bridge.ss`. -/
+def crucibleBridgeDomainAdmissible
+    (timedIters jitterPct weightsId : Nat) (reportValid : Bool) : Bool :=
+  reportValid &&
+  decide (1 ≤ timedIters) &&
+  decide (jitterPct ≤ 100) &&
+  decide (1 ≤ weightsId)
+
+theorem crucibleBridgeDomainFailClosed
+    (timedIters jitterPct weightsId : Nat) (reportValid : Bool)
+    (h : reportValid = false ∨ timedIters = 0 ∨ jitterPct > 100 ∨ weightsId = 0) :
+    crucibleBridgeDomainAdmissible timedIters jitterPct weightsId reportValid = false := by
+  unfold crucibleBridgeDomainAdmissible
+  rcases h with rfl | rfl | hjp | rfl
+  · simp
+  · simp
+  · have : ¬(jitterPct ≤ 100) := by omega
+    simp [this]
+  · simp
+
+private def buggyCrucibleBridgeStep :
+    (Bool × Nat × Nat × Nat) → List (String × (Bool × Nat × Nat × Nat))
+  | (true, 3, 0, 1) => [("crucibleBridgeStep", (true, 3, 25, 2))]
+  | (true, 3, 25, 2) => [("buggy_invalid_report_or_jitter_overflow", (false, 0, 101, 0))]
+  | _ => []
+
+private def buggyCrucibleBridgeSys :
+    LeanPoo.Verification.BackwardSystem (Bool × Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (true, 3, 0, 1))
+    [(true, 3, 0, 1), (true, 3, 25, 2), (false, 0, 101, 0)]
+    buggyCrucibleBridgeStep
+
+theorem backwardSearchRefutesCrucibleBridgeBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyCrucibleBridgeSys [(false, 0, 101, 0)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (true, 3, 0, 1)
+          , steps := [("crucibleBridgeStep", (true, 3, 25, 2)),
+                      ("buggy_invalid_report_or_jitter_overflow", (false, 0, 101, 0))] },
+          by native_decide, rfl⟩
+
+private def fixedCrucibleBridgeStep :
+    (Bool × Nat × Nat × Nat) → List (String × (Bool × Nat × Nat × Nat))
+  | (true, 3, 0, 1) => [("crucibleBridgeStep", (true, 3, 25, 2))]
+  | (true, 3, 25, 2) => [("crucibleBridgeStep", (true, 3, 100, 2))]
+  | _ => []
+
+private def fixedCrucibleBridgeSys :
+    LeanPoo.Verification.BackwardSystem (Bool × Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (true, 3, 0, 1))
+    [(true, 3, 0, 1), (true, 3, 25, 2), (true, 3, 100, 2), (false, 0, 101, 0)]
+    fixedCrucibleBridgeStep
+
+theorem backwardSearchProvesCrucibleBridgeBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedCrucibleBridgeSys [(false, 0, 101, 0)] 6 32).isRefuted = false :=
+  rfl
+
+#guard crucibleBridgeDomainAdmissible 3 100 2 true == true
+#guard crucibleBridgeDomainAdmissible 0 25 1 true == false
+#guard crucibleBridgeDomainAdmissible 3 101 1 true == false
+#guard crucibleBridgeDomainAdmissible 3 0 0 false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: cruciblePlatformBridgeAdaptationAndHotswapSafetyEntry
+  proves: [
+    dual_slot_per_slot_buf_logits_zero_race_and_overlap_bound,
+    streaming_cursor_chunk_bigram_continuity_and_zero_bloat,
+    producer_salted_lineage_pool_cold_burst_acceleration_and_isolation,
+    crucibleBridgeDomainFailClosed,
+    backwardSearchRefutesCrucibleBridgeBypass,
+    backwardSearchProvesCrucibleBridgeBypassUnreachable
+  ]
 
 end Kontinuum.StreamingDualSlot

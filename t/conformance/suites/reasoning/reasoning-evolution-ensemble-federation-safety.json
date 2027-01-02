@@ -1,0 +1,36 @@
+{
+  "name": "reasoning-evolution-ensemble-federation-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/reasoning_evolution_ensemble_federation_safety_spec.qnt",
+  "main": "reasoning_evolution_ensemble_federation_safety_spec",
+  "sources": [
+    "reasoning/evolution/ensemble-federation.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (sc < 1 or sc > 3 or dl < 1 or dl > effD or effD > effH or mp <= 0 or mp > 512) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "bridge-epoch-and-defed-corner",
+      "predicate": "stateCode == 3 and degreeLow == 1 and degreeD == 4 and degreeHigh == 8 and maxPhysMb == 256 and not(allowDefedImport) and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-defed-leak-or-bad-id",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "defed-leak-or-bad-id",
+      "traceFile": "dev/proofs/attacks/reasoning-evolution-ensemble-federation-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

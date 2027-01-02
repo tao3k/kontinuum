@@ -1,0 +1,36 @@
+{
+  "name": "semantic-speech-act-router",
+  "extends": [
+    "native-gxtest",
+    "dom-opt",
+    "counterexample-replay"
+  ],
+  "spec": "dev/proofs/quint/symbolic_routing_and_policy_evolution_spec.qnt",
+  "main": "symbolic_routing_and_policy_evolution_spec",
+  "sources": [
+    "reasoning/evidence/semantic-speech-act-router.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Reasoning/semantic-speech-act-router-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "symbolic-routing-and-policy-evolution-corner",
+      "predicate": "pCoreResolvedCount >= 1 and batchedPanelsDispatched >= 1 and rejectedUnsafeCandidates >= 1",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "symbolic-routing-and-policy-evolution-master-safety",
+      "predicate": "invAllSafety",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "semantic-speech-act-naive-unendorsed-and-unswapped-judge"
+    }
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "runtime-emmu-federated-bloom-inventory-safety",
+  "description": "Adversarial attack claiming a zero-tenant or tampered/stale bloom gossip digest was admitted.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "bloomBits": 256,
+        "maxPrewarmBlocks": 64,
+        "acceptedEpoch": 0,
+        "plannedBlocks": 0,
+        "zeroTenantAdmitted": false,
+        "tamperOrStaleAdmitted": false,
+        "contractSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_admit_zero_tenant_or_tampered_seal",
+      "state": {
+        "bloomBits": 256,
+        "maxPrewarmBlocks": 64,
+        "acceptedEpoch": 1,
+        "plannedBlocks": 128,
+        "zeroTenantAdmitted": true,
+        "tamperOrStaleAdmitted": true,
+        "contractSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

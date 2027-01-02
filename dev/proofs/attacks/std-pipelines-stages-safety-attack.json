@@ -1,0 +1,29 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "std-pipelines-stages-safety",
+  "description": "Adversarial trace attempting invalid pipeline stage element or bogus telemetry sink admission",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "statusCount": 3,
+        "clauseCount": 6,
+        "badElementAdmitted": false,
+        "stagesSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_bad_stage_or_sink",
+      "state": {
+        "statusCount": 3,
+        "clauseCount": 6,
+        "badElementAdmitted": true,
+        "stagesSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

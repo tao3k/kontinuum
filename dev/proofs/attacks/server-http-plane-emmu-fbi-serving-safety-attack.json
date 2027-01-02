@@ -1,0 +1,33 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "server-http-plane-emmu-fbi-serving-safety",
+  "description": "Adversarial attack claiming an unadmitted HTTP route or zero-tenant gossip broadcast bypassed the serving gate.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "admittedRoutes": 4,
+        "dispatchedCalls": 0,
+        "lastHttpStatus": 200,
+        "unadmittedRouteBypass": false,
+        "zeroTenantBroadcastBypass": false,
+        "contractSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_unadmitted_route_or_zero_tenant_broadcast",
+      "state": {
+        "admittedRoutes": 4,
+        "dispatchedCalls": 1,
+        "lastHttpStatus": 200,
+        "unadmittedRouteBypass": true,
+        "zeroTenantBroadcastBypass": true,
+        "contractSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

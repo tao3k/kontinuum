@@ -1,0 +1,36 @@
+{
+  "name": "runtime-wave-compiler-mixed-quant-layer-graph-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/runtime_wave_compiler_mixed_quant_layer_graph_safety_spec.qnt",
+  "main": "runtime_wave_compiler_mixed_quant_layer_graph_safety_spec",
+  "sources": [
+    "runtime/wave-compiler/mixed-quant-layer-graph.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = (unsafeObserved or false),",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "q6k-256-align-tile-8-and-worker-bound-corner",
+      "predicate": "compiledPlans >= 3 and kMod256 == 0 and tileMod8 == 0 and workers >= 2 and contractSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-unaligned-q6k-or-zero-worker",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "unaligned-q6k-or-zero-worker-bypass",
+      "traceFile": "dev/proofs/attacks/runtime-wave-compiler-mixed-quant-layer-graph-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "continuation-watch-index",
+  "kind": "optimization-refinement",
+  "property": "naive-opaque-skip-and-stale-min-epoch-match-watch-index",
+  "witness": {
+    "keyA": "fact-alpha",
+    "keyB": "fact-beta",
+    "epLow": 5,
+    "epHigh": 10
+  },
+  "expected": "naive key-only lookup drops opaque watchers on non-empty retraction and stale epoch tracker retains epLow after unpinning",
+  "actual": "live watch-index-collect-candidates includes opaque watcher on non-empty retraction, returns empty on empty retraction, and shard-epoch-tracker advances min-epoch to epHigh"
+}

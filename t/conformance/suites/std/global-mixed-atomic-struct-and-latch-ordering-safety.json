@@ -1,0 +1,37 @@
+{
+  "name": "global-mixed-atomic-struct-and-latch-ordering-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/global_mixed_atomic_struct_and_latch_ordering_safety_spec.qnt",
+  "main": "global_mixed_atomic_struct_and_latch_ordering_safety_spec",
+  "sources": [
+    "std/ops/event-latch-ops.ss",
+    "std/protocols/objects.ss"
+  ],
+  "fault": {
+    "anchor": "closRegressions' = if (regressed) closRegressions + 1 else closRegressions,",
+    "mutant": "closRegressions' = closRegressions + 1,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "monotonic-clos-ordered-latch-and-gated-residency-corner",
+      "predicate": "closEpoch >= 2 and latchSignals >= 2 and latchWakeups >= 1 and ctrlResident >= 2 and closRegressions == 0 and latchOrderViolations == 0 and ctrlBudgetViolations == 0",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-epoch-regression-latch-reorder-or-budget-breach",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "unlocked-clos-fast-fn-epoch-regression",
+      "traceFile": "dev/proofs/attacks/global-mixed-atomic-struct-and-latch-ordering-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

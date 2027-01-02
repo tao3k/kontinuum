@@ -1,0 +1,270 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 48.01 Distributed Ensemble Federation, Cluster EPP Routing & Proof-Carrying Cartridge Mesh
+#+PROPERTY: ARTIFACT_CLASS design
+#+PROPERTY: header-args :eval never-export
+
+* 48.01 Distributed Ensemble Federation, Cluster EPP Routing & Proof-Carrying Cartridge Mesh :design:settled:sdd:
+:PROPERTIES:
+:ID: kont-design-48-01-distributed-federation-epp-and-cartridge-mesh
+:CUSTOM_ID: jd-48-01
+:JD_AREA: 40-49
+:JD_ID: 48.01
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.settled-spec.v1
+:CONTRACT_REF: kontinuum.settled-spec.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: protocol
+:SDD_PARENT: [[id:kont-adr-0008][58.01 Distributed Federation & Formal Verification Decisions]]
+:SYSML_PACKAGE: KontinuumByzantineProofCarryingEpistemicMesh
+:IMPL_INTERFACE: profiles/platforms/types.ss::MachineProfileSpecContract
+:SETTLEMENT_FIXTURE: t/integration/http/sealed-openai-e2e-test.ss
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/ByzantineProofCarryingEpistemicMeshSafety.lean
+:QUINT_SPEC: dev/proofs/quint/byzantine_proof_carrying_epistemic_mesh_spec.qnt
+:END:
+
+:RELATIONS:
+- UPSTREAM_DECISION :: [[id:kont-adr-0008][58.01 Distributed Federation & Formal Verification Decisions]]
+- PEER_SECTION :: [[file:../10-19-users/12.01-disaggregated-cluster-and-lemma-topologies.org::#jd-12-01-10][12.01.10 Disaggregated Cluster Topologies]]
+- CODE_CONTRACT :: [[file:../../profiles/platforms/types.ss::MachineProfileSpecContract][MachineProfileSpecContract]]
+- LEAN_THEOREM :: [[file:../../dev/proofs/lean/ByzantineProofCarryingEpistemicMeshSafety.lean][ByzantineProofCarryingEpistemicMeshSafety.lean]]
+:END:
+
+Consolidates 6 historical design drafts into a single timeless, settled engineering specification with 100% SysML v2 requirement and mechanized proof conservation.
+
+** 48.01.10 Architecture & Module Budget
+:PROPERTIES:
+:CUSTOM_ID: jd-48-01-10
+:END:
+
+#+begin_invariant
+Cross-node EPP routers and federated ensemble overlays MUST admit proof-carrying cartridges and <= 2 KiB certified Lemma Capsules only after cryptographic digest and conformal certificate verification.
+#+end_invariant
+
+| Module | Settled Architectural Role | Max Budget |
+|--------+----------------------------+------------|
+| =server/http-plane/kontinuum-serve.ss= | Cluster traffic governance & multi-actor QoS admission gateway | 650L |
+| =std/algorithms/content-packstore.ss= | Cross-node proof-carrying cartridge manifest & SHA-256 verification | 520L |
+
+Governed SysML v2 packages: =KontinuumByzantineProofCarryingEpistemicMesh=, =KontinuumCrossRepoProofCarryingCartridge=, =KontinuumMultiActorEpistemicAdmissionQos=, =SemanticResidualCompressionTransport=.
+
+** 48.01.20 Requirements & Scenarios
+:PROPERTIES:
+:CUSTOM_ID: jd-48-01-20
+:END:
+
+*** Requirement: REQ-BPEM-1 — Super-Byzantine Zero-Poisoning Local Admission
+:PROPERTIES:
+:ID: kont-design-48-01-req-bpem-1
+:SYSML_REQ: REQ-BPEM-1
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-BPEM-1= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-BPEM-1
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-BPEM-1=
+- THEN all state transitions MUST preserve =REQ-BPEM-1= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-BPEM-2 — Leaderless CRDT Join-Semilattice Strong Convergence
+:PROPERTIES:
+:ID: kont-design-48-01-req-bpem-2
+:SYSML_REQ: REQ-BPEM-2
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-BPEM-2= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-BPEM-2
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-BPEM-2=
+- THEN all state transitions MUST preserve =REQ-BPEM-2= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-BPEM-3 — Anti-DoS Bounded E-Core Verification Budget Preserving 120Hz UI
+:PROPERTIES:
+:ID: kont-design-48-01-req-bpem-3
+:SYSML_REQ: REQ-BPEM-3
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-BPEM-3= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-BPEM-3
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-BPEM-3=
+- THEN all state transitions MUST preserve =REQ-BPEM-3= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-BPEM-4 — Monotonic Revocation-Epoch Admission Guard
+:PROPERTIES:
+:ID: kont-design-48-01-req-bpem-4
+:SYSML_REQ: REQ-BPEM-4
+:REQ_MODALITY: MUST
+:END:
+Every incoming `PCM` MUST carry `revocationEpoch >= minRevEpoch` prior to CRDT merge; stale-epoch packets MUST be dropped before touching local state.
+**** Scenario: Verified Execution Under REQ-BPEM-4
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-BPEM-4=
+- THEN all state transitions MUST preserve =REQ-BPEM-4= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-CRPC-1 — Strict Capability Confinement Without Cross-Repo Escalation
+:PROPERTIES:
+:ID: kont-design-48-01-req-crpc-1
+:SYSML_REQ: REQ-CRPC-1
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-CRPC-1= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-CRPC-1
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-CRPC-1=
+- THEN all state transitions MUST preserve =REQ-CRPC-1= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-CRPC-2 — Portable Structural Provenance Seal Decoupled From Repo Root
+:PROPERTIES:
+:ID: kont-design-48-01-req-crpc-2
+:SYSML_REQ: REQ-CRPC-2
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-CRPC-2= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-CRPC-2
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-CRPC-2=
+- THEN all state transitions MUST preserve =REQ-CRPC-2= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-CRPC-3 — Zero-Trust Local Probation Gate Before L0 Dispatch
+:PROPERTIES:
+:ID: kont-design-48-01-req-crpc-3
+:SYSML_REQ: REQ-CRPC-3
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-CRPC-3= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-CRPC-3
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-CRPC-3=
+- THEN all state transitions MUST preserve =REQ-CRPC-3= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-CRPC-4 — O(1) Namespace-Isolated Foreign Revocation
+:PROPERTIES:
+:ID: kont-design-48-01-req-crpc-4
+:SYSML_REQ: REQ-CRPC-4
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-CRPC-4= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-CRPC-4
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-CRPC-4=
+- THEN all state transitions MUST preserve =REQ-CRPC-4= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-MAEA-1 — Global FrameQuantumBank Preserving 120Hz Host VSync Margin
+:PROPERTIES:
+:ID: kont-design-48-01-req-maea-1
+:SYSML_REQ: REQ-MAEA-1
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-MAEA-1= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-MAEA-1
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-MAEA-1=
+- THEN all state transitions MUST preserve =REQ-MAEA-1= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-MAEA-2 — Strict Foreground & Host-Pressure Isolation
+:PROPERTIES:
+:ID: kont-design-48-01-req-maea-2
+:SYSML_REQ: REQ-MAEA-2
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-MAEA-2= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-MAEA-2
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-MAEA-2=
+- THEN all state transitions MUST preserve =REQ-MAEA-2= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-MAEA-3 — Epoch-Paced Seqlock Writer Eliminating Spurious L3 Escalation
+:PROPERTIES:
+:ID: kont-design-48-01-req-maea-3
+:SYSML_REQ: REQ-MAEA-3
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-MAEA-3= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-MAEA-3
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-MAEA-3=
+- THEN all state transitions MUST preserve =REQ-MAEA-3= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-MAEA-4 — Bounded SRFI-226 Parked Continuation Arena
+:PROPERTIES:
+:ID: kont-design-48-01-req-maea-4
+:SYSML_REQ: REQ-MAEA-4
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-MAEA-4= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-MAEA-4
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-MAEA-4=
+- THEN all state transitions MUST preserve =REQ-MAEA-4= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-MAEA-5 — Off-Slab Compilation Split & `<= 1502 us` Preemption Latency Bound
+:PROPERTIES:
+:ID: kont-design-48-01-req-maea-5
+:SYSML_REQ: REQ-MAEA-5
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-MAEA-5= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-MAEA-5
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-MAEA-5=
+- THEN all state transitions MUST preserve =REQ-MAEA-5= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-SRCT-1 — Exact Two-Sided Bijective Semantic-Residual Coding
+:PROPERTIES:
+:ID: kont-design-48-01-req-srct-1
+:SYSML_REQ: REQ-SRCT-1
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-SRCT-1= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-SRCT-1
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-SRCT-1=
+- THEN all state transitions MUST preserve =REQ-SRCT-1= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-SRCT-2 — Zero-Residual Entailment Collapse
+:PROPERTIES:
+:ID: kont-design-48-01-req-srct-2
+:SYSML_REQ: REQ-SRCT-2
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-SRCT-2= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-SRCT-2
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-SRCT-2=
+- THEN all state transitions MUST preserve =REQ-SRCT-2= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-SRCT-3 — Strict MDL Bit and Energy Dominance
+:PROPERTIES:
+:ID: kont-design-48-01-req-srct-3
+:SYSML_REQ: REQ-SRCT-3
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-SRCT-3= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-SRCT-3
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-SRCT-3=
+- THEN all state transitions MUST preserve =REQ-SRCT-3= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-SRCT-4 — Lossy Packet Rejection Across Planes (Defect M3 Defense)
+:PROPERTIES:
+:ID: kont-design-48-01-req-srct-4
+:SYSML_REQ: REQ-SRCT-4
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-SRCT-4= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-SRCT-4
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-SRCT-4=
+- THEN all state transitions MUST preserve =REQ-SRCT-4= and pass mechanized formal and adversarial gates fail-closed.
+
+** 48.01.30 Failure Modes & Adversarial Mutants
+:PROPERTIES:
+:CUSTOM_ID: jd-48-01-30
+:END:
+
+| Adversarial Mutant Class | System Hazard | Fail-Closed Formal & Runtime Gate |
+|--------------------------+---------------+-----------------------------------|
+| Mid-Turn Epoch / Pointer Tear | Concurrent mutation corrupts active wave state in =KontinuumByzantineProofCarryingEpistemicMesh= | Rejected by Turn-Quiescent Epoch-CAS & Seqlock parity in =ByzantineProofCarryingEpistemicMeshSafety.lean= |
+| Silent Cross-Tier or Budget Overflow | Exceeding 32 KiB SRAM or dropping cross-tier migration descriptors | Rejected fail-closed at admission before GPU command-buffer commit |
+
+** 48.01.40 Verification & Settlement Gate
+:PROPERTIES:
+:CUSTOM_ID: jd-48-01-40
+:END:
+
+- Implementation Contract: [[file:../../profiles/platforms/types.ss::MachineProfileSpecContract][profiles/platforms/types.ss::MachineProfileSpecContract]]
+- Settlement Test Fixture: [[file:../../t/integration/http/sealed-openai-e2e-test.ss][t/integration/http/sealed-openai-e2e-test.ss]]
+- [[file:../../dev/proofs/lean/ByzantineProofCarryingEpistemicMeshSafety.lean][ByzantineProofCarryingEpistemicMeshSafety.lean]]
+- [[file:../../dev/proofs/lean/CrossRepoProofCarryingCartridgeSafety.lean][CrossRepoProofCarryingCartridgeSafety.lean]]
+- [[file:../../dev/proofs/lean/MultiActorEpistemicAdmissionQosSafety.lean][MultiActorEpistemicAdmissionQosSafety.lean]]
+- [[file:../../dev/proofs/lean/SemanticResidualCompressionTransportSafety.lean][SemanticResidualCompressionTransportSafety.lean]]
+- [[file:../../dev/proofs/quint/byzantine_proof_carrying_epistemic_mesh_spec.qnt][byzantine_proof_carrying_epistemic_mesh_spec.qnt]]
+- [[file:../../dev/proofs/quint/cross_repo_proof_carrying_cartridge_spec.qnt][cross_repo_proof_carrying_cartridge_spec.qnt]]
+- [[file:../../dev/proofs/quint/multi_actor_epistemic_admission_qos_spec.qnt][multi_actor_epistemic_admission_qos_spec.qnt]]
+- [[file:../../dev/proofs/quint/semantic_residual_compression_transport_spec.qnt][semantic_residual_compression_transport_spec.qnt]]

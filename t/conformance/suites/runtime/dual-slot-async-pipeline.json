@@ -1,0 +1,36 @@
+{
+  "name": "dual-slot-async-pipeline",
+  "extends": [
+    "native-gxtest",
+    "dom-opt",
+    "counterexample-replay"
+  ],
+  "spec": "dev/proofs/quint/dual-slot-async-pipeline/dual_slot_async_pipeline.qnt",
+  "main": "dual_slot_async_pipeline",
+  "sources": [
+    "runtime/continuation/features/dual-slot-pipeline/pipeline.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Runtime/dual-slot-async-pipeline-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "dual-slot-async-pipeline-overlap-corner",
+      "predicate": "epoch >= 1 and (s0 == 3 or s1 == 3) and doubleSubmitObserved == false and aliasObserved == false",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "dual-slot-async-pipeline-master-safety",
+      "predicate": "invAll",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "dual-slot-async-pipeline-naive-double-gpu-and-torn-pack"
+    }
+  ]
+}

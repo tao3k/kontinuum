@@ -1,0 +1,19 @@
+{
+  "policy-id": "wavefront-grouped-gemm-prefill",
+  "min-grouped-gemm-batch": 32,
+  "mma-tile-bm": 32,
+  "mma-tile-bn": 64,
+  "mma-tile-bk": 32,
+  "sram-stride-halfs": 36,
+  "max-sram-bytes": 16384,
+  "max-bucket-pairs": 16384,
+  "max-bucket-tiles": 1024,
+  "max-wave-experts": 512,
+  "max-abi-buffers": 12,
+  "mode-a-batched-max-b": 8,
+  "mode-a-bkl-min-cap-pct": 40,
+  "mode-a-exact-min-cap-pct": 75,
+  "mode-a-promote-consec-bkl": 1,
+  "ple-linear-cold-fpv-enabled": true,
+  "ple-tree-cold-fpv-forbidden": true
+}

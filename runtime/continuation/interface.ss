@@ -4,8 +4,11 @@
 
 (import (only-in :clan/poo/object .def .o)
         "types.ss"
+        "objects.ss"
         (prefix-in "objects.ss" impl.))
-(export Continuation)
+(export Continuation
+        (import: "types.ss")
+        (import: "objects.ss"))
 
 (.def Continuation
   identity: 'continuation
@@ -41,4 +44,9 @@
           run-mcts-cow-search: impl.run-mcts-cow-search
           run-semantic-rollback-verification: impl.run-semantic-rollback-verification
           run-nested-prompt-composition: impl.run-nested-prompt-composition))
-  features: (.o))
+  features: '(control-sync-governor
+              think-trap
+              demand-ascent
+              effect-handlers
+              dual-slot-pipeline
+              dag-effects))

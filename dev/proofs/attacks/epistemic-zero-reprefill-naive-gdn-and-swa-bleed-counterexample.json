@@ -1,0 +1,26 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "epistemic-zero-reprefill-prewarm",
+  "kind": "optimization-refinement",
+  "property": "naive-direct-super32-blinding-over-gdn-and-inside-swa-window-is-bleed-free",
+  "witness": {
+    "spineRawToks": 19,
+    "entARawToks": 77,
+    "entBRawToks": 95,
+    "swaWindow": 1024,
+    "weakCertRank": 0,
+    "globalLayers": 5
+  },
+  "expected": {
+    "gdnMode": "isolated-cut-fallback",
+    "swaInsideMode": "zero-reprefill-emmu-slab-switch",
+    "weakCertMode": "rejected"
+  },
+  "actual": {
+    "naiveDirectBleed": 10
+  },
+  "provenance": {
+    "leanModule": "Kontinuum.InferenceContextSystem.ZeroReprefillFocalSwitchAndPrewarmSafety",
+    "leanTheorem": "epistemic_zero_reprefill_naive_gdn_direct_and_swa_bleed_refuted"
+  }
+}

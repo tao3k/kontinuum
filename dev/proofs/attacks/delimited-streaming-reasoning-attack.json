@@ -1,0 +1,43 @@
+{
+  "suite": "delimited-streaming-reasoning-parser-safety",
+  "lean_proof": "dev/proofs/lean/DelimitedStreamingReasoningParserSafety.lean",
+  "quint_spec": "dev/proofs/quint/delimited-streaming-reasoning/delimited_streaming_reasoning_spec.qnt",
+  "attacks": [
+    {
+      "name": "content-phase-regresses-into-reasoning",
+      "category": "srfi230-atomic-phase-lattice",
+      "scenario": "Spurious <think> token emitted in Answer attempts to flip atomic phase from CONTENT(2) back to REASONING(1).",
+      "expected_refutation": "Monotone SRFI-230 phase CAS rejects any regression cur > next."
+    },
+    {
+      "name": "gemma4-unclosed-channel-swallows-entire-answer",
+      "category": "vllm-sglang-eof-fallback",
+      "scenario": "Gemma-4 emits 112 chars without closing <channel|> and stops; naive parser leaves content empty.",
+      "expected_refutation": "vLLM gemma4_utils-aligned EOF fallback promotes sanitized buffered text to content when contentEmitted == 0."
+    },
+    {
+      "name": "post-close-empty-answer-eos-truncation",
+      "category": "post-close-eos-barrier",
+      "scenario": "Immediately after forced or natural </think> / <channel|>, model predicts <turn|> with ansEmitted == 0.",
+      "expected_refutation": "Structural 24-nat non-EOS barrier suppresses EOS at ansEmitted == 0 while permitting natural EOS once ansEmitted >= 1."
+    },
+    {
+      "name": "reasoning-side-channel-leaks-on-client-disconnect",
+      "category": "srfi226-unified-delimited-abort",
+      "scenario": "Client closes SSE socket during reasoning phase; side-channel parameter handler fails to unwind worker stream.",
+      "expected_refutation": "Unified SRFI-226 continuation prompt aborts immediately via abort-current-continuation on SRFI-230 cancel flag, closing worker handle in finally with 0 trailing chunks."
+    },
+    {
+      "name": "natural-fork-hijacks-default-openai-chat-sse",
+      "category": "serving-layer-isolation",
+      "scenario": "Standard OpenAI /v1/chat/completions stream emits markdown headings (#### 4..7); mid-stream natural-fork stops run-pass! and truncates response.",
+      "expected_refutation": "Default chat strategy disables mid-stream natural-fork hijacking (strictly opt-in via explicit natural-fork strategy)."
+    },
+    {
+      "name": "partial-end-tag-split-across-bpe-chunks",
+      "category": "sglang-incremental-stream-buffer",
+      "scenario": "Closing tag </think> or <channel|> arrives split across two UTF-8 chunks ('</th' + 'ink>Hello').",
+      "expected_refutation": "SGLang-style partial-tag suffix buffer holds the prefix cleanly across chunks and emits exact 'Hello' as content with 0 leaked tag bytes."
+    }
+  ]
+}

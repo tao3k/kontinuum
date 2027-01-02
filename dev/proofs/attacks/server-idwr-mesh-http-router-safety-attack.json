@@ -1,0 +1,25 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "contentLen": 0,
+        "utf8Bytes": 0,
+        "tenantId": 1001,
+        "crlfSafe": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_cl_smuggle_and_crlf_injection",
+      "state": {
+        "contentLen": 99999999,
+        "utf8Bytes": 0,
+        "tenantId": 0,
+        "crlfSafe": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

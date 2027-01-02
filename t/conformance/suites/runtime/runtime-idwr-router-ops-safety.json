@@ -1,0 +1,36 @@
+{
+  "name": "runtime-idwr-router-ops-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/runtime_idwr_router_ops_safety_spec.qnt",
+  "main": "runtime_idwr_router_ops_safety_spec",
+  "sources": [
+    "runtime/emmu-kv/idwr-router-ops.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "profiles-and-brier-corner",
+      "predicate": "profileCount == 3 and not(oobLabelOrNegParamAdmitted) and routerOpsSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-oob-label-or-neg-param",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "oob-label-or-neg-param",
+      "traceFile": "dev/proofs/attacks/runtime-idwr-router-ops-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

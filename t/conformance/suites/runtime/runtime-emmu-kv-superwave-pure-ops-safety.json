@@ -1,0 +1,36 @@
+{
+  "name": "runtime-emmu-kv-superwave-pure-ops-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/runtime_emmu_kv_superwave_pure_ops_safety_spec.qnt",
+  "main": "runtime_emmu_kv_superwave_pure_ops_safety_spec",
+  "sources": [
+    "runtime/emmu-kv/superwave-pure-ops.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (bt <= 0 or ne <= 0 or tk <= 0 or tk > ne or gc < 16 or dom <= 0 or not(sealed)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "merkle-tree-and-tier-lut-corner",
+      "predicate": "batchTokens == 16 and nExperts == 64 and topK == 4 and groupCap == 64 and domainId == 7 and opsSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-bad-plan-or-zero-dom",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "bad-plan-or-zero-dom",
+      "traceFile": "dev/proofs/attacks/runtime-emmu-kv-superwave-pure-ops-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

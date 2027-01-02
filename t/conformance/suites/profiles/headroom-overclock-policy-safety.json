@@ -1,0 +1,36 @@
+{
+  "name": "headroom-overclock-policy-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/headroom_overclock_policy_safety_spec.qnt",
+  "main": "headroom_overclock_policy_safety_spec",
+  "sources": [
+    "profiles/inference/headroom-overclock.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeBudget' = if (rejectedPolicies < 0) true else unsafeBudget,",
+    "mutant": "unsafeBudget' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "squeezed-floor-monotone-actuator-corner",
+      "predicate": "validBindings >= 2 and rejectedPolicies >= 1 and allocMib <= headroomMib and specW >= 4",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-budget-overflow-or-invalid-geometry",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "over-100-ram-pct-or-negative-geometry-bypass",
+      "traceFile": "dev/proofs/attacks/headroom-overclock-policy-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

@@ -1,0 +1,84 @@
+{
+  "schema": "kontinuum.attack-catalog.v1",
+  "feature": "ActorStagingAndDelimitedContinuationOverlap",
+  "lean_proof": "dev/proofs/lean/ShannonEntropyBpat/ActorStagingAndDelimitedContinuationOverlapLaw.lean",
+  "quint_spec": "dev/proofs/quint/shannon-entropy-bpat/actor_staging_and_delimited_continuation_overlap_spec.qnt",
+  "core_pillars": [
+    "Native N:M Multicore Actor Pool x :std/sync/atomic Explicit Memory Ordering (ws-steal-pool)",
+    "Native :std/control One-Shot Delimited Continuations x Commit-Barrier GPU Overlap (actor-continuation-lane)"
+  ],
+  "attacks": [
+    {
+      "id": "ATK-AC-1",
+      "name": "serial-actor-staging-nvme-starvation",
+      "category": "multicore-actor-concurrency",
+      "lean_theorem": "counterexample_serial_actor_staging_starves_multicore_nvme",
+      "scenario": "Parametric for any chunkLen >= 2, hostProcs >= 2, tensorsPerExpert >= 1: serial QD=1 staging is strictly slower than N:M Actor fan-out.",
+      "expected_verdict": "REFUTED: ceilDiv(totalOps, actorWorkerFanout) < ceilDiv(totalOps, 1)."
+    },
+    {
+      "id": "ATK-AC-2",
+      "name": "universal-hardcoded-worker-count-misallocation",
+      "category": "anti-hardcoding-adaptive",
+      "lean_theorem": "counterexample_any_hardcoded_worker_count_misallocates",
+      "scenario": "Universal over all fixedW : Nat — any hardcoded worker constant either deadlocks (0), starves multicore hosts (1), or oversubscribes chunkLen=1 (>=2).",
+      "expected_verdict": "REFUTED: zero hardcoded worker counts allowed."
+    },
+    {
+      "id": "ATK-AC-3",
+      "name": "relaxed-atomic-publish-gpu-torn-read",
+      "category": "atomic-memory-order",
+      "lean_theorem": "counterexample_relaxed_atomic_publish_causes_gpu_torn_read",
+      "scenario": "Worker countdown or coordinator join uses relaxed ordering instead of release->acquire in :std/sync/atomic, allowing Metal CB to read unwritten Tier-2 bytes.",
+      "expected_verdict": "BLOCKED: atomicStagingBarrierSafe = false unless worker releases and join acquires."
+    },
+    {
+      "id": "ATK-AC-4",
+      "name": "slot-aliasing-or-stale-qsbr-epoch-war-race",
+      "category": "qsbr-war-safety",
+      "lean_theorem": "counterexample_overlapping_slot_write_or_stale_qsbr_epoch_war_race",
+      "scenario": "Parametric for any s, stride > 0, completedEp, slotEp: duplicate slot s aliases [s*stride..(s+1)*stride), and stale GPU or parked Actor epoch violates triDomainQsbrStagingSafe.",
+      "expected_verdict": "BLOCKED: distinct_slots_have_disjoint_byte_ranges + triDomainQsbrStagingSafe fail closed."
+    },
+    {
+      "id": "ATK-AC-5",
+      "name": "multishot-replay-or-commit-barrier-crossing",
+      "category": "delimited-continuation-linearity",
+      "lean_theorem": "counterexample_multishot_replay_or_commit_barrier_crossing_duplicates_tokens",
+      "scenario": "Parametric for any inv >= 1: replaying a consumed one-shot continuation or shifting across an active with-commit-barrier duplicates SSE output.",
+      "expected_verdict": "BLOCKED: oneShotContClaim rejects inv >= 1; delimitedShiftAdmissible(true) = false."
+    },
+    {
+      "id": "ATK-AC-6",
+      "name": "blocking-wait-gpu-bubble-during-cold-staging",
+      "category": "delimited-continuation-overlap",
+      "lean_theorem": "counterexample_blocking_wait_idles_gpu_during_cold_staging",
+      "scenario": "Parametric for any tIo > 0, tGpu > 0: blocking wait serializes into tIo + tGpu (wasting min(tIo, tGpu) GPU bubble) vs max(tIo, tGpu) under delimited shift overlap.",
+      "expected_verdict": "REFUTED: continuationOverlapWaveWall < blockingWaveWall."
+    },
+    {
+      "id": "ATK-AC-7",
+      "name": "syntactic-roofline-mental-model-fallacy",
+      "category": "shannon-first-principles",
+      "lean_theorem": "counterexample_syntactic_roofline_misclassifies_shannon_cold_collapse",
+      "scenario": "Parametric for any activeExperts >= hotHits > 0, expertBytes > 0, spanLen >= 1: Shannon BPAT cold bytes are strictly below the Syntactic Roofline floor.",
+      "expected_verdict": "REFUTED: Syntactic Roofline is a false lower bound."
+    },
+    {
+      "id": "ATK-AC-8",
+      "name": "concurrent-madvise-vm-map-write-lock-thrashing",
+      "category": "silicon-xnu-vm-map-contention",
+      "lean_theorem": "counterexample_concurrent_madvise_vm_map_lock_thrashing",
+      "scenario": "Real Apple Silicon measurement on Qwen4-35B GGUF (16x3x576KiB): concurrent MADV_DONTNEED (W>=2) explodes 3.296 ms -> 27.480 ms (8.3x slowdown) via exclusive vm_map lock + IPI TLB shootdowns.",
+      "expected_verdict": "BLOCKED: evictMutatesVmMap = true forces single-writer W=1; concurrency shifts to CPU-GPU / delimited-continuation overlap."
+    },
+    {
+      "id": "ATK-AC-9",
+      "name": "nested-parallelism-core-oversubscription",
+      "category": "silicon-nested-gcd-oversubscription",
+      "lean_theorem": "counterexample_nested_parallelism_oversubscribes_host_cores",
+      "scenario": "Real Apple Silicon measurement on Qwen4-35B GGUF (evict=#f, innerStripes=2): W=2 wins 2.26x (2.411 ms -> 1.067 ms), while W=8 (8x2=16 > P-cores) collapses 9.8x to 10.447 ms.",
+      "expected_verdict": "BLOCKED: actorWorkerFanout enforces W_outer * innerStripes <= hostProcs (zero hardcoded caps)."
+    }
+  ]
+}

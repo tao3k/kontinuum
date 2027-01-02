@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "kernel-tile-crucible-hw-timing-safety",
+  "description": "Adversarial trace attempting NaN seeder amplitude or invalid GPU tape descriptor packing",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "supportedFamilyCount": 3,
+        "nanAmpOrBadTapeAdmitted": false,
+        "hwTimingSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_nan_amp_or_bad_tape",
+      "state": {
+        "supportedFamilyCount": 3,
+        "nanAmpOrBadTapeAdmitted": true,
+        "hwTimingSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

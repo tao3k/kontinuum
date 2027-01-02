@@ -1,0 +1,45 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "tool-call-compiler-contract-safety",
+  "name": "duplicate-tool-or-unbounded-parallel-bypass",
+  "depth": 3,
+  "initial": {
+    "mode": "auto",
+    "parallel": false,
+    "declaredCount": 2,
+    "extractedCount": 0,
+    "unsafeDispatch": false
+  },
+  "steps": [
+    {
+      "action": "configureSpec",
+      "state": {
+        "mode": "required",
+        "parallel": false,
+        "declaredCount": 2,
+        "extractedCount": 0,
+        "unsafeDispatch": false
+      }
+    },
+    {
+      "action": "extractValidCalls",
+      "state": {
+        "mode": "required",
+        "parallel": false,
+        "declaredCount": 2,
+        "extractedCount": 1,
+        "unsafeDispatch": false
+      }
+    },
+    {
+      "action": "buggy_admit_duplicate_tool_and_excess_parallel_array",
+      "state": {
+        "mode": "required",
+        "parallel": false,
+        "declaredCount": 2,
+        "extractedCount": 6,
+        "unsafeDispatch": true
+      }
+    }
+  ]
+}

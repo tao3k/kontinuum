@@ -1,0 +1,35 @@
+{
+  "name": "interval-pruner",
+  "extends": [
+    "native-gxtest",
+    "dom-opt",
+    "dom-bound",
+    "witness-replay"
+  ],
+  "main": "pruner_cegar_moe_lookahead_spec",
+  "spec": "dev/proofs/quint/post-bandwidth-prose-moe/pruner_cegar_moe_lookahead_spec.qnt",
+  "sources": [
+    "std/algorithms/interval-pruner.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/algorithms/interval-pruner-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "pruner-cegar-fast-and-fallback-corner",
+      "predicate": "prunerFastPathCount > 0 and prunerFullFallbackCount > 0 and invAll",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "pruner-cegar-master-safety",
+      "predicate": "invAll"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "interval-pruner-naive-inward-rounding-and-margin-collapse-counterexample"
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "name": "runtime-emmu-lazy-model-extents-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/runtime_emmu_lazy_model_extents_safety_spec.qnt",
+  "main": "runtime_emmu_lazy_model_extents_safety_spec",
+  "sources": [
+    "runtime/emmu-kv/lazy-model-extents.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "protos-2-and-floor-corner",
+      "predicate": "backingProtoCount == 2 and not(oobOrFloorBreachObserved) and lazyExtentsSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-oob-or-floor-breach",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "oob-or-floor-breach",
+      "traceFile": "dev/proofs/attacks/runtime-emmu-lazy-model-extents-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

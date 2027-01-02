@@ -1,0 +1,35 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "compiler-exec-capability-contract-and-dispatch-safety",
+  "name": "forged-nonproc-slice-cross-slice-reg-or-neg-arg-bypass",
+  "depth": 2,
+  "initial": {
+    "registeredSlices": 0,
+    "scopedDepth": 0,
+    "dispatchedOps": 0,
+    "rejectedForgeries": 0,
+    "unsafeObserved": false
+  },
+  "steps": [
+    {
+      "action": "sliceLifecycleStep",
+      "state": {
+        "registeredSlices": 5,
+        "scopedDepth": 1,
+        "dispatchedOps": 6,
+        "rejectedForgeries": 2,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "buggy_forged_slice_or_neg_arg",
+      "state": {
+        "registeredSlices": -1,
+        "scopedDepth": -1,
+        "dispatchedOps": -1,
+        "rejectedForgeries": -1,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

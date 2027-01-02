@@ -1,0 +1,36 @@
+{
+  "name": "continuation-core",
+  "extends": [
+    "native-gxtest",
+    "dom-opt",
+    "counterexample-replay"
+  ],
+  "spec": "dev/proofs/quint/continuation-epoch-reclamation/continuation_epoch_reclamation.qnt",
+  "main": "continuation_epoch_reclamation",
+  "sources": [
+    "runtime/concurrency/continuation-core.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Runtime/continuation-core-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "continuation-core-frame-reclamation-corner",
+      "predicate": "curEpoch >= 1 and retracted != Set() and faultUaf == false and faultImmuneKilled == false",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "continuation-core-frame-master-safety",
+      "predicate": "invAll",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "continuation-core-naive-uncloneable-fork-and-opaque-barrier"
+    }
+  ]
+}

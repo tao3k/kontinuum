@@ -1,0 +1,13 @@
+{
+  "profile-id": "apple9-m4max-ref",
+  "extends": "apple-silicon-pro",
+  "hardware": {
+    "id": "apple9-m4max-128gb",
+    "silicon-target": "apple9-m3m4",
+    "ram-mib": 131072,
+    "ssm-pool-mib": 16384,
+    "ssm-ring-max-mib": 2048,
+    "tier-disk-mib": 32768,
+    "host-workers": 12
+  }
+}

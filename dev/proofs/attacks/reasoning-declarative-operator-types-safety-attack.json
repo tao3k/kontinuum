@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "minDelta": 0,
+        "maxDelta": 10,
+        "violationCount": 0,
+        "verdictValid": true,
+        "rejectedTokens": 0,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_inverted_delta_and_contradictory_verdict",
+      "state": {
+        "minDelta": 20,
+        "maxDelta": 5,
+        "violationCount": 3,
+        "verdictValid": true,
+        "rejectedTokens": -1,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "rowCap": 32,
+        "peerCap": 2,
+        "peerUsed": 0,
+        "alphaX100": 30,
+        "confX100": 80,
+        "invariantsOk": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_bad_id_or_sybil_breach",
+      "state": {
+        "rowCap": 2,
+        "peerCap": 1,
+        "peerUsed": 3,
+        "alphaX100": 150,
+        "confX100": 120,
+        "invariantsOk": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

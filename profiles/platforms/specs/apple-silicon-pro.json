@@ -1,0 +1,29 @@
+{
+  "profile-id": "apple8-m2pro-ref",
+  "extends": "",
+  "hardware": {
+    "id": "apple8-m2pro-32gb",
+    "backend": "apple-metal",
+    "silicon-target": "apple8-m2pro",
+    "max-sram-bytes": 32768,
+    "ram-mib": 32768,
+    "ssm-pool-mib": 4096,
+    "ssm-ring-max-mib": 512,
+    "tier-disk-mib": 8192,
+    "host-workers": 8
+  },
+  "concurrency": {
+    "id": "m2pro-27b-fanout-8",
+    "pool-workers": 8,
+    "pool-scratch-cap": 128,
+    "min-batch-tokenize": 4,
+    "min-batch-c4-compile": 4,
+    "min-batch-cold-dfa": 4,
+    "min-batch-warm-dfa": 64,
+    "min-batch-sample": 2,
+    "min-batch-spec-verify": 2,
+    "kv-slice-slabs": 128,
+    "io-prefetch-lanes": 2,
+    "cont-vm-quanta-per-tick": 2
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "name": "platform-spec-contracts-and-lowering-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/platform_spec_contracts_and_lowering_safety_spec.qnt",
+  "main": "platform_spec_contracts_and_lowering_safety_spec",
+  "sources": [
+    "profiles/platforms/platform-spec-contracts.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (sramCap <= 0 or ruleSram < 0 or ruleSram > sramCap or ringMib > poolMib or coldDfa > warmDfa or not(auditRuleSafe)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "platform-lowering-sram-ssm-and-dfa-corner",
+      "predicate": "maxSramBytes >= 32768 and ruleSramBytes >= 16384 and ssmRingMib <= ssmPoolMib and auditRuleSafe and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-sram-ssm-overflow-or-audit-false-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "sram-ceiling-ssm-ring-overflow-or-audit-0ulp-false-bypass",
+      "traceFile": "dev/proofs/attacks/platform-spec-contracts-and-lowering-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

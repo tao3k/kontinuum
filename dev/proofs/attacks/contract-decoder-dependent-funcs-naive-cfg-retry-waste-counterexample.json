@@ -1,0 +1,26 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "contract-decoder-dependent-funcs",
+  "kind": "optimization-refinement",
+  "property": "naive-cfg-full-retry-dominates-delimited-clause-rollback-waste",
+  "witness": {
+    "sqlBaselineWasted": 38,
+    "jsonPlusBaselineWasted": 74,
+    "tsBaselineWasted": 72,
+    "expectedSqlWasted": 7,
+    "expectedJsonPlusWasted": 19,
+    "expectedTsWasted": 10
+  },
+  "expected": {
+    "sqlStrictlyLowerWaste": true,
+    "jsonPlusStrictlyLowerWaste": true,
+    "tsStrictlyLowerWaste": true,
+    "allZeroKvLeak": true
+  },
+  "actual": {
+    "sqlStrictlyLowerWaste": false,
+    "jsonPlusStrictlyLowerWaste": false,
+    "tsStrictlyLowerWaste": false,
+    "allZeroKvLeak": false
+  }
+}

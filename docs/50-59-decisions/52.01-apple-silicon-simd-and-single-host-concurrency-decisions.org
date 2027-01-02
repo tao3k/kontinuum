@@ -1,0 +1,87 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 52.01 Apple Silicon UMA, NEON/AMX Hotpath Kernels & Blind 13-Symbol GPU Actuator Decisions
+#+PROPERTY: ARTIFACT_CLASS adr
+#+PROPERTY: header-args :eval never-export
+
+* 52.01 Apple Silicon UMA, NEON/AMX Hotpath Kernels & Blind 13-Symbol GPU Actuator Decisions :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0076
+:CUSTOM_ID: jd-52-01
+:JD_AREA: 50-59
+:JD_ID: 52.01
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: kernel
+:SDD_PARENT: [[id:kont-rfc-0002][RFC-0002 Unified Tile-IR & Multi-Target Lowering]]
+:SYSML_PACKAGE: KontinuumArm64I8mmWavePlanProtocols
+:FORMAL_SCOPE: algebraic-lean
+:LEAN_PROOF: dev/proofs/lean/SingleHostBarrierAndBatchGraftSafety.lean
+:IMPL_INTERFACE: dev/check-actuator-boundary.ss::assert-pure-scheme-control-plane-boundary!
+:END:
+
+:RELATIONS:
+- UPSTREAM_RFC :: [[id:kont-rfc-0002][RFC-0002 Unified Tile-IR & Multi-Target Lowering]]
+- SETTLED_SPEC_SECTION :: [[file:../40-49-specs/46.01-single-host-silicon-overlap-and-vsync-serving.org::#jd-46-01-10][46.01.10 Single-Host Silicon Overlap]]
+- CODE_CONTRACT :: [[file:../../dev/check-actuator-boundary.ss::assert-pure-scheme-control-plane-boundary!][assert-pure-scheme-control-plane-boundary!]]
+- LEAN_THEOREM :: [[file:../../dev/proofs/lean/SingleHostBarrierAndBatchGraftSafety.lean][SingleHostBarrierAndBatchGraftSafety.lean]]
+:END:
+
+** 52.01.10 Context & Architectural Thesis
+:PROPERTIES:
+:CUSTOM_ID: jd-52-01-10
+:END:
+
+#+begin_invariant
+Single-host Apple Silicon execution binds unified LPDDR memory directly via 16 KiB-aligned zero-copy buffers, executes First-Byte CSR Byte-DFA and NEON/AMX hotpaths without heap allocation, and isolates Metal/CUDA/Ascend behind a policy-free 13-symbol dlopen wall.
+#+end_invariant
+
+Distills and settles 29 historical ADR records into a single binding domain decision record while excising chronological construction diaries and obsolete prototype links.
+
+** 52.01.20 Binding Decision & Subsystem Protocol
+:PROPERTIES:
+:CUSTOM_ID: jd-52-01-20
+:END:
+
+- Authoritative Code Anchor: [[file:../../dev/check-actuator-boundary.ss::assert-pure-scheme-control-plane-boundary!][dev/check-actuator-boundary.ss::assert-pure-scheme-control-plane-boundary!]]
+- Governed SysML v2 Packages (15): =KontinuumArm64I8mmWavePlanProtocols=, =KontinuumEmmuBatchedSuper32RedTeamProtocols=, =KontinuumEmmuInt8I8mmKvProtocols=, =KontinuumEmmuSpecTreeGdnProtocols=, =KontinuumQ4kFusedGluHeterogeneousProtocols=, =KontinuumQ6kMixedQuantLayerProtocols=, =KontinuumSingleHostDecodeCascadeProtocols=, =KontinuumSingleHostGqaGroup4SharedKvProtocols=, =KontinuumSingleHostHotpathKernelsProtocols=, =KontinuumSingleHostNeonActivationsQsaParWaveProtocols=, =KontinuumSingleHostNeonPtq1BitsetWaveProtocols=, =KontinuumSingleHostNeonRmsnormSoftmaxParQsaProtocols=, =KontinuumSingleHostSiliconConcurrencyProtocols=, =KontinuumUnifiedServingPlane=
+
+** 52.01.30 Requirements & Scenarios
+:PROPERTIES:
+:CUSTOM_ID: jd-52-01-30
+:END:
+
+*** Requirement: Binding Domain Decision Invariant (52.01)
+All code, profile, and proof changes within domain =52.01= SHALL uphold the constitutional invariant above and pass fail-closed FunFlow verification.
+
+**** Scenario: Regression or Boundary Violation Attempt in Domain 52.01
+- WHEN a change introduces a forbidden dependency, unsealed mutation, or dead contract anchor in =52.01=
+- THEN =just verify-docs= and mechanized formal suites SHALL reject the change fail-closed.
+
+** 52.01.40 Verification & Formal Evidence
+:PROPERTIES:
+:CUSTOM_ID: jd-52-01-40
+:END:
+
+- Primary Lean 4 Proof: [[file:../../dev/proofs/lean/SingleHostBarrierAndBatchGraftSafety.lean][SingleHostBarrierAndBatchGraftSafety.lean]]
+- [[file:../../dev/proofs/lean/Arm64I8mmWavePlanSafety.lean][Arm64I8mmWavePlanSafety.lean]]
+- [[file:../../dev/proofs/lean/EmmuSpecTreeI8mmGdnSafety.lean][EmmuSpecTreeI8mmGdnSafety.lean]]
+- [[file:../../dev/proofs/lean/GroupedAmxMlaMoeInvariance.lean][GroupedAmxMlaMoeInvariance.lean]]
+- [[file:../../dev/proofs/lean/Ptq1K64PreTransAndCoalescedSpecSafety.lean][Ptq1K64PreTransAndCoalescedSpecSafety.lean]]
+- [[file:../../dev/proofs/lean/Q4kFusedGluHeterogeneousSafety.lean][Q4kFusedGluHeterogeneousSafety.lean]]
+- [[file:../../dev/proofs/lean/Q6kMixedQuantLayerGraphSafety.lean][Q6kMixedQuantLayerGraphSafety.lean]]
+- [[file:../../dev/proofs/lean/SingleHostBpeHeapEncodeAndSpscBatchSafety.lean][SingleHostBpeHeapEncodeAndSpscBatchSafety.lean]]
+- [[file:../../dev/proofs/lean/SingleHostCsrDfaAndVectorExpLogprobsSafety.lean][SingleHostCsrDfaAndVectorExpLogprobsSafety.lean]]
+- [[file:../../dev/proofs/lean/SingleHostSeqlockLineageAndSimdSamplerSafety.lean][SingleHostSeqlockLineageAndSimdSamplerSafety.lean]]
+- [[file:../../dev/proofs/lean/SingleHostSparseDeltaNeonAndLogprobsGateSafety.lean][SingleHostSparseDeltaNeonAndLogprobsGateSafety.lean]]
+- [[file:../../dev/proofs/lean/SingleHostSpecCascadeNeonNgramAndStopTailSafety.lean][SingleHostSpecCascadeNeonNgramAndStopTailSafety.lean]]
+- [[file:../../dev/proofs/lean/SingleHostSpscRingAndTripleOverlapSafety.lean][SingleHostSpscRingAndTripleOverlapSafety.lean]]
+- [[file:../../dev/proofs/lean/UnifiedServingPlaneSafety.lean][UnifiedServingPlaneSafety.lean]]
+- [[file:../../dev/proofs/quint/grouped-amx-mla-moe/grouped_amx_mla_moe.qnt][grouped_amx_mla_moe.qnt]]
+- [[file:../../dev/proofs/quint/grouped-amx-mla-moe/grouped_amx_mla_moe_adversarial.qnt][grouped_amx_mla_moe_adversarial.qnt]]
+- [[file:../../dev/proofs/quint/ptq1-k64-pretrans-coalesced-spec/ptq1_k64_pretrans_coalesced_spec_adversarial.qnt][ptq1_k64_pretrans_coalesced_spec_adversarial.qnt]]
+- [[file:../../dev/proofs/quint/unified-serving-plane/unified_serving_plane.qnt][unified_serving_plane.qnt]]

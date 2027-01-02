@@ -1,0 +1,12 @@
+{
+  "name": "prewired-decode-bkl-drift",
+  "steps": [
+    {
+      "op": "decode-floor-rank",
+      "prewiredMoe": true,
+      "callerFloorRank": 0,
+      "minPrewiredRank": 1,
+      "claimedFloorRank": 0
+    }
+  ]
+}

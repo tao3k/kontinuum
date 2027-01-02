@@ -1,0 +1,65 @@
+{
+  "format": "leanpoo.attack-trace.v1",
+  "initial": {
+    "roleCode": 0,
+    "o1Count": 415,
+    "ascCount": 0,
+    "prsCount": 0,
+    "bootMs": 950,
+    "listenOpen": true,
+    "faultOccurred": false,
+    "faultCaught": true,
+    "errorReplied": true,
+    "loopAlive": true,
+    "catalogIsSym": true,
+    "activePeers": 0,
+    "headroomBlocked": false,
+    "umaActionCode": 0,
+    "verdictCode": 0,
+    "unsafeObserved": false
+  },
+  "steps": [
+    {
+      "action": "stepRejectSilentAcceptDeath",
+      "state": {
+        "roleCode": 1,
+        "o1Count": 592,
+        "ascCount": 0,
+        "prsCount": 0,
+        "bootMs": 307,
+        "listenOpen": true,
+        "faultOccurred": true,
+        "faultCaught": false,
+        "errorReplied": false,
+        "loopAlive": false,
+        "catalogIsSym": true,
+        "activePeers": 0,
+        "headroomBlocked": false,
+        "umaActionCode": 0,
+        "verdictCode": 2,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "buggy_admit_dead_accept_loop_and_ghost_wait_silent_hang",
+      "state": {
+        "roleCode": 4,
+        "o1Count": 1786,
+        "ascCount": 148,
+        "prsCount": 0,
+        "bootMs": 15460,
+        "listenOpen": true,
+        "faultOccurred": true,
+        "faultCaught": false,
+        "errorReplied": false,
+        "loopAlive": false,
+        "catalogIsSym": false,
+        "activePeers": 0,
+        "headroomBlocked": true,
+        "umaActionCode": 1,
+        "verdictCode": 0,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

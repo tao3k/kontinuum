@@ -1,0 +1,113 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Kontinuum Johnny.Decimal & Rich Org-Mode Relational Contract
+#+PROPERTY: ARTIFACT_CLASS contract
+
+* Kontinuum Johnny.Decimal & Relational Org-Mode Contract
+:PROPERTIES:
+:CONTRACT_ID: kontinuum.johnny-decimal.v1
+:CONTRACT_SCOPE: subtree
+:CONTRACT_TARGET_PROPERTY: JD_AREA
+:END:
+
+Fail-closed S-expression contract binding Johnny.Decimal coordinate governance
+and high-order Org-mode (=orgize=) multi-relational AST constructs across all
+Johnny.Decimal-governed planes (=10-19-users/=, =20-29-contributing/=,
+=30-39-architecture/=, =40-49-specs/=, =50-59-decisions/=):
+
+1. *Johnny.Decimal Coordinate Algebra (=AA-BB= Area / =CC.ID= Document / =CC.ID.SS= Section)*:
+   - Root headline MUST declare closed-enum =:JD_AREA:= (=00-09 | 10-19 | 20-29 | 30-39 | 40-49 | 50-59=),
+     exact =DD.DD= =:JD_ID:= whose 2-digit category falls within =:JD_AREA:=, and
+     a stable =:CUSTOM_ID:= anchor.
+   - File basename MUST start with =<JD_ID>-= (eliminating ad-hoc =l1-= / =u1-= prefixes),
+     and root headline title MUST lead with =<JD_ID>=.
+2. *First-Class =:RELATIONS:= Org Graph Drawer (=OrgDrawer=)*:
+   - Every Johnny.Decimal document MUST carry an explicit =:RELATIONS:= drawer
+     containing typed =[[id:...]]= (SDD / ADR / JD node relation) and
+     =[[file:...::#custom-id]]= or =[[file:...::Symbol]]= (section, POO contract,
+     SysML, and formal proof relation) edges.
+3. *Semantic =#+begin_invariant= Special Block (=OrgSpecialBlock=)*:
+   - Every Johnny.Decimal document MUST encapsulate its non-negotiable engineering
+     or architectural laws in at least one =#+begin_invariant ... #+end_invariant=
+     AST block rather than unstructured prose.
+4. *Addressable =:CUSTOM_ID:= Sub-Sections*:
+   - Direct level-2 sub-sections MUST carry =:CUSTOM_ID:= selectors so peer Org
+     documents can bind exact section-to-section =[[file:target.org::#custom-id]]=
+     relations without fragile Markdown heading-text guessing.
+
+#+name: kontinuum-johnny-decimal-assertions
+#+begin_src scheme :org-contract
+(assert-org-element "jd.area-closed-enum" error
+  (bindings)
+  (org-elements headline (at scope)
+    (property "property:JD_AREA"
+              (one-of "00-09" "10-19" "20-29" "30-39" "40-49" "50-59")))
+  (expect exactly 1)
+  (message "Johnny.Decimal root must declare closed-enum :JD_AREA: (00-09..50-59)")
+  (fix "set :JD_AREA: matching the enclosing Johnny.Decimal area range"))
+
+(assert-org-element "jd.id-present" error
+  (bindings)
+  (org-elements headline (at scope)
+    (property "property:JD_ID" (contains ".")))
+  (expect exactly 1)
+  (message "Johnny.Decimal root must declare :JD_ID: in canonical CC.ID format (e.g. 22.01, 41.01)")
+  (fix "set :JD_ID: <CC.ID> where CC belongs to :JD_AREA:"))
+
+(assert-org-element "jd.root-custom-id" error
+  (bindings)
+  (org-elements headline (at scope)
+    (property "property:CUSTOM_ID" (prefix "jd-")))
+  (expect exactly 1)
+  (message "Johnny.Decimal root headline must expose a stable :CUSTOM_ID: starting with jd-")
+  (fix "set :CUSTOM_ID: jd-<cc>-<id> on the root :PROPERTIES: drawer"))
+
+(assert-org-element "jd.has-relations-drawer" error
+  (bindings)
+  (org-elements drawer (descendant-of scope)
+    (property name "RELATIONS"))
+  (expect at-least 1)
+  (message "Johnny.Decimal document must include a :RELATIONS: Org drawer declaring cross-plane graph edges")
+  (fix "add a :RELATIONS: ... :END: drawer with typed [[id:...]] and [[file:...::...]] relation links"))
+
+(assert-org-element "jd.relations-has-id-edge" error
+  (bindings
+   (bind rels
+     (org-elements drawer (descendant-of scope)
+       (property name "RELATIONS"))))
+  (org-elements link (descendant-of rels)
+    (property protocol "id"))
+  (expect at-least 1)
+  (message ":RELATIONS: drawer must bind at least one [[id:...]] semantic SDD/ADR/JD relation")
+  (fix "add an upstream or peer [[id:...]] link inside :RELATIONS:"))
+
+(assert-org-element "jd.relations-has-artifact-edge" error
+  (bindings
+   (bind rels
+     (org-elements drawer (descendant-of scope)
+       (property name "RELATIONS"))))
+  (org-elements link (descendant-of rels)
+    (property protocol "file")
+    (property path (contains "::")))
+  (expect at-least 1)
+  (message ":RELATIONS: drawer must bind at least one [[file:<path>::<Symbol-or-#custom-id>]] precision anchor")
+  (fix "add a [[file:../../<module>::<Symbol>]] or [[file:../<area>/<doc>.org::#<custom-id>]] link inside :RELATIONS:"))
+
+(assert-org-element "jd.has-invariant-special-block" error
+  (bindings)
+  (org-elements special-block (descendant-of scope)
+    (property type "invariant"))
+  (expect at-least 1)
+  (message "Johnny.Decimal document must declare core laws inside a #+begin_invariant ... #+end_invariant special block")
+  (fix "wrap core architectural/operational invariants in #+begin_invariant ... #+end_invariant"))
+
+(assert-org-element "jd.subsections-have-custom-id" error
+  (bindings)
+  (org-elements headline (child-of scope)
+    (not (property "property:CUSTOM_ID" (prefix "jd-"))))
+  (expect exactly 0)
+  (message "Every direct level-2 section under a Johnny.Decimal root must declare :CUSTOM_ID: jd-...")
+  (fix "add :PROPERTIES: :CUSTOM_ID: jd-<cc>-<id>-<section> :END: to every level-2 section"))
+#+end_src

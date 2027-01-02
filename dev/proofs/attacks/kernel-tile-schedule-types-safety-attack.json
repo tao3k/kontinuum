@@ -1,0 +1,37 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "waveCount": 2,
+        "taskCount": 3,
+        "uniqueTasks": 3,
+        "srcWave": 0,
+        "dstWave": 1,
+        "acyclicFlag": true,
+        "budgetOk": true,
+        "violationCount": 0,
+        "legalFlag": true,
+        "cutPolicyCode": 1,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_cyclic_barrier_and_forged_legal_report",
+      "state": {
+        "waveCount": 2,
+        "taskCount": 3,
+        "uniqueTasks": 2,
+        "srcWave": 1,
+        "dstWave": 0,
+        "acyclicFlag": false,
+        "budgetOk": true,
+        "violationCount": 2,
+        "legalFlag": true,
+        "cutPolicyCode": 0,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "name": "cross-repo-proof-carrying-cartridge",
+  "extends": [
+    "native-gxtest",
+    "dom-alg",
+    "dom-opt",
+    "goals-300-25",
+    "counterexample-replay"
+  ],
+  "main": "cross_repo_proof_carrying_cartridge_spec",
+  "sources": [
+    "std/algorithms/proof-carrying-skill-cartridge.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/std-wave-seventeen-proof-carrying-cartridge-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "cross-repo-cartridge-master-invariants",
+      "predicate": "invAllSafety"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "cartridge-skip-probation-fastpath"
+    }
+  ]
+}

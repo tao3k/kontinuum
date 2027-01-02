@@ -1,0 +1,32 @@
+{
+  "expectRejected": true,
+  "states": [
+    {
+      "action": "morphRejectRelaxOnSpikeOrLowMargin",
+      "curRank": 1,
+      "floorRank": 0,
+      "calmDwell": 5,
+      "fresh": true,
+      "hMbits": 4200,
+      "marginMilli": 1500
+    },
+    {
+      "action": "morphRejectRelaxOnSpikeOrLowMargin",
+      "curRank": 1,
+      "floorRank": 0,
+      "calmDwell": 5,
+      "fresh": true,
+      "hMbits": 100,
+      "marginMilli": 120
+    },
+    {
+      "action": "morphRejectRelaxOnSpikeOrLowMargin",
+      "curRank": 1,
+      "floorRank": 0,
+      "calmDwell": 5,
+      "fresh": false,
+      "hMbits": 100,
+      "marginMilli": 2000
+    }
+  ]
+}

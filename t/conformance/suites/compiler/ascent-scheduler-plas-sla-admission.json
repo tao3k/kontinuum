@@ -1,0 +1,36 @@
+{
+  "name": "ascent-scheduler-plas-sla-admission",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/ascent_scheduler_plas_sla_admission_spec.qnt",
+  "main": "ascent_scheduler_plas_sla_admission_spec",
+  "sources": [
+    "compiler/ascent-scheduler/admission.ss"
+  ],
+  "fault": {
+    "anchor": "starvationViolations' = if (not(isAged)) starvationViolations + 1 else starvationViolations,",
+    "mutant": "starvationViolations' = starvationViolations + 1,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "aged-urgent-and-plas-admission-corner",
+      "predicate": "agedAdmitted >= 1 and urgentAdmitted >= 1 and plasAdmitted >= 1 and starvationViolations == 0 and orderViolations == 0",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-starvation-or-order-violation",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "ascent-plas-starvation-bypass-over-aged-candidate",
+      "traceFile": "dev/proofs/attacks/ascent-scheduler-plas-sla-admission-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

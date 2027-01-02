@@ -1,0 +1,39 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "runtime-emmu-half-precision-kv-executor-safety",
+  "description": "Adversarial attack claiming a cross-tenant batch or odd-GQA FP16-KV 2D plan bypassed fail-closed compilation checks.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "batchSize": 4,
+        "qHeads": 8,
+        "kvHeads": 2,
+        "headDim": 128,
+        "workers": 2,
+        "fp16Bytes": 65536,
+        "fp32Bytes": 131072,
+        "crossTenantBypass": false,
+        "contractSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_cross_tenant_or_odd_gqa_bypass",
+      "state": {
+        "batchSize": 128,
+        "qHeads": 6,
+        "kvHeads": 2,
+        "headDim": 13,
+        "workers": 0,
+        "fp16Bytes": 65536,
+        "fp32Bytes": 65536,
+        "crossTenantBypass": true,
+        "contractSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

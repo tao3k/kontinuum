@@ -1,0 +1,25 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "residency-borrow-headroom",
+  "kind": "theoretical-bound",
+  "property": "naive-residency-guard-admits-under-warn-second-primary-and-low-reserve",
+  "leanTheorem": "Kontinuum.ResidencyBorrowHeadroomAndEpochLeaseSafety.residency_headroom_naive_warn_aux_and_sub_quarter_reserve_refuted",
+  "witness": {
+    "totalRamMib": 16384,
+    "primaryMib": 6000,
+    "secondPrimaryMib": 1024,
+    "auxMib": 1024,
+    "lowLiveAvailMib": 4500,
+    "minHeadroomMib": 4096
+  },
+  "expected": {
+    "secondPrimaryDenied": true,
+    "warnAuxDenied": true,
+    "criticalPrimaryDenied": true,
+    "lowLiveRamDenied": true
+  },
+  "actual": {
+    "naiveAdmitsUnsafe": true
+  },
+  "provenance": "LeanPoo.Verification.AlgorithmicRefutation::residency_headroom_naive_warn_aux_and_sub_quarter_reserve_refuted"
+}

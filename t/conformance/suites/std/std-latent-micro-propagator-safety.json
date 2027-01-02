@@ -1,0 +1,36 @@
+{
+  "name": "std-latent-micro-propagator-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/std_latent_micro_propagator_safety_spec.qnt",
+  "main": "std_latent_micro_propagator_safety_spec",
+  "sources": [
+    "std/algorithms/latent-micro-propagator.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "sketch-64-and-ring-corner",
+      "predicate": "defaultDim == 64 and not(oobSketchOrBadTreeAdmitted) and latentPropagatorSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-oob-sketch-or-bad-tree",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "oob-sketch-or-bad-tree",
+      "traceFile": "dev/proofs/attacks/std-latent-micro-propagator-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

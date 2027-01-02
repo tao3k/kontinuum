@@ -1,0 +1,36 @@
+{
+  "name": "runtime-config-guard-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/runtime_config_guard_safety_spec.qnt",
+  "main": "runtime_config_guard_safety_spec",
+  "sources": [
+    "runtime/config/config-guard.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = (unsafeObserved or false),",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "path-confinement-trial-metrics-and-cold-lock-corner",
+      "predicate": "confinedChecks >= 2 and trialJitterPct <= maxJitterPct and coldNoveltyLocked and not(traversalEscapeObserved) and contractSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-traversal-escape-or-cold-unlock",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "traversal-escape-or-cold-slot-unlock",
+      "traceFile": "dev/proofs/attacks/runtime-config-guard-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

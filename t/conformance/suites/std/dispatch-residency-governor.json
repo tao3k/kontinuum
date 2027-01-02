@@ -1,0 +1,30 @@
+{
+  "name": "dispatch-residency-governor",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/dispatch_residency_governor_spec.qnt",
+  "main": "dispatch_residency_zero_legacy_spec",
+  "sources": [
+    "std/lease/dispatch-residency-governor.ss"
+  ],
+  "fault": {
+    "anchor": "if (not(bOpen) and p == 0) 256",
+    "mutant": "if (true) 256"
+  },
+  "adversarialGoals": [
+    {
+      "name": "open-breaker-tape-cap-clamp",
+      "predicate": "breakerOpen and pressureLvl == 3 and activeTapeCacheMax <= 128",
+      "mode": "reach"
+    },
+    {
+      "name": "zero-hydrate-orphan-or-leak",
+      "predicate": "not(diskHydrateViolated) and not(modeSpecStagedUnderPressure) and fanoutOrphanSiblings == 0 and not(fanoutDeniedLeak)"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "buggy-open-replay",
+      "traceFile": "dev/proofs/attacks/dispatch-residency-open-replay-attack.json"
+    }
+  ]
+}

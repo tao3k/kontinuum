@@ -1,0 +1,5 @@
+{
+  "attackName": "premature-200-on-prefill-error",
+  "description": "When worker prefill/stream open fails before the first token, gateway %handle-sse-chat! MUST NOT have already written HTTP/1.1 200 OK headers (which turns fatal errors into silent empty 0-token 200 streams).",
+  "mode": "live-sse-deferred-headers-check"
+}

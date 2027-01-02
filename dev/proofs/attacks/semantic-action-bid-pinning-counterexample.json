@@ -1,0 +1,54 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "id": "semantic-action-bid-group-pinning-109-111",
+  "title": "Refutations 109-111: Pre-Resolution Bid Stripping, Detached Radiogroup Child Options & Unpinned Status Banners, and Flat Active-Fact Before/After Continuity Gaps",
+  "lean_module": "Kontinuum.Reasoning.EfficiencyCeilingHalting.SemanticActionBidAndGroupPinning",
+  "lean_file": "dev/proofs/lean/Reasoning/EfficiencyCeilingHalting/SemanticActionBidAndGroupPinningSoundness.lean",
+  "quint_spec": "dev/proofs/quint/semantic_action_bid_pinning_spec.qnt",
+  "refutations": [
+    {
+      "id": "refutation_109_prestrip_loses_action_bid_semantics",
+      "claim_refuted": "Stripping [bid] tokens from accessibility trees before parsing trajectory actions preserves semantic navigation workflows.",
+      "witness": {
+        "raw_action": "click('a42')",
+        "raw_axtree_line": "[a42] link 'Reports'",
+        "stripped_before_bind": true,
+        "resolved_semantic_label": false
+      },
+      "remediation_theorems": [
+        "theorem_109a_prestrip_bid_table_preserves_semantic_label",
+        "theorem_109b_semantic_workflow_length_and_budget_invariant"
+      ]
+    },
+    {
+      "id": "refutation_110_independent_line_scoring_detaches_radio_and_banners",
+      "claim_refuted": "Independent per-line lexical scoring preserves child radio options under matched radiogroup headings and keeps post-action status banners inside the slice budget.",
+      "witness": {
+        "parent_line": "radiogroup 'What size solid state drive do you want?'",
+        "child_option": "radio '500 GB [add $300.00]'",
+        "status_banner": "alert 'Message is added to queue'",
+        "unpinned_child_count": 0,
+        "banner_index": 48,
+        "slice_line_cap": 36
+      },
+      "remediation_theorems": [
+        "theorem_110a_radiogroup_child_pinning_zero_detachment",
+        "theorem_110b_status_banner_priority_hoist_soundness"
+      ]
+    },
+    {
+      "id": "refutation_111_flat_facts_and_asymmetric_before_drop_slots",
+      "claim_refuted": "Flat ungrouped active-fact dumps with asymmetric before/after evaluation guarantee 100% multi-slot aggregation recall and pre-mutation continuity.",
+      "witness": {
+        "total_active_slots": 3,
+        "flat_recalled_slots": 2,
+        "before_passed": false,
+        "after_passed": true
+      },
+      "remediation_theorems": [
+        "theorem_111a_semantic_group_partition_preserves_all_active_slots",
+        "theorem_111b_before_after_epistemic_continuity_invariant"
+      ]
+    }
+  ]
+}

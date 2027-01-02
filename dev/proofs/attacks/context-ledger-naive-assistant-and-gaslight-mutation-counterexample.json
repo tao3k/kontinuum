@@ -1,0 +1,24 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "context-ledger",
+  "kind": "algebraic-law",
+  "property": "naive-assistant-and-gaslight-turns-preserve-bitemporal-endorser-law",
+  "witness": {
+    "initialBudget": "$1000",
+    "assistantSpoofBudget": "$1",
+    "gaslightBudget": "$9000",
+    "hypotheticalBudget": "$5000"
+  },
+  "expected": {
+    "supersessionsAfterReadonlyAndAssistant": 0,
+    "readonlyQueries": 2,
+    "activeFactCount": 1,
+    "hypotheticalShadowCount": 1
+  },
+  "actual": {
+    "supersessionsAfterReadonlyAndAssistant": 3,
+    "readonlyQueries": 0,
+    "activeFactCount": 1,
+    "hypotheticalShadowCount": 0
+  }
+}

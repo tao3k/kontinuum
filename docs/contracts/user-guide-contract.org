@@ -1,0 +1,118 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Kontinuum User Deployment & Usage Guide Org-SDD Contract
+#+PROPERTY: ARTIFACT_CLASS contract
+
+* Kontinuum User Deployment & Usage Guide Contract
+:PROPERTIES:
+:CONTRACT_ID: kontinuum.user-guide.v1
+:CONTRACT_SCOPE: subtree
+:CONTRACT_TARGET_PROPERTY: ARTIFACT_KIND
+:CONTRACT_TARGET_VALUE: user-guide
+:END:
+
+Fail-closed S-expression contract for user-facing deployment playbooks,
+hardware-topology guides, DynamicConfig handbooks, and API/SDK usage manuals
+under =docs/users/= (=:ARTIFACT_KIND: user-guide=):
+1. Classifies every guide along two orthogonal user axes:
+   - =:TARGET_PERSONA:= (=app-developer | workstation-operator | cluster-sre | sdk-integrator=)
+   - =:DEPLOYMENT_TOPOLOGY:= (=workstation-bundle | single-host-profile | disaggregated-host | distributed-ensemble | cross-topology=)
+2. Requires =:SETTLEMENT_FIXTURE:= pointing to a live CLI manifest, packager, or
+   E2E integration test verifying the documented user workflow.
+3. Requires explicit Environment/Prerequisites, executable command/code blocks,
+   and a Doctor/Verification section.
+
+#+name: kontinuum-user-guide-assertions
+#+begin_src scheme :org-contract
+(assert-org-element "user-guide.id-prefix" error
+  (bindings)
+  (org-elements headline (at scope)
+    (property "property:ID" (prefix "kont-user-")))
+  (expect exactly 1)
+  (message "User Guide root :ID: must use the kont-user- prefix")
+  (fix "set :ID: kont-user-<slug> on the root headline"))
+
+(assert-org-element "user-guide.sdd-kind" error
+  (bindings)
+  (org-elements headline (at scope)
+    (property "property:SDD_KIND" "guide"))
+  (expect exactly 1)
+  (message "User Guide root must declare :SDD_KIND: guide")
+  (fix "set :SDD_KIND: guide in the root :PROPERTIES: drawer"))
+
+(assert-org-element "user-guide.sdd-status-enum" error
+  (bindings)
+  (org-elements headline (at scope)
+    (property "property:SDD_STATUS" (one-of "draft" "review" "accepted" "superseded")))
+  (expect exactly 1)
+  (message "User Guide :SDD_STATUS: must be draft|review|accepted|superseded")
+  (fix "set :SDD_STATUS: to draft, review, accepted, or superseded"))
+
+(assert-org-element "user-guide.target-persona-enum" error
+  (bindings)
+  (org-elements headline (at scope)
+    (property "property:TARGET_PERSONA"
+              (one-of "app-developer" "workstation-operator"
+                      "cluster-sre" "sdk-integrator")))
+  (expect exactly 1)
+  (message "User Guide must declare closed-enum :TARGET_PERSONA: (app-developer|workstation-operator|cluster-sre|sdk-integrator)")
+  (fix "set :TARGET_PERSONA: to the exact audience persona this guide serves"))
+
+(assert-org-element "user-guide.deployment-topology-enum" error
+  (bindings)
+  (org-elements headline (at scope)
+    (property "property:DEPLOYMENT_TOPOLOGY"
+              (one-of "workstation-bundle" "single-host-profile"
+                      "disaggregated-host" "distributed-ensemble" "cross-topology")))
+  (expect exactly 1)
+  (message "User Guide must declare closed-enum :DEPLOYMENT_TOPOLOGY: (workstation-bundle|single-host-profile|disaggregated-host|distributed-ensemble|cross-topology)")
+  (fix "set :DEPLOYMENT_TOPOLOGY: matching one of the four machine envelopes or cross-topology"))
+
+(assert-org-element "user-guide.has-settlement-fixture" error
+  (bindings)
+  (org-elements headline (at scope)
+    (property "property:SETTLEMENT_FIXTURE" (non-empty)))
+  (expect exactly 1)
+  (message "User Guide must bind :SETTLEMENT_FIXTURE: to a live manifest, packager, or E2E test")
+  (fix "set :SETTLEMENT_FIXTURE: to e.g. runtime/residency/manifests/cli-serve-flags.json or dev/package-workstation.sh"))
+
+(assert-org-element "user-guide.sdd-parent-id-edge" error
+  (bindings)
+  (org-elements headline (at scope)
+    (property "property:SDD_PARENT" (contains "[[id:")))
+  (expect exactly 1)
+  (message "User Guide :SDD_PARENT: must carry a semantic [[id:...]] link")
+  (fix "set :SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]"))
+
+(assert-org-element "user-guide.has-environment-or-topology-section" error
+  (bindings)
+  (org-elements headline (child-of scope)
+    (any-of (property "source-title" (contains "Prerequisite"))
+            (property "source-title" (contains "Environment"))
+            (property "source-title" (contains "Hardware"))
+            (property "source-title" (contains "Topology"))
+            (property "source-title" (contains "When to Use"))))
+  (expect at-least 1)
+  (message "User Guide must have a direct Prerequisites / Environment / Hardware Topology section")
+  (fix "add a direct child heading clarifying target hardware, RAM envelope, and prerequisites"))
+
+(assert-org-element "user-guide.has-executable-command-block" error
+  (bindings)
+  (org-elements src-block (descendant-of scope))
+  (expect at-least 1)
+  (message "User Guide must contain at least one concrete command or API code block")
+  (fix "add a #+begin_src sh / json / python / scheme block demonstrating the exact workflow"))
+
+(assert-org-element "user-guide.has-verification-or-doctor-section" error
+  (bindings)
+  (org-elements headline (child-of scope)
+    (any-of (property "source-title" (contains "Verification"))
+            (property "source-title" (contains "Doctor"))
+            (property "source-title" (contains "Health"))
+            (property "source-title" (contains "Troubleshooting"))))
+  (expect at-least 1)
+  (message "User Guide must include a direct Doctor / Health / Verification section")
+  (fix "add a direct child heading showing how the user verifies deployment health (e.g. kontinuum doctor or /health)"))
+#+end_src

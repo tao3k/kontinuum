@@ -1,0 +1,12 @@
+{
+  "name": "b1-baseline",
+  "mode": "b1",
+  "lossless?": true,
+  "max-batch": 1,
+  "max-gamma": 0,
+  "init-gamma": 0,
+  "enable-suffix?": false,
+  "enable-mtp?": false,
+  "enable-tree?": false,
+  "description": "Pure B=1 autoregressive reference baseline for 0-ULP parity and BPAT ablation"
+}

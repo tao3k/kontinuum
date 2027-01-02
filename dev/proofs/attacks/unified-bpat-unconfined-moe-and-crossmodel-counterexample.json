@@ -1,0 +1,28 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "epistemic-bpat-unified-coordinator",
+  "kind": "optimization-refinement",
+  "property": "naive-unified-coordinator-admits-unconfined-moe-stale-epoch-and-foreign-bundle",
+  "leanTheorem": "Kontinuum.InferenceContextSystem.UnifiedBeyondBandwidthClosure.unified_bpat_naive_unconfined_moe_and_stale_epoch_refuted",
+  "witness": {
+    "disjointCones": 8,
+    "modelDigestA": "sha256:model-a-digest",
+    "modelDigestB": "sha256:model-b-digest",
+    "modelFpA": 444441,
+    "modelFpB": 555552,
+    "domainA": "orbital-alpha",
+    "domainB": "orbital-beta",
+    "closureGen": 3
+  },
+  "expected": {
+    "unconfinedMoeBlocked": "blocked-unconfined-moe-mcone",
+    "staleEpochBlocked": "blocked-stale-defeat-epoch",
+    "foreignDomainRejected": "foreign-domain-rejected",
+    "foreignModelRejected": "foreign-model-rejected",
+    "staleBundleRejected": "stale-defeat-epoch-rejected"
+  },
+  "actual": {
+    "naiveAdmitsUnsafeRegimeAndForeignBundle": true
+  },
+  "provenance": "LeanPoo.Verification.AlgorithmicRefutation::unified_bpat_naive_unconfined_moe_and_stale_epoch_refuted"
+}

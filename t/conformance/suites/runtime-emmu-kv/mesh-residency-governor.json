@@ -1,0 +1,29 @@
+{
+  "name": "mesh-residency-governor",
+  "extends": "quint-itf-conformance",
+  "main": "mesh_residency_governor_spec",
+  "sources": [
+    "runtime/residency/mesh-residency-governor.ss"
+  ],
+  "fault": {
+    "anchor": "stealDeniedUnderOpen' = if (open) stealDeniedUnderOpen + 1 else stealDeniedUnderOpen,",
+    "mutant": "stealDeniedUnderOpen' = stealDeniedUnderOpen + 1,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "open-breaker-max-pressure",
+      "predicate": "pressureLvl == 3 and stealDeniedUnderOpen > 0 and tripleSuppressedUnderOpen > 0",
+      "mode": "reach"
+    },
+    {
+      "name": "no-open-steal-or-leak",
+      "predicate": "stealAdmittedUnderOpen == 0 and offheapLeakedSlots == 0 and not(epochRegressed)"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "buggy-open-lease-inversion",
+      "traceFile": "dev/proofs/attacks/mesh-residency-open-lease-attack.json"
+    }
+  ]
+}

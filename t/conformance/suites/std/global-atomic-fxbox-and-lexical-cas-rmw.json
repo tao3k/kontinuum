@@ -1,0 +1,37 @@
+{
+  "name": "global-atomic-fxbox-and-lexical-cas-rmw",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/global_atomic_fxbox_and_lexical_cas_rmw_safety_spec.qnt",
+  "main": "global_atomic_fxbox_and_lexical_cas_rmw_safety_spec",
+  "sources": [
+    "std/ops/atomic-cell-ops.ss",
+    "server/wire/features/route-dispatch/objects.ss"
+  ],
+  "fault": {
+    "anchor": "xorCommits'  = xorCommits + 1,",
+    "mutant": "xorCommits'  = xorCommits,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "fxbox-xor-clamp-route-and-fifo-corner",
+      "predicate": "xorCommits >= 2 and xorNoops >= 1 and pinnedMib == 8 and routeCount >= 2 and poppedTotal >= 1",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 25
+    },
+    {
+      "name": "zero-lost-xor-or-double-pop-regression",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "fxbox-xor-lost-digest-race",
+      "traceFile": "dev/proofs/attacks/global-atomic-fxbox-and-lexical-rmw-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

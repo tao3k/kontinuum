@@ -1,0 +1,17 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "think-deduction",
+  "kind": "optimization-refinement",
+  "property": "naive-early-close-and-uncertified-projection-match-bitemporal-deduction",
+  "witness": {
+    "projectionMode": "free-text",
+    "estRemaining": 5,
+    "injectCost": 4,
+    "answerOverhead": 4,
+    "affectedEdges": 5,
+    "cTrack": 2,
+    "totalEdges": 10
+  },
+  "expected": "naive early think close under open frontier, uncertified projection, or net-negative gain matches think-deduction policy",
+  "actual": "ascent-deduce-certified-think-state blocks uncertified projection, open frontier with contradictions, and net-negative gain while ascent-use-dred-incremental? rejects high-churn 2*5+2>=10"
+}

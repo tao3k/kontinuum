@@ -1,0 +1,19 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "certified-mimo-splitk-plan",
+  "kind": "algebraic-law",
+  "property": "naive-unbounded-splitk-and-short-seq-admission-match-mimo-plan",
+  "witness": {
+    "shortSeqLen": 512,
+    "longSeqLen": 4096,
+    "nMid": 1024,
+    "nKv": 2,
+    "gsize": 4,
+    "batch": 1,
+    "headDim": 256,
+    "maxMidSplits": 15,
+    "maxTotalSplits": 16
+  },
+  "expected": "naive Split-K admits short contexts (<1024) and unbounded middle splits exceeding 15",
+  "actual": "certified-mimo-use-splitk? rejects seqLen=512 and B=0 while certified-mimo-select-mid-splits and certified-mimo-select-exact-splits strictly bound P_mid<=15 and P_ex<=16"
+}

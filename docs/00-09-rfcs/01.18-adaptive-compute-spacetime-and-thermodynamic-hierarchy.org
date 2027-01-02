@@ -1,0 +1,109 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 01.18 RFC-0018: 3D Adaptive Compute Spacetime & 5-Tier Shannon Thermodynamic Hierarchy
+#+PROPERTY: header-args :eval never-export
+#+startup: overview
+#+PROPERTY: ARTIFACT_CLASS rfc
+
+* 01.18 RFC-0018: 3D Adaptive Compute Spacetime & 5-Tier Shannon Thermodynamic Hierarchy :rfc:sdd:
+:PROPERTIES:
+:ID: kont-rfc-0018
+:CUSTOM_ID: jd-01-18
+:JD_AREA: 00-09
+:JD_ID: 01.18
+:CONTRACT_REF: kontinuum.rfc.v1
+:ARTIFACT_KIND: rfc
+:PROPERTY_SCHEMA: kontinuum.sdd.rfc.v1
+:SDD_KIND: capability
+:SDD_STATUS: review
+:SDD_VIEWPOINT: kernel
+:SDD_PARENT: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+:SYSML_PACKAGE: KontinuumAdaptiveComputeSpacetimeAndThermodynamicHierarchy
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/AdaptiveSpacetime/LatentLoopDflashAndThermodynamicHierarchySafety.lean
+:QUINT_SPEC: dev/proofs/quint/adaptive_spacetime_and_thermodynamic_hierarchy_spec.qnt
+:END:
+
+:RELATIONS:
+- UPSTREAM_INDEX :: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+- PEER_RFC :: [[id:kont-rfc-0005][01.05 RFC-0005 Four-Dimensional MIMO Megakernel & Quotient Axioms]]
+- PEER_THEORY_RFC :: [[id:kont-rfc-0009][01.09 RFC-0009 Three-Dimensional Adaptive Spacetime & Five-Tier Shannon Thermodynamic Hierarchy]]
+- PEER_STATE_RFC :: [[id:kont-rfc-0017][01.17 RFC-0017 Quaternary Right-Affine State Manifold & Transactional Test-Time Plasticity]]
+- POO_CONTRACT :: [[file:../../std/contracts/thermodynamic-hierarchy.ss::ThermodynamicContinuumMixin.][ThermodynamicContinuumMixin.]]
+- LEAN_THEOREM :: [[file:../../dev/proofs/lean/AdaptiveSpacetime/LatentLoopDflashAndThermodynamicHierarchySafety.lean::period2_oscillation_triggers_mcone_bifurcation][period2_oscillation_triggers_mcone_bifurcation]]
+:END:
+
+Abolishes the Transformer **Clock Axiom** (uniform 1D discrete token ticks forcing $32,768$-bit continuous hidden states through an $\approx 18$-bit discrete vocabulary bottleneck at every step) and the **Roofline Energy Floor** (re-awakening full GPU pipelines for recurring structural reasoning). Unifies [[file:01.05-four-dimensional-mimo-megakernel-and-quotient-axioms.org][01.05 RFC-0005]] and [[file:01.07-moe-100tps-speculative-collapse-and-dflash-mcone-unification.org][01.07 RFC-0007]] into a deformation-elastic **3D Compute Spacetime** $(D_{\text{depth}} \times T_{\text{block}} \times B_{\text{cone}})$ coupled to a **5-Tier Shannon Thermodynamic Hierarchy** (`L0 | S0 | S1 | S2 | S3`).
+
+** 01.18.10 Three-Dimensional Adaptive Compute Spacetime
+:PROPERTIES:
+:CUSTOM_ID: jd-01-18-10
+:END:
+
+#+begin_invariant
+On-chip continuous latent loops MUST enforce Mode-A/Mode-B RMS-sphere manifold admissibility and period-$p$ ($p \le 3$) residual-tap limit-cycle bifurcation into `M-Cone` dark slots (`0` extra cold-expert page swaps), while `Latent -> DFlash` block transitions MUST preserve exact tri-epoch alignment (`kvEpoch = recEpoch = dflashEpoch`).
+#+end_invariant
+
+Every hardware persistent super-wave dynamically allocates compute across three orthogonal axes governed by live Shannon conditional entropy:
+1. **Depth Axis $D_{\text{depth}}$ (Manifold-Safe Latent Recurrence & Period-$p$ Limit-Cycle Bifurcation)**:
+   - Low-entropy steps short-circuit trailing MoE layers via Margin-Certified Depth Exit (`MCDE`).
+   - High-entropy logical forks remain in on-chip SRAM/UB at full continuous hidden bandwidth strictly when **Mode-A** (trained latent transition adapter present) or **Mode-B** (post-RMSNorm hypersphere drift $\le 1.150\times$) holds—preventing frozen-backbone OOD divergence falsified in [[file:../../dev/proofs/attacks/latent-limit-cycle-and-engram-fork-miss-counterexample.json][latent-limit-cycle-and-engram-fork-miss-counterexample.json]].
+   - Zero-extra-wave residual taps track $h_k, h_{k-1}, h_{k-2}, h_{k-3}$: the instant conditional entropy collapses, execution exits directly to `DFlash`; the instant either a fixed-point stall ($p=1$) or a **period-$2$/$3$ oscillation** ($\|h_k - h_{k-p}\| \le \varepsilon_{\text{cyc}}$) appears, the loop terminates and bifurcates into orthogonal `M-Cone` branches.
+2. **Time Axis $T_{\text{block}}$ (Causal Spine $\times$ Non-Causal `DFlash` Quotient Crystallization)**:
+   - Once local uncertainty is flattened, `DFlash` non-causal block diffusion crystallizes $1\text{--}32$ canonical quotient tokens in one wave and advances all three state coordinates atomically: $\text{kvEpoch}' = \text{recEpoch}' = \text{dflashEpoch}' = \text{epoch} + N_{\text{acc}}$.
+3. **Width Axis $B_{\text{cone}}$ (`M-Cone` Causal Dark-Slot Multiplexing)**:
+   - Orthogonal `ThoughtGraphAST` branches populate unused matrix tile rows (`Dark Slots`) at zero extra dense weight bandwidth and strictly piggyback on the trunk's active MoE expert shortlist (`0` extra cold-expert page swaps).
+
+** 01.18.20 Five-Tier Shannon Thermodynamic Continuum (`L0 -> S3`)
+:PROPERTIES:
+:CUSTOM_ID: jd-01-18-20
+:END:
+
+Instead of treating inference cost as stationary over time, Kontinuum enforces **Kolmogorov Complexity Decay** across five thermodynamic residency tiers (`ThermodynamicContinuumMixin.` in [[file:../../std/contracts/thermodynamic-hierarchy.ss][thermodynamic-hierarchy.ss]]):
+- **`L0` Zero-GPU Epistemic Morphism TLB (`~250 ns`, `0` GPU Wakeups)**: `:gerbil-ascent`-verified and conformally certified ($R^{\text{LCB}} \le 105\text{ mnats}$, $d_{\text{FWHT}} \le 16$) reasoning morphisms compile into pure-Scheme host short-circuit transducers, driving steady-state domain GPU energy monotonically toward zero.
+- **`S0` Resident Shared Spine & `S1` Zero-VRAM Speculative Tree-Edge `Engram`**: Massive N-gram / Per-Layer Embedding lookup tables reside in Host DRAM/NVMe (`0 B` GPU VRAM). Rather than prefetching only a linear trunk (which suffers `> 60%` misses on `M-Cone` forks), Gambit `N:M` actors prefetch the **union of all active `M-Cone` / `DFlash` speculative tree edges** one wave ahead (`100%` branch hit coverage, `0` GPU stall).
+- **`S2` Hardware-Blind Minimax Host-SIMD vs Device Elastic Experts**: Singleton cold experts ($\text{tokenLoad} = 1$) obey a single platform-blind minimax inequality comparing $\max(T_{\text{gpu,hot}} + T_{\text{uma,bus}}, T_{\text{host,simd}} + T_{\text{uma,bus}})$ against $T_{\text{gpu,hot}} + T_{\text{dma}} + T_{\text{gpu,cold}}$—automatically offloading over discrete PCIe (`220 us < 1330 us` DMA) while suppressing counterproductive offload on unified-memory UMA when shared DRAM contention dominates!
+- **`S3` Measure-Conserving $O(1)$ `EMUU-KV` Hologram**: `Super32 + Axiom I+` bounds long-horizon context volume by a constant ceiling and lends reclaimed VRAM back to `S2`.
+
+** 01.18.30 Requirements & Scenarios
+:PROPERTIES:
+:CUSTOM_ID: jd-01-18-30
+:END:
+
+*** Requirement: Manifold-Safe On-Chip Latent Recurrence and Tri-Epoch `DFlash` Handoff
+:PROPERTIES:
+:ID: kont-rfc-0018-req-1
+:REQ_ID: REQ-RFC-0018-1
+:END:
+
+`Runtime.BeyondTransformer` and `ThermodynamicContinuumMixin.` SHALL admit continuous latent loop steps strictly within Mode-A or Mode-B (`sphereDriftMilli <= 1150`) bounds, bifurcate immediately into `M-Cone` dark slots upon fixed-point or period-$2$/$3$ residual-tap limit cycles, and advance `(kvEpoch, recEpoch, dflashEpoch)` atomically on every `DFlash` block collapse.
+
+**** Scenario: Period-2 Latent Oscillation Bifurcates Cleanly Without Infinite Spin
+- WHEN a high-entropy reasoning branch enters a period-2 residual-tap oscillation $[+a, -a, +a, -a]$ or exceeds the Mode-B RMS hypersphere threshold (`2.85x > 1.15x`)
+- THEN the latent governor SHALL immediately fall back to discrete token emission on OOD drift and bifurcate into `M-Cone` dark slots at `step = 2` on period-2 oscillation (`0` unbounded loop spins), keeping `kvEpoch == recEpoch == dflashEpoch` after `DFlash` block acceptance.
+
+*** Requirement: Zero-GPU `L0` Morphism Decay, Tree-Union `S1` Prefetch, and Hardware-Blind `S2` Minimax Offload
+:PROPERTIES:
+:ID: kont-rfc-0018-req-2
+:REQ_ID: REQ-RFC-0018-2
+:END:
+
+The 5-tier thermodynamic continuum SHALL execute certified `L0` hits with `0` GPU wakeups, stage `S1` `Engram` lookups across all active speculative tree edges at `0 B` GPU VRAM, and dispatch `S2` singleton cold-expert Host-SIMD offload strictly when the hardware-blind minimax wall-time law predicts strict latency reduction.
+
+**** Scenario: Tree-Fork `S1` Coverage and Automatic PCIe-vs-UMA `S2` Adaptation
+- WHEN an 8-edge `M-Cone`/`DFlash` speculative wave accepts non-trunk branch `3` and encounters a `tokenLoad == 1` cold expert on discrete PCIe (`dma = 1330 us`, `umaPenalty = 0`) versus unified UMA (`dma = 0`, `umaPenalty = 190 us`)
+- THEN `S1` tree-union prefetch SHALL hit branch `3` with `0` GPU stall and `0 B` GPU VRAM, while `S2` minimax routing SHALL offload to Host SIMD on PCIe (`420 us < 1785 us`) and keep execution on GPU on UMA (`435 us < 590 us`) with zero hardcoded platform conditionals.
+
+** 01.18.40 Formal Verification & Falsification Evidence Chain
+:PROPERTIES:
+:CUSTOM_ID: jd-01-18-40
+:END:
+
+- *Red-Team Counterexample Fixture*: [[file:../../dev/proofs/attacks/latent-limit-cycle-and-engram-fork-miss-counterexample.json][latent-limit-cycle-and-engram-fork-miss-counterexample.json]].
+- *CBMC IEEE-754 `--floatbv` C11 Symbolic Proof*: [[file:../../dev/proofs/cbmc/latent-lyapunov-and-minimax-offload-c11/harness.c][latent-lyapunov-and-minimax-offload-c11/harness.c]] (baseline `rc == 0`; `6 / 6` Red-Team mutants killed at `rc == 10`).
+- *Lean 4 `LeanPoo` Unbounded Algebraic & `closePending` Proof*: [[file:../../dev/proofs/lean/AdaptiveSpacetime/LatentLoopDflashAndThermodynamicHierarchySafety.lean][LatentLoopDflashAndThermodynamicHierarchySafety.lean]] (`6` theorems + `3` constructive refutations, `0` `sorry`, `0` `axiom`, `-DwarningAsError=true`).
+- *Quint Bounded Model Checking & Adversarial Mutant Suite*: [[file:../../dev/proofs/quint/adaptive_spacetime_and_thermodynamic_hierarchy_spec.qnt][adaptive_spacetime_and_thermodynamic_hierarchy_spec.qnt]] (`2500` $\times$ `40` steps `invAll` green) and [[file:../../dev/proofs/quint/adaptive_spacetime_and_thermodynamic_hierarchy_adversarial.qnt][adaptive_spacetime_and_thermodynamic_hierarchy_adversarial.qnt]] (`8 / 8` Red-Team mutants killed, `100%` kill rate).
+- *SysML v2 Structural & Adversarial Contract*: [[file:../../dev/sysml/compiler/structural-context/adaptive-compute-spacetime-and-thermodynamic-hierarchy.sysml][adaptive-compute-spacetime-and-thermodynamic-hierarchy.sysml]] (`Audit() == true`, `2 / 2` witnesses admitted + `6 / 6` mutants rejected).
+- *Pure-Scheme Tier-1 POO Algebra, Runtime Laws & PBT Crucibles*: [[file:../../std/contracts/thermodynamic-hierarchy.ss][thermodynamic-hierarchy.ss]], [[file:../../runtime/beyond-transformer/objects.ss][runtime/beyond-transformer/objects.ss]], [[file:../../t/yanxu/Std/thermodynamic-hierarchy-and-spacetime-pbt-test.ss][thermodynamic-hierarchy-and-spacetime-pbt-test.ss]], and [[file:../../t/yanxu/Runtime/beyond-transformer/beyond-transformer-component-pbt-test.ss][beyond-transformer-component-pbt-test.ss]].

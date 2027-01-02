@@ -1,0 +1,36 @@
+{
+  "name": "staged-json-wire-codec-and-still-ring-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/staged_json_wire_codec_and_still_ring_safety_spec.qnt",
+  "main": "staged_json_wire_codec_and_still_ring_safety_spec",
+  "sources": [
+    "std/codec/staged-json.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeOverflow' = if (rejectedWrites < 0) true else unsafeOverflow,",
+    "mutant": "unsafeOverflow' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "rfc8259-staged-encode-and-ring-saturation-corner",
+      "predicate": "encodedCount >= 2 and rejectedWrites >= 2 and activeBorrows <= ringCap",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-buffer-overflow-or-borrow-leak-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "negative-offset-min-fixnum-or-ring-overflow-bypass",
+      "traceFile": "dev/proofs/attacks/staged-json-wire-codec-and-still-ring-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

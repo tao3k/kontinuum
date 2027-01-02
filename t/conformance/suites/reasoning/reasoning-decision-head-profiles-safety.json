@@ -1,0 +1,36 @@
+{
+  "name": "reasoning-decision-head-profiles-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/reasoning_decision_head_profiles_safety_spec.qnt",
+  "main": "reasoning_decision_head_profiles_safety_spec",
+  "sources": [
+    "reasoning/decision-head/decision-head-backend-profiles.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (bt < 1 or bt > 3 or mo < 2 or mo > 4096 or mhd < 1 or mhd > 4096 or ab < 16 or not(nc)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "align-pow2-and-kernel-corner",
+      "predicate": "backendTag == 1 and maxOptions == 128 and maxHeadDim == 1024 and alignBytes == 4096 and namesClean and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-bad-align-or-typo",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "bad-align-or-typo",
+      "traceFile": "dev/proofs/attacks/reasoning-decision-head-profiles-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

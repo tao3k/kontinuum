@@ -1,0 +1,38 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "inference-profile-bundle-mop-and-patch-safety",
+  "name": "spoofed-floor-bool-dup-patch-or-unknown-state-kind-bypass",
+  "depth": 2,
+  "initial": {
+    "generation": 1,
+    "specWindow": 4,
+    "requirePooContract": true,
+    "requireAudit0Ulp": true,
+    "duplicatePatchKeys": 0,
+    "unsafeObserved": false
+  },
+  "steps": [
+    {
+      "action": "applyHotSwapPatch",
+      "state": {
+        "generation": 2,
+        "specWindow": 6,
+        "requirePooContract": true,
+        "requireAudit0Ulp": true,
+        "duplicatePatchKeys": 0,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "buggy_floor_weaken_or_dup_patch",
+      "state": {
+        "generation": 3,
+        "specWindow": 0,
+        "requirePooContract": false,
+        "requireAudit0Ulp": false,
+        "duplicatePatchKeys": 1,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

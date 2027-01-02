@@ -4,8 +4,11 @@
 
 (import (only-in :clan/poo/object .def .o)
         "types.ss"
+        "objects.ss"
         (prefix-in "objects.ss" impl.))
-(export ContractDecoder)
+(export ContractDecoder
+        (import: "types.ss")
+        (import: "objects.ss"))
 
 (.def ContractDecoder
   identity: 'contract-decoder

@@ -1,0 +1,66 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Kontinuum Settled Subsystem Fixture Spec Org-SDD Contract
+#+PROPERTY: ARTIFACT_CLASS contract
+
+* Kontinuum Settled Subsystem Fixture Spec Contract
+:PROPERTIES:
+:CONTRACT_ID: kontinuum.settled-spec.v1
+:CONTRACT_SCOPE: subtree
+:END:
+
+Strict settlement contract bound via =:CONTRACT_REF: kontinuum.settled-spec.v1=
+(and enforced automatically across =docs/specs/=). Composes on top of
+=kontinuum.design-spec.v1= to guarantee that every landed subsystem document is
+a timeless, zero-process **Implementation + Executable Fixture Settlement**:
+1. Mandatory =:IMPL_INTERFACE:= pointing to the live Yuanxu =interface.ss= or
+   authoritative implementation entrypoint.
+2. Mandatory =:SETTLEMENT_FIXTURE:= pointing to the live executable test suite,
+   benchmark fixture, or formal proof unit that settles the specification.
+3. Zero chronological wave/phase construction headings (=Wave-1..N=, =Phase 1..N=),
+   while permitting domain GPU SIMD terms (=Mega-Wave=, =Super-Wave=, =Wave Scheduler=).
+
+#+name: kontinuum-settled-spec-assertions
+#+begin_src scheme :org-contract
+(assert-org-element "settled-spec.has-impl-interface" error
+  (bindings)
+  (org-elements headline (at scope)
+    (property "property:IMPL_INTERFACE" (non-empty)))
+  (expect exactly 1)
+  (message "Settled Spec must bind :IMPL_INTERFACE: to a live repository implementation entrypoint")
+  (fix "set :IMPL_INTERFACE: <repo-relative-path-or-[[file:...]]> (e.g. runtime/emmu-kv/interface.ss)"))
+
+(assert-org-element "settled-spec.has-settlement-fixture" error
+  (bindings)
+  (org-elements headline (at scope)
+    (property "property:SETTLEMENT_FIXTURE" (non-empty)))
+  (expect exactly 1)
+  (message "Settled Spec must bind :SETTLEMENT_FIXTURE: to a live executable test or formal verification fixture")
+  (fix "set :SETTLEMENT_FIXTURE: <repo-relative-path-or-[[file:...]]> (e.g. t/yanxu/Runtime/...-test.ss)"))
+
+(assert-org-element "settled-spec.no-wave-or-phase-headings" error
+  (bindings)
+  (org-elements headline (descendant-of scope)
+    (any-of (property "source-title" (contains "Wave-1"))
+            (property "source-title" (contains "Wave-2"))
+            (property "source-title" (contains "Wave-3"))
+            (property "source-title" (contains "Wave-4"))
+            (property "source-title" (contains "Wave-5"))
+            (property "source-title" (contains "Wave-6"))
+            (property "source-title" (contains "Wave-7"))
+            (property "source-title" (contains "Wave-8"))
+            (property "source-title" (contains "Wave-9"))
+            (property "source-title" (contains "Wave 1"))
+            (property "source-title" (contains "Wave 2"))
+            (property "source-title" (contains "Wave 3"))
+            (property "source-title" (contains "Phase 1"))
+            (property "source-title" (contains "Phase 2"))
+            (property "source-title" (contains "Phase 3"))
+            (property "source-title" (contains "Changelog"))
+            (property "source-title" (contains "Burndown"))))
+  (expect exactly 0)
+  (message "Settled Spec must not contain chronological Wave-N/Phase-N/Burndown diary headings")
+  (fix "consolidate incremental wave/phase history in place into the current invariant & interface state"))
+#+end_src

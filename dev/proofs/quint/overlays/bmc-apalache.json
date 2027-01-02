@@ -1,0 +1,7 @@
+{
+  "defaultProfile": "bmc-apalache",
+  "noisePolicy": "strict",
+  "runner": {
+    "workers": 4
+  }
+}

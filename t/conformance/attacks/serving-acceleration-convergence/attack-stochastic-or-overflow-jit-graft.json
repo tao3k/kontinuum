@@ -1,0 +1,56 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "serving-acceleration-convergence",
+  "name": "stochastic-or-overflow-jit-graft",
+  "description": "Adversarial replay: stochastic sampling (temp > 0), non-lossless mode, or full tree cap MUST reject Trace-JIT grafting and deterministic L2 observation; partial room MUST clamp strictly within graft_cap - cur_tree_n.",
+  "steps": [
+    {
+      "op": "check-jit-graft",
+      "lossless": true,
+      "stoch": true,
+      "capG": 15,
+      "curTreeN": 1,
+      "graftCap": 8,
+      "macroLen": 12,
+      "expectBudget": 0
+    },
+    {
+      "op": "check-jit-graft",
+      "lossless": false,
+      "stoch": false,
+      "capG": 15,
+      "curTreeN": 1,
+      "graftCap": 8,
+      "macroLen": 12,
+      "expectBudget": 0
+    },
+    {
+      "op": "check-jit-graft",
+      "lossless": true,
+      "stoch": false,
+      "capG": 15,
+      "curTreeN": 8,
+      "graftCap": 8,
+      "macroLen": 12,
+      "expectBudget": 0
+    },
+    {
+      "op": "check-jit-graft",
+      "lossless": true,
+      "stoch": false,
+      "capG": 15,
+      "curTreeN": 6,
+      "graftCap": 8,
+      "macroLen": 12,
+      "expectBudget": 2
+    },
+    {
+      "op": "check-jit-observe",
+      "verifiedLen": 8,
+      "minMacro": 4,
+      "maxMacro": 48,
+      "stoch": true,
+      "expectAdmit": false
+    }
+  ]
+}

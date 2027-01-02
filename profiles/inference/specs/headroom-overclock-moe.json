@@ -1,0 +1,17 @@
+{
+  "profile-id": "moe-headroom-overclock-policy",
+  "hot-expert-pct": 26,
+  "amx-pretrans-pct": 26,
+  "spec-tree-pct": 18,
+  "cow-prefix-pct": 17,
+  "lookahead-ring-pct": 13,
+  "cooldown-epochs": 4,
+  "moe-burst-normal": 16,
+  "moe-burst-warn": 10,
+  "prefill-cold-union-cap": 8,
+  "think-min-bkl-residency-pct": 26,
+  "bkl-single-cb-min-cap-pct": 28,
+  "mtp-min-avail-mib": 4096,
+  "mtp-rollout-cap": 2,
+  "unique-anchor-suffix-enabled": true
+}

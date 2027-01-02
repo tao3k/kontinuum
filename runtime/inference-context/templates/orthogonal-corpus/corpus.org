@@ -1,0 +1,67 @@
+:PROPERTIES:
+:ID: orthogonal-corpus-doc-root
+:CONTRACT_ID: context.inference.emmu-kv.v1
+:CONTRACT_REVISION: 1
+:EMUU_VERIFY_TRACK: strict-bit-zero-ulp
+:END:
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+#+title: Orthogonal Evidence Corpus Template (Mode 2 C4 Reorder + Mode 3 DRed)
+#+language: en
+
+* Stratum-0 Constitution
+:PROPERTIES:
+:ID: anc-0
+:EMUU_STRATUM: 0
+:C4_RANK: 0
+:DISCLOSURE_LEVEL: L3
+:END:
+Immutable Stratum-0 system constitution for Kontinuum EMUU-KV verification.
+Every Stratum-1 section below carries domain evidence pinned to this root anchor.
+Code blocks may contain literal asterisks without polluting headline parsing:
+#+begin_src scheme
+* not-a-heading-inside-src
+(+ 1 2)
+#+end_src
+Always answer concisely using grounded evidence from the active Org Elements.
+
+* Alpha Telemetry Spec
+:PROPERTIES:
+:ID: sec-alpha
+:EMUU_STRATUM: 1
+:C4_RANK: 1
+:SUPPORTS: anc-0
+:DISCLOSURE_LEVEL: L3
+:END:
+Section Alpha Specification: The turbine telemetry bus operates at exactly 480 Hz across three isolated redundant channels named Alpha-One, Alpha-Two, and Alpha-Three. Each channel enforces monotonic sequence tickets so stale frames from earlier epochs are discarded before reaching the thermal governor. Under nominal load, steady coolant pressure holds at 142 kPa while bearing vibration remains below 0.18 mm/s RMS across all four radial sensors.
+
+* Beta Cryogenic Spec
+:PROPERTIES:
+:ID: sec-beta
+:EMUU_STRATUM: 1
+:C4_RANK: 1
+:SUPPORTS: anc-0
+:DISCLOSURE_LEVEL: L3
+:END:
+Section Beta Specification: The cryogenic propellant manifold maintains liquid methane subcooling at 94.5 Kelvin using a dual-stage Brayton heat exchanger. Relief valve Beta-Seven opens deterministically at 615 kPa differential pressure and reseats cleanly at 590 kPa without hysteresis oscillation. Every pressure transducer is calibrated against a quartz reference cell every 24 operational hours with signed provenance digests.
+
+* Gamma Optical Spec
+:PROPERTIES:
+:ID: sec-gamma
+:EMUU_STRATUM: 1
+:C4_RANK: 1
+:SUPPORTS: anc-0
+:DISCLOSURE_LEVEL: L3
+:END:
+Section Gamma Specification: The orbital optical downlink uses coherent quadrature phase-shift keying at 1550 nm wavelength with Reed-Solomon outer coding and low-density parity-check inner frames. Ground station handoff between Canary-North and Atacama-South completes within 18 milliseconds using pre-staged ephemeris tables and deterministic epoch fences to prevent packet duplication.
+
+* Delta Thermal Interlock
+:PROPERTIES:
+:ID: sec-delta
+:EMUU_STRATUM: 1
+:C4_RANK: 2
+:SUPPORTS: anc-0
+:AFTER: sec-alpha
+:DISCLOSURE_LEVEL: L2
+:END:
+Section Delta Specification: The thermal interlock controller subscribes directly to the Alpha telemetry bus and scales pump duty cycle linearly with the Alpha coolant pressure threshold. Any change to Section Alpha invalidates this interlock via EMUU-KV DRed causal propagation while leaving Beta and Gamma untouched.

@@ -1,0 +1,36 @@
+{
+  "name": "profiles-platforms-tile-prototypes-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/profiles_platforms_tile_prototypes_safety_spec.qnt",
+  "main": "profiles_platforms_tile_prototypes_safety_spec",
+  "sources": [
+    "profiles/platforms/tile-prototypes.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (sram <= 0 or dim <= 0 or bm <= 0 or not(a0) or not(ok)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "sram-contract-and-stage-corner",
+      "predicate": "sramBudget == 49152 and tileDim == 5120 and batchSize == 16 and audit0Ulp and contractValid and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-bad-sram-or-dim",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "bad-sram-or-dim",
+      "traceFile": "dev/proofs/attacks/profiles-platforms-tile-prototypes-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

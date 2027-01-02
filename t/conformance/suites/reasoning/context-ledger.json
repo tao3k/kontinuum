@@ -1,0 +1,36 @@
+{
+  "name": "context-ledger",
+  "extends": [
+    "native-gxtest",
+    "dom-alg",
+    "counterexample-replay"
+  ],
+  "spec": "dev/proofs/quint/symbolic_routing_and_policy_evolution_spec.qnt",
+  "main": "symbolic_routing_and_policy_evolution_spec",
+  "sources": [
+    "reasoning/temporal-causality/context-ledger.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Reasoning/context-ledger-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "context-ledger-proposer-endorser-corner",
+      "predicate": "pCoreResolvedCount >= 1 and batchedPanelsDispatched >= 1 and rejectedUnsafeCandidates >= 1",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "context-ledger-master-safety",
+      "predicate": "invAllSafety",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "context-ledger-naive-assistant-and-gaslight-mutation"
+    }
+  ]
+}

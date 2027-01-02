@@ -1,0 +1,25 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "eagle-keg3-codec",
+  "kind": "theoretical-bound",
+  "property": "naive-uma-overflow-and-unbounded-rollout-respect-keg3-budget-bound",
+  "witness": {
+    "draftBytesOverCap": 115081217,
+    "workspaceBytes": 262144,
+    "maxExtraRamBytes": 115343360,
+    "rolloutDepthEdges": 6,
+    "maxAncestors": 4
+  },
+  "expected": {
+    "overCapAdmitted": false,
+    "exactCapAdmitted": true,
+    "compiledPlanLen": 5,
+    "frspecCapEnforced": true
+  },
+  "actual": {
+    "overCapAdmitted": true,
+    "exactCapAdmitted": true,
+    "compiledPlanLen": 6,
+    "frspecCapEnforced": false
+  }
+}

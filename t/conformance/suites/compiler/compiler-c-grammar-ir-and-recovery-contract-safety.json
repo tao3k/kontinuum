@@ -1,0 +1,36 @@
+{
+  "name": "compiler-c-grammar-ir-and-recovery-contract-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/compiler_c_grammar_ir_and_recovery_contract_safety_spec.qnt",
+  "main": "compiler_c_grammar_ir_and_recovery_contract_safety_spec",
+  "sources": [
+    "compiler/abi/c/grammar.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (kws <= 0 or rules <= 0 or not(caseSensitive) or not(selectiveGlr) or not(recoveryTagValid)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "cuda-msl-dialect-corner",
+      "predicate": "dialectIdx == 2 and kwCount == 71 and ruleCount == 51 and caseSensitive and selectiveGlr and recoveryTagValid and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-schema-or-tag-drift",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "schema-or-tag-drift",
+      "traceFile": "dev/proofs/attacks/compiler-c-grammar-ir-and-recovery-contract-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

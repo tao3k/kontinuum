@@ -1,0 +1,16 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "epistemic-frame-scheduler",
+  "kind": "theoretical-bound",
+  "property": "naive-unbounded-frame-admit-dominates-vsync-headroom-and-slc-quota",
+  "witness": {
+    "slcTlbMib": 10,
+    "slcLatticeMib": 10,
+    "slcCoreMib": 10,
+    "hostSlcMib": 32,
+    "bgReqUs": 500,
+    "l3SliceUs": 1500
+  },
+  "expected": "slcQuotaRejectedBgDeniedAndL3DeferredPreservingUiHeadroom",
+  "actual": "naiveAdmissionBreachesSlcQuotaAndUiHeadroom"
+}

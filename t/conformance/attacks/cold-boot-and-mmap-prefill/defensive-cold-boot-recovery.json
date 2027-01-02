@@ -1,0 +1,16 @@
+{
+  "attackName": "defensive-cold-boot-recovery",
+  "targetBadState": "None(DefensiveRecovery)",
+  "steps": [
+    {
+      "action": "verifySafeColdBootAndWarmLifecycle",
+      "fileMb": 16200,
+      "availMb": 17069,
+      "baseMslBytes": 73948,
+      "batchMslBytes": 3013891,
+      "packMb": 2254,
+      "floorMb": 8192,
+      "checkMetalSource": true
+    }
+  ]
+}

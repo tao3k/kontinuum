@@ -1,0 +1,36 @@
+{
+  "name": "silicon-crucible-helpers-and-cap-op-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/silicon_crucible_helpers_and_cap_op_safety_spec.qnt",
+  "main": "silicon_crucible_helpers_and_cap_op_safety_spec",
+  "sources": [
+    "kernel/tile-crucible/silicon-crucible-helpers.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeCrucible' = if (rejectedCount < 0) true else unsafeCrucible,",
+    "mutant": "unsafeCrucible' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "aligned-seed-and-full-cap-op-frame-corner",
+      "predicate": "seededCount >= 2 and packedCount >= 2 and rejectedCount >= 2 and lastBufCount == 12 and lastImmCount == 10",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-nan-drop-or-cap-op-slot-overflow-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "nan-parity-drop-or-cap-op-slot-overflow-bypass",
+      "traceFile": "dev/proofs/attacks/silicon-crucible-helpers-and-cap-op-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

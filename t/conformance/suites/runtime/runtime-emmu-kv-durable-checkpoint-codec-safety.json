@@ -1,0 +1,36 @@
+{
+  "name": "runtime-emmu-kv-durable-checkpoint-codec-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/runtime_emmu_kv_durable_checkpoint_codec_safety_spec.qnt",
+  "main": "runtime_emmu_kv_durable_checkpoint_codec_safety_spec",
+  "sources": [
+    "runtime/emmu-kv/durable-checkpoint-codec.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (ten <= 0 or epg <= 0 or cseq < 0 or cseq > 256 or sc < 0 or sc > 7) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "seal-and-ab-arb-corner",
+      "predicate": "tenantDomain == 77 and epochGen == 3 and committedSeq == 256 and totalTokens == 256 and slotCode == 0 and codecSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-tamper-or-regress",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "tamper-or-regress",
+      "traceFile": "dev/proofs/attacks/runtime-emmu-kv-durable-checkpoint-codec-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

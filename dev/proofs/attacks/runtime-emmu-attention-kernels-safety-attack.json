@@ -1,0 +1,33 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "runtime-emmu-attention-kernels-safety",
+  "description": "Adversarial attack claiming a sink/local anchor block was offloaded to Q4 or a cross-tenant attention domain breach was admitted.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "f16LutLen": 32,
+        "ffnSlots": 2,
+        "seqlockEpoch": 0,
+        "anchorOffloadObserved": false,
+        "domainLeakObserved": false,
+        "contractSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_anchor_offload_or_domain_leak",
+      "state": {
+        "f16LutLen": 32,
+        "ffnSlots": 2,
+        "seqlockEpoch": 1,
+        "anchorOffloadObserved": true,
+        "domainLeakObserved": true,
+        "contractSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

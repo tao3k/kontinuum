@@ -1,0 +1,29 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "tierIdx": 0,
+        "softcapX100": 0,
+        "narrowX100": 100,
+        "zshiftX100": 78,
+        "fp32EpiX100": 103,
+        "uniqueKeys": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_dup_catalog_key_or_nonpositive_scaling_factor",
+      "state": {
+        "tierIdx": 99,
+        "softcapX100": -10,
+        "narrowX100": 0,
+        "zshiftX100": -5,
+        "fp32EpiX100": 0,
+        "uniqueKeys": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

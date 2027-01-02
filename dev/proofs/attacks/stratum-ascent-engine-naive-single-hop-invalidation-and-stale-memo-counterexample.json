@@ -1,0 +1,20 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "stratum-ascent-engine",
+  "kind": "optimization-refinement",
+  "property": "naive-single-hop-datalog-matches-transitive-ascent-fixpoint-convergence",
+  "witness": {
+    "mutRoot": "node-root",
+    "midDep": "node-mid",
+    "leafDep": "node-leaf",
+    "verOld": "v1",
+    "verMid": "v2",
+    "verNew": "v3",
+    "cleanPic": "pic-clean",
+    "spineHash": 777,
+    "peerMatch": "peer-alpha",
+    "peerOther": "peer-beta"
+  },
+  "expected": "naive 1-hop Datalog misses transitive invalidation of node-leaf and misses 2-hop dead_override of v1 when v2 is absent from view_member",
+  "actual": "live c4-ascent-analyze-table converges to full transitive invalidation [node-leaf, node-mid, node-root], dead_override [v1], pic_eligible [pic-clean], and shared_spine_peer [peer-alpha]"
+}

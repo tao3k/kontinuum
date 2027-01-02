@@ -1,0 +1,36 @@
+{
+  "name": "std-host-crypto-ensemble-port-cap-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/std_host_crypto_ensemble_port_cap_safety_spec.qnt",
+  "main": "std_host_crypto_ensemble_port_cap_safety_spec",
+  "sources": [
+    "std/contracts/host-crypto-ensemble-port-capability.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "slices-2-and-ctr-corner",
+      "predicate": "cryptoEnsembleSliceCount == 2 and not(badKeyIvOrEmptyDirAdmitted) and cryptoEnsembleSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-bad-key-iv-or-empty-dir",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "bad-key-iv-or-empty-dir",
+      "traceFile": "dev/proofs/attacks/std-host-crypto-ensemble-port-cap-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

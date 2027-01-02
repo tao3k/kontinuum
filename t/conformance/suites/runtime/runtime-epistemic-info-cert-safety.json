@@ -1,0 +1,36 @@
+{
+  "name": "runtime-epistemic-info-cert-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/runtime_epistemic_info_cert_safety_spec.qnt",
+  "main": "runtime_epistemic_info_cert_safety_spec",
+  "sources": [
+    "runtime/epistemic-attention/information-certificate.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (not(effCutOk) or sl < 1 or r < 0 or r > 2) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "lattice-meet-and-lut-corner",
+      "predicate": "certRank == 2 and seqLen >= 1 and lutSize == 5 and cutoffOk and latticeSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-nan-or-downgrade",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "nan-or-downgrade",
+      "traceFile": "dev/proofs/attacks/runtime-epistemic-info-cert-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

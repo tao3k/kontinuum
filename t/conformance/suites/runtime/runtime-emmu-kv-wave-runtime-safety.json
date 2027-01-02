@@ -1,0 +1,36 @@
+{
+  "name": "runtime-emmu-kv-wave-runtime-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/runtime_emmu_kv_wave_runtime_safety_spec.qnt",
+  "main": "runtime_emmu_kv_wave_runtime_safety_spec",
+  "sources": [
+    "runtime/emmu-kv/emmu-wave-runtime.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (v < 8 or r < 0 or r >= v or steps < 1 or not(sb)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "seed-clamp-and-mtp-corner",
+      "predicate": "vocabSize == 256 and rootTok == 42 and proposedSteps == 4 and seedBounded and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-nan-seed-or-oob-tok",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "nan-seed-or-oob-tok",
+      "traceFile": "dev/proofs/attacks/runtime-emmu-kv-wave-runtime-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

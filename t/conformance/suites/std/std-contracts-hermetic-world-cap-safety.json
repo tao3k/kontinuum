@@ -1,0 +1,36 @@
+{
+  "name": "std-contracts-hermetic-world-cap-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/std_contracts_hermetic_world_cap_safety_spec.qnt",
+  "main": "std_contracts_hermetic_world_cap_safety_spec",
+  "sources": [
+    "std/contracts/hermetic-world-capability.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (c < 1 or tot < 1 or avail < 0 or avail > tot) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "slices-27-and-unwind-corner",
+      "predicate": "physSlices == 17 and totalSlices == 27 and cpus >= 1 and availMb <= totalMb and allHermetic and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-bad-param-or-leak",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "bad-param-or-leak",
+      "traceFile": "dev/proofs/attacks/std-contracts-hermetic-world-cap-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

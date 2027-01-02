@@ -1,0 +1,36 @@
+{
+  "name": "host-uma-weight-profile",
+  "extends": [
+    "native-gxtest",
+    "ics-spec",
+    "dom-bound",
+    "counterexample-replay"
+  ],
+  "main": "ics_cross_process_uma_windowserver_guard_spec",
+  "sources": [
+    "std/lease/host-uma-weight-profile.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/host-uma-weight-profile-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "host-uma-weight-profile-sparse-corner",
+      "predicate": "procAActiveWsMb > 0 and procAActiveWsMb <= procAReservedMb and moeSpoofErr == 0 and dirtyKvSwapFloorErr == 0",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "host-uma-weight-profile-master-safety",
+      "predicate": "invAll",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "host-uma-weight-profile-naive-spoof-and-packed-mtl"
+    }
+  ]
+}

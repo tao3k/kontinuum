@@ -1,0 +1,36 @@
+{
+  "name": "runtime-inference-engine-bpe-snapshot-cache-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/runtime_inference_engine_bpe_snapshot_cache_safety_spec.qnt",
+  "main": "runtime_inference_engine_bpe_snapshot_cache_safety_spec",
+  "sources": [
+    "runtime/inference-engine/bpe-snapshot-cache.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = (unsafeObserved or false),",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "kbpe-header-prefilter-fnv-and-arity-corner",
+      "predicate": "validatedSnapshots >= 3 and headerBytes == 32 and fieldsArity == 19 and digestMatched and contractSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-stale-digest-or-corrupt-header",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "stale-digest-or-corrupt-header-bypass",
+      "traceFile": "dev/proofs/attacks/runtime-inference-engine-bpe-snapshot-cache-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

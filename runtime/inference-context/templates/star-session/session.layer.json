@@ -1,0 +1,12 @@
+{
+  "layer_id": "inference-context/star-session",
+  "role": "document",
+  "source_path": "./session.org",
+  "extends": [
+    {
+      "layer_id": "inference-context/emmu-kv-stratum-policy",
+      "role": "policy",
+      "source_path": "../contracts/emmu-kv-stratum-contract.org"
+    }
+  ]
+}

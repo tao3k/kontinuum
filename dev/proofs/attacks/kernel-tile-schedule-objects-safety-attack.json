@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "kernel-tile-schedule-objects-safety",
+  "description": "Adversarial trace attempting invalid schedule rewrite policy or region hazard admission",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "tilePrototypeCount": 4,
+        "invalidRewriteOrHazardAdmitted": false,
+        "tileScheduleSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_bad_rewrite_or_hazard",
+      "state": {
+        "tilePrototypeCount": 4,
+        "invalidRewriteOrHazardAdmitted": true,
+        "tileScheduleSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

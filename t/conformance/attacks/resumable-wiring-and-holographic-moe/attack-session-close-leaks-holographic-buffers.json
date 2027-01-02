@@ -1,0 +1,8 @@
+{
+  "expectRejected": true,
+  "states": [
+    { "action": "teardownCheck", "tapLive": true, "corouterLive": false, "sessionOpen": false },
+    { "action": "teardownCheck", "tapLive": false, "corouterLive": true, "sessionOpen": false },
+    { "action": "turnIsolation", "corouterAttached": true, "turnActive": true, "slcCleared": false }
+  ]
+}

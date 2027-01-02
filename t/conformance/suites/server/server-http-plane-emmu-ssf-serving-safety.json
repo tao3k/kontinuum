@@ -1,0 +1,36 @@
+{
+  "name": "server-http-plane-emmu-ssf-serving-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/server_http_plane_emmu_ssf_serving_safety_spec.qnt",
+  "main": "server_http_plane_emmu_ssf_serving_safety_spec",
+  "sources": [
+    "server/http-plane/emmu-streaming-silicon-serving.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = (unsafeObserved or false),",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "routes-4-stream-resume-and-reap-corner",
+      "predicate": "admittedRoutes == 4 and activeStreams >= 2 and tenantDomain >= 1 and not(unadmittedRouteBypass) and not(badCursorBypass) and contractSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-unadmitted-route-or-bad-cursor-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "unadmitted-route-or-zero-tenant-stream",
+      "traceFile": "dev/proofs/attacks/server-http-plane-emmu-ssf-serving-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

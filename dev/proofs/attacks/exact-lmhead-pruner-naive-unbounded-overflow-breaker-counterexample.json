@@ -1,0 +1,25 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "exact-lmhead-pruner",
+  "kind": "algorithmic-convergence",
+  "property": "naive-unbounded-overflow-pruner-matches-circuit-breaker-convergence",
+  "witness": {
+    "breakerTripThreshold": 4,
+    "breakerCooldownSteps": 32,
+    "overflowSurvivors": 2048,
+    "negativeMarginBits": 16.0,
+    "zeroMarginBits": 4.5
+  },
+  "expected": {
+    "bypassRemAfterFourOverflows": 32,
+    "reprobeAfterCooldown": true,
+    "negativeMarginFailClosedBits": 16.0,
+    "zeroMarginEntropyBits": 4.5
+  },
+  "actual": {
+    "bypassRemAfterFourOverflows": 0,
+    "reprobeAfterCooldown": false,
+    "negativeMarginFailClosedBits": 0.0,
+    "zeroMarginEntropyBits": 0.0
+  }
+}

@@ -1,0 +1,29 @@
+#+TITLE: AMD ROCm / HIP Blind GPU Actuator Slot (Placeholder)
+#+AUTHOR: tao3k team and Contributors
+#+OPTIONS: toc:nil num:nil
+
+* Purpose
+
+This directory reserves Kontinuum's future AMD ROCm / HIP blind hardware
+actuator slot (ADR-0204). Legacy scaffold C files were excised in Wave-13 so
+that future ROCm support lands strictly as a thin, model-blind 256-byte
+dispatch-tape driver targeting 64-lane wavefront hardware.
+
+* Contract & Wiring
+
+- *Blind Device & Tape ABI*: `csrc/include/kont_gpu_device.h` and
+  `csrc/include/kont_gpu_dispatch.h` (`sizeof(kont_gpu_dispatch_t) == 256`).
+- *Scheme Hardware Profile*: `DiscreteMatrixProfile.` in
+  `runtime/decode/platform-profile.ss` (`runtime/decode/platforms/discrete-matrix.json`).
+- *Scheme Portable Tile Lowering*: `RocmTileLowering.` (`warp-size: 64`) in
+  `kernel/tile-pipeline/portable-tile-lowering.ss`.
+- *Scheme POO/MOP Engine Prototype*: `RocmExecutionEngineProto.` in
+  `runtime/inference-engine/execution-engine.ss`.
+
+* Boundary Rules
+
+- Positive-Allowlist Boundary v6 permits strictly this `README.org` placeholder
+  (`0` `.c`/`.h`/`.cu`/`.cuh` files) until a blind ROCm/HIP tape driver is
+  admitted by a dedicated ADR.
+- Control-plane policy, BPE tokenization, WBT/KDT resolution, and scheduler logic
+  remain 100% in Gerbil Scheme.

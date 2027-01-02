@@ -1,0 +1,25 @@
+{
+  "format": "leanpoo.attack-trace.v1",
+  "target": "plan-bytecode-liveness-and-custody-safety",
+  "attack": "audit-0ulp-ext-provider-alias-or-neg-param-bypass",
+  "states": [
+    {
+      "nLayers": 4,
+      "opCount": 21,
+      "fusedSavedOps": 3,
+      "extProviderOps": 0,
+      "audit0Ulp": true,
+      "generation": 1,
+      "unsafeObserved": false
+    },
+    {
+      "nLayers": 4,
+      "opCount": 21,
+      "fusedSavedOps": -1,
+      "extProviderOps": 2,
+      "audit0Ulp": true,
+      "generation": -1,
+      "unsafeObserved": true
+    }
+  ]
+}

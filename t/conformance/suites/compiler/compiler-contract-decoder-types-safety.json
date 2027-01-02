@@ -1,0 +1,36 @@
+{
+  "name": "compiler-contract-decoder-types-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/compiler_contract_decoder_types_safety_spec.qnt",
+  "main": "compiler_contract_decoder_types_safety_spec",
+  "sources": [
+    "compiler/contract-decoder/types.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (mc < 0 or mc > 1 or wst > gen or pct < 0 or pct > 100) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "contract-decoder-rollback-corner",
+      "predicate": "modeCode == 0 and accepted and tokensGenerated == 32 and tokensWasted == 4 and wastePct == 87 and zeroLeak and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-waste-overflow-or-bad-mode",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "waste-overflow-or-bad-mode",
+      "traceFile": "dev/proofs/attacks/compiler-contract-decoder-types-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

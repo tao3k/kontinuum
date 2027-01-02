@@ -1,0 +1,102 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 24.01 Pure-Scheme Control-Plane Subsystems & Mechanized Formal Closure
+#+PROPERTY: header-args :eval never-export
+#+PROPERTY: ARTIFACT_CLASS contrib-guide
+
+* 24.01 Pure-Scheme Control-Plane Subsystems & Mechanized Formal Closure :contrib:guide:sdd:
+:PROPERTIES:
+:ID: kont-contrib-24-01-pure-scheme-subsystems
+:CUSTOM_ID: jd-24-01
+:JD_AREA: 20-29
+:JD_ID: 24.01
+:ARTIFACT_KIND: contrib-guide
+:PROPERTY_SCHEMA: kontinuum.sdd.contrib-guide.v1
+:CONTRACT_REF: kontinuum.contrib-guide.v1
+:SDD_KIND: guide
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: verification
+:ABSTRACTION_LEVEL: scheme-engine
+:POO_CONTRACT: runtime/residency/composable-residency-mesh.ss::ResidencyBoundaryContract.
+:SETTLEMENT_FIXTURE: t/yanxu/Docs/org-contract-adversarial-test.ss
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:END:
+
+:RELATIONS:
+- UPSTREAM_INDEX :: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+- PEER_SPEC_SECTION :: [[file:../40-49-specs/41.01-emmu-core-ontology-cartridge-and-packstore.org::#jd-41-01-20][41.01.20 EMMU Formal Requirements]]
+- POO_PROTOTYPE :: [[file:../../runtime/residency/composable-residency-mesh.ss::ResidencyBoundaryContract.][ResidencyBoundaryContract.]]
+- SETTLEMENT_GATE :: [[file:../../t/yanxu/Docs/org-contract-adversarial-test.ss::org-contract-adversarial-test][org-contract-adversarial-test]]
+:END:
+
+Johnny.Decimal =24.01= (=scheme-engine=) governs core architectural subsystems across =std/=,
+=runtime/=, =compiler/=, =reasoning/=, and =server/= (including Continuation-VM,
+ASCENT/CEGAR deep-thinking schedulers, Byte-DFA, and EMMU residency governors).
+
+** 24.01.10 Abstraction Boundary & Ownership Contract
+:PROPERTIES:
+:CUSTOM_ID: jd-24-01-10
+:END:
+
+#+begin_invariant
+Category 24 (scheme-engine) subsystems MUST remain 100% pure Gerbil Scheme (< 800L per module, zero embedded LLM loops, zero raw mutexes on hot paths) and close SysML v2 + Lean 4 / Quint + Red-Blue mutant gates.
+#+end_invariant
+
+1. *No-Python, 100% Pure-Scheme Control & Execution Plane (Thin Blind GPU-C Boundary Only)*:
+   Zero Python in the inference engine or control plane; C/Objective-C exists
+   solely as the blind GPU/hardware actuator boundary in =csrc/backends/=. Zero
+   FFI imports in =server/=, =reasoning/=, or =compiler/=; cross-plane boundaries
+   are sealed by POO contracts such as
+   [[file:../../runtime/residency/composable-residency-mesh.ss::ResidencyBoundaryContract.][ResidencyBoundaryContract.]].
+2. *Scheme-Native Core Triad (N:M Green-Thread Actors + Delimited Continuations + POO Hash-Memoized Prototypes)*:
+   - *N:M Green-Thread Actors & =:std/sync/atomic=*: Express concurrency strictly
+     through Gerbil's ultra-lightweight N:M Actor model (=:std/actor=,
+     =ws-steal-pool=, =layer-residency-pipeline=) and explicit atomic memory
+     orders (=release -> acquire=). Never fan out concurrent VM-map mutations
+     (=MADV_DONTNEED= -> XNU =vm_map= exclusive write-lock cliff) or oversubscribe
+     nested actuator stripes (=W_outer * innerStripes <= hostProcs=); overlap
+     Layer =L= GPU execution with a single-writer latest-wins green-thread Actor
+     for Layer =L+1= pre-advise.
+   - *Native Delimited Continuations (=:std/control= / =actor-continuation-lane=)*:
+     Suspend cold-miss or backpressured Actors in O(1) register time via
+     =shift-one-shot-to-control-prompt= (zero tensor copy, zero GPU bubble,
+     protected by =with-commit-barrier=). Zero retired =fiber= nomenclature.
+   - *Lock-Free Concurrency & < 800L Module Ceiling*: Raw =mutex-lock!= on hot
+     inference or scheduling paths is prohibited (use Seqlock, 128B-padded SPSC
+     rings, QSBR epochs, or disjoint-slice Actor fan-out). Every =.ss= file MUST
+     stay under 800 lines.
+3. *Three-Layer Mechanized Formal Closure*: Every L4 protocol or invariant MUST
+   bind a SysML v2 requirement in [[file:../../project.sysml][project.sysml]], a
+   Quint state-machine spec (=dev/proofs/quint/=), a Lean 4 theorem
+   (=dev/proofs/lean/=), and Red-Blue adversarial negative mutants.
+
+** 24.01.20 Authoring Pattern & POO Implementation
+:PROPERTIES:
+:CUSTOM_ID: jd-24-01-20
+:END:
+
+#+name: jd-24-01-src-1
+#+begin_src scheme
+(import (only-in :clan/poo/object .o .ref)
+        (only-in :tao3k/kontinuum/runtime/residency/composable-residency-mesh
+                 ResidencyBoundaryContract.))
+
+(def (verify-epoch-monotonic-transition prev-epoch next-epoch wired-bytes ceiling-bytes)
+  (and (fx> next-epoch prev-epoch)
+       (fx<= wired-bytes ceiling-bytes)
+       (.o bind-these: #f
+           epoch: next-epoch
+           wired-bytes: wired-bytes
+           admitted?: #t)))
+#+end_src
+
+** 24.01.30 Settlement Gate & Adversarial Verification
+:PROPERTIES:
+:CUSTOM_ID: jd-24-01-30
+:END:
+
+Every L4 subsystem settles via =just verify-formal-changed=, =just verify-docs=,
+and adversarial negative-mutant suites exemplified by
+[[file:../../t/yanxu/Docs/org-contract-adversarial-test.ss][org-contract-adversarial-test.ss]].
+

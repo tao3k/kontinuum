@@ -1,0 +1,31 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "std-testing-scenario-suite-fixture-safety",
+  "description": "Adversarial attack claiming a parent-traversal fixture relative path escaped the suite directory without rejection.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "knownDomains": 6,
+        "loadedCount": 0,
+        "faultCount": 0,
+        "pathTraversalObserved": false,
+        "fixtureSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_fixture_relpath_traversal_bypass",
+      "state": {
+        "knownDomains": 6,
+        "loadedCount": 1,
+        "faultCount": 0,
+        "pathTraversalObserved": true,
+        "fixtureSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

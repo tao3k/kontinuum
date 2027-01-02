@@ -1,0 +1,36 @@
+{
+  "name": "kernel-substrate-interface-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/kernel_substrate_interface_safety_spec.qnt",
+  "main": "kernel_substrate_interface_safety_spec",
+  "sources": [
+    "kernel/substrate/interface.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effUnk) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "exports-39-and-lut-corner",
+      "predicate": "exportCount == 39 and tagCount == 6 and not(unknownQuery) and interfaceSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-unk-export-or-tag",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "unk-export-or-tag",
+      "traceFile": "dev/proofs/attacks/kernel-substrate-interface-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

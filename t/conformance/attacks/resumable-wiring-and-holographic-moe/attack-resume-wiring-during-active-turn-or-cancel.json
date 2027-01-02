@@ -1,0 +1,9 @@
+{
+  "expectRejected": true,
+  "states": [
+    { "action": "wiringResume", "hasGguf": true, "activeThreads": 0, "activeTurns": 1, "availRamMb": 12288, "floorRamMb": 8192, "cursorMb": 32, "totalMb": 1465 },
+    { "action": "wiringResume", "hasGguf": false, "activeThreads": 0, "activeTurns": 0, "availRamMb": 12288, "floorRamMb": 8192, "cursorMb": 32, "totalMb": 1465 },
+    { "action": "wiringResume", "hasGguf": true, "activeThreads": 1, "activeTurns": 0, "availRamMb": 12288, "floorRamMb": 8192, "cursorMb": 32, "totalMb": 1465 },
+    { "action": "wiringResume", "hasGguf": true, "activeThreads": 0, "activeTurns": 0, "availRamMb": 8703, "floorRamMb": 8192, "cursorMb": 32, "totalMb": 1465 }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "name": "kernel-profile-overlay-and-digest-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/kernel_profile_overlay_and_digest_safety_spec.qnt",
+  "main": "kernel_profile_overlay_and_digest_safety_spec",
+  "sources": [
+    "profiles/inference/kernel-profile.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (bk < 1 or bk > 3 or sk < -1 or sk > 2 or sr <= 0 or bm < 1 or bm > 1024 or (nextReq0 and not(spec0))) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "kernel-profile-overlay-0ulp-latch-and-digest-corner",
+      "predicate": "backendCode == 2 and stateKind == 2 and maxSramBytes == 49152 and bmWidth == 1024 and requireAudit0Ulp and specAudit0Ulp and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-bad-backend-sram-neg-or-0ulp-downgrade-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "bad-backend-state-kind-out-of-range-or-0ulp-downgrade-bypass",
+      "traceFile": "dev/proofs/attacks/kernel-profile-overlay-and-digest-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

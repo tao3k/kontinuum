@@ -1,0 +1,36 @@
+{
+  "name": "capability-mop-registry-and-override-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/capability_mop_registry_and_override_safety_spec.qnt",
+  "main": "capability_mop_registry_and_override_safety_spec",
+  "sources": [
+    "std/contracts/capability-mop.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeDispatch' = if (rejectedCount < 0) true else unsafeDispatch,",
+    "mutant": "unsafeDispatch' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "registered-materialized-and-scoped-override-corner",
+      "predicate": "invokedCount >= 2 and rejectedCount >= 2 and registered and materialized",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-registered-fallback-or-default-provider-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "registered-fallback-injection-or-unregistered-provider-bypass",
+      "traceFile": "dev/proofs/attacks/capability-mop-registry-and-override-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

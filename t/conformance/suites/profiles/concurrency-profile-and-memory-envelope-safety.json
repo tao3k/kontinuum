@@ -1,0 +1,36 @@
+{
+  "name": "concurrency-profile-and-memory-envelope-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/concurrency_profile_and_memory_envelope_safety_spec.qnt",
+  "main": "concurrency_profile_and_memory_envelope_safety_spec",
+  "sources": [
+    "profiles/inference/concurrency-core.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeDispatch' = if (rejectedCount < 0) true else unsafeDispatch,",
+    "mutant": "unsafeDispatch' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "tight-4g-5g-envelope-and-monotonic-watermark-corner",
+      "predicate": "appliedPatches >= 2 and rejectedCount >= 2 and maxUnifiedMb >= 4096",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-unknown-patch-or-sub-64mb-envelope-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "unknown-patch-slot-or-sub-64mb-envelope-bypass",
+      "traceFile": "dev/proofs/attacks/concurrency-profile-and-memory-envelope-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

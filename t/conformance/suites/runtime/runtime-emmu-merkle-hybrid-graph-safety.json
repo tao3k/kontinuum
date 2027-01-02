@@ -1,0 +1,36 @@
+{
+  "name": "runtime-emmu-merkle-hybrid-graph-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/runtime_emmu_merkle_hybrid_graph_safety_spec.qnt",
+  "main": "runtime_emmu_merkle_hybrid_graph_safety_spec",
+  "sources": [
+    "runtime/emmu-kv/merkle-hybrid-graph.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = (unsafeObserved or false),",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "merkle-lcp-dedup-and-periodic-schedule-corner",
+      "predicate": "lcpBlocks >= 2 and savedBlocks >= 2 and dedupBlocks + savedBlocks == naiveBlocks and contractSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-slot-conservation-or-mode-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "lcp-overflow-or-slot-conservation-breach",
+      "traceFile": "dev/proofs/attacks/runtime-emmu-merkle-hybrid-graph-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

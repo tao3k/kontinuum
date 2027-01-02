@@ -1,0 +1,36 @@
+{
+  "name": "c-abi-parser-bijection-and-unparse-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/c_abi_parser_bijection_and_unparse_safety_spec.qnt",
+  "main": "c_abi_parser_bijection_and_unparse_safety_spec",
+  "sources": [
+    "compiler/abi/c/parser.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (nul or not(art) or not(pol) or sk < 1 or sk > 3 or lc < 0) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "c11-msl-cuda-phase2-roundtrip-corner",
+      "predicate": "sourceKind == 3 and lineConts >= 2 and roundtripOk and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-nul-smuggle-or-failed-artifact-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "embedded-nul-failed-artifact-or-bad-policy-bypass",
+      "traceFile": "dev/proofs/attacks/c-abi-parser-bijection-and-unparse-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

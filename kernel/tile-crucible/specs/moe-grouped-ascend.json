@@ -1,0 +1,44 @@
+{
+  "backend": "ascend-npu",
+  "max-abs-err-budget": 1e-5,
+  "min-non-regression-ratio": 0.98,
+  "min-improvement-ratio": 1.05,
+  "peak-bandwidth-gb-s": 1600.0,
+  "peak-tflops": 400.0,
+  "baseline-config": {
+    "sku": "ascend-910c",
+    "fusion-mode": "unfused",
+    "n-experts": 8,
+    "m-tile": 32
+  },
+  "factor-axes": [
+    {
+      "name": "sku",
+      "domain": ["ascend-910b", "ascend-910c"],
+      "default": "ascend-910c",
+      "kind": "pipeline-sync",
+      "description": "Huawei Ascend NPU target physics (910B vs 910C)"
+    },
+    {
+      "name": "fusion-mode",
+      "domain": ["unfused", "fused"],
+      "default": "unfused",
+      "kind": "fusion",
+      "description": "unfused=2*E separate launches + Mid_gm flush vs fused=single bare-CCE 1 AIC:2 AIV grouped Cube + vrec+NR SwiGLU"
+    },
+    {
+      "name": "n-experts",
+      "domain": [4, 8],
+      "default": 8,
+      "kind": "occupancy",
+      "description": "Active routed experts per MoE wave (4 or 8)"
+    },
+    {
+      "name": "m-tile",
+      "domain": [16, 32],
+      "default": 32,
+      "kind": "tiling",
+      "description": "Token batch tile M per expert group (16 or 32, fractal 16-aligned)"
+    }
+  ]
+}

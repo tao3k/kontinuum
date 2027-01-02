@@ -1,0 +1,33 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "runtime-concurrency-actor-coordination-safety",
+  "description": "Adversarial attack claiming a zero chunk size, invalid worker count, or closed work-stealing pool was admitted by actor-coordination.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "workers": 4,
+        "totalItems": 64,
+        "chunkSize": 4,
+        "coldNoveltyRegime": false,
+        "closedPoolAdmitted": false,
+        "contractSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_zero_chunk_or_closed_pool_admit",
+      "state": {
+        "workers": 0,
+        "totalItems": 64,
+        "chunkSize": 0,
+        "coldNoveltyRegime": true,
+        "closedPoolAdmitted": true,
+        "contractSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

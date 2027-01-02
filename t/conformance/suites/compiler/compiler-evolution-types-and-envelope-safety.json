@@ -1,0 +1,36 @@
+{
+  "name": "compiler-evolution-types-and-envelope-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/compiler_evolution_types_and_envelope_safety_spec.qnt",
+  "main": "compiler_evolution_types_and_envelope_safety_spec",
+  "sources": [
+    "compiler/evolution/types.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (nm < 0 or nm > 1 or vt < 0 or kt < 0 or ti < 0 or ti > 3 or ri < 0 or ri > 4 or rc < 0) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "marlin-and-fact-corner",
+      "predicate": "numericMode == 1 and validTime == 42 and tierIdx == 3 and routeIdx == 4 and recalledCount >= 2 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 400,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-bad-mode-or-route",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "bad-mode-or-route",
+      "traceFile": "dev/proofs/attacks/compiler-evolution-types-and-envelope-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

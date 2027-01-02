@@ -1,0 +1,36 @@
+{
+  "name": "runtime-oopp-prefill-parallel-coalesce-zerospill-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/runtime_oopp_prefill_parallel_coalesce_zerospill_safety_spec.qnt",
+  "main": "runtime_oopp_prefill_parallel_coalesce_zerospill_safety_spec",
+  "sources": [
+    "runtime/oopp-prefill/parallel-coalesce-zerospill.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = (unsafeObserved or false),",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "zerospill-64-align-sram-and-ceiling-corner",
+      "predicate": "plansAdmitted >= 3 and kAlignMod64 == 0 and tileSramBytes <= 16384 and ooppKeepBps >= 2500 and contractSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-unaligned-k-or-headroom-breach",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "unaligned-k-or-headroom-breach-bypass",
+      "traceFile": "dev/proofs/attacks/runtime-oopp-prefill-parallel-coalesce-zerospill-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

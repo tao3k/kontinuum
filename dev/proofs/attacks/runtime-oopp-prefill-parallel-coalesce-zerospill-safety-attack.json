@@ -1,0 +1,31 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "runtime-oopp-prefill-parallel-coalesce-zerospill-safety",
+  "description": "Adversarial attack claiming an unaligned K dimension or sub-floor OOPP ratio bypassed the zero-spill paired tile coalescer.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "plansAdmitted": 0,
+        "kAlignMod64": 0,
+        "tileSramBytes": 16384,
+        "ooppKeepBps": 5000,
+        "contractSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_unaligned_k_or_subfloor_oopp",
+      "state": {
+        "plansAdmitted": 1,
+        "kAlignMod64": 17,
+        "tileSramBytes": 32768,
+        "ooppKeepBps": 1200,
+        "contractSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

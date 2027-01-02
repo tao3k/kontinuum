@@ -4,8 +4,11 @@
 
 (import (only-in :clan/poo/object .def .o)
         "types.ss"
+        "objects.ss"
         (prefix-in "objects.ss" impl.))
-(export TileSchedule)
+(export TileSchedule
+        (import: "types.ss")
+        (import: "objects.ss"))
 
 (.def TileSchedule
   identity: 'tile-schedule
@@ -13,6 +16,8 @@
           kontinuum.layer.kernel
           kontinuum.cap.persistent-kernel
           kontinuum.cap.composable-schedule-dsl
+          kontinuum.cap.pareto-tile-engine
+          kontinuum.cap.csr-dag-analyzer
           kontinuum.assurance.batch-invariant)
   core:
   (.o admissions: (.o)
@@ -42,4 +47,5 @@
           verify-schedule-legality: impl.verify-schedule-legality
           solve-joint-schedule: impl.solve-joint-schedule
           lower-schedule-to-metal-plan: impl.lower-schedule-to-metal-plan))
-  features: (.o))
+  features: '(pareto-tile-engine
+              csr-dag-analyzer))

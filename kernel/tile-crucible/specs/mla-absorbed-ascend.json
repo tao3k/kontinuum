@@ -1,0 +1,44 @@
+{
+  "backend": "ascend-npu",
+  "max-abs-err-budget": 1e-5,
+  "min-non-regression-ratio": 0.98,
+  "min-improvement-ratio": 1.05,
+  "peak-bandwidth-gb-s": 1600.0,
+  "peak-tflops": 400.0,
+  "baseline-config": {
+    "sku": "ascend-910c",
+    "fusion-mode": "unfused",
+    "q-tile": 32,
+    "d-full-kv": 256
+  },
+  "factor-axes": [
+    {
+      "name": "sku",
+      "domain": ["ascend-910b", "ascend-910c"],
+      "default": "ascend-910c",
+      "kind": "pipeline-sync",
+      "description": "Huawei Ascend NPU target physics (910B vs 910C)"
+    },
+    {
+      "name": "fusion-mode",
+      "domain": ["unfused", "fused"],
+      "default": "unfused",
+      "kind": "fusion",
+      "description": "unfused=expand C_kv->K_full in HBM (6 launches) vs fused=bilinear weight-absorbed latent 1 AIC:2 AIV super-wave (1 launch)"
+    },
+    {
+      "name": "q-tile",
+      "domain": [16, 32],
+      "default": 32,
+      "kind": "tiling",
+      "description": "Query tile height M on AIC Cube (16 or 32, fractal 16-aligned)"
+    },
+    {
+      "name": "d-full-kv",
+      "domain": [128, 256],
+      "default": 256,
+      "kind": "memory-caching",
+      "description": "Expanded full-KV head width compared against d_latent=64 (2x or 4x latent compression)"
+    }
+  ]
+}

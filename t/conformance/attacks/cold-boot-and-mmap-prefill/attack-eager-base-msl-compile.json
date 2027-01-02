@@ -1,0 +1,12 @@
+{
+  "attackName": "eager-base-msl-compile",
+  "targetBadState": "EagerBaseMslCompileOnBoot(73948B)",
+  "steps": [
+    {
+      "action": "attemptEagerBaseMslCompile",
+      "srcBytes": 73948,
+      "requestedLazySlice": false,
+      "checkMetalSource": true
+    }
+  ]
+}

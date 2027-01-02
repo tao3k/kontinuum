@@ -1,0 +1,36 @@
+{
+  "name": "nodecode-value-and-path-refutation-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/nodecode_value_and_path_refutation_safety_spec.qnt",
+  "main": "nodecode_value_and_path_refutation_safety_spec",
+  "sources": [
+    "std/algorithms/nodecode-value-refutation-policy.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (vc == 0 and (not(effSnd) or not(effPos) or not(mat))) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "ten-million-linear-and-tool-coupled-counterexample-rejected-corner",
+      "predicate": "roadId == 2 and corpusToks == 10000000 and not(engineDomainAgnostic) and trieJointRisk == 300 and mimoUnionExperts == 48 and verdictCode == 1 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 400,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-unsound-or-negative-jvca-path-admission",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 400,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "admit-10m-linear-residency-breach-and-engine-tool-coupling",
+      "traceFile": "dev/proofs/attacks/nodecode-value-and-path-refutation-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

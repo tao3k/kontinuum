@@ -1,0 +1,17 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "coherent-serving-lease-governor",
+  "kind": "optimization-refinement",
+  "property": "naive-coherent-lease-serves-dirty-slot-cone-and-wipes-warm-epoch-on-resource-edit",
+  "leanTheorem": "Kontinuum.StdAlgorithmsGovernorSlabAndPipelineConvergence.coherent_lease_naive_resource_wipe_and_dirty_serve_refuted",
+  "witness": {
+    "reqConeMask": 0,
+    "slotConeMask": 4,
+    "dirtyMask": 4,
+    "compileWorldEpoch": 1,
+    "curWorldEpoch": 2,
+    "nextGdnLimit": 4
+  },
+  "expected": "dirty slot cone and stale compile epoch fail closed while resource-only GDN update preserves policy-epoch",
+  "actual": "naive governor checks only req-cone-mask (leaking dirty slot) and wipes warm policy-epoch on GDN update"
+}

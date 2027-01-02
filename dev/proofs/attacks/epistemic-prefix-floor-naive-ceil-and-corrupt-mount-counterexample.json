@@ -1,0 +1,32 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "epistemic-prefix-floor-tiered-disk",
+  "kind": "optimization-refinement",
+  "property": "naive-midblock-ceil-and-corrupt-disk-fence-preserve-envelope-and-zero-trust",
+  "witness": {
+    "indexedNkv": 128,
+    "validPrefixFloor": 75,
+    "pos0": 96,
+    "prefixEp": 1,
+    "writeEp": 2,
+    "compEp": 1,
+    "expectedRecurBufs": 48
+  },
+  "expected": {
+    "safeBlocks": 2,
+    "action": "incr-range",
+    "startBlk": 2,
+    "endBlk": 3,
+    "corruptFenceAdmitted": false,
+    "gdnMissingRecurAdmitted": false
+  },
+  "actual": {
+    "naiveCeilSafeBlocks": 3,
+    "naiveAction": "noop",
+    "naiveCorruptAdmitted": true
+  },
+  "provenance": {
+    "leanModule": "Kontinuum.InferenceContextSystem.PrefixFloorAndDiskTierSlab",
+    "leanTheorem": "epistemic_prefix_floor_naive_ceil_and_corrupt_mount_refuted"
+  }
+}

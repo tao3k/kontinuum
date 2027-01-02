@@ -1,0 +1,12 @@
+{
+  "profile-id": "deepseek-v3-mtp-spec",
+  "max-w": 4,
+  "default-window": 4,
+  "max-window": 4,
+  "w-candidates": [
+    2,
+    4
+  ],
+  "max-verify-rows": 64,
+  "moe-unique-expert-cap": 32
+}

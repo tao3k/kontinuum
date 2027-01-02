@@ -1,0 +1,31 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "reasoning-lineage-nonlinear-coupling-governor-safety",
+  "description": "Adversarial attack claiming a stale axiom ban leaked after premise retraction or a domain-aliased scale bypassed auditing.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "axiomVersion": 1,
+        "rehabilitatedCount": 0,
+        "staleBanLeaks": 0,
+        "domainAliasBypass": false,
+        "contractSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_stale_ban_leak_or_domain_alias_bypass",
+      "state": {
+        "axiomVersion": 2,
+        "rehabilitatedCount": 0,
+        "staleBanLeaks": 1,
+        "domainAliasBypass": true,
+        "contractSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

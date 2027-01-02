@@ -1,0 +1,45 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "json-proto-codec-contract-safety",
+  "name": "unknown-slot-or-untyped-list-bypass",
+  "depth": 3,
+  "initial": {
+    "workers": 4,
+    "regimeCode": 1,
+    "temperatureMilli": 700,
+    "extendedSlots": 3,
+    "invalidDecodeViolations": 0
+  },
+  "steps": [
+    {
+      "action": "compose_override_8",
+      "state": {
+        "workers": 8,
+        "regimeCode": 2,
+        "temperatureMilli": 1000,
+        "extendedSlots": 3,
+        "invalidDecodeViolations": 0
+      }
+    },
+    {
+      "action": "extend_contract_slot",
+      "state": {
+        "workers": 8,
+        "regimeCode": 2,
+        "temperatureMilli": 1000,
+        "extendedSlots": 4,
+        "invalidDecodeViolations": 0
+      }
+    },
+    {
+      "action": "buggy_admit_unknown_slot_and_nonfinite_real",
+      "state": {
+        "workers": 8,
+        "regimeCode": 9,
+        "temperatureMilli": -1,
+        "extendedSlots": 4,
+        "invalidDecodeViolations": 1
+      }
+    }
+  ]
+}

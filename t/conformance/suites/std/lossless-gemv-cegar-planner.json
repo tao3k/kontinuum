@@ -1,0 +1,34 @@
+{
+  "name": "lossless-gemv-cegar-planner",
+  "extends": [
+    "native-gxtest",
+    "dom-opt",
+    "dom-bound",
+    "witness-replay"
+  ],
+  "main": "coal_amx_cegar_serving_spec",
+  "sources": [
+    "std/algorithms/lossless-gemv-cegar-planner.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/algorithms/lossless-gemv-cegar-planner-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "coal-amx-cegar-wave-and-regime-corner",
+      "predicate": "curB >= 16 and cegarContConsumed and cegarPrefixRecomp == 0",
+      "mode": "reach",
+      "maxSamples": 800,
+      "maxSteps": 30
+    },
+    {
+      "name": "coal-amx-cegar-master-safety",
+      "predicate": "allInvariants"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "lossless-gemv-naive-uncoalesced-and-full-tail-counterexample"
+    }
+  ]
+}

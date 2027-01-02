@@ -1,0 +1,36 @@
+{
+  "name": "certified-mimo-splitk-plan",
+  "extends": [
+    "native-gxtest",
+    "ics-spec",
+    "dom-alg",
+    "counterexample-replay"
+  ],
+  "main": "ics_splitk_collective_certified_super32_spec",
+  "sources": [
+    "runtime/wavefront/certified-mimo-splitk-plan.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Runtime/certified-mimo-splitk-plan-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "splitk-collective-certified-super32-corner",
+      "predicate": "midSplitCount >= 1 and totalPartials >= 2 and anchorOmissionViolations == 0 and scratchSlotOverflows == 0",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "splitk-collective-certified-super32-master-safety",
+      "predicate": "invAll",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "certified-mimo-splitk-naive-short-and-unbounded-splits"
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "alignment_key": "general.alignment",
+  "default_alignment": 32,
+  "block_prefix": "blk.",
+  "ple_substring": "per_layer_token_embd",
+  "expert_substrings": ["exps", "experts"],
+  "shared_expert_exclude": "shexp",
+  "role_gate_up_substring": "gate_up_exps",
+  "role_gate_substring": "gate_exps",
+  "role_up_substring": "up_exps",
+  "role_down_substring": "down_exps",
+  "router_suffix": "ffn_gate_inp.weight",
+  "shared_gate_suffixes": ["ffn_gate_shexp.weight", "ffn_gate.weight"],
+  "shared_up_suffixes": ["ffn_up_shexp.weight", "ffn_up.weight"],
+  "shared_down_suffixes": ["ffn_down_shexp.weight", "ffn_down.weight"],
+  "token_embd_name": "token_embd.weight",
+  "lm_head_name": "output.weight"
+}

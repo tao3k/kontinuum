@@ -1,0 +1,25 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "vocabSize": 64,
+        "rootTok": 5,
+        "proposedSteps": 1,
+        "seedBounded": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_nan_seed_or_oob_tok",
+      "state": {
+        "vocabSize": 64,
+        "rootTok": 99,
+        "proposedSteps": 0,
+        "seedBounded": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

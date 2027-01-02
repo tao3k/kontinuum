@@ -1,0 +1,96 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 26.01 Modular Coding Style Governance & Per-ORG Style Registry
+#+PROPERTY: header-args :eval never-export
+#+PROPERTY: ARTIFACT_CLASS contrib-guide
+
+* 26.01 Modular Coding Style Governance & Per-ORG Style Registry :contrib:guide:sdd:
+:PROPERTIES:
+:ID: kont-contrib-26-01-coding-style
+:CUSTOM_ID: jd-26-01
+:JD_AREA: 20-29
+:JD_ID: 26.01
+:ARTIFACT_KIND: contrib-guide
+:PROPERTY_SCHEMA: kontinuum.sdd.contrib-guide.v1
+:CONTRACT_REF: kontinuum.contrib-guide.v1
+:SDD_KIND: guide
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: governance
+:ABSTRACTION_LEVEL: scheme-engine
+:POO_CONTRACT: kernel/s-tile-lang/interface.ss::STileLang.
+:SETTLEMENT_FIXTURE: t/yanxu/Docs/org-contract-adversarial-test.ss
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:END:
+
+:RELATIONS:
+- UPSTREAM_INDEX :: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+- PEER_CONTRIB_GUIDE :: [[file:24.01-pure-scheme-subsystems-and-formal-closure.org::#jd-24-01-10][24.01.10 Pure-Scheme Subsystems Boundary]]
+- ORG_STYLE_VYZO :: [[file:coding-style/26.02-mighty-gerbils-vyzo-gerbil-scheme.org::#jd-26-02-10][26.02.10 mighty-gerbils (Vyzo) Gerbil Scheme Style]]
+- POO_CONTRACT :: [[file:../../kernel/s-tile-lang/interface.ss::STileLang.][STileLang.]]
+- SETTLEMENT_GATE :: [[file:../../t/yanxu/Docs/org-contract-adversarial-test.ss::org-contract-adversarial-test][org-contract-adversarial-test]]
+:END:
+
+Johnny.Decimal =26.01= establishes a modular, provenance-backed coding-style
+registry under =docs/20-29-contributing/coding-style/=. Each authoritative
+external or internal organization (=ORG=) receives its own dedicated Org-SDD
+module (=26.NN-<org>-<domain>.org=) rather than mixing unrelated language or
+maintainer conventions into a single ad-hoc style guide.
+
+** 26.01.10 Abstraction Boundary & Provenance Contract
+:PROPERTIES:
+:CUSTOM_ID: jd-26-01-10
+:END:
+
+#+begin_invariant
+Coding-style rules SHALL NEVER be invented from memory or generic folklore:
+1. *Primary-Source Provenance*: Every ORG style module under
+   =docs/20-29-contributing/coding-style/= MUST cite concrete primary source
+   files (repository URL, branch/commit, and exact file paths) directly audited
+   before authoring the record.
+2. *Per-ORG Modularity*: One ORG style record per file (=26.NN-<org>-<domain>.org=),
+   strictly =<= 600= lines, carrying full Johnny.Decimal (=:JD_AREA: 20-29=,
+   =:JD_ID: 26.NN=) and =kontinuum.contrib-guide.v1= contract metadata.
+3. *Module Size Ceiling*: Production =.ss= modules MUST remain strictly under
+   =800= lines (never crossing =1,000= lines); split along cohesive domain
+   boundaries before adding new responsibilities.
+#+end_invariant
+
+** 26.01.20 Registered Per-ORG Style Modules & Authoring Pattern
+:PROPERTIES:
+:CUSTOM_ID: jd-26-01-20
+:END:
+
+| JD ID | Organization (ORG) | Domain / Language | Primary Source Provenance | Module |
+|-------+--------------------+-------------------+---------------------------+--------|
+| =26.02= | =mighty-gerbils= (Vyzo) | Gerbil Scheme (Racket-influenced) | =git.cons.io/mighty-gerbils/gernel= (=compiler/lower.ss=) | [[file:coding-style/26.02-mighty-gerbils-vyzo-gerbil-scheme.org][26.02-mighty-gerbils-vyzo-gerbil-scheme.org]] |
+
+When onboarding a new ORG style record (=26.NN=):
+1. Inspect primary source files directly from that ORG's canonical repository.
+2. Extract only verifiable idioms, structural boundaries, and concrete
+   before/after code patterns into =docs/20-29-contributing/coding-style/26.NN-<org>-<domain>.org=.
+3. Register the new module in =26.01='s =:RELATIONS:= drawer and table above,
+   then verify all Org contracts and links.
+
+#+name: jd-26-01-src-1
+#+begin_src scheme
+;; Canonical flat internal-def + match + bracket-literal module structure
+;; (grounded in 26.02 mighty-gerbils/gernel style):
+(def (resolve-style-record (entries : List) (org : :symbol))
+  (def (matches? entry)
+    (match entry
+      ([id (? (cut eq? <> org)) path] path)
+      (else #f)))
+  (ormap matches? entries))
+#+end_src
+
+** 26.01.30 Settlement Gate & Verification
+:PROPERTIES:
+:CUSTOM_ID: jd-26-01-30
+:END:
+
+Every coding-style registry update MUST pass the fail-closed Org-SDD and
+Johnny.Decimal contract verifier in
+[[file:../../t/yanxu/Docs/org-contract-adversarial-test.ss][org-contract-adversarial-test.ss]]
+and maintain zero broken links across =docs/=.

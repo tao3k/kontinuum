@@ -1,0 +1,33 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "server-wire-http-framing-safety",
+  "description": "Adversarial attack claiming a Transfer-Encoding smuggling request or active connection over maxConns=64 bypassed framing admission.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "maxHeaderBytes": 16384,
+        "maxBodyBytes": 1048576,
+        "maxConns": 64,
+        "activeConns": 0,
+        "smuggleOrCapBreachObserved": false,
+        "framingSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_transfer_encoding_smuggle_or_conn_cap_breach",
+      "state": {
+        "maxHeaderBytes": 16384,
+        "maxBodyBytes": 1048576,
+        "maxConns": 64,
+        "activeConns": 65,
+        "smuggleOrCapBreachObserved": true,
+        "framingSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "name": "profiles-inference-openjev-compact-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/profiles_inference_openjev_compact_safety_spec.qnt",
+  "main": "profiles_inference_openjev_compact_safety_spec",
+  "sources": [
+    "profiles/inference/openjev-compact.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (nopt < 2 or nopt > 20 or d < 16 or d > 4096 or d % 16 != 0 or (effQc == 2 and not(q2Ok))) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "q2t-brier-and-cache-corner",
+      "predicate": "quantCode == 2 and brierDeltaMilli == 15 and maxBrierDeltaMilli == 15 and q2tAdmitted and numOptions == 20 and dim == 512 and not(optionPersistKv) and earlyExitLayer == 20 and nLayers == 32 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-bad-brier-or-dim",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "bad-brier-or-dim",
+      "traceFile": "dev/proofs/attacks/profiles-inference-openjev-compact-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

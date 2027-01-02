@@ -1,0 +1,14 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "simd-kernels",
+  "kind": "theoretical-bound",
+  "property": "naive-f32-inflation-matches-prepacked-q8-simd-tile-bytes",
+  "witness": {
+    "rows": 2,
+    "cols": 64,
+    "expectedQ8Bytes": 144,
+    "expectedF32Bytes": 512
+  },
+  "expected": "naive F32 activation storage matches or beats prepacked 36B-per-32-elem Q8 SIMD tile footprint",
+  "actual": "simd-q8-prepack-bytes packs 2x64 activations in 144 bytes strictly below 512-byte F32 inflation while simd-gemm-q4-prepacked-range! matches exact quantized dot products"
+}

@@ -1,0 +1,36 @@
+{
+  "name": "tile-crucible-wave-boundary-and-drift-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/tile_crucible_wave_boundary_and_drift_safety_spec.qnt",
+  "main": "tile_crucible_wave_boundary_and_drift_safety_spec",
+  "sources": [
+    "kernel/tile-crucible/wave-boundary.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (newDrift > 20 or newRisk > 105) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "shannon-boundary-cut-and-epistemic-knee-corner",
+      "predicate": "edgeCount >= 3 and fusedEdges >= 1 and migrationEdges >= 1 and mConeEffectiveRows >= 16 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-nan-spoofed-bool-or-silent-cross-tier-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "nan-timing-spoofed-marlin-bool-or-silent-cross-tier-bypass",
+      "traceFile": "dev/proofs/attacks/tile-crucible-wave-boundary-and-drift-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

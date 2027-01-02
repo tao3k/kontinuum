@@ -1,0 +1,36 @@
+{
+  "name": "runtime-epistemic-attention-six-law-routing-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/runtime_epistemic_attention_six_law_routing_safety_spec.qnt",
+  "main": "runtime_epistemic_attention_six_law_routing_safety_spec",
+  "sources": [
+    "runtime/epistemic-attention/six-law-routing.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = (unsafeObserved or false),",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "six-law-strict-track-bounds-and-maxwell-roi-corner",
+      "predicate": "routedDispatches >= 3 and strictLockViolations == 0 and oobBlockHits == 0 and maxwellDeficitHits == 0 and contractSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-oob-blocklist-or-maxwell-deficit",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "oob-blocklist-or-maxwell-deficit-bypass",
+      "traceFile": "dev/proofs/attacks/runtime-epistemic-attention-six-law-routing-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

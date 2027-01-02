@@ -1,0 +1,29 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "numericMode": 1,
+        "validTime": 10,
+        "knowledgeTime": 5,
+        "tierIdx": 0,
+        "routeIdx": 0,
+        "recalledCount": 1,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_invalid_numeric_mode_neg_bitemporal_or_bogus_route",
+      "state": {
+        "numericMode": 9,
+        "validTime": -5,
+        "knowledgeTime": -1,
+        "tierIdx": 99,
+        "routeIdx": 99,
+        "recalledCount": -3,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

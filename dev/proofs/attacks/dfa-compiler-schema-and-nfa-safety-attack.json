@@ -1,0 +1,35 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "dfa-compiler-schema-and-nfa-safety",
+  "name": "empty-enum-negative-length-or-oob-byte-range-bypass",
+  "depth": 2,
+  "initial": {
+    "compiledCount": 1,
+    "rejectedCount": 0,
+    "lastDepth": 0,
+    "lastStateCount": 8,
+    "unsafeCompile": false
+  },
+  "steps": [
+    {
+      "action": "compileValidSchema",
+      "state": {
+        "compiledCount": 2,
+        "rejectedCount": 0,
+        "lastDepth": 2,
+        "lastStateCount": 16,
+        "unsafeCompile": false
+      }
+    },
+    {
+      "action": "buggy_admit_empty_enum_negative_bound_or_oob_byte_range",
+      "state": {
+        "compiledCount": 3,
+        "rejectedCount": 0,
+        "lastDepth": 13,
+        "lastStateCount": 0,
+        "unsafeCompile": true
+      }
+    }
+  ]
+}

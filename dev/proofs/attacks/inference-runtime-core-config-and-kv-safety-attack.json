@@ -1,0 +1,27 @@
+{
+  "format": "leanpoo.attack-trace.v1",
+  "target": "inference-runtime-core-config-and-kv-safety",
+  "attack": "dup-patch-reserved-ssm-overflow-or-unknown-dtype-bypass",
+  "states": [
+    {
+      "generation": 1,
+      "poolSlots": 16,
+      "reservedActive": 4,
+      "spineCap": 12,
+      "requirePoo": true,
+      "requireAudit0Ulp": true,
+      "ssmStateF32": true,
+      "unsafeObserved": false
+    },
+    {
+      "generation": -1,
+      "poolSlots": 10,
+      "reservedActive": 4,
+      "spineCap": 10,
+      "requirePoo": false,
+      "requireAudit0Ulp": true,
+      "ssmStateF32": false,
+      "unsafeObserved": true
+    }
+  ]
+}

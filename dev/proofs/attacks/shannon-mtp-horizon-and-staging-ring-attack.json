@@ -1,0 +1,45 @@
+{
+  "schema": "kontinuum.attack-catalog.v1",
+  "campaign": "SMH-1",
+  "title": "Shannon Adaptive MTP Horizon & Disjoint-Tensor Tier-2 Staging Ring Safety",
+  "lean_proof": "dev/proofs/lean/ShannonEntropyBpat/ShannonMtpHorizonAndStagingRingLaw.lean",
+  "quint_spec": "dev/proofs/quint/shannon-entropy-bpat/shannon_mtp_horizon_and_staging_ring_spec.qnt",
+  "attacks": [
+    {
+      "id": "SMH1-ATK-1",
+      "name": "fixed-w1-mtp-cap-starvation",
+      "description": "Mainstream fixed W=1 (B=2) MTP cap starves low-entropy code/JSON waves (p_bp=8000, delta_bp=2800) that strictly gain Renewal-Reward throughput at B=3..4.",
+      "expected_guard": "shannon-mtp-adaptive-verify-width expands monotonically to B=4 when p_bp=8000, delta_bp=2800, hwCap=4, maxRollout=3."
+    },
+    {
+      "id": "SMH1-ATK-2",
+      "name": "blind-fixed-w3-prose-over-speculation",
+      "description": "Mainstream blind fixed W=3 drafting inflates Over-RAM cold-expert union on high-entropy prose (p_bp=2500, delta_bp=4000).",
+      "expected_guard": "shannon-mtp-adaptive-verify-width contracts to B=1 whenever p_bp <= delta_bp."
+    },
+    {
+      "id": "SMH1-ATK-3",
+      "name": "overram-fast-exit-64wave-fluke-lockout",
+      "description": "Using legacy non-split OverramFastExit policy (min-obs=2, min-backoff=64) when Split-Ind batch 1-CB is ready causes 2-wave bimodal flukes to lock out +22% faster MTP for 64 waves.",
+      "expected_guard": "overram-mtp-roi-policy-kind selects OverramMtpSpeculativeRoiPolicy (min-obs=4, min-backoff=16) when split-ind-batch-ready? is #t."
+    },
+    {
+      "id": "SMH1-ATK-4",
+      "name": "single-cold-expert-sync-madvise-serialization",
+      "description": "Gating async MADV_DONTNEED decoupling on cnt >= 2 forces single-miss decode layers (cnt=1) onto synchronous MADV_DONTNEED and serial 1-core 3-tensor copies.",
+      "expected_guard": "actor-staging-decouple-evict? admits cnt >= 1 and actor-staging-3tensor-fanout dispatches 3 disjoint (gate, up, down) Actor tasks while preserving CE-8 <= 1 when copy-evict=#t."
+    },
+    {
+      "id": "SMH1-ATK-5",
+      "name": "tier2-staging-ring-war-race-or-pin-clobber",
+      "description": "Overwriting an in-flight GPU slot (slot_gpu_ep > completed_ep) or a slot pinned by another expert in the same wave corrupts Metal compute inputs.",
+      "expected_guard": "staging-ring-write-slot-safe? strictly requires (not pinned?) and (slot-gpu-ep <= completed-ep) with 0 extra wired bytes."
+    },
+    {
+      "id": "SMH1-ATK-6",
+      "name": "syntactic-roofline-uniform-byte-fallacy",
+      "description": "Syntactic Roofline treats every token as paying identical cold weight bytes regardless of conditional entropy or Tier-2 staging ring residency.",
+      "expected_guard": "Shannon adaptive horizon + 0-extra-RAM Tier-2 ring hits decouple effective bytes/token from raw model size."
+    }
+  ]
+}

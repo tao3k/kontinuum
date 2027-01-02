@@ -1,0 +1,36 @@
+{
+  "name": "runtime-emmu-idwr-scheme-contracts-mesh-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/runtime_emmu_idwr_scheme_contracts_mesh_safety_spec.qnt",
+  "main": "runtime_emmu_idwr_scheme_contracts_mesh_safety_spec",
+  "sources": [
+    "runtime/emmu-kv/idwr-scheme-contracts-mesh.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = (unsafeObserved or false),",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "contracts-37-admit-reject-corner",
+      "predicate": "contractCount == 37 and admittedCount >= 1 and rejectedCount >= 1 and not(invalidInputAcceptedObserved) and meshSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-invalid-contract-accept",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "invalid-contract-or-short-vector-bypass",
+      "traceFile": "dev/proofs/attacks/runtime-emmu-idwr-scheme-contracts-mesh-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

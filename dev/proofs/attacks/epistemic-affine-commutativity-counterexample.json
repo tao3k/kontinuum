@@ -1,0 +1,21 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "kind": "algebraic-law",
+  "property": "right-affine-operator-composition-is-commutative",
+  "module": "EpistemicStateAlgebraSafety",
+  "theorem": "epistemic_affine_commutativity_refuted_constructively",
+  "witness": {
+    "scaleA": 2,
+    "shiftA": 3,
+    "scaleB": 3,
+    "shiftB": 1
+  },
+  "expected": {
+    "shiftAB": 10,
+    "shiftBA": 10
+  },
+  "actual": {
+    "shiftAB": 10,
+    "shiftBA": 5
+  }
+}

@@ -1,0 +1,80 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 51.01 Pure-Scheme Control Plane, Dual-Layer POO/MOP & Unified Tile-IR Decisions
+#+PROPERTY: ARTIFACT_CLASS adr
+#+PROPERTY: header-args :eval never-export
+
+* 51.01 Pure-Scheme Control Plane, Dual-Layer POO/MOP & Unified Tile-IR Decisions :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0005
+:CUSTOM_ID: jd-51-01
+:JD_AREA: 50-59
+:JD_ID: 51.01
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: compiler
+:SDD_PARENT: [[id:kont-rfc-0001][RFC-0001 Kontinuum Pure-Scheme Native Inference Engine]]
+:SYSML_PACKAGE: KontinuumSingleHostLockFreePoolGqaKvRopeProtocols
+:FORMAL_SCOPE: algebraic-lean
+:LEAN_PROOF: dev/proofs/lean/ShannonBoundaryCapacityAndAntiHackingSafety.lean
+:IMPL_INTERFACE: kernel/tile-crucible/interface.ss::TileCrucible
+:END:
+
+:RELATIONS:
+- UPSTREAM_RFC :: [[id:kont-rfc-0001][RFC-0001 Kontinuum Pure-Scheme Native Inference Engine]]
+- SETTLED_SPEC_SECTION :: [[file:../30-39-architecture/31.01-six-layer-pure-scheme-and-poo-mop-foundation.org::#jd-31-01-10][31.01.10 Six-Layer Pure-Scheme Foundation]]
+- CODE_CONTRACT :: [[file:../../kernel/tile-crucible/interface.ss::TileCrucible][TileCrucible]]
+- LEAN_THEOREM :: [[file:../../dev/proofs/lean/ShannonBoundaryCapacityAndAntiHackingSafety.lean][ShannonBoundaryCapacityAndAntiHackingSafety.lean]]
+:END:
+
+** 51.01.10 Context & Architectural Thesis
+:PROPERTIES:
+:CUSTOM_ID: jd-51-01-10
+:END:
+
+#+begin_invariant
+Kontinuum selects native Gerbil Scheme (:clan/poo/object prototypes + typed v0.19 MOP + single-source Scheme Tile-IR) over Rust/Python sidecars or external TileLang toolchains, eliminating cross-language FFI marshaling and v1/v2 compatibility shims.
+#+end_invariant
+
+Distills and settles 32 historical ADR records into a single binding domain decision record while excising chronological construction diaries and obsolete prototype links.
+
+** 51.01.20 Binding Decision & Subsystem Protocol
+:PROPERTIES:
+:CUSTOM_ID: jd-51-01-20
+:END:
+
+- Authoritative Code Anchor: [[file:../../kernel/tile-crucible/interface.ss::TileCrucible][kernel/tile-crucible/interface.ss::TileCrucible]]
+- Governed SysML v2 Packages (2): =KontinuumSingleHostLockFreePoolGqaKvRopeProtocols=, =SingleNodeLowmemEnergyStillSlab=
+
+** 51.01.30 Requirements & Scenarios
+:PROPERTIES:
+:CUSTOM_ID: jd-51-01-30
+:END:
+
+*** Requirement: Binding Domain Decision Invariant (51.01)
+All code, profile, and proof changes within domain =51.01= SHALL uphold the constitutional invariant above and pass fail-closed FunFlow verification.
+
+**** Scenario: Regression or Boundary Violation Attempt in Domain 51.01
+- WHEN a change introduces a forbidden dependency, unsealed mutation, or dead contract anchor in =51.01=
+- THEN =just verify-docs= and mechanized formal suites SHALL reject the change fail-closed.
+
+** 51.01.40 Verification & Formal Evidence
+:PROPERTIES:
+:CUSTOM_ID: jd-51-01-40
+:END:
+
+- Primary Lean 4 Proof: [[file:../../dev/proofs/lean/ShannonBoundaryCapacityAndAntiHackingSafety.lean][ShannonBoundaryCapacityAndAntiHackingSafety.lean]]
+- [[file:../../dev/proofs/README.org][README.org]]
+- [[file:../../dev/proofs/lean/ContinuationKV.lean][ContinuationKV.lean]]
+- [[file:../../dev/proofs/lean/LayerSliceContinuationSafety.lean][LayerSliceContinuationSafety.lean]]
+- [[file:../../dev/proofs/lean/SingleNodeLowmemEnergyStillSlabSafety.lean][SingleNodeLowmemEnergyStillSlabSafety.lean]]
+- [[file:../../dev/proofs/lean/StagedWireCodecAndAutoSealSafety.lean][StagedWireCodecAndAutoSealSafety.lean]]
+- [[file:../../dev/proofs/quint/engine-plugin-dispatch/engine_plugin_dispatch.qnt][engine_plugin_dispatch.qnt]]
+- [[file:../../dev/proofs/quint/engine-plugin-dispatch/engine_plugin_dispatch_adversarial.qnt][engine_plugin_dispatch_adversarial.qnt]]
+- [[file:../../dev/proofs/quint/layer-slice-continuation-yield/layer_slice_continuation_yield.qnt][layer_slice_continuation_yield.qnt]]
+- [[file:../../dev/proofs/quint/layer-slice-continuation-yield/layer_slice_continuation_yield_adversarial.qnt][layer_slice_continuation_yield_adversarial.qnt]]
+- [[file:../../dev/proofs/quint/tile-task-effect-safety/tile_task_effect_safety.qnt][tile_task_effect_safety.qnt]]

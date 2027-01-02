@@ -1,0 +1,36 @@
+{
+  "name": "profiles-config-types-and-domain-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/profiles_config_types_and_domain_safety_spec.qnt",
+  "main": "profiles_config_types_and_domain_safety_spec",
+  "sources": [
+    "profiles/config/types.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (kc < 0 or kc > 2 or ver <= 0 or sa or ahr or not(cid)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "domain-kind-and-alias-corner",
+      "predicate": "kindCode == 0 and schemaVersion == 3 and not(selfAlias) and not(aliasHitsRetired) and concreteId and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-self-alias-or-retired-hit",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "self-alias-or-retired-hit",
+      "traceFile": "dev/proofs/attacks/profiles-config-types-and-domain-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

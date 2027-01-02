@@ -1,0 +1,36 @@
+{
+  "name": "contract-decoder-dependent-rollback-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/contract_decoder_dependent_rollback_safety_spec.qnt",
+  "main": "contract_decoder_dependent_rollback_safety_spec",
+  "sources": [
+    "compiler/contract-decoder/funcs.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (nextCols <= 0 or nextLimit > maxLimit) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "dependent-sql-json-ts-rollback-corner",
+      "predicate": "selectCols >= 2 and queryLimit >= 50 and rollbacks >= 2 and liveBlocks == 0 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-empty-select-or-unknown-stmt-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "empty-select-negative-invoice-or-unknown-stmt-bypass",
+      "traceFile": "dev/proofs/attacks/contract-decoder-dependent-rollback-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

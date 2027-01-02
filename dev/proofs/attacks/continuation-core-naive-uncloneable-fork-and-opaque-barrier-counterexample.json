@@ -1,0 +1,15 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "continuation-core",
+  "kind": "optimization-refinement",
+  "property": "naive-multishot-fork-skips-linear-clone-and-opaque-barrier",
+  "witness": {
+    "sseFlushed": 12,
+    "toolCommitFloor": 20,
+    "badCutPos": 15,
+    "requiredQuorum": 2,
+    "dupIssuer": 7
+  },
+  "expected": "naive continuation fork clones uncloneable linear resources, rewinds below unified barrier floor, and counts duplicate quorum issuers",
+  "actual": "live clone-continuation-resources! fails closed with continuation-clone-error, rewind-cut-admitted? rejects cutPos < 20, and calm-quorum-reached? rejects duplicate issuer [7,7] for quorum 2"
+}

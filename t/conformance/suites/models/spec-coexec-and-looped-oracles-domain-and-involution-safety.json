@@ -1,0 +1,36 @@
+{
+  "name": "spec-coexec-and-looped-oracles-domain-and-involution-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/spec_coexec_and_looped_oracles_domain_and_involution_safety_spec.qnt",
+  "main": "spec_coexec_and_looped_oracles_domain_and_involution_safety_spec",
+  "sources": [
+    "models/oracles/spec-and-looped-oracles.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (blk <= 0 or w <= 0 or h <= 0 or btpb <= 0 or pos < 0) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "spec-coexec-fwht-looped-cd-and-unsat-corner",
+      "predicate": "fwhtBlock == 8 and fwhtWidth == 16 and hiddenDim == 16 and tpb == 16 and curPos == 16 and unsatFlag and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-non-pow2-fwht-zero-hidden-or-zero-tpb-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "non-pow2-fwht-zero-hidden-or-zero-tpb-bypass",
+      "traceFile": "dev/proofs/attacks/spec-coexec-and-looped-oracles-domain-and-involution-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

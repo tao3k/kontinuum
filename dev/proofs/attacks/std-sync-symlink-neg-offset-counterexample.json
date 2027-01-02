@@ -1,0 +1,28 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "std-epistemic-sync-governor",
+  "kind": "theoretical-bound",
+  "property": "naive-std-sync-admits-symlink-oversize-and-negative-vm-offset-budget",
+  "leanTheorem": "Kontinuum.StdEpistemicSync.std_sync_symlink_and_neg_bounds_refuted_constructively",
+  "witness": {
+    "oversizeBytes": 2097152,
+    "maxPackBytes": 1048576,
+    "negFileOffset": -4096,
+    "slotBytes": 4096,
+    "shardLen": 65536,
+    "negBudget": -1024,
+    "stripes": 64
+  },
+  "expected": {
+    "symlinkReadAdmitted": false,
+    "oversizeReadAdmitted": false,
+    "symlinkWriteAdmitted": false,
+    "negOffsetAdmitted": false,
+    "negBudgetAdmitted": false
+  },
+  "actual": {
+    "naiveSymlinkReadAdmitted": true,
+    "naiveNegOffsetAdmitted": true,
+    "naiveNegBudgetAdmitted": true
+  }
+}

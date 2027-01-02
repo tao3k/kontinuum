@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "server-wire-route-contract-safety",
+  "description": "Adversarial trace attempting path-traversal segment admission or malformed generate request envelope",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "admittedRouteCount": 5,
+        "travOrBadEnvelopeAdmitted": false,
+        "routeContractSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_trav_or_bad_envelope",
+      "state": {
+        "admittedRouteCount": 5,
+        "travOrBadEnvelopeAdmitted": true,
+        "routeContractSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "epoch": 1,
+        "registered": false,
+        "registrySize": 0,
+        "stageHandleValid": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_arbitrary_struct_bypass_or_read_leak",
+      "state": {
+        "epoch": 0,
+        "registered": false,
+        "registrySize": 5,
+        "stageHandleValid": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,37 @@
+{
+  "name": "epistemic-dyadic-tiered-uma",
+  "extends": [
+    "native-gxtest",
+    "dom-opt",
+    "dom-alg",
+    "counterexample-replay"
+  ],
+  "spec": "dev/proofs/quint/inference-context-system/ics_zero_recompile_dyadic_tiered_uma_spec.qnt",
+  "main": "ics_zero_recompile_dyadic_tiered_uma_spec",
+  "sources": [
+    "reasoning/temporal-causality/epistemic-dyadic-tiered-uma-policy.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Reasoning/epistemic-dyadic-tiered-uma-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "dyadic-prefill-and-uma-slab-corner",
+      "predicate": "dyadicPrefillWaves >= 1 and arm1BeyondSwaHops >= 1",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "dyadic-tiered-uma-master-safety",
+      "predicate": "invAll",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "epistemic-dyadic-uma-naive-unchunked-and-active-evict"
+    }
+  ]
+}

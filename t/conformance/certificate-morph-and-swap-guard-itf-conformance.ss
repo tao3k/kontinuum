@@ -1,0 +1,248 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Executable ITF Conformance & Declarative Attack Replay Oracle for
+;;; `certificate-morph-and-swap-guard`.
+
+(import (only-in :std/encoding/json/util read-json json->alist)
+        :std/misc/ports
+        :tao3k/kontinuum/std/algorithms/certificate-morph-and-swap-guard-policy)
+
+(include "itf-harness.ss")
+
+(def (jbool x) (eq? x #t))
+
+(def (%read-json-file path)
+  (call-with-input-file path read-json))
+
+(def (%assert-eq! ctx got want)
+  (unless (equal? got want)
+    (error (string-append "CONFORMANCE-MISMATCH: " ctx) got want)))
+
+(def (%check-morph ctx cur flr dw fresh? h mg wg we wd)
+  (let-values (((g e d) (certificate-morph-next-rank cur flr dw fresh? h mg)))
+    (%assert-eq! (string-append ctx "-gov") g wg)
+    (%assert-eq! (string-append ctx "-eff") e we)
+    (%assert-eq! (string-append ctx "-dw")  d wd)))
+
+(def (%verify-ssot-edge-laws!)
+  ;; 1. Immediate 0-wave snap-back to ZeroUlpExact on stale/negative/spike/low-margin
+  (%check-morph "stale"      0 0 5 #f 100  2000 2 2 0)
+  (%check-morph "neg-h"      0 0 5 #t -1   2000 2 2 0)
+  (%check-morph "spike-3501" 1 0 5 #t 3501 2000 2 2 0)
+  (%check-morph "low-margin" 1 0 5 #t 100   249 2 2 0)
+  ;; Boundary values that do NOT trigger snap-back
+  (%check-morph "margin-250" 2 1 2 #t 750   250 1 1 0)
+  (%check-morph "h-3500-hyst" 2 0 3 #t 3500 500 2 2 0)
+  ;; Mid-entropy (1000 < h <= 3500): tighten 0 -> 1 immediately; relax 2 -> 1 only with hyst & dwell >= 2
+  (%check-morph "mid-tight"    0 0 4 #t 1001 500 1 1 0)
+  (%check-morph "mid-dwell-0"  2 0 0 #t 3250 500 2 2 1)
+  (%check-morph "mid-dwell-1"  2 0 1 #t 3250 500 2 2 2)
+  (%check-morph "mid-relax"    2 0 2 #t 3250 500 1 1 0)
+  (%check-morph "mid-no-hyst"  2 0 5 #t 3251 500 2 2 0)
+  (%check-morph "mid-hold-1"   1 0 3 #t 2000 500 1 1 0)
+  ;; Low-entropy (0 <= h <= 1000): step-by-step relaxation with hyst (<= 750) & dwell >= 2
+  (%check-morph "lo-dwell-0"   2 0 0 #t 750  500 2 2 1)
+  (%check-morph "lo-dwell-1"   2 0 1 #t 750  500 2 2 2)
+  (%check-morph "lo-relax-2-1" 2 0 2 #t 750  500 1 1 0)
+  (%check-morph "lo-relax-1-0" 1 0 2 #t 750  500 0 0 0)
+  (%check-morph "lo-no-hyst"   2 0 5 #t 751  500 2 2 0)
+  (%check-morph "lo-hold-0"    0 0 2 #t 100  500 0 0 3)
+  (%check-morph "lo-zero-h"    1 0 2 #t 0    250 0 0 0)
+  ;; Immutable caller floor & rank/dwell clamping
+  (%check-morph "floor-pin-2"  2 2 5 #t 100 2000 1 2 0)
+  (%check-morph "floor-pin-1"  1 1 5 #t 100 2000 0 1 0)
+  (%check-morph "clamp-hi-cur" 9 0 2 #t 750 1000 1 1 0)
+  (%check-morph "clamp-lo-cur" -3 -1 -4 #t 100 1000 0 0 1)
+  (%check-morph "clamp-hi-flr" 1 9 2 #t 100 1000 0 2 0)
+
+  ;; 2. Dual-accelerator parity
+  (%assert-eq! "sync-both-ok"    (certificate-morph-sync-pair? 1 1 1 #t #t) #t)
+  (%assert-eq! "sync-cs32-only"  (certificate-morph-sync-pair? 1 1 2 #t #f) #t)
+  (%assert-eq! "sync-holo-only"  (certificate-morph-sync-pair? 1 2 1 #f #t) #t)
+  (%assert-eq! "sync-none"       (certificate-morph-sync-pair? 1 0 2 #f #f) #t)
+  (%assert-eq! "sync-cs32-drift" (certificate-morph-sync-pair? 2 1 2 #t #t) #f)
+  (%assert-eq! "sync-holo-drift" (certificate-morph-sync-pair? 2 2 1 #t #t) #f)
+
+  ;; 3. Swap-pressure arena & wiring admission guards
+  (%assert-eq! "arena-ok"       (swap-guard-admit-arena-pack? 10592 2400 8192 4095 0) #t)
+  (%assert-eq! "arena-zero-est" (swap-guard-admit-arena-pack? 16384 0    8192 0    0) #f)
+  (%assert-eq! "arena-low-ram"  (swap-guard-admit-arena-pack? 10591 2400 8192 0    0) #f)
+  (%assert-eq! "arena-pres-1"   (swap-guard-admit-arena-pack? 16384 2400 8192 0    1) #f)
+  (%assert-eq! "arena-swap-hit" (swap-guard-admit-arena-pack? 16384 2400 8192 4096 0) #f)
+
+  (%assert-eq! "wire-ok-p0"     (swap-guard-admit-wiring? 8192  8192 8000 0) #t)
+  (%assert-eq! "wire-ok-p1"     (swap-guard-admit-wiring? 8192  8192 6143 1) #t)
+  (%assert-eq! "wire-low-ram"   (swap-guard-admit-wiring? 8191  8192 0    0) #f)
+  (%assert-eq! "wire-p1-swap"   (swap-guard-admit-wiring? 16384 8192 6144 1) #f)
+  (%assert-eq! "wire-p2-crit"   (swap-guard-admit-wiring? 16384 8192 0    2) #f)
+
+  ;; 4. Sound Trace-JIT hit commit decision
+  (%assert-eq! "tjit-tree-hit"  (trace-jit-stage-commit-decision #t #t #t #f) #t)
+  (%assert-eq! "tjit-tree-miss" (trace-jit-stage-commit-decision #t #t #f #t) #f)
+  (%assert-eq! "tjit-lin-hit"   (trace-jit-stage-commit-decision #t #f #f #t) #t)
+  (%assert-eq! "tjit-lin-miss"  (trace-jit-stage-commit-decision #t #f #t #f) #f)
+  (%assert-eq! "tjit-no-peek"   (trace-jit-stage-commit-decision #f #t #t #t) #f))
+
+(def (%verify-step! step-idx st)
+  (let* ((flr  (jint (jref st "floorRank")))
+         (gov  (jint (jref st "govRank")))
+         (eff  (jint (jref st "effRank")))
+         (dw   (jint (jref st "calmDwell")))
+         (cs?  (jbool (jref st "cs32Attached")))
+         (ho?  (jbool (jref st "holoAttached")))
+         (csr  (jint (jref st "cs32Rank")))
+         (hor  (jint (jref st "holoRank")))
+         (wir? (jbool (jref st "wiringActive")))
+         (aus? (jbool (jref st "arenaPackedUnderSwap")))
+         (swp  (jint (jref st "swapUsedMb")))
+         (prs  (jint (jref st "pressureLevel")))
+         (av   (jint (jref st "availRamMb")))
+         (rec  (jint (jref st "tjitHitsRecorded")))
+         (com  (jint (jref st "tjitPeekCommits"))))
+    (%assert-eq! (string-append "step-" (number->string step-idx) "-floor")
+                 (and (>= eff flr) (>= eff gov) (>= dw 0)) #t)
+    (%assert-eq! (string-append "step-" (number->string step-idx) "-parity")
+                 (certificate-morph-sync-pair? eff csr hor cs? ho?) #t)
+    (%assert-eq! (string-append "step-" (number->string step-idx) "-wire")
+                 (or (not wir?) (swap-guard-admit-wiring? av 8192 swp prs)) #t)
+    (%assert-eq! (string-append "step-" (number->string step-idx) "-arena-swap")
+                 (not aus?) #t)
+    (%assert-eq! (string-append "step-" (number->string step-idx) "-tjit")
+                 (= rec com) #t)))
+
+(def (%verify-itf-file! path)
+  (%verify-ssot-edge-laws!)
+  (let* ((doc (json->alist (%read-json-file path)))
+         (states (jref doc "states")))
+    (unless (and (list? states) (pair? states))
+      (error "ITF trace missing states" path))
+    (let lp ((xs states) (idx 0))
+      (when (pair? xs)
+        (%verify-step! idx (car xs))
+        (lp (cdr xs) (+ idx 1))))))
+
+(def (%replay-attack! trace-path)
+  (%verify-ssot-edge-laws!)
+  (let* ((doc (json->alist (%read-json-file trace-path)))
+         (expect-rej (jbool (jref doc "expectRejected")))
+         (states (jref doc "states"))
+         (rejected? #f))
+    (for-each
+      (lambda (s)
+        (let ((act (jref s "action")))
+          (cond
+            ((equal? act "morphRejectRelaxOnSpikeOrLowMargin")
+             (let-values (((_g eff _d) (certificate-morph-next-rank
+                                         (jint (jref s "curRank"))
+                                         (jint (jref s "floorRank"))
+                                         (jint (jref s "calmDwell"))
+                                         (jbool (jref s "fresh"))
+                                         (jint (jref s "hMbits"))
+                                         (jint (jref s "marginMilli")))))
+               (when (= eff +cert-rank-zero-ulp+) (set! rejected? #t))))
+            ((equal? act "morphRejectFloorWeakening")
+             (let-values (((_g eff _d) (certificate-morph-next-rank
+                                         (jint (jref s "curRank"))
+                                         (jint (jref s "floorRank"))
+                                         (jint (jref s "calmDwell"))
+                                         (jbool (jref s "fresh"))
+                                         (jint (jref s "hMbits"))
+                                         (jint (jref s "marginMilli")))))
+               (when (>= eff (jint (jref s "floorRank"))) (set! rejected? #t))))
+            ((equal? act "swapGuardArenaAdmit")
+             (unless (swap-guard-admit-arena-pack?
+                       (jint (jref s "availRamMb"))
+                       (jint (jref s "estPackMb"))
+                       (jint (jref s "floorRamMb"))
+                       (jint (jref s "swapUsedMb"))
+                       (jint (jref s "pressureLevel")))
+               (set! rejected? #t)))
+            ((equal? act "swapGuardWiringAdmit")
+             (unless (swap-guard-admit-wiring?
+                       (jint (jref s "availRamMb"))
+                       (jint (jref s "floorRamMb"))
+                       (jint (jref s "swapUsedMb"))
+                       (jint (jref s "pressureLevel")))
+               (set! rejected? #t)))
+            ((equal? act "syncPairCheck")
+             (unless (certificate-morph-sync-pair?
+                       (jint (jref s "effRank"))
+                       (jint (jref s "cs32Rank"))
+                       (jint (jref s "holoRank"))
+                       (jbool (jref s "cs32Attached"))
+                       (jbool (jref s "holoAttached")))
+               (set! rejected? #t)))
+            ((equal? act "tjitCommitCheck")
+             (unless (trace-jit-stage-commit-decision
+                       (jbool (jref s "peekHit"))
+                       (jbool (jref s "useTree"))
+                       (jbool (jref s "treeGrew"))
+                       (jbool (jref s "linearUsed")))
+               (set! rejected? #t)))
+            ((equal? act "safeMorphSequence")
+             (let-values (((g e d) (certificate-morph-next-rank
+                                     (jint (jref s "curRank"))
+                                     (jint (jref s "floorRank"))
+                                     (jint (jref s "calmDwell"))
+                                     (jbool (jref s "fresh"))
+                                     (jint (jref s "hMbits"))
+                                     (jint (jref s "marginMilli")))))
+               (unless (and (= g (jint (jref s "expectGov")))
+                            (= e (jint (jref s "expectEff")))
+                            (= d (jint (jref s "expectDwell"))))
+                 (set! rejected? #t))))
+            ((equal? act "safeSyncPair")
+             (unless (certificate-morph-sync-pair?
+                       (jint (jref s "effRank"))
+                       (jint (jref s "cs32Rank"))
+                       (jint (jref s "holoRank"))
+                       (jbool (jref s "cs32Attached"))
+                       (jbool (jref s "holoAttached")))
+               (set! rejected? #t)))
+            ((equal? act "safeSwapGuardArena")
+             (unless (swap-guard-admit-arena-pack?
+                       (jint (jref s "availRamMb"))
+                       (jint (jref s "estPackMb"))
+                       (jint (jref s "floorRamMb"))
+                       (jint (jref s "swapUsedMb"))
+                       (jint (jref s "pressureLevel")))
+               (set! rejected? #t)))
+            ((equal? act "safeSwapGuardWiring")
+             (unless (swap-guard-admit-wiring?
+                       (jint (jref s "availRamMb"))
+                       (jint (jref s "floorRamMb"))
+                       (jint (jref s "swapUsedMb"))
+                       (jint (jref s "pressureLevel")))
+               (set! rejected? #t)))
+            ((equal? act "safeTjitCommit")
+             (unless (trace-jit-stage-commit-decision
+                       (jbool (jref s "peekHit"))
+                       (jbool (jref s "useTree"))
+                       (jbool (jref s "treeGrew"))
+                       (jbool (jref s "linearUsed")))
+               (set! rejected? #t)))
+            (else
+             (error "Unknown attack replay action" act)))))
+      states)
+    (cond
+      ((and expect-rej rejected?)
+       (error "ATTACK-REJECTED: expected attack rejected cleanly" trace-path))
+      ((and expect-rej (not rejected?))
+       (error "ATTACK-REPLAY-FAILED: expected attack to be rejected" trace-path))
+      ((and (not expect-rej) rejected?)
+       (error "ATTACK-REPLAY-FAILED: defensive trace unexpectedly rejected" trace-path))
+      (else
+       (displayln "ATTACK-REPLAY-OK: defensive trace accepted (" trace-path ")")))))
+
+(def (main . args)
+  (cond
+    ((and (pair? args) (equal? (car args) "--replay-attack") (pair? (cdr args)))
+     (%replay-attack! (cadr args)))
+    ((pair? args)
+     (for-each %verify-itf-file! args)
+     (displayln "ITF-CONFORMANCE-OK: " (length args) " trace(s) verified"))
+    (else
+     (%verify-ssot-edge-laws!)
+     (displayln "SSOT-SELF-TEST-OK"))))

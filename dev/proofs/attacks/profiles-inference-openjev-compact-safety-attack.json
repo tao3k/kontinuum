@@ -1,0 +1,35 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "quantCode": 0,
+        "brierDeltaMilli": 0,
+        "maxBrierDeltaMilli": 15,
+        "q2tAdmitted": true,
+        "numOptions": 12,
+        "dim": 256,
+        "optionPersistKv": false,
+        "earlyExitLayer": 20,
+        "nLayers": 32,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_q2t_brier_violation_and_unaligned_dim",
+      "state": {
+        "quantCode": 2,
+        "brierDeltaMilli": 25,
+        "maxBrierDeltaMilli": 15,
+        "q2tAdmitted": false,
+        "numOptions": 24,
+        "dim": 13,
+        "optionPersistKv": true,
+        "earlyExitLayer": 40,
+        "nLayers": 32,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

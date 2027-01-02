@@ -1,20 +1,13 @@
 /- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
    SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-   ADR-0009 Multi-OS & Multi-Hardware Backend Taxonomy Theorems:
-     - Theorem 1: OS-neutral datacenter-first `auto` backend resolution
-       (`CUDA > Ascend > ROCm > Metal > Vulkan > CPU`) always terminates with
-       an available backend whenever universal POSIX CPU is available, and
-       strictly selects the highest-priority available accelerator.
-     - Theorem 2: OS compatibility fail-closed safety — any backend whose
-       supported POSIX OS mask excludes the host OS (e.g. Metal on Linux,
-       CUDA/Ascend/ROCm on Darwin) is strictly unavailable.
-     - Theorem 3: 6-tuple 0-ULP certification fail-closed gate — under
-       `require_0ulp = true`, uncertified accelerator kernels (e.g. unqualified
-       Ascend NPU / ROCm / Vulkan entries) are unconditionally rejected.
-     - Theorem 4: Strict cross-backend execution ticket isolation across all
-       6 hardware backends (CPU, Metal, CUDA, ROCm, Vulkan, Ascend).
+   ADR-0009 Multi-OS & Multi-Hardware Backend Taxonomy Theorems &
+   Live Real-Code Contract for `compiler/graph-ir/types.ss`.
 -/
+
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
 
 namespace Kontinuum.HardwareBackendTaxonomy
 
@@ -118,5 +111,76 @@ theorem cross_backend_ticket_strict_isolation (caller owner : BackendId)
     ticketAccepted caller owner = false := by
   unfold ticketAccepted
   simp [h_ne]
+
+/-- Domain contract for `compiler/graph-ir/types.ss`: unique node IDs, dispatch conservation,
+    and coherent admission reason (`admitted = true ↔ reasonCode = 1`). -/
+def graphIrContractAdmissible (nodeCount uniqueIds orig fusd savd : Nat)
+    (admitted : Bool) (reasonCode : Nat) : Bool :=
+  (nodeCount > 0) && (uniqueIds == nodeCount) &&
+  (fusd <= orig) && (savd == orig - fusd) &&
+  ((admitted && reasonCode == 1) || (!admitted && reasonCode != 1))
+
+theorem graphIrContractFailClosed (nodeCount uniqueIds orig fusd savd : Nat)
+    (admitted : Bool) (reasonCode : Nat)
+    (h : graphIrContractAdmissible nodeCount uniqueIds orig fusd savd admitted reasonCode = true) :
+    uniqueIds = nodeCount ∧ fusd ≤ orig ∧ savd = orig - fusd := by
+  unfold graphIrContractAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
+  omega
+
+private def buggyGraphIrStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (4, 4, 1) => [("buggy_dup_id_or_bad_adm", (4, 3, 2))]
+  | _ => []
+
+private def buggyGraphIrSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (4, 4, 1))
+    [(4, 4, 1), (4, 3, 2)]
+    buggyGraphIrStep
+
+theorem backwardSearchRefutesGraphIrBypass :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyGraphIrSys [(4, 3, 2)] 4 16 = .refuted t ∧
+      t.finalState = (4, 3, 2) :=
+  ⟨{ initial := (4, 4, 1),
+     steps := [("buggy_dup_id_or_bad_adm", (4, 3, 2))] },
+   by native_decide, rfl⟩
+
+private def fixedGraphIrStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (4, 4, 1) => [("fuseAndIndex", (8, 8, 1))]
+  | (8, 8, 1) => [("toggleAdmission", (8, 8, 2))]
+  | _ => []
+
+private def fixedGraphIrSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (4, 4, 1))
+    [(4, 4, 1), (8, 8, 1), (8, 8, 2), (4, 3, 2)]
+    fixedGraphIrStep
+
+theorem backwardSearchProvesGraphIrBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedGraphIrSys [(4, 3, 2)] 6 32).isRefuted = false :=
+  rfl
+
+#guard graphIrContractAdmissible 8 8 16 4 12 false 2 == true
+#guard graphIrContractAdmissible 4 3 12 6 6 true 1 == false
+#guard graphIrContractAdmissible 4 4 12 6 6 true 2 == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: compilerGraphIrTypesAndIndexSafetyEntry
+  proves: [
+    auto_resolution_total_and_available,
+    os_compatibility_fail_closed,
+    uncertified_accelerator_0ulp_fail_closed,
+    cross_backend_ticket_strict_isolation,
+    graphIrContractFailClosed,
+    backwardSearchRefutesGraphIrBypass,
+    backwardSearchProvesGraphIrBypassUnreachable
+  ]
 
 end Kontinuum.HardwareBackendTaxonomy

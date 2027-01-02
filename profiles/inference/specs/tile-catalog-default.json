@@ -1,0 +1,14 @@
+{
+  "profile-id": "tile-catalog-default",
+  "target-platform-id": "macos-apple-pro",
+  "max-sram-ceiling-bytes": 32768,
+  "catalog-bundle-dir": "",
+  "coalesced-narrow-factor": 1.0,
+  "zero-shift-factor": 1.0,
+  "fp32-epilogue-factor": 1.0,
+  "drift-threshold-bps": 11500,
+  "auto-persist-cadence-promotions": true,
+  "require-bundle-digest-seal": true,
+  "turn-pin-catalog-snapshot": true,
+  "zero-hot-path-eval": true
+}

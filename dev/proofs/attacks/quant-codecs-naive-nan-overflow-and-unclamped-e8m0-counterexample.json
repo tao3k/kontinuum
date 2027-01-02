@@ -1,0 +1,15 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "quant-codecs",
+  "kind": "optimization-refinement",
+  "property": "naive-fp8-overflow-nan-and-unclamped-e8m0-preserve-finite-quantization",
+  "leanTheorem": "Kontinuum.DtypeTraitsAndQuantFanoutSafety.quant_codecs_naive_nan_overflow_and_unclamped_exponent_refuted",
+  "witness": {
+    "fp8OverflowInput": 500,
+    "fp8MaxFiniteCode": 126,
+    "fp8NanCode": 127,
+    "mxfp4RawExp": 130,
+    "mxfp4MaxBiasedCode": 252,
+    "mxfp4NanSentinel": 255
+  }
+}

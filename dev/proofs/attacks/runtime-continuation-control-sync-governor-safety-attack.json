@@ -1,0 +1,31 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "runtime-continuation-control-sync-governor-safety",
+  "description": "Adversarial attack claiming COW cache overflowed capacity or regressed epoch using a raw mutex.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "epochMax": 1,
+        "cowEntries": 0,
+        "cowCap": 4,
+        "rawMutexCount": 0,
+        "contractSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_cow_overflow_or_raw_mutex",
+      "state": {
+        "epochMax": 0,
+        "cowEntries": 5,
+        "cowCap": 4,
+        "rawMutexCount": 1,
+        "contractSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

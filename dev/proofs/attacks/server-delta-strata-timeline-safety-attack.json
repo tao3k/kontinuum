@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "routeAdmitted": true,
+        "timelineReady": true,
+        "fieldsValid": true,
+        "pathSafe": true,
+        "statusCode": 200,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_dotdot_or_no_tl",
+      "state": {
+        "routeAdmitted": true,
+        "timelineReady": false,
+        "fieldsValid": false,
+        "pathSafe": false,
+        "statusCode": 503,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

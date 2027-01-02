@@ -1,0 +1,36 @@
+{
+  "name": "std-types-core-geometry-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/std_types_core_geometry_safety_spec.qnt",
+  "main": "std_types_core_geometry_safety_spec",
+  "sources": [
+    "std/types/types.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = (unsafeObserved or false),",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "dtypes-16-prec-3-geometry-corner",
+      "predicate": "dtypeCount == 16 and precisionCount == 3 and validChecks >= 1 and rejectedChecks >= 1 and not(overflowOrOverlapObserved) and typesSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-span-overflow-or-range-overlap",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "span-overflow-or-range-overlap-admit",
+      "traceFile": "dev/proofs/attacks/std-types-core-geometry-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

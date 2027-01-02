@@ -1,0 +1,49 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "spec-policy-profile-and-ring-safety",
+  "name": "zero-ring-budget-or-invalid-prior-bypass",
+  "depth": 3,
+  "initial": {
+    "maxW": 63,
+    "strideLow": 4,
+    "strideHigh": 8,
+    "ringMaxMib": 512,
+    "ckpts": 8,
+    "unsafeAdmit": false
+  },
+  "steps": [
+    {
+      "action": "admitPolicy",
+      "state": {
+        "maxW": 15,
+        "strideLow": 2,
+        "strideHigh": 4,
+        "ringMaxMib": 256,
+        "ckpts": 4,
+        "unsafeAdmit": false
+      }
+    },
+    {
+      "action": "rejectZeroRingOrOverBudget",
+      "state": {
+        "maxW": 15,
+        "strideLow": 2,
+        "strideHigh": 4,
+        "ringMaxMib": 256,
+        "ckpts": 4,
+        "unsafeAdmit": false
+      }
+    },
+    {
+      "action": "buggy_admit_zero_ssm_ring_budget_with_active_slot",
+      "state": {
+        "maxW": 63,
+        "strideLow": 1,
+        "strideHigh": 1,
+        "ringMaxMib": 0,
+        "ckpts": 63,
+        "unsafeAdmit": true
+      }
+    }
+  ]
+}

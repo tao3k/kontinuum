@@ -1,0 +1,29 @@
+{
+  "format": "leanpoo.attack-trace.v1",
+  "target": "frontier-tiered-and-cuda-oracle-contract-safety",
+  "attack": "negative-kv-len-sign-cancelled-gdn-or-zero-mask-audit-bypass",
+  "states": [
+    {
+      "kvLen": 16,
+      "prefixLen": 2,
+      "releasedTrailing": 1,
+      "totalAllocated": 3,
+      "dK": 64,
+      "dV": 64,
+      "gdnQ8Allowed": true,
+      "req0Ulp": false,
+      "unsafeObserved": false
+    },
+    {
+      "kvLen": -5,
+      "prefixLen": 3,
+      "releasedTrailing": 0,
+      "totalAllocated": 5,
+      "dK": -32,
+      "dV": -32,
+      "gdnQ8Allowed": true,
+      "req0Ulp": true,
+      "unsafeObserved": true
+    }
+  ]
+}

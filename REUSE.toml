@@ -12,6 +12,7 @@ path = [
   "**/*.json",
   "**/*.lock",
   "**/*.txt",
+  "**/lean-toolchain",
 ]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 tao3k team and Contributors"

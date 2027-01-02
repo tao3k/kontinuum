@@ -1,0 +1,36 @@
+{
+  "name": "epistemic-annihilation-config-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/epistemic_annihilation_config_safety_spec.qnt",
+  "main": "epistemic_annihilation_config_safety_spec",
+  "sources": [
+    "profiles/config/epistemic-annihilation.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeAdmits'       = if (cutoff < 18020) unsafeAdmits + 1 else unsafeAdmits,",
+    "mutant": "unsafeAdmits'       = unsafeAdmits + 1,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "four-dimensional-enabled-envelope-corner",
+      "predicate": "super32Enabled and super32CutoffMilli == 24000 and cpsSramBytes == 65536 and mimoMaxStreams == 32 and quotientPolicy == Q_STRICT_ALNUM and traceJitKAnon == 8 and unsafeAdmits == 0",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-unsafe-annihilation-config-admission",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "below-floor-cutoff-or-disabled-0ulp-guard",
+      "traceFile": "dev/proofs/attacks/epistemic-annihilation-config-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "campaign": "SG-5..SG-7",
+  "title": "Adaptive KV-Cache Self-Synthesizing POO Grammar, Multi-Field Speculative Collapse, and Zero-Recompute Open-Span Tail Retention",
+  "lean_proof": "dev/proofs/lean/ShannonEntropyBpat/ShannonAdaptiveKvGrammarAndMultiFieldCollapseLaw.lean",
+  "quint_spec": "dev/proofs/quint/shannon-entropy-bpat/shannon_adaptive_kv_grammar_and_multi_field_collapse_spec.qnt",
+  "attacks": [
+    {
+      "id": "SG5-ATK-1",
+      "name": "hard-forcing-auto-synthesized-kv-grammar-corrupts-diverging-turn",
+      "description": "Auto-synthesized KV grammar on an unschema'd request must NEVER run with hard-r1? = #t; hard-forcing causes >0 ULP corruption when Turn 3 diverges from the observed template.",
+      "theorem": "sg_5c_counterexample_hard_forcing_unschemad_corrupts_output"
+    },
+    {
+      "id": "SG5-ATK-2",
+      "name": "one-shot-kv-grammar-synthesis-compile-waste",
+      "description": "One-shot unschema'd JSON output (seen == 1) must be rejected by the two-hit ROI gate so zero LALR compile overhead is paid on non-repeating turns.",
+      "theorem": "sg_5a_one_shot_never_synthesizes"
+    },
+    {
+      "id": "SG5-ATK-3",
+      "name": "multi-field-speculation-on-recurrent-gdn-unsafe-kv-rewind",
+      "description": "Multi-field speculative verification relies on exact O(1) KV rewind on mismatch and must be strictly disallowed on recurrent GDN models.",
+      "theorem": "sg_6a_counterexample_recurrent_multi_field_unsafe"
+    },
+    {
+      "id": "SG5-ATK-4",
+      "name": "multi-field-speculation-exceeding-b16-coal-union-cap",
+      "description": "Multi-field speculative batches > 16 fall off the coalesced BoundedKl indirect wave-union ceiling and must be strictly bounded to B <= 16.",
+      "theorem": "sg_6a_counterexample_over_16_falls_off_coal"
+    },
+    {
+      "id": "SG5-ATK-5",
+      "name": "single-field-per-pass-syntactic-roofline-refuted",
+      "description": "Evaluating F >= 2 low-entropy closed-set structural fields in 1 coalesced B <= 16 wave strictly dominates 1-field-per-pass execution (1 < F passes).",
+      "theorem": "sg_6a_single_field_roofline_refuted"
+    },
+    {
+      "id": "SG5-ATK-6",
+      "name": "open-span-tail-retention-rewind-bounds-and-prefill-savings",
+      "description": "Retaining m matched already-verified post-delimiter tokens keeps KV rewind strictly within [posBefore, posAfter] and strictly reduces remaining forced-key prefill tokens.",
+      "theorem": "sg_6b_rewind_target_strictly_in_bounds"
+    }
+  ]
+}

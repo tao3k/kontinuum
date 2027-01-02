@@ -1,0 +1,36 @@
+{
+  "name": "inference-runtime-core-config-and-kv-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/inference_runtime_core_config_and_kv_safety_spec.qnt",
+  "main": "inference_runtime_core_config_and_kv_safety_spec",
+  "sources": [
+    "profiles/inference/runtime-core.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (not(requirePoo) or nextCap > nextPool or (nextPool >= nextRes and nextCap > nextPool - nextRes) or (next0Ulp and not(nextF32))) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "runtime-core-band5-f32-and-spine-cap-corner",
+      "predicate": "generation >= 3 and poolSlots >= 12 and requireAudit0Ulp and ssmStateF32 and spineCap <= poolSlots - reservedActive and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-dup-patch-reserved-overflow-or-0ulp-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "dup-patch-reserved-ssm-overflow-or-unknown-dtype-bypass",
+      "traceFile": "dev/proofs/attacks/inference-runtime-core-config-and-kv-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

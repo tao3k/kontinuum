@@ -1,0 +1,16 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "epistemic-multi-stratum-composition",
+  "kind": "optimization-refinement",
+  "property": "naive-raw-kv-concat-and-stale-cone-match-law25-policy",
+  "witness": {
+    "spineTokens": 32,
+    "stratumOneTokens": 64,
+    "stratumTwoTokens": 48,
+    "naiveRawKvConcat": true,
+    "staleEpoch": 6,
+    "expectedEpoch": 7
+  },
+  "expected": "naive blind raw KV concatenation and stale-epoch exact cone reuse match multi-stratum composition policy",
+  "actual": "multi-stratum-evaluate-stitch-plan returns reject-fail-closed for naive-raw-kv-concat and stale epoch while shared-prefix-plus-delta-suffix reuses 96 prefix tokens with zero phase or GDN splice error"
+}

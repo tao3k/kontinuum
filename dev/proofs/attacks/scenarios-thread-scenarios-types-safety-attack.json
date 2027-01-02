@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "scenarios-thread-scenarios-types-safety",
+  "description": "Adversarial trace attempting forged zero-leak claim or conservation-violating report admission",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "reportSchemaCount": 4,
+        "leakLieOrBadCountAdmitted": false,
+        "threadScenariosTypesSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_leak_lie_or_bad_cnt",
+      "state": {
+        "reportSchemaCount": 4,
+        "leakLieOrBadCountAdmitted": true,
+        "threadScenariosTypesSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "name": "reasoning-evolution-epistemic-dsl-self-evolution-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/reasoning_evolution_epistemic_dsl_self_evolution_safety_spec.qnt",
+  "main": "reasoning_evolution_epistemic_dsl_self_evolution_safety_spec",
+  "sources": [
+    "reasoning/evolution/epistemic-dsl-self-evolution.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = (unsafeObserved or false),",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "shadow-quarantine-rank3-graduation-and-tenant-fence-corner",
+      "predicate": "activeRules >= 1 and minEndorserRank >= 3 and not(shadowMutationBypass) and not(crossTenantLeakBypass) and contractSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-shadow-mutation-or-cross-tenant-leak",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "shadow-mutation-or-cross-tenant-rule-leak",
+      "traceFile": "dev/proofs/attacks/reasoning-evolution-epistemic-dsl-self-evolution-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

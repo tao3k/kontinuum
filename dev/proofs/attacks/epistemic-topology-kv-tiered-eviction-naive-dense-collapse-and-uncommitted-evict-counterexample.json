@@ -1,0 +1,21 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "epistemic-topology-kv-tiered-eviction",
+  "kind": "optimization-refinement",
+  "property": "naive-dense-collapse-and-uncommitted-lru-eviction-match-law-twenty-eight",
+  "witness": {
+    "totalTokens": 1024,
+    "coneTokens": 1024,
+    "globalHeads": 2,
+    "headDim": 256,
+    "dtypeBytes": 2,
+    "swaWindow": 127,
+    "recurFixedBytes": 4096,
+    "maxHostBytes": 1000,
+    "uncommittedBytes": 700,
+    "foreignTenantBytes": 700,
+    "newEntryBytes": 600
+  },
+  "expected": "naive dense-collapse optimizer claims fakeConeBytes < exactFlatBytes on dense query and naive LRU evicts uncommitted or foreign-tenant Host-RAM entries",
+  "actual": "live topology-kv-certify-accounting rejects fake dense collapse with reject-shannon-dense-lower-bound-violation and tiered-host-plan-lru-eviction enforces spill-before-evict and tenant isolation"
+}

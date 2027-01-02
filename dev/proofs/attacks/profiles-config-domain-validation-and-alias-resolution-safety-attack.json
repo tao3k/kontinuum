@@ -1,0 +1,31 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "sliceUs": 1200,
+        "hostSharePct": 75,
+        "thinkMinBudget": 32,
+        "thinkingMaxTokens": 256,
+        "jitterPct": 5,
+        "pacedYieldUs": 200,
+        "aliasHops": 0,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_inverted_think_budget_neg_jitter_or_cyclic_alias_bypass",
+      "state": {
+        "sliceUs": 50,
+        "hostSharePct": 150,
+        "thinkMinBudget": 1024,
+        "thinkingMaxTokens": 64,
+        "jitterPct": -5,
+        "pacedYieldUs": 0,
+        "aliasHops": 12,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

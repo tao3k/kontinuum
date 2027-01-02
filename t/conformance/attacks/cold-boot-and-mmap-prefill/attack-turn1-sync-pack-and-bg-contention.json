@@ -1,0 +1,20 @@
+{
+  "attackName": "turn1-sync-pack-and-bg-contention",
+  "targetBadState": "Turn1SyncPackStallOrBgIoContention",
+  "steps": [
+    {
+      "action": "attemptTurn1SyncArenaPack",
+      "isWarm": false,
+      "activeTurns": 1,
+      "availMb": 17069,
+      "packMb": 2254,
+      "floorMb": 8192
+    },
+    {
+      "action": "attemptBgPrefetchContinueDuringActiveTurn",
+      "activeTurns": 1,
+      "availMb": 17069,
+      "floorMb": 8192
+    }
+  ]
+}

@@ -1,0 +1,75 @@
+{
+  "backend": "apple-metal",
+  "max-abs-err-budget": 0.12,
+  "max-tail-jitter-ratio": 1.5,
+  "target-tail-jitter-ratio": 1.15,
+  "min-non-regression-ratio": 0.96,
+  "min-improvement-ratio": 1.03,
+  "peak-bandwidth-gb-s": 180.0,
+  "peak-cache-bandwidth-gb-s": 450.0,
+  "cache-capacity-bytes": 4194304,
+  "peak-tflops": 10.0,
+  "workload-flops": 58720256,
+  "logical-unfused-bytes": 117456896,
+  "entropy-floor-bytes": 16793600,
+  "logical-bits-per-elem": 32.0,
+  "coding-axis-name": "coding-mode",
+  "coding-bits-map": {
+    "q4-block32": 4.5,
+    "int8-affine": 8.0,
+    "fp16-packed": 16.0,
+    "fp32-raw": 32.0
+  },
+  "baseline-config": {
+    "arena-mode": "unfused-uma-roundtrip",
+    "coding-mode": "fp32-raw",
+    "silu-mode": "exp",
+    "vec-width": 1,
+    "tg-size": 64,
+    "reduce-mode": "smem-tree"
+  },
+  "factor-axes": [
+    {
+      "name": "arena-mode",
+      "domain": ["unfused-uma-roundtrip", "persistent-reg-arena"],
+      "default": "unfused-uma-roundtrip",
+      "kind": "fusion",
+      "description": "2-stage arena: unfused (2 launches, 117MB UMA) vs persistent-reg-arena (1 launch, 1.75x structural arena gain)"
+    },
+    {
+      "name": "coding-mode",
+      "domain": ["fp32-raw", "fp16-packed", "int8-affine", "q4-block32"],
+      "default": "fp32-raw",
+      "kind": "shannon-coding",
+      "description": "Shannon Rate-Distortion UMA payload: fp32-raw (32b) | fp16-packed (16b, err~0.01) | int8-affine (8b, err~0.05) | q4-block32 (4.5b, 12.4x gain, draft RD)"
+    },
+    {
+      "name": "silu-mode",
+      "domain": ["exp", "exp2-clamped"],
+      "default": "exp",
+      "kind": "transcendental",
+      "description": "Stage 1 SiLU transcendental: metal::exp vs clamped exp2(-h*log2e)"
+    },
+    {
+      "name": "vec-width",
+      "domain": [1, 2, 4],
+      "default": 1,
+      "kind": "vectorization",
+      "description": "Contiguous vector chunk width per thread (1/2/4)"
+    },
+    {
+      "name": "tg-size",
+      "domain": [64, 128, 256, 512],
+      "default": 64,
+      "kind": "occupancy",
+      "description": "Threadgroup size per 2048-element row (couples with register footprint & DRAM coalescing)"
+    },
+    {
+      "name": "reduce-mode",
+      "domain": ["smem-tree", "warp-smem"],
+      "default": "smem-tree",
+      "kind": "pipeline-sync",
+      "description": "Stage 0 RMSNorm reduction: smem-tree vs 1-barrier warp-smem"
+    }
+  ]
+}

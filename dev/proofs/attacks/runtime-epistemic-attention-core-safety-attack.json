@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "runtime-epistemic-attention-core-safety",
+  "description": "Adversarial trace attempting negative block index or invalid dispatch spec admission",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "headDimCount": 4,
+        "negBlockOrBadSpecAdmitted": false,
+        "epistemicAttentionSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_neg_blk_or_bad_spec",
+      "state": {
+        "headDimCount": 4,
+        "negBlockOrBadSpecAdmitted": true,
+        "epistemicAttentionSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

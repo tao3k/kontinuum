@@ -1,0 +1,36 @@
+{
+  "name": "spec-batch-pack-shard-and-plas-oracle-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/spec_batch_pack_shard_and_plas_oracle_safety_spec.qnt",
+  "main": "spec_batch_pack_shard_and_plas_oracle_safety_spec",
+  "sources": [
+    "models/oracles/spec-batch-oracles.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (maxBatch < 0) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "coalesced-pack-bpe-and-plas-oracle-corner",
+      "predicate": "packedRows >= 4 and mxfp4Exp == 252 and maskState == 3 and shardSafe",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-nul-shard-or-negative-stride-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "negative-stride-nul-shard-or-negative-plas-budget-bypass",
+      "traceFile": "dev/proofs/attacks/spec-batch-pack-shard-and-plas-oracle-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

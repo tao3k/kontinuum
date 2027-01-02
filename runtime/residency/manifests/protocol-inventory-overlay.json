@@ -1,0 +1,17 @@
+{
+  "island-id": "distributed-protocol-bridge-inventory",
+  "extends": "distributed-protocol-bridge-topology",
+  "description": "ADR-0150 scheme-first federated Merkle prefix Bloom inventory gossip, zero-FN peer discovery & bounded replica prewarm child POO delta overlay stacked onto distributed-protocol-bridge-topology via generic extra-bridge-role-buckets without mutating parent manifests (ADR-0155)",
+  "extra-order-constraints": [
+    { "before": "/v1/protocols/inventory/telemetry",      "after": "/v1/protocols/" },
+    { "before": "/v1/protocols/inventory/gossip",         "after": "/v1/protocols/" },
+    { "before": "/v1/protocols/inventory/discover-peers", "after": "/v1/protocols/" },
+    { "before": "/v1/protocols/inventory/prewarm",        "after": "/v1/protocols/" }
+  ],
+  "extra-routes": [
+    { "path": "/v1/protocols/inventory/telemetry",      "match": "exact", "methods": ["GET"],  "tenant-seal": "none",         "sse": false, "role": "bridge-primary-inventory-get",  "adr": "ADR-0150" },
+    { "path": "/v1/protocols/inventory/gossip",         "match": "exact", "methods": ["POST"], "tenant-seal": "required-u32", "sse": false, "role": "bridge-primary-inventory-post", "adr": "ADR-0150" },
+    { "path": "/v1/protocols/inventory/discover-peers", "match": "exact", "methods": ["POST"], "tenant-seal": "required-u32", "sse": false, "role": "bridge-primary-inventory-post", "adr": "ADR-0150" },
+    { "path": "/v1/protocols/inventory/prewarm",        "match": "exact", "methods": ["POST"], "tenant-seal": "required-u32", "sse": false, "role": "bridge-primary-inventory-post", "adr": "ADR-0150" }
+  ]
+}

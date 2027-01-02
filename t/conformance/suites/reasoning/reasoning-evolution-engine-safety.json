@@ -1,0 +1,36 @@
+{
+  "name": "reasoning-evolution-engine-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/reasoning_evolution_engine_safety_spec.qnt",
+  "main": "reasoning_evolution_engine_safety_spec",
+  "sources": [
+    "reasoning/evolution/engine.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (extraWs < 0 or freeCells - extraWs < peerReserve or not(cert) or not(healthy)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "route-lut-and-reserve-corner",
+      "predicate": "totalCells == 16 and peerReserve == 4 and freeCells == 13 and epochId >= 2 and workerHealthy and certified and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-uncert-prod-or-bad-cfg",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "uncert-prod-or-bad-cfg",
+      "traceFile": "dev/proofs/attacks/reasoning-evolution-engine-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

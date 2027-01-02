@@ -1,0 +1,37 @@
+{
+  "name": "kernel-tile-algebra-and-command-ring-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/kernel_tile_algebra_and_command_ring_safety_spec.qnt",
+  "main": "kernel_tile_algebra_and_command_ring_safety_spec",
+  "sources": [
+    "kernel/s-tile-lang/contract.ss",
+    "kernel/ring-buffer/objects.ss"
+  ],
+  "fault": {
+    "anchor": "ringOverflowViolations' = if ((nextHead - ringTail) > RING_CAP) ringOverflowViolations + 1 else ringOverflowViolations,",
+    "mutant": "ringOverflowViolations' = ringOverflowViolations + 1,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "ring-wrap-epoch-fence-and-tile-algebra-corner",
+      "predicate": "dequeuedCount >= 2 and epoch >= 2 and tileChecks >= 2 and ringOverflowViolations == 0 and tileBudgetViolations == 0",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-ring-overflow-underflow-or-tile-spill",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "command-ring-overflow-or-sram-spill-breach",
+      "traceFile": "dev/proofs/attacks/kernel-tile-algebra-and-command-ring-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

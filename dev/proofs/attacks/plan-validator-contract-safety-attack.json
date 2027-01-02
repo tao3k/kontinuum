@@ -1,0 +1,45 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "plan-validator-contract-safety",
+  "name": "nonfinite-budget-or-multiline-json-bypass",
+  "depth": 3,
+  "initial": {
+    "maxBudget": 150,
+    "strictJsonLines": true,
+    "runningSpend": 0,
+    "faultCount": 0,
+    "unsafeAdmit": false
+  },
+  "steps": [
+    {
+      "action": "acceptValidPlan",
+      "state": {
+        "maxBudget": 150,
+        "strictJsonLines": true,
+        "runningSpend": 80,
+        "faultCount": 0,
+        "unsafeAdmit": false
+      }
+    },
+    {
+      "action": "rejectMultilineBrokenJson",
+      "state": {
+        "maxBudget": 150,
+        "strictJsonLines": true,
+        "runningSpend": 80,
+        "faultCount": 1,
+        "unsafeAdmit": false
+      }
+    },
+    {
+      "action": "buggy_admit_nonfinite_budget_and_multiline_bypass",
+      "state": {
+        "maxBudget": -1,
+        "strictJsonLines": true,
+        "runningSpend": 1800,
+        "faultCount": 1,
+        "unsafeAdmit": true
+      }
+    }
+  ]
+}

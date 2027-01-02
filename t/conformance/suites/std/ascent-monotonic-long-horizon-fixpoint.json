@@ -1,0 +1,30 @@
+{
+  "name": "ascent-monotonic-long-horizon-fixpoint",
+  "extends": [
+    "native-gxtest",
+    "dom-conv",
+    "dom-opt",
+    "dom-alg",
+    "dom-bound",
+    "goals-300-25",
+    "counterexample-replay"
+  ],
+  "main": "ascent_monotonic_long_horizon_fixpoint_spec",
+  "sources": [
+    "std/algorithms/long-horizon-lineage-ascent-evolution.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/std-long-horizon-lineage-ascent-evolution-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "ascent-monotonic-master-invariants",
+      "predicate": "invAll"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "ascent-stale-epoch-and-stratum-regression"
+    }
+  ]
+}

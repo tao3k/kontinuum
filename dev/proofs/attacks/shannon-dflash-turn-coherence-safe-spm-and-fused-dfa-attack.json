@@ -1,0 +1,43 @@
+{
+  "campaign": "EC-1..EC-3",
+  "law_module": "dev/proofs/lean/ShannonEntropyBpat/ShannonDflashTurnCoherenceSafeSpmAndFusedDfaLaw.lean",
+  "quint_spec": "dev/proofs/quint/shannon-entropy-bpat/shannon_dflash_turn_coherence_safe_spm_and_fused_dfa_spec.qnt",
+  "attacks": [
+    {
+      "id": "EC-ATK-1",
+      "category": "multi_turn_dflash_kv_poisoning_partial_lcp",
+      "description": "Turn 1 ends at pos=199; Turn 2 reuses savedToks=11 and prefills kvPos=37. Legacy rollback checks `kvPos=0 || kvPos=savedToks`, skipping rollback and leaving Turn-1 hidden states at [11..36] in DFlash KV.",
+      "expected": "dflashPrefillSyncRollbackRequired(false, 199, 11) == true && postSyncRollbackAbsEnd == 11"
+    },
+    {
+      "id": "EC-ATK-2",
+      "category": "multi_turn_zero_lcp_rollback_and_blind_horizon_reset_counterexample",
+      "description": "Turn 1 prose ends at pos=93 with adaptive bd=8; Turn 2 prompt has savedToks=0, kvPos=34. DFlash must roll back stale KV to 0 while preserving adaptive SL-2 horizon bd=8 (refuting blind 8->16 turn-start reset that spiked c_obs 0.19->0.33 and regressed DEC-CODE-200 79.66->66.82 tok/s).",
+      "expected": "dflashPrefillSyncRollbackRequired(false, 93, 0) == true && dflashTurnHorizonPreservedBlockSize(8, 16) == 8"
+    },
+    {
+      "id": "EC-ATK-3",
+      "category": "gemma4_long_indent_token_oob_crash",
+      "description": "Gemma-4 22-space SentencePiece indentation token decodes to 66 UTF-8 bytes while caller passed 64-byte scratch buffer. Unclamped rawLen=66 crashes `(u8vector-ref raw-u8 64)`.",
+      "expected": "spmCleanEffectiveLen(66, 64) == 64 && spmCleanEffectiveLen(66, 256) == 66"
+    },
+    {
+      "id": "EC-ATK-4",
+      "category": "multichunk_prefill_tail_clobber_guard",
+      "description": "Long 4K/8K prefill already grounded trailing chunk via `dflash-on-prefill-chunk!`; post-prefill sync must NOT roll back past the grounded chunk to savedToks.",
+      "expected": "dflashPrefillSyncRollbackRequired(true, 5911, 11) == false"
+    },
+    {
+      "id": "EC-ATK-5",
+      "category": "structured_dfa_two_pass_prefill_plus_shortlist_waste",
+      "description": "Structured JSON-Schema enum fields have 2..16 forced key prefix tokens before the shortlist branch; unfused prefill + B=1 shortlist pays 2 full 30-layer GPU forward passes per field instead of 1 tail-only fused pass (`lmB = 1`).",
+      "expected": "dfaFusedForcedShortlistAdmissible(6, 4, 262144) == true && dfaFusedLmHeadBatch(6) == 1"
+    },
+    {
+      "id": "EC-ATK-6",
+      "category": "structured_dfa_open_span_nonzero_temp_guard",
+      "description": "Greedy Stage-C open string/number spans admit warm `EpistemicWaveSession` (`DFlash`), while non-zero temperature sampling must fail closed to sampled decode.",
+      "expected": "dfaOpenSpanWaveSessionAdmissible(0, true, true) == true && dfaOpenSpanWaveSessionAdmissible(700, true, true) == false"
+    }
+  ]
+}

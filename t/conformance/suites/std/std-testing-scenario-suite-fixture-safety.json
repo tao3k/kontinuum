@@ -1,0 +1,36 @@
+{
+  "name": "std-testing-scenario-suite-fixture-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/std_testing_scenario_suite_fixture_safety_spec.qnt",
+  "main": "std_testing_scenario_suite_fixture_safety_spec",
+  "sources": [
+    "std/testing/scenario-suite-fixture.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = (unsafeObserved or false),",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "domains-6-load-and-fault-corner",
+      "predicate": "knownDomains == 6 and loadedCount >= 1 and faultCount >= 1 and not(pathTraversalObserved) and fixtureSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-relpath-traversal-escape",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "fixture-relpath-traversal-bypass",
+      "traceFile": "dev/proofs/attacks/std-testing-scenario-suite-fixture-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

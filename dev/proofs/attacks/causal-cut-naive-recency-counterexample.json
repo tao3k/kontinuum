@@ -1,0 +1,21 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "kind": "optimization-refinement",
+  "property": "naive-eager-flat-mount-preserves-gpu-kv-budget",
+  "module": "Kontinuum.InferenceContextSystem.Law10",
+  "theorem": "causal_cut_naive_eager_mount_refuted_constructively",
+  "witness": {
+    "logicalTokens": 1000000,
+    "activeCutTokens": 2000,
+    "gpuBudgetTokens": 4096,
+    "shadowedNodeTokens": 640
+  },
+  "expected": {
+    "withinBudget": true,
+    "shadowedLeaked": 0
+  },
+  "actual": {
+    "withinBudget": false,
+    "shadowedLeaked": 640
+  }
+}

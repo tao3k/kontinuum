@@ -1,0 +1,36 @@
+{
+  "name": "server-http-plane-emmu-oqd-serving-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/server_http_plane_emmu_oqd_serving_safety_spec.qnt",
+  "main": "server_http_plane_emmu_oqd_serving_safety_spec",
+  "sources": [
+    "server/http-plane/emmu-observability-quota-serving.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = (unsafeObserved or false),",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "routes-5-actions-3-admit-reject-corner",
+      "predicate": "routeCount == 5 and actionCount == 3 and admittedCalls >= 1 and rejectedCalls >= 1 and not(zeroTenantOrBadActionAdmitted) and routerSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-tenant-or-bad-action-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "zero-tenant-or-unknown-action-admit",
+      "traceFile": "dev/proofs/attacks/server-http-plane-emmu-oqd-serving-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

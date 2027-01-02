@@ -1,0 +1,36 @@
+{
+  "name": "kernel-tile-schedule-objects-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/kernel_tile_schedule_objects_safety_spec.qnt",
+  "main": "kernel_tile_schedule_objects_safety_spec",
+  "sources": [
+    "kernel/tile-schedule/objects.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "tiles-4-and-ascent-corner",
+      "predicate": "tilePrototypeCount == 4 and not(invalidRewriteOrHazardAdmitted) and tileScheduleSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-bad-rewrite-or-hazard",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "bad-rewrite-or-hazard",
+      "traceFile": "dev/proofs/attacks/kernel-tile-schedule-objects-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

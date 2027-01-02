@@ -1,0 +1,15 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "epistemic-radix-batch-tenant",
+  "kind": "theoretical-bound",
+  "property": "naive-arrival-batch-and-cross-tenant-reuse-dominate-radix-c4",
+  "witness": {
+    "spineTokens": 64,
+    "sharedStratumZeroTokens": 100,
+    "sharedStratumOneTokens": 80,
+    "leafATokens": 40,
+    "leafBTokens": 50
+  },
+  "expected": "naive arrival-order multi-cone batching has prefill cost <= Radix-C4 Steiner scheduling and cross-tenant reuse is allowed",
+  "actual": "radix-schedule-multi-cone-batch strictly reduces prefill tokens via Steiner root materialization while radix-tenant-axes-compatible? rejects cross-tenant reuse and radix-tenant-scoped-defeat-filter keeps collateral at 0"
+}

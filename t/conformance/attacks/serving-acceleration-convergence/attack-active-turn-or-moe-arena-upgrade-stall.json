@@ -1,0 +1,52 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "serving-acceleration-convergence",
+  "name": "active-turn-or-moe-arena-upgrade-stall",
+  "description": "Adversarial replay: attempt synchronous packed-arena upgrade during an active chat turn, under insufficient RAM headroom, on a MoE model, or when already attached. All MUST be rejected.",
+  "steps": [
+    {
+      "op": "check-deferred-upgrade",
+      "hasMoe": false,
+      "arenaAttached": false,
+      "allowSyncPack": true,
+      "activeTurns": 1,
+      "availRamMb": 14000,
+      "estPackMb": 2400,
+      "floorRamMb": 8192,
+      "expectUpgrade": false
+    },
+    {
+      "op": "check-deferred-upgrade",
+      "hasMoe": false,
+      "arenaAttached": false,
+      "allowSyncPack": true,
+      "activeTurns": 0,
+      "availRamMb": 9500,
+      "estPackMb": 2400,
+      "floorRamMb": 8192,
+      "expectUpgrade": false
+    },
+    {
+      "op": "check-deferred-upgrade",
+      "hasMoe": true,
+      "arenaAttached": false,
+      "allowSyncPack": true,
+      "activeTurns": 0,
+      "availRamMb": 14000,
+      "estPackMb": 2400,
+      "floorRamMb": 8192,
+      "expectUpgrade": false
+    },
+    {
+      "op": "check-deferred-upgrade",
+      "hasMoe": false,
+      "arenaAttached": true,
+      "allowSyncPack": true,
+      "activeTurns": 0,
+      "availRamMb": 14000,
+      "estPackMb": 2400,
+      "floorRamMb": 8192,
+      "expectUpgrade": false
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "depth": 1,
+  "init": {
+    "breakerOpen": true,
+    "memGovOk": true,
+    "pressureLvl": 2,
+    "replayAdmitted": false
+  },
+  "steps": [
+    {
+      "action": "open-breaker-replay-bug",
+      "state": {
+        "breakerOpen": true,
+        "memGovOk": true,
+        "pressureLvl": 2,
+        "replayAdmitted": true
+      }
+    }
+  ]
+}

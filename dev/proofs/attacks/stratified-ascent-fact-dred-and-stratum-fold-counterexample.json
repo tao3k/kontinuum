@@ -1,0 +1,44 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "stratified-ascent-fact-dred-and-1000m-stratum-fold",
+  "kind": "architectural-refutation",
+  "property": "session-coarse-shadowing-and-chronological-bucketing-fail-under-shared-session-cascade-and-1000m-haystack",
+  "leanTheorem": "Kontinuum.Reasoning.StratifiedAscentFactDredAndStratumFoldCalculus.refutation_88_session_coarse_shadowing_dilemma",
+  "companionTheorems": [
+    "Kontinuum.Reasoning.StratifiedAscentFactDredAndStratumFoldCalculus.refutation_89_chronological_bucketing_l0_overflow",
+    "Kontinuum.Reasoning.StratifiedAscentFactDredAndStratumFoldCalculus.refutation_90_unscoped_edb_and_cycle_impossibility",
+    "Kontinuum.Reasoning.StratifiedAscentFactDredAndStratumFoldCalculus.theorem_88a_zero_stale_base_leakage",
+    "Kontinuum.Reasoning.StratifiedAscentFactDredAndStratumFoldCalculus.theorem_88b_tombstone_dominance_zero_zombie",
+    "Kontinuum.Reasoning.StratifiedAscentFactDredAndStratumFoldCalculus.theorem_89a_structural_stratum_fold_invariance_1000m",
+    "Kontinuum.Reasoning.StratifiedAscentFactDredAndStratumFoldCalculus.theorem_90a_scoped_edb_noninterference_and_cycle_fail_closed"
+  ],
+  "witness": {
+    "sharedSession": "evidence_fact_introduction_part_2",
+    "staleBaseFact": "medication=Quelmithin",
+    "cascadeRule": "health_condition->medication=multivitamin",
+    "preservedFact": "life_philosophy",
+    "haystackSessionsH": 80,
+    "chronoBucketCapB": 4,
+    "entryToks": 32,
+    "foldLimit": 640,
+    "foreignTenantId": 2,
+    "primaryTenantId": 1
+  },
+  "expected": {
+    "staleBaseFactLeaked": false,
+    "cascadeRulePreserved": true,
+    "tombstonedEntityZombie": false,
+    "foldedHaystackL0Buckets": 1,
+    "l0TokensUnder640": true,
+    "foreignTenantEdbAdmitted": false,
+    "cyclicDependGraphAdmitted": false
+  },
+  "actual": {
+    "sessionCoarseKeepLeaksStale": true,
+    "sessionCoarseShadowDropsCascade": true,
+    "chronoHaystackBuckets": 20,
+    "chronoL0Tokens": 640,
+    "naiveUnscopedEdbAdmitsForeign": true
+  },
+  "notes": "Attack Deeper refutation suite for Core Memory architecture: proves session-coarse shadowing fails MEME shared-session cascades and naive chronological L0 bucketing overflows <640 BPE under haystack dilution, motivating 4-stratum :gerbil-ascent Fact-Atom DReD and O(1) Structural-Signature Stratum Folding."
+}

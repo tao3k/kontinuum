@@ -1,0 +1,41 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "models-spec-types-and-contract-safety",
+  "name": "zero-dim-empty-name-or-nan-rope-theta-contract-bypass",
+  "depth": 2,
+  "initial": {
+    "nLayers": 1,
+    "nHeads": 4,
+    "nKvHeads": 4,
+    "headDim": 64,
+    "hiddenDim": 256,
+    "vocabSize": 32000,
+    "unsafeObserved": false
+  },
+  "steps": [
+    {
+      "action": "validateModelSpecStep",
+      "state": {
+        "nLayers": 16,
+        "nHeads": 16,
+        "nKvHeads": 4,
+        "headDim": 64,
+        "hiddenDim": 1024,
+        "vocabSize": 32000,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "buggy_zero_dim_or_odd_headdim",
+      "state": {
+        "nLayers": 0,
+        "nHeads": 16,
+        "nKvHeads": 3,
+        "headDim": 63,
+        "hiddenDim": 1000,
+        "vocabSize": 0,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

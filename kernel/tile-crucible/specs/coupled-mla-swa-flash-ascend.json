@@ -1,0 +1,68 @@
+{
+  "backend": "ascend-npu",
+  "max-abs-err-budget": 1e-5,
+  "min-non-regression-ratio": 0.98,
+  "min-improvement-ratio": 1.05,
+  "peak-bandwidth-gb-s": 1600.0,
+  "peak-tflops": 400.0,
+  "baseline-config": {
+    "topology": "fused",
+    "double-buffer": 1,
+    "quant-prologue": "fp16",
+    "epilogue": "exp",
+    "q-tile": 16,
+    "kv-tile": 32,
+    "sram-lifetime": "naive-flat"
+  },
+  "factor-axes": [
+    {
+      "name": "topology",
+      "domain": ["fused", "dual-core", "tri-core"],
+      "default": "fused",
+      "kind": "fusion",
+      "description": "MLA/SWA core ring topology (fused vs dual-core vs tri-core 1 AIC:2 AIV)"
+    },
+    {
+      "name": "double-buffer",
+      "domain": [1, 2],
+      "default": 1,
+      "kind": "pipeline-sync",
+      "description": "KV-block ping-pong stages (1 vs 2; doubles SRAM usage, hides MTE2/Fixpipe latency)"
+    },
+    {
+      "name": "quant-prologue",
+      "domain": ["fp16", "q4_0", "q2_lm64"],
+      "default": "fp16",
+      "kind": "memory-caching",
+      "description": "Latent KV weight/cache quantization prologue (FP16 vs Q4_0 vs Q2_LM64)"
+    },
+    {
+      "name": "epilogue",
+      "domain": ["exp", "exp2-poly"],
+      "default": "exp",
+      "kind": "transcendental",
+      "description": "Online softmax transcendental lowering (SFU exp stall vs 0-ULP exp2-poly vector polynomial)"
+    },
+    {
+      "name": "q-tile",
+      "domain": [16, 32, 64, 128],
+      "default": 16,
+      "kind": "tiling",
+      "description": "Query tile height M on non-16 MoE/decode bucket M=37 (balances uFlag tail efficiency vs UB/L0A/L0C)"
+    },
+    {
+      "name": "kv-tile",
+      "domain": [32, 64, 128],
+      "default": 32,
+      "kind": "tiling",
+      "description": "KV tile width N on N=1024 (kv-tile=128 achieves 512B Fixpipe L2 write-line alignment, needs interval-graph UB!)"
+    },
+    {
+      "name": "sram-lifetime",
+      "domain": ["naive-flat", "interval-graph"],
+      "default": "naive-flat",
+      "kind": "memory-caching",
+      "description": "UB allocator: naive-flat causes 176KiB UB overflow on wide tiles; interval-graph reuses disjoint prologue/softmax UB"
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "name": "kernel-tile-crucible-wave-timing-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/kernel_tile_crucible_wave_timing_safety_spec.qnt",
+  "main": "kernel_tile_crucible_wave_timing_safety_spec",
+  "sources": [
+    "kernel/tile-crucible/wave-timing.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "presets-6-and-cow-corner",
+      "predicate": "presetCount == 6 and not(badIterOrReadbackAdmitted) and waveTimingSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-bad-iter-or-readback",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "bad-iter-or-readback",
+      "traceFile": "dev/proofs/attacks/kernel-tile-crucible-wave-timing-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

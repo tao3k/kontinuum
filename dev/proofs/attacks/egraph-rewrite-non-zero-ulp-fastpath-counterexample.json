@@ -1,0 +1,18 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "kind": "optimization-refinement",
+  "property": "egraph-rewrite-non-zero-ulp-fastpath",
+  "claim": "A latency-only E-Graph PSO autolock selector that skips 0-ULP exactness and canonical 3-tuple lattice validation refines fail-closed PrewarmEgraphAutoLock",
+  "witness": {
+    "baseUs": 100,
+    "candUs": 50,
+    "zeroUlpExact": false
+  },
+  "expected": {
+    "winnerSelected": false
+  },
+  "actual": {
+    "naiveLatencyOnlyWinner": true
+  },
+  "notes": "Lean 4 refuteOptimization witness (PrewarmEgraphAutoLockSafety.lean): faster candidate (50us < 100us) with zeroUlpExact=false is promoted by naive selector but strictly rejected by fail-closed selectBestPso."
+}

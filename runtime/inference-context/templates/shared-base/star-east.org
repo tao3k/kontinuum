@@ -1,0 +1,20 @@
+:PROPERTIES:
+:ID: shared-star-east-doc-root
+:CONTRACT_ID: context.inference.emmu-kv.child.v1
+:CONTRACT_REVISION: 1
+:EMUU_VERIFY_TRACK: strict-bit-zero-ulp
+:END:
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+#+title: Star Child Session East (Inherits Shared Star Anchor Zero-Copy)
+#+language: en
+
+* Star Branch East Propulsion
+:PROPERTIES:
+:ID: star-east-propulsion
+:EMUU_STRATUM: 1
+:C4_RANK: 1
+:SUPPORTS: anc-star-shared
+:DISCLOSURE_LEVEL: L3
+:END:
+Star Branch East Specification: The Hall-effect ion thruster operates on Xenon-131 propellant at a nominal discharge voltage of exactly 340 Volts with an anode mass flow rate of 12.6 mg/s and magnetic shielding flux density of 4.8 Tesla.

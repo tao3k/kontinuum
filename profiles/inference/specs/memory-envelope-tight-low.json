@@ -1,0 +1,6 @@
+{
+  "id": "mem-27b-4g",
+  "max-unified-mb": 4096,
+  "probe-interval-ms": 150,
+  "rolling-cold-layers": 12
+}

@@ -1,0 +1,35 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "familyGen": 2,
+        "nLayers": 36,
+        "hiddenDim": 2048,
+        "nHeads": 16,
+        "nKvHeads": 2,
+        "headDim": 128,
+        "gqaGroup": 8,
+        "kvElemBytes": 2,
+        "kvBytesPerTok": 36864,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_qwen_norm_bias_drift_or_nondivisible_gqa",
+      "state": {
+        "familyGen": 9,
+        "nLayers": 36,
+        "hiddenDim": 2048,
+        "nHeads": 16,
+        "nKvHeads": 3,
+        "headDim": 128,
+        "gqaGroup": 0,
+        "kvElemBytes": 0,
+        "kvBytesPerTok": 0,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

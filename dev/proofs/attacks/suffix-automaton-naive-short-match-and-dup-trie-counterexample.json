@@ -1,0 +1,15 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "suffix-automaton-drafter",
+  "kind": "algebraic-law",
+  "property": "naive-short-match-and-unmerged-trie-match-longest-prefix-suffix-drafter",
+  "leanTheorem": "Kontinuum.Step2DraftProviderMixedDepthMoe.suffix_automaton_naive_short_match_and_dup_trie_refuted",
+  "witness": {
+    "longMatchLen": 4,
+    "shortMatchLen": 2,
+    "minNFloor": 5,
+    "sharedPrefixToken": 30,
+    "longContTok": 77,
+    "shortContTok": 88
+  }
+}

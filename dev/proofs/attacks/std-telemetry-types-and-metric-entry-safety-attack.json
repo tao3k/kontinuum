@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "sampleCount": 0,
+        "sumVal": 0,
+        "maxVal": 0,
+        "lastVal": 0,
+        "alistMask": 15,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_phantom_zero_count_and_max_inversion",
+      "state": {
+        "sampleCount": 0,
+        "sumVal": 42,
+        "maxVal": 10,
+        "lastVal": 25,
+        "alistMask": 7,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

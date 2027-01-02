@@ -4,8 +4,11 @@
 
 (import (only-in :clan/poo/object .def .o)
         "types.ss"
+        "objects.ss"
         (prefix-in "objects.ss" impl.))
-(export Concurrency)
+(export Concurrency
+        (import: "types.ss")
+        (import: "objects.ss"))
 
 (.def Concurrency
   identity: 'concurrency
@@ -37,4 +40,14 @@
           oneshot-cell-claim!: impl.oneshot-cell-claim!
           oneshot-cell-promote!: impl.oneshot-cell-promote!
           call-with-control-barrier: impl.call-with-control-barrier))
-  features: (.o))
+  features: '(actor-coordination
+              adaptive-actor-plan
+              actor-dispatch-pool
+              adaptive-actor-supervisor
+              actor-worker-pool
+              worker-io-lane
+              actor-continuation-lane
+              actor-executor
+              event-latch
+              oneshot-io-ticket
+              topic-directory))

@@ -1,0 +1,37 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "kernelPressure": 0,
+        "swapoutRate": 0,
+        "burstFactor": 6,
+        "alphaQ16": 0,
+        "isPrefill": true,
+        "liveHotSlots": 20,
+        "envCap": 48,
+        "effFloorQ16": 65536,
+        "top1Dropped": 0,
+        "droppedRes": 0,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_swapout_burst_override_and_top1_drop",
+      "state": {
+        "kernelPressure": 2,
+        "swapoutRate": 8,
+        "burstFactor": 6,
+        "alphaQ16": 0,
+        "isPrefill": true,
+        "liveHotSlots": 48,
+        "envCap": 48,
+        "effFloorQ16": 49152,
+        "top1Dropped": 1,
+        "droppedRes": 2,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

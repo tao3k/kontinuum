@@ -1,0 +1,30 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "serving-acceleration-convergence",
+  "name": "deferred-dense-arena-stuck-unupgraded",
+  "description": "Regression catch: after Turn 1 deferred dense arena packing, quiescent warm/post-turn transition with healthy RAM headroom MUST admit upgrade.",
+  "steps": [
+    {
+      "op": "check-deferred-upgrade",
+      "hasMoe": false,
+      "arenaAttached": false,
+      "allowSyncPack": false,
+      "activeTurns": 0,
+      "availRamMb": 12800,
+      "estPackMb": 2400,
+      "floorRamMb": 8192,
+      "expectUpgrade": false
+    },
+    {
+      "op": "check-deferred-upgrade",
+      "hasMoe": false,
+      "arenaAttached": false,
+      "allowSyncPack": true,
+      "activeTurns": 0,
+      "availRamMb": 12800,
+      "estPackMb": 2400,
+      "floorRamMb": 8192,
+      "expectUpgrade": true
+    }
+  ]
+}

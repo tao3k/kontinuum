@@ -2,10 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-.gerbil/
-.cache/
+.gerbil
+.cache
+.lake/
 .state/
 .venv/
+dist/
 *.o1
 *.scm
 *.ssi
@@ -17,3 +19,9 @@
 __pycache__/
 manifest.ss
 .data
+.env
+# Never commit binary research/evidence archives into Git
+dev/evidence/artifacts/
+dev/evidence/**/*.zip
+dev/evidence/**/*.tar.gz
+dev/evidence/**/*.gz

@@ -1,0 +1,36 @@
+{
+  "name": "qwen-model-family-poo-prototypes-and-gqa-invariants-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/qwen_model_family_poo_prototypes_and_gqa_invariants_safety_spec.qnt",
+  "main": "qwen_model_family_poo_prototypes_and_gqa_invariants_safety_spec",
+  "sources": [
+    "models/qwen/objects.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (hdim <= 0 or nh <= 0 or nkv <= 0 or hd <= 0 or (nh % nkv != 0) or (nh * hd != hdim) or (bias == qkn)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "qwen3-8b-gqa-qknorm-corner",
+      "predicate": "modelIdx == 2 and hiddenDim == 4096 and nHeads == 32 and nKvHeads == 8 and headDim == 128 and not(hasQkvBias) and hasQkNorm and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-gqa-or-qknorm-clash",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "gqa-or-qknorm-clash",
+      "traceFile": "dev/proofs/attacks/qwen-model-family-poo-prototypes-and-gqa-invariants-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

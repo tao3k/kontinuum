@@ -1,0 +1,25 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "lhsRank": 0,
+        "rhsRank": 2,
+        "nonVacuousCount": 1,
+        "canonicalOk": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_unknown_class_and_vacuous_spec",
+      "state": {
+        "lhsRank": 4,
+        "rhsRank": 1,
+        "nonVacuousCount": 0,
+        "canonicalOk": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

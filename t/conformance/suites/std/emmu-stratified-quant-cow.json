@@ -1,0 +1,35 @@
+{
+  "name": "emmu-stratified-quant-cow",
+  "extends": [
+    "native-gxtest",
+    "dom-opt",
+    "dom-bound",
+    "witness-replay"
+  ],
+  "main": "epistemic_mmu_stratified_cow",
+  "spec": "dev/proofs/quint/epistemic-mmu-stratified-cow/epistemic_mmu_stratified_cow.qnt",
+  "sources": [
+    "std/algorithms/stratified-quant.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/algorithms/stratified-quant-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "emmu-stratified-cow-and-recall-corner",
+      "predicate": "recallValid and heads.get(0).tier != \"SLOW_FP16\" and invAll",
+      "mode": "reach",
+      "maxSamples": 800,
+      "maxSteps": 30
+    },
+    {
+      "name": "emmu-stratified-cow-master-safety",
+      "predicate": "invAll"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "stratified-quant-naive-uniform-fp16-and-undirected-round-counterexample"
+    }
+  ]
+}

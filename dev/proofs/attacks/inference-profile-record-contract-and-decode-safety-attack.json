@@ -1,0 +1,41 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "inference-profile-record-contract-and-decode-safety",
+  "name": "inverted-kdt-bounds-negative-slot-or-empty-name-bypass",
+  "depth": 2,
+  "initial": {
+    "ruleCount": 1,
+    "packedWords": 8,
+    "minB": 1,
+    "maxB": 65536,
+    "maxSramBytes": 32768,
+    "digestNonZero": true,
+    "unsafeObserved": false
+  },
+  "steps": [
+    {
+      "action": "packValidRules",
+      "state": {
+        "ruleCount": 2,
+        "packedWords": 16,
+        "minB": 1,
+        "maxB": 65536,
+        "maxSramBytes": 32768,
+        "digestNonZero": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "buggy_inverted_kdt_bounds_or_negative_sram",
+      "state": {
+        "ruleCount": 2,
+        "packedWords": 16,
+        "minB": 64,
+        "maxB": 8,
+        "maxSramBytes": -1,
+        "digestNonZero": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

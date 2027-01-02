@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "server-delta-strata-rest-safety",
+  "description": "Adversarial trace attempting oversized body or malformed JSON/empty-id admission on Delta-Strata REST",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "routeCount": 8,
+        "oversizeOrBadJsonAdmitted": false,
+        "restSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_oversize_or_bad_json",
+      "state": {
+        "routeCount": 8,
+        "oversizeOrBadJsonAdmitted": true,
+        "restSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

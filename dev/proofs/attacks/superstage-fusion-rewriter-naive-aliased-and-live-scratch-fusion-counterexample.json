@@ -1,0 +1,20 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "superstage-fusion-rewriter",
+  "kind": "optimization-refinement",
+  "property": "naive-superstage-fusion-ignores-live-scratch-and-buffer-aliasing",
+  "witness": {
+    "hiddenDim": 64,
+    "srcBuf": 1,
+    "liveTmpBuf": 2,
+    "ydBuf": 3,
+    "xDstBuf": 4,
+    "consumerOutBuf": 5,
+    "routerIdsBuf": 6,
+    "routerTwBuf": 7,
+    "numExperts": 8,
+    "topK": 2
+  },
+  "expected": "naive peephole superstage rewriter fuses RMSNORM+MERGE_NORM_SCALE while b_tmp is read downstream and fuses ROUTER_TOPK+RMSNORM with dst_m aliased to ids_b",
+  "actual": "live superstage-fusion-bank-discover! rejects both unsafe patterns (plan-rmsnorm-merge=0, plan-router-dual=0) while admitting non-aliased dead-scratch pairs"
+}

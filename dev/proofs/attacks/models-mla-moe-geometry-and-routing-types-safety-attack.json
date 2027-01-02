@@ -1,0 +1,31 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "cfgIdx": 0,
+        "kvLoraRank": 512,
+        "qkRopeDim": 64,
+        "sparseTopk": 0,
+        "nExperts": 64,
+        "kPerTok": 6,
+        "routingKind": 0,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_odd_rope_dim_singleton_topk_or_k_exceeds_e",
+      "state": {
+        "cfgIdx": 99,
+        "kvLoraRank": 0,
+        "qkRopeDim": 63,
+        "sparseTopk": 1,
+        "nExperts": 8,
+        "kPerTok": 16,
+        "routingKind": 9,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

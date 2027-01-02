@@ -1,0 +1,16 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "overclock-pareto-calibration",
+  "kind": "optimization-refinement",
+  "property": "naive-uncapped-sybil-and-non-ulp-selector-matches-custody-safe-pareto-lcb",
+  "leanTheorem": "Kontinuum.OnlineParetoKdtCalibration.pareto_naive_uncapped_sybil_and_non_ulp_custody_refuted",
+  "witness": {
+    "honestUtility": 100,
+    "honestEvidence": 16,
+    "sybilUtility": 200,
+    "sybilEvidence": 10000,
+    "maxPeerEvidence": 16,
+    "betaX100": 50,
+    "unsafeTokS": 999
+  }
+}

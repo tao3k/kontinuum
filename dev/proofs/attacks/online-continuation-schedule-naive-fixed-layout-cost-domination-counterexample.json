@@ -1,0 +1,16 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "online-continuation-schedule",
+  "kind": "theoretical-bound",
+  "property": "naive-always-replay-dominates-joint-online-continuation-schedule",
+  "witness": {
+    "ampleArena": 64,
+    "tightArena": 10,
+    "liveBlocks": 4,
+    "clauseTokens": 256,
+    "tokensPerBlock": 16,
+    "activeCount": 2
+  },
+  "expected": "naive fixed always-replay or always-keep policy matches or dominates joint online solver across both ample and tight KV arena budgets",
+  "actual": "live solve-online-cut-plan beats always-replay in ample arena via keep-paired and remains feasible in tight arena where always-keep fails OOM"
+}

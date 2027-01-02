@@ -1,0 +1,25 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "quotaStateBits": 16,
+        "eligibleCount": 1,
+        "admitted": true,
+        "backpressure": false,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_malformed_or_revoked",
+      "state": {
+        "quotaStateBits": 24,
+        "eligibleCount": 0,
+        "admitted": true,
+        "backpressure": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

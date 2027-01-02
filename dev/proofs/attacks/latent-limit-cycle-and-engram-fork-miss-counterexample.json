@@ -1,0 +1,31 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "kind": "dynamical-and-thermodynamic-soundness",
+  "property": "naive-step1-latent-stop-and-trunk-only-engram-and-hardcoded-pcie-offload-are-optimal",
+  "module": "Kontinuum.AdaptiveSpacetime",
+  "theorem": "period2_limit_cycle_trunk_engram_miss_and_uma_naive_offload_refuted",
+  "witness": {
+    "frozenBackboneRmsDriftRatio": 2.85,
+    "certifiedSphereDriftMax": 1.15,
+    "latentResidualTrace": [12, -12, 12, -12, 12, -12],
+    "step1DeltaMagnitude": 24,
+    "step1StopEpsilon": 2,
+    "mconeTreeEdges": 8,
+    "trunkOnlyPrefetchedEdges": 1,
+    "umaDmaTransferUs": 0,
+    "umaGpuExpertUs": 95,
+    "umaHostSimdPlusBusTaxUs": 180
+  },
+  "expected": {
+    "frozenManifoldSafe": true,
+    "period2CycleDetectedAndBifurcated": true,
+    "engramTreeHitCoveragePct": 100,
+    "minimaxWallTimeImproved": true
+  },
+  "actual": {
+    "frozenManifoldSafe": false,
+    "period2CycleDetectedAndBifurcated": false,
+    "engramTreeHitCoveragePct": 12,
+    "minimaxWallTimeImproved": false
+  }
+}

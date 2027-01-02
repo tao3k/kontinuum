@@ -1,0 +1,33 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "reasoning-evolution-prefix-directory-safety",
+  "description": "Adversarial attack claiming a cross-tenant or defederated-sovereign foreign prefix lookup escaped containment.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "fanoutLimit": 8,
+        "lookupHits": 0,
+        "quarantineDrops": 0,
+        "crossTenantDrops": 0,
+        "tenantOrSovereignLeakObserved": false,
+        "directorySealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_cross_tenant_or_defederated_prefix_escape",
+      "state": {
+        "fanoutLimit": 99,
+        "lookupHits": 1,
+        "quarantineDrops": 0,
+        "crossTenantDrops": 0,
+        "tenantOrSovereignLeakObserved": true,
+        "directorySealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

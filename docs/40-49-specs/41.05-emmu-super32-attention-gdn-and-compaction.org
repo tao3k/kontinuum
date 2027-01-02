@@ -1,0 +1,311 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 41.05 EMMU Super32 Block-Sparse Attention, Chunked-WY GDN & Convergence Compaction
+#+PROPERTY: header-args :eval never-export
+#+PROPERTY: ARTIFACT_CLASS design
+
+* 41.05 EMMU Super32 Block-Sparse Attention, Chunked-WY GDN & Convergence Compaction :design:settled:sdd:
+:PROPERTIES:
+:ID: kont-design-41-05-emmu-super32-attention-gdn
+:CUSTOM_ID: jd-41-05
+:JD_AREA: 40-49
+:JD_ID: 41.05
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.settled-spec.v1
+:CONTRACT_REF: kontinuum.settled-spec.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: kernel
+:SDD_PARENT: [[id:kont-adr-0081][ADR-0081]]
+:SYSML_PACKAGE: KontinuumEmmuActiveSharedCtxGovernor
+:IMPL_INTERFACE: runtime/oopp-prefill/active-shared-ctx-governor.ss
+:SETTLEMENT_FIXTURE: t/yanxu/Server/epistemic-mmu-test.ss::epistemic-mmu-test
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/EmmuActiveSharedCtxGovernorSafety.lean
+:QUINT_SPEC: dev/proofs/quint/epistemic-mmu-active-shared-ctx-governor/epistemic_mmu_active_shared_ctx_governor.qnt
+:END:
+
+:RELATIONS:
+- UPSTREAM_ADR :: [[id:kont-adr-0081][ADR-0081 Epistemic MMU Architecture]]
+- PEER_SPEC_SECTION :: [[file:../40-49-specs/41.01-emmu-core-ontology-cartridge-and-packstore.org::#jd-41-01-10][41.01.10 EMMU Core Ontology & PackStore]]
+- SETTLEMENT_TEST :: [[file:../../t/yanxu/Server/epistemic-mmu-test.ss::epistemic-mmu-test][epistemic-mmu-test]]
+- LEAN_THEOREM :: [[file:../../dev/proofs/lean/EmmuActiveSharedCtxGovernorSafety.lean][EmmuActiveSharedCtxGovernorSafety.lean]]
+:END:
+
+Settles Kontinuum's hybrid sequence-modeling and epistemic token-compaction kernels: head-stratified CoW Gated DeltaNet (GDN) state compression with ARM64 NEON ghost scan and zero-retokenization cache, columnar =Super32= exact-interval block-sparse Flash-Attention pruner and single-CB unified transformer layer, half-core =WS64= / quarter-core =WS16= GPU Chunked-WY GDN overlapped with shared-sparse MoE, deep pyramidal =OOPP-1/3= prefill with head-role epistemic attention (=ATTN-1/3/4=), shared-only epistemic bypass (=K_eff=0=) with online GPU =ExFold= router-centroid self-learning and SLC hot-expert pinning, online residual-convergence depth-skip with zero-dead-write compact activations, continuous graded-K expert budgeting with block-sparse down-projection, and active-token shared-expert execution under a zero-penalty context ceiling governor.
+
+** 41.05.10 Architecture & Module Budget
+:PROPERTIES:
+:CUSTOM_ID: jd-41-05-10
+:END:
+
+#+begin_invariant
+Super32 block-sparse attention, Chunked-WY Gated Delta Networks, and ExFold convergence compaction MUST preserve causal mask soundness, algebraic WY state associativity, and active shared-context RAM ceilings.
+#+end_invariant
+
+| Module | Settled Architectural Role | Max Budget |
+|--------+----------------------------+------------|
+| =runtime/oopp-prefill/active-shared-ctx-governor.ss= | Active-token shared expert & zero-penalty context ceiling governor | 520L |
+| =runtime/oopp-prefill/convergence-skip-compact-act.ss= | Residual-convergence depth-skip & compact-activation FFN pipeline | 500L |
+| =runtime/oopp-prefill/graded-k-block-sparse.ss= | Continuous graded-K expert budgeting & block-sparse down-projection | 500L |
+| =runtime/residency/moe-exfold-tripath.ss= | Online GPU ExFold centroid learning & hot-expert SLC pinning | 480L |
+| =runtime/epistemic-attention/objects.ss= | Super32 interval pruner & head-role epistemic attention descriptors | 420L |
+
+Consolidated SysML v2 packages governed by this settled specification:
+- =KontinuumEmmuActiveSharedCtxGovernor=
+- =KontinuumEmmuConvergenceSkipCompactAct=
+- =KontinuumEmmuEpistemicBypassExfold=
+- =KontinuumEmmuGpuGdnFusedWs16=
+- =KontinuumEmmuGpuGdnWs64=
+- =KontinuumEmmuGpuSuper32UnifiedLayer=
+- =KontinuumEmmuGradedKBlockSparse=
+- =KontinuumEmmuOnlineExfoldSlc=
+- =KontinuumEmmuOoppEpistemicAttn=
+- =KontinuumEmmuStratifiedCompression=
+- =KontinuumEmmuSuper32AndFrame=
+
+** 41.05.20 Requirements & Scenarios
+:PROPERTIES:
+:CUSTOM_ID: jd-41-05-20
+:END:
+
+*** Requirement: REQ-EMMU-10 — Exact Columnar Super32 NEON Attention Block Pruning
+:PROPERTIES:
+:ID: kont-design-emmu-attention-gdn-compaction-req-emmu-10
+:SYSML_REQ: REQ-EMMU-10
+:REQ_MODALITY: MUST
+:END:
+Columnar =Super32= Attention block pruning MUST use directed outward-rounded
+
+**** Scenario: Verified Execution Under REQ-EMMU-10
+- WHEN the EMMU runtime executes a production wave subject to =REQ-EMMU-10=
+- THEN all state transitions MUST preserve the =REQ-EMMU-10= invariant and pass mechanized Quint/Lean checks fail-closed.
+
+*** Requirement: REQ-EMMU-11 — Canonical 6-Field Three-Repository EMMU Frame Contract
+:PROPERTIES:
+:ID: kont-design-emmu-attention-gdn-compaction-req-emmu-11
+:SYSML_REQ: REQ-EMMU-11
+:REQ_MODALITY: MUST
+:END:
+Every cross-repository EMMU frame exchanged between Kontinuum, Marlin Agent
+
+**** Scenario: Verified Execution Under REQ-EMMU-11
+- WHEN the EMMU runtime executes a production wave subject to =REQ-EMMU-11=
+- THEN all state transitions MUST preserve the =REQ-EMMU-11= invariant and pass mechanized Quint/Lean checks fail-closed.
+
+*** Requirement: REQ-EMMU-46 — GPU Super32 Block-Sparse Flash-Attention with Fail-Closed Tenant & Seqlock Isolation
+:PROPERTIES:
+:ID: kont-design-emmu-attention-gdn-compaction-req-emmu-46
+:SYSML_REQ: REQ-EMMU-46
+:REQ_MODALITY: MUST
+:END:
+The GPU Super32 Block-Sparse Flash-Attention actuator MUST verify Weaver tenant
+
+*** Requirement: REQ-EMMU-47 — Unified Single-CB Full-Transformer Layer with FP16-Direct x_norm_h and WS128-2Bar Shared Expert
+:PROPERTIES:
+:ID: kont-design-emmu-attention-gdn-compaction-req-emmu-47
+:SYSML_REQ: REQ-EMMU-47
+:REQ_MODALITY: MUST
+:END:
+The Unified Single-CB Full-Transformer-Layer dispatcher MUST fuse optional per-layer
+
+*** Requirement: REQ-EMMU-48 — Independent OOPP Prefill and Epistemic Attention Modules with GPU Chunked-WY GDN
+:PROPERTIES:
+:ID: kont-design-emmu-attention-gdn-compaction-req-emmu-48
+:SYSML_REQ: REQ-EMMU-48
+:REQ_MODALITY: MUST
+:END:
+The runtime MUST expose =runtime/oopp-prefill/= (=OoppPrefill=) and
+
+*** Requirement: REQ-EMMU-49 — Half-Core WS32/WS64 AMX, Parallel 256-Thread Coalescer and Concurrent Shared-Sparse Overlap
+:PROPERTIES:
+:ID: kont-design-emmu-attention-gdn-compaction-req-emmu-49
+:SYSML_REQ: REQ-EMMU-49
+:REQ_MODALITY: MUST
+:END:
+Bucket 3 (=WS32-2Bar=, =7,680 B <= 16,384 B=) and Bucket 4 (=WS64-2Bar=,
+
+*** Requirement: REQ-EMMU-50 — Split-Stage Half-Core GPU Chunked-WY GDN & Zero-Barrier T=1 Fast Path
+:PROPERTIES:
+:ID: kont-design-emmu-attention-gdn-compaction-req-emmu-50
+:SYSML_REQ: REQ-EMMU-50
+:REQ_MODALITY: MUST
+:END:
+The Plane-3 platform-neutral contract (=csrc/include/kont_emmu_gpu_gdn_fused.h=)
+
+*** Requirement: REQ-EMMU-51 — Single-TG Fused DynK-Softmax + 6-Bucket Coalescer & Quarter-Core WS16-2Bar AMX
+:PROPERTIES:
+:ID: kont-design-emmu-attention-gdn-compaction-req-emmu-51
+:SYSML_REQ: REQ-EMMU-51
+:REQ_MODALITY: MUST
+:END:
+The Plane-3 fused routing-coalescing contract (=kont_gpu_fused_dynk_coalesce_ok=)
+
+*** Requirement: REQ-EMMU-52 — OOPP-1 AST-Protected GPU Pyramidal Compaction & OOPP-3 Loss-Gated ExFold
+:PROPERTIES:
+:ID: kont-design-emmu-attention-gdn-compaction-req-emmu-52
+:SYSML_REQ: REQ-EMMU-52
+:REQ_MODALITY: MUST
+:END:
+The Plane-3 contract (=kont_oopp_pyramid_plan_ok=, =kont_oopp_compact_indices_ok=,
+
+*** Requirement: REQ-EMMU-53 — ATTN-1/3/4 Head-Role Epistemic Attention, 4-SG GDN Delta & B<=512 Fused Coalescer
+:PROPERTIES:
+:ID: kont-design-emmu-attention-gdn-compaction-req-emmu-53
+:SYSML_REQ: REQ-EMMU-53
+:REQ_MODALITY: MUST
+:END:
+The Plane-3 contracts (=kont_epistemic_attn_head_role_ok=,
+
+*** Requirement: REQ-EMMU-6 — Head-Stratified CoW GDN State Compression Safety
+:PROPERTIES:
+:ID: kont-design-emmu-attention-gdn-compaction-req-emmu-6
+:SYSML_REQ: REQ-EMMU-6
+:REQ_MODALITY: MUST
+:END:
+Head-stratified GDN state checkpoint compression MUST classify each head by
+
+*** Requirement: REQ-EMMU-62 — Epistemic Shared-Only Bypass & Wave-Local Hot-Set ExFold-2 Consolidation
+:PROPERTIES:
+:ID: kont-design-emmu-attention-gdn-compaction-req-emmu-62
+:SYSML_REQ: REQ-EMMU-62
+:REQ_MODALITY: MUST
+:END:
+Epistemic Shared-Only Bypass MUST strictly preserve =k_eff >= k_min_protected >= 1=
+
+*** Requirement: REQ-EMMU-63 — Parallel Simdgroup Prefix-Sum Coalescer & Entropy-Adaptive OOPP-2 Survival Control
+:PROPERTIES:
+:ID: kont-design-emmu-attention-gdn-compaction-req-emmu-63
+:SYSML_REQ: REQ-EMMU-63
+:REQ_MODALITY: MUST
+:END:
+Single-threadgroup GPU coalescing MUST compute expert offsets via hardware
+
+*** Requirement: REQ-EMMU-64 — Online Adaptive GPU ExFold Router-Centroid Self-Learning
+:PROPERTIES:
+:ID: kont-design-emmu-attention-gdn-compaction-req-emmu-64
+:SYSML_REQ: REQ-EMMU-64
+:REQ_MODALITY: MUST
+:END:
+Online adaptive =ExFold= MUST synthesize cold-to-hot folding mappings directly on
+
+*** Requirement: REQ-EMMU-65 — Cross-Wave Hot-Expert SLC Residency Pinning & Zero-Penalty Context Ceiling Governor
+:PROPERTIES:
+:ID: kont-design-emmu-attention-gdn-compaction-req-emmu-65
+:SYSML_REQ: REQ-EMMU-65
+:REQ_MODALITY: MUST
+:END:
+Cross-wave hot-expert SLC affinity pinning MUST keep the pinned working set
+
+*** Requirement: REQ-EMMU-7 — Tenant-Isolated ARM64 NEON 128-bit Ghost-Resonance Scan
+:PROPERTIES:
+:ID: kont-design-emmu-attention-gdn-compaction-req-emmu-7
+:SYSML_REQ: REQ-EMMU-7
+:REQ_MODALITY: MUST
+:END:
+Vectorized 128-bit ghost-resonance scanning over Plane A MUST touch zero Plane B
+
+*** Requirement: REQ-EMMU-76 — Online Self-Measured Residual-Convergence Epistemic Depth-Skip
+:PROPERTIES:
+:ID: kont-design-emmu-attention-gdn-compaction-req-emmu-76
+:SYSML_REQ: REQ-EMMU-76
+:REQ_MODALITY: MUST
+:END:
+Closed-loop on-GPU residual-convergence depth-skip MUST measure per-token
+
+*** Requirement: REQ-EMMU-77 — Unified Compact-Activation Zero-Dead-Write FFN Pipeline
+:PROPERTIES:
+:ID: kont-design-emmu-attention-gdn-compaction-req-emmu-77
+:SYSML_REQ: REQ-EMMU-77
+:REQ_MODALITY: MUST
+:END:
+Eliminating wide =next_x_norm= DRAM writes MUST only be admitted when 100% of
+
+*** Requirement: REQ-EMMU-78 — Continuous Convergence-Modulated Graded-K Expert Budgeting
+:PROPERTIES:
+:ID: kont-design-emmu-attention-gdn-compaction-req-emmu-78
+:SYSML_REQ: REQ-EMMU-78
+:REQ_MODALITY: MUST
+:END:
+Graded-K budgeting MUST reject ceilings above =9500 bps= or floors =>= top_k=, MUST guarantee full =top_k= for protected AST Spine tokens, warmup layers, high-surprisal tokens (=rho_bps >= graded_ceil_bps=), and Audit-Exact mode, MUST be monotone non-decreasing in =rho_bps= across =[conv_tau_bps, graded_ceil_bps)=, MUST respect =graded_floor= on streak-break refresh layers, and MUST renormalize retained expert weights.
+
+*** Requirement: REQ-EMMU-79 — Same-Layer Activation-Energy Block-Sparse Down-Projection
+:PROPERTIES:
+:ID: kont-design-emmu-attention-gdn-compaction-req-emmu-79
+:SYSML_REQ: REQ-EMMU-79
+:REQ_MODALITY: MUST
+:END:
+Block-Sparse Down-Projection MUST measure same-layer =K64=-block squared-norm energy inline without offline tables or stale cross-wave predictions, MUST reject non-zero energy mass thresholds below =5000 bps=, MUST enforce a hard active-block floor (=>= min_active_blocks >= 1=), MUST execute 100% dense blocks whenever a group contains any AST Spine token (=grp._pad != 0=) or Audit-Exact mode is active, and MUST stay within half-core =16,384 B= SRAM (=maxT = 1024=).
+
+*** Requirement: REQ-EMMU-80 — Active-Token Shared Expert Compaction, Spine-Pure Partitioning & Spine-Immune Joint Routing
+:PROPERTIES:
+:ID: kont-design-emmu-attention-gdn-compaction-req-emmu-80
+:SYSML_REQ: REQ-EMMU-80
+:REQ_MODALITY: MUST
+:END:
+Active-token Shared Expert compaction MUST guarantee that AST Spine tokens, warmup layers (=layer_local_idx < min_warmup_layers=), non-bypassed tokens, and Audit-Exact mode unconditionally execute the Shared Expert (=active_tokens in [spine_tokens .. batch_tokens]=), MUST guarantee exact residual identity pass-through with zero stale =sh_out= reads for bypassed tokens on both intermediate and final layers, MUST partition each expert's Spine and non-Spine tokens with exact conservation (=spine_tokens + non_spine_tokens == total_tokens=) and zero Spine-tainted non-Spine groups when =enable_spine_pure_partition= is active, MUST enforce AST Spine, warmup-layer, and Audit-Exact immunity on dynamic router probability-mass pruning, and MUST maintain half-core SRAM bounds (=<= 16,384 B=, =maxT = 1024=) across all new compute pipelines.
+
+*** Requirement: REQ-EMMU-81 — Zero-Penalty Context Ceiling Governor
+:PROPERTIES:
+:ID: kont-design-emmu-attention-gdn-compaction-req-emmu-81
+:SYSML_REQ: REQ-EMMU-81
+:REQ_MODALITY: MUST
+:END:
+The Zero-Penalty Context Ceiling Governor MUST fail closed (=admit_accel_wave = 0=, =efficiency-host= fallback) whenever =os_pressure_level > 0= or =live_avail_mib < min_live_avail_mib= (Desktop Smoothness #1), MUST unconditionally lock =retention_bps = 10000=, =active_shared_enabled = 0=, =router_mass_bps = 10000=, and =dn_energy_mass_bps = 10000= in Audit-Exact mode, MUST guarantee =retention_bps = 10000= within =context_tokens <= zero_penalty_ctx_tokens=, MUST smoothly interpolate =retention_bps in [min_retention_bps .. 10000]= above the zero-penalty window, and MUST lift retention back to =10000= whenever =wave_surprisal_bps >= surprisal_full_bps=.
+
+** 41.05.30 Failure Modes & Adversarial Mutants
+:PROPERTIES:
+:CUSTOM_ID: jd-41-05-30
+:END:
+
+| Adversarial Mutant / Failure Class | System Hazard | Fail-Closed Formal & Runtime Gate |
+|------------------------------------+---------------+-----------------------------------|
+| Unsound Super32 Interval Pruning | Block-sparse pruner drops an attention block whose upper bound could affect softmax mass | Prevented by exact columnar interval dominance bounds in EmmuSuper32Safety.lean |
+| Chunked-WY GDN Recurrent Drift | Parallel WY chunk recurrence diverges from sequential GDN update beyond FP32 tolerance | Bounded by associative WY factorization theorems in EmmuGpuGdnWs64Safety.lean |
+| Premature Residual-Convergence Depth-Skip | Skipping FFN/routed experts before residual norm enters certified epsilon cone | Guarded by online self-measured residual ratio gate in EmmuConvergenceSkipCompactActSafety.lean |
+
+** 41.05.40 Verification & Settlement Gate
+:PROPERTIES:
+:CUSTOM_ID: jd-41-05-40
+:END:
+
+Mechanized formal proofs (Lean 4 & Quint) and live implementation/test anchors conserved across this settled domain:
+
+- [[file:../../dev/proofs/lean/EmmuActiveSharedCtxGovernorSafety.lean][EmmuActiveSharedCtxGovernorSafety.lean]]
+- [[file:../../dev/proofs/lean/EmmuConvergenceSkipCompactActSafety.lean][EmmuConvergenceSkipCompactActSafety.lean]]
+- [[file:../../dev/proofs/lean/EmmuEpistemicBypassExfoldSafety.lean][EmmuEpistemicBypassExfoldSafety.lean]]
+- [[file:../../dev/proofs/lean/EmmuGdnCompressionSafety.lean][EmmuGdnCompressionSafety.lean]]
+- [[file:../../dev/proofs/lean/EmmuGpuGdnFusedWs16Safety.lean][EmmuGpuGdnFusedWs16Safety.lean]]
+- [[file:../../dev/proofs/lean/EmmuGpuGdnWs64Safety.lean][EmmuGpuGdnWs64Safety.lean]]
+- [[file:../../dev/proofs/lean/EmmuGpuSuper32UnifiedLayerSafety.lean][EmmuGpuSuper32UnifiedLayerSafety.lean]]
+- [[file:../../dev/proofs/lean/EmmuGradedKBlockSparseSafety.lean][EmmuGradedKBlockSparseSafety.lean]]
+- [[file:../../dev/proofs/lean/EmmuOnlineExfoldSlcSafety.lean][EmmuOnlineExfoldSlcSafety.lean]]
+- [[file:../../dev/proofs/lean/EmmuOoppEpistemicAttnSafety.lean][EmmuOoppEpistemicAttnSafety.lean]]
+- [[file:../../dev/proofs/lean/EmmuSuper32Safety.lean][EmmuSuper32Safety.lean]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-active-shared-ctx-governor/epistemic_mmu_active_shared_ctx_governor.qnt][epistemic_mmu_active_shared_ctx_governor.qnt]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-convergence-skip-compact-act/epistemic_mmu_convergence_skip_compact_act.qnt][epistemic_mmu_convergence_skip_compact_act.qnt]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-epistemic-bypass-exfold/epistemic_mmu_epistemic_bypass_exfold.qnt][epistemic_mmu_epistemic_bypass_exfold.qnt]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-gpu-gdn-fused-ws16/epistemic_mmu_gpu_gdn_fused_ws16.qnt][epistemic_mmu_gpu_gdn_fused_ws16.qnt]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-gpu-gdn-ws64/epistemic_mmu_gpu_gdn_ws64.qnt][epistemic_mmu_gpu_gdn_ws64.qnt]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-gpu-super32-unified-layer/epistemic_mmu_gpu_super32_unified_layer.qnt][epistemic_mmu_gpu_super32_unified_layer.qnt]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-graded-k-block-sparse/epistemic_mmu_graded_k_block_sparse.qnt][epistemic_mmu_graded_k_block_sparse.qnt]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-online-exfold-slc/epistemic_mmu_online_exfold_slc.qnt][epistemic_mmu_online_exfold_slc.qnt]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-oopp-epistemic-attn/epistemic_mmu_oopp_epistemic_attn.qnt][epistemic_mmu_oopp_epistemic_attn.qnt]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-stratified-cow/epistemic_mmu_stratified_cow.qnt][epistemic_mmu_stratified_cow.qnt]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-stratified-cow/epistemic_mmu_stratified_cow_adversarial.qnt][epistemic_mmu_stratified_cow_adversarial.qnt]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-super32/epistemic_mmu_super32.qnt][epistemic_mmu_super32.qnt]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-super32/epistemic_mmu_super32_adversarial.qnt][epistemic_mmu_super32_adversarial.qnt]]
+- [[file:../../csrc/include/platform/apple_silicon.h][apple_silicon.h]]
+- [[file:../../profiles/platforms/macos-apple-silicon.ss][macos-apple-silicon.ss]]
+- [[file:../../runtime/epistemic-attention/interface.ss][interface.ss]]
+- [[file:../../runtime/epistemic-attention/objects.ss][objects.ss]]
+- [[file:../../runtime/oopp-prefill/active-shared-ctx-governor.ss][active-shared-ctx-governor.ss]]
+- [[file:../../runtime/oopp-prefill/convergence-skip-compact-act.ss][convergence-skip-compact-act.ss]]
+- [[file:../../runtime/oopp-prefill/graded-k-block-sparse.ss][graded-k-block-sparse.ss]]
+- [[file:../../runtime/oopp-prefill/interface.ss][interface.ss]]
+- [[file:../../runtime/oopp-prefill/objects.ss][objects.ss]]
+- [[file:../../runtime/residency/composable-residency-mesh.ss][composable-residency-mesh.ss]]
+- [[file:../../runtime/residency/moe-exfold-tripath.ss][moe-exfold-tripath.ss]]
+- [[file:../../t/yanxu/Server/epistemic-mmu-test.ss::epistemic-mmu-test][epistemic-mmu-test]]
+

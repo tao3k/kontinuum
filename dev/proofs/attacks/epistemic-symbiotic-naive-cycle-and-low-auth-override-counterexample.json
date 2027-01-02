@@ -1,0 +1,25 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "epistemic-gql-org-symbiotic",
+  "kind": "algebraic-law",
+  "property": "naive-cycle-edge-and-low-authority-override-preserve-symbiotic-dag-law",
+  "witness": {
+    "nodeAuthority": 2,
+    "proposedAuthority": 0,
+    "activeBranch": 0
+  },
+  "expected": {
+    "cycleRejectedReason": "scc-causal-cycle-rejected",
+    "authRejectedReason": "authority-dominance-rejected",
+    "admittedCount": 0,
+    "rejectedCount": 2
+  },
+  "actual": {
+    "naiveCycleAdmitted": true,
+    "naiveLowAuthOverrideAdmitted": true
+  },
+  "provenance": {
+    "leanModule": "Kontinuum.InferenceContextSystem.Law9B",
+    "leanTheorem": "epistemic_symbiotic_naive_cycle_and_low_auth_override_refuted"
+  }
+}

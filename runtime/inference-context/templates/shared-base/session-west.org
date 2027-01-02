@@ -1,0 +1,30 @@
+:PROPERTIES:
+:ID: shared-base-session-west-doc-root
+:CONTRACT_ID: context.inference.emmu-kv.child.v1
+:CONTRACT_REVISION: 1
+:EMUU_VERIFY_TRACK: strict-bit-zero-ulp
+:END:
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+#+title: Child Session West (Inherits Shared Base EMUU-KV Slabs Zero-Copy)
+#+language: en
+
+* West Sector Audit
+:PROPERTIES:
+:ID: west-audit
+:EMUU_STRATUM: 1
+:C4_RANK: 2
+:SUPPORTS: base-protocol
+:DISCLOSURE_LEVEL: L3
+:END:
+West Sector Navigation Audit: Station West-Nine validates autonomous pulsar clock-drift telemetry against Base Navigation Protocol and verifies zero epoch slip across four consecutive deep-space trajectory correction maneuvers. Because this audit is causally orthogonal to Base Propulsion Physics, propulsion edits never evict its EMUU-KV slab.
+
+* West Contingency Log
+:PROPERTIES:
+:ID: west-contingency
+:EMUU_STRATUM: 1
+:C4_RANK: 2
+:SUPPORTS: anc-shared-0
+:DISCLOSURE_LEVEL: L1
+:END:
+West Sector Contingency Log: Backup transponder West-Beta remains in cold standby at 282 Kelvin with verified loopback bit-error rate below 1e-11 and deterministic 40-millisecond failover switching latency.

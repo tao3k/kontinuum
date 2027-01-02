@@ -1,0 +1,47 @@
+{
+  "expectRejected": false,
+  "states": [
+    {
+      "action": "safeMorphSequence",
+      "curRank": 2,
+      "floorRank": 1,
+      "calmDwell": 2,
+      "fresh": true,
+      "hMbits": 350,
+      "marginMilli": 3920,
+      "expectGov": 1,
+      "expectEff": 1,
+      "expectDwell": 0
+    },
+    {
+      "action": "safeSyncPair",
+      "effRank": 1,
+      "cs32Rank": 1,
+      "holoRank": 1,
+      "cs32Attached": true,
+      "holoAttached": true
+    },
+    {
+      "action": "safeSwapGuardArena",
+      "availRamMb": 16384,
+      "estPackMb": 2400,
+      "floorRamMb": 8192,
+      "swapUsedMb": 1024,
+      "pressureLevel": 0
+    },
+    {
+      "action": "safeSwapGuardWiring",
+      "availRamMb": 12288,
+      "floorRamMb": 8192,
+      "swapUsedMb": 6700,
+      "pressureLevel": 0
+    },
+    {
+      "action": "safeTjitCommit",
+      "peekHit": true,
+      "useTree": false,
+      "treeGrew": false,
+      "linearUsed": true
+    }
+  ]
+}

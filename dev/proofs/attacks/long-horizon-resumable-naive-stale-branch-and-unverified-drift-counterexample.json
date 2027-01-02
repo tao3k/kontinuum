@@ -1,0 +1,13 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "long-horizon-resumable-coordinator",
+  "kind": "optimization-refinement",
+  "property": "naive-stale-branch-and-unverified-drift-match-six-plane-resumable-coordinator",
+  "leanTheorem": "Kontinuum.ResumableAsyncMicrokernel.resumable_coordinator_naive_stale_branch_and_drift_refuted",
+  "witness": {
+    "horizonSteps": 100,
+    "driftMask": 4,
+    "maxAllowedPeakDrift": 24,
+    "maxResumeSlots": 8
+  }
+}

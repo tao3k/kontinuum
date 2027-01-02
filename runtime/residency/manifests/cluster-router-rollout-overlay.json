@@ -1,0 +1,12 @@
+{
+  "island-id": "cluster-router-epp-surface-rollout",
+  "extends": "cluster-router-epp-surface",
+  "description": "REQ-IDWR-100 zero-loss rolling upgrade orchestrator child POO delta overlay extending cluster-router-epp-surface without mutating the 22-entry parent manifest (ADR-0146)",
+  "extra-routes": [
+    { "path": "/admin/cluster/rollout/status", "match": "exact", "methods": ["GET"],  "tenant-seal": "admin-bearer", "sse": false, "role": "cluster-admin-get",  "adr": "REQ-IDWR-100" },
+    { "path": "/admin/cluster/rollout/start",  "match": "exact", "methods": ["POST"], "tenant-seal": "admin-bearer", "sse": false, "role": "cluster-admin-post", "adr": "REQ-IDWR-100" },
+    { "path": "/admin/cluster/rollout/step",   "match": "exact", "methods": ["POST"], "tenant-seal": "admin-bearer", "sse": false, "role": "cluster-admin-post", "adr": "REQ-IDWR-100" },
+    { "path": "/admin/cluster/rollout/abort",  "match": "exact", "methods": ["POST"], "tenant-seal": "admin-bearer", "sse": false, "role": "cluster-admin-post", "adr": "REQ-IDWR-100" },
+    { "path": "/admin/cluster/rollout/load",   "match": "exact", "methods": ["POST"], "tenant-seal": "admin-bearer", "sse": false, "role": "cluster-admin-post", "adr": "REQ-IDWR-100" }
+  ]
+}

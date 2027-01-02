@@ -1,0 +1,35 @@
+{
+  "expectRejected": true,
+  "states": [
+    {
+      "action": "singleCbSpecAdmit",
+      "closed": false,
+      "hasRecurrent": false,
+      "capPerLayer": 24,
+      "nExperts": 128,
+      "cooldownLeft": 0
+    },
+    {
+      "action": "singleCbSpecAdmit",
+      "closed": false,
+      "hasRecurrent": true,
+      "capPerLayer": 94,
+      "nExperts": 128,
+      "cooldownLeft": 0
+    },
+    {
+      "action": "singleCbSpecAdmit",
+      "closed": false,
+      "hasRecurrent": false,
+      "capPerLayer": 94,
+      "nExperts": 128,
+      "cooldownLeft": 2
+    },
+    {
+      "action": "jsonSpecRejectLowCapPct",
+      "monoMarginMb": 3072,
+      "poolMarginMb": 4096,
+      "minCapPct": 20
+    }
+  ]
+}

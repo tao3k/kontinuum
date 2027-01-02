@@ -1,0 +1,7 @@
+{
+  "name": "prewarm-bloat-and-tape-cache-thrash",
+  "description": "RED-NEG-WEG-4: Pre-wired 30L MoE prewarm bloats scratch batch cap to 512 or under-sizes tape cache to 256.",
+  "steps": [
+    {"op": "prewarm", "prewiredMoe": true, "nLayers": 30, "claimedCap": 512, "claimedTapeCache": 256}
+  ]
+}

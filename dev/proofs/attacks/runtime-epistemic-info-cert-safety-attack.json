@@ -1,0 +1,31 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "runtime-epistemic-info-cert-safety",
+  "description": "Adversarial trace attempting NaN/negative-sink admission bypass and certificate downgrade",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "certRank": 2,
+        "seqLen": 1024,
+        "lutSize": 5,
+        "cutoffOk": true,
+        "latticeSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_nan_or_downgrade",
+      "state": {
+        "certRank": 0,
+        "seqLen": 0,
+        "lutSize": 5,
+        "cutoffOk": false,
+        "latticeSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

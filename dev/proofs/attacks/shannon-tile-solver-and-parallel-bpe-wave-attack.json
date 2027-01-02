@@ -1,0 +1,44 @@
+{
+  "catalog-id": "shannon-tile-solver-and-parallel-bpe-wave-attack",
+  "lean-module": "Kontinuum.ShannonEntropyBpat.ShannonTileSolverAndParallelBpeWaveLaw",
+  "quint-module": "shannon_tile_solver_and_parallel_bpe_wave_spec",
+  "laws": ["ST-1", "ST-2", "ST-3", "ST-4", "ST-5"],
+  "attacks": [
+    {
+      "id": "ST-1-ROOFLINE-LMHEAD-INVERSION",
+      "law": "ST-1",
+      "description": "Naive bandwidth-only Syntactic Roofline under-predicts scalar hoisted Q6_K LM-Head m4 at 3,321 us vs 11,100 us actual silicon, causing B=4 (53.2 ms) > B=6 (48.4 ms) non-monotonicity.",
+      "expected-guard": "lmheadQ6kSpillPenaltyPct false true true 4 == 165 -> AMX pk_v8_f16_q6_k wins at B=2..8"
+    },
+    {
+      "id": "ST-2-STATIC-250-UNION-BLOAT",
+      "law": "ST-2",
+      "description": "Static speculative-union-cap-pct=250 hardcode loads 18-20 experts/layer on calm low-entropy spans, suppressing Gemma-4-26B decode from 78 tok/s down to 51 tok/s.",
+      "expected-guard": "shannonAdaptiveUnionCapPct 0 true 600 150 == 125 (u_cap=10) while certRank>=2 forces 0 (unbounded ZeroUlpExact)"
+    },
+    {
+      "id": "ST-2-ZERO-ULP-PRUNE-ESCAPE",
+      "law": "ST-2",
+      "description": "Adversarial low entropy reading during a ZeroUlpExact margin snap attempts to tighten u_cap below unbounded exactness.",
+      "expected-guard": "certRank >= 2 strictly overrides live entropy and returns u_cap = 0"
+    },
+    {
+      "id": "ST-3-GEMMA4-NAIVE-SPM-SPLIT",
+      "law": "ST-3",
+      "description": "Naive whitespace SentencePiece split breaks Gemma-4 vocab token 107068 (\">▁</\") and consecutive whitespace merges (\"▁▁\").",
+      "expected-guard": "Dynamic canMergeIntoSpace[0x3E] = true forbids splitting before ▁ after '>'; canMergeIntoSpace[0x61] = false admits bit-exact split"
+    },
+    {
+      "id": "ST-4-COMMIT-BARRIER-FRSPEC-RACE",
+      "law": "ST-4",
+      "description": "Prefill-overlapped FR-Spec tail plan or focal-facts deferral attempted inside an active commit barrier or when ICS archived snippets exist.",
+      "expected-guard": "frspecAsyncPlanAdmissible returns false when commitBarrierDepth > 0; focalFactsAsyncDeferAdmissible returns false when archivedSnips > 0"
+    },
+    {
+      "id": "ST-5-DUAL-GPU-WARM-CONTENTION",
+      "law": "ST-5",
+      "description": "Overlapped warm shortlist Actor attempts to touch GPU device queue concurrently with tapes/prime.",
+      "expected-guard": "warmShortlistOverlapSafe strictly enforces shortlistGpuOps == 0 and activeDeviceOps <= 1"
+    }
+  ]
+}

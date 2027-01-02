@@ -1,0 +1,50 @@
+{
+  "schema": "kontinuum-adversarial-attack-catalog/v1",
+  "law": "Q4kBk128SingleReadAndMoeDownLaw",
+  "lean_module": "dev/proofs/lean/ShannonEntropyBpat/Q4kBk128SingleReadAndMoeDownLaw.lean",
+  "quint_spec": "dev/proofs/quint/shannon-entropy-bpat/q4k_bk128_single_read_and_moe_down_spec.qnt",
+  "attacks": [
+    {
+      "id": "QK-ATK-1",
+      "name": "Syntactic Roofline Blindness on Q4_K BK=64 vs BK=128",
+      "category": "syntactic-roofline-refutation",
+      "adversarial_claim": "Naive Roofline counts 144 B/superblock for both BK=64 and BK=128, claiming zero speedup.",
+      "expected_refutation": "BK=64 reads 192 B/superblock (4x16B header) and 2*(K/64) barriers vs BK=128 160 B/superblock (2x16B header) and 2*(K/128) barriers."
+    },
+    {
+      "id": "QK-ATK-2",
+      "name": "Silent Tail Truncation on K=704 (Gemma-4-26B ff_e) Under k64-Only Guard",
+      "category": "divisibility-safety",
+      "adversarial_claim": "K=704 satisfies K%64==0 so BK=128 tile may dispatch.",
+      "expected_refutation": "pairedKDivisible rejects K=704 for BK=128 because 704%128=64!=0 and (704/128)*128=640<704."
+    },
+    {
+      "id": "QK-ATK-3",
+      "name": "SWAR Scale/Min Bit-Mismatch on High Sub-Blocks (pis=2,3)",
+      "category": "zero-ulp-bit-exactness",
+      "adversarial_claim": "Parallel SWAR mask (w2&0x0F0F0F0F)|((w0>>2)&0x30303030) diverges from Q4_K sub-blocks 4..7.",
+      "expected_refutation": "Exhaustive BitVec 32 bv_decide proves exact bit equality across all 8 sub-blocks for all w0, w1, w2."
+    },
+    {
+      "id": "QK-ATK-4",
+      "name": "Hot-MoE Gate+Up Indirect Occupancy Cliff Under Naive BK=128",
+      "category": "occupancy-cliff-refutation",
+      "adversarial_claim": "Upgrading narrow-ff_e dual-weight Hot-MoE Gate+Up to BK=128 (10,560 B SRAM = 3 TGs/core) improves B=3..6 latency.",
+      "expected_refutation": "Hot-MoE Gate+Up stays on BK=64 w4 (5,440 B SRAM -> >= 6 TGs/core), proven formally by moeGuHotW4Bk64OccupancyPreserved and empirically (-2.4..-3.4ms at B=3..4, -7.6ms B=6 exact)."
+    },
+    {
+      "id": "QK-ATK-5",
+      "name": "Qwen4-35B Q4_K/Q6_K MoE Down Forced Fallback Due to Legacy AMX Coupling",
+      "category": "moe-down-coverage",
+      "adversarial_claim": "Q4_K (dt=12) and Q6_K (dt=14) MoE Down fail coal-ind initialization without legacy amx/sx PSOs.",
+      "expected_refutation": "moeDownCoalescedSupported covers {2,6,8,12,14} and moeCoalLayerReady admits full Cold+PK+W4 resolution."
+    },
+    {
+      "id": "QK-ATK-6",
+      "name": "Dual-Weight BK=128 SRAM Occupancy Cliff Attack",
+      "category": "sram-occupancy",
+      "adversarial_claim": "Upgrading Hot-MoE Gate+Up to BK=128 overflows 32 KiB SRAM or drops below 3 TGs/core.",
+      "expected_refutation": "pairedKSramBytes(8,16,128,4,2) = (8+32)*132*2 = 10,560 B -> floor(32768/10560) = 3 TGs/core."
+    }
+  ]
+}

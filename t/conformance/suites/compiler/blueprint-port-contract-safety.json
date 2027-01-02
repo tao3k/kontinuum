@@ -1,0 +1,36 @@
+{
+  "name": "blueprint-port-contract-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/blueprint_port_contract_safety_spec.qnt",
+  "main": "blueprint_port_contract_safety_spec",
+  "sources": [
+    "compiler/graph-ir/blueprint-port-contract.ss"
+  ],
+  "fault": {
+    "anchor": "silentCrossTier' = if (unfusedNodes + 2 < fusedNodes + 1) silentCrossTier + 1 else silentCrossTier,",
+    "mutant": "silentCrossTier' = silentCrossTier + 1,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "fused-dps-and-explicit-migration-corner",
+      "predicate": "nodeCount >= 4 and savedDispatches >= 1 and cowStateNodes >= 1 and explicitMigrations >= 1 and silentCrossTier == 0",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-silent-cross-tier-or-dispatch-drift",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "negative-saved-dispatch-or-dangling-cross-tier-admit",
+      "traceFile": "dev/proofs/attacks/blueprint-port-contract-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

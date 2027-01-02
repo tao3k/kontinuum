@@ -1,0 +1,36 @@
+{
+  "name": "ascent-scheduler-wave-formation-and-invalidation-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/ascent_scheduler_wave_formation_and_invalidation_safety_spec.qnt",
+  "main": "ascent_scheduler_wave_formation_and_invalidation_safety_spec",
+  "sources": [
+    "compiler/ascent-scheduler/objects.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeAdmission' = if (rejectedTxCount < 0) true else unsafeAdmission,",
+    "mutant": "unsafeAdmission' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "wave-formation-invalidation-and-sla-corner",
+      "predicate": "readyCount >= 2 and blockedCount >= 1 and invalidatedCount >= 1 and rejectedTxCount >= 2",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-invalid-tx-or-blocked-wave-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "invalid-tx-or-blocked-wave-bypass",
+      "traceFile": "dev/proofs/attacks/ascent-scheduler-wave-formation-and-invalidation-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

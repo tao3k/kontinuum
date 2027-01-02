@@ -1,0 +1,29 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "kernel-substrate-interface-safety",
+  "description": "Adversarial trace attempting unknown Kernel.Substrate export resolution or bogus tag admission",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "exportCount": 39,
+        "tagCount": 6,
+        "unknownQuery": false,
+        "interfaceSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_unk_export_or_tag",
+      "state": {
+        "exportCount": 39,
+        "tagCount": 6,
+        "unknownQuery": true,
+        "interfaceSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

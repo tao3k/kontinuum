@@ -98,4 +98,15 @@ package FlashRowPacking {
           grant.successorDispatch == successor and grant.stableSource and grant.sameWordOperations and
           grant.phasedReadsOrdered and grant.sharedQueryImagesAgree and grant.sameUntouchedBackground and allEdgesCovered and grant.successorRepairCovered and grant.exclusiveFirstAppend
     }
+
+    calc def SplitReplayTileCalls {
+        doc /* The length and checkpoint refer to iterations in one native strided split.
+           An end word needs the exact final encoding. An interior word needs the full
+           qualified intermediate state at the original precision and iteration boundary. */
+        in length : Integer; in firstDirty : Integer; in savedAt : Integer;
+        in wordQualified : Boolean; return : Integer;
+        if length < 0 or firstDirty < 0 or firstDirty > length ? -1
+        else if wordQualified and savedAt >= 0 and savedAt <= firstDirty ? length - savedAt
+        else length
+    }
 }

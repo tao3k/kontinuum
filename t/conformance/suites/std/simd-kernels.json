@@ -1,0 +1,36 @@
+{
+  "name": "simd-kernels",
+  "extends": [
+    "native-gxtest",
+    "dom-bound",
+    "counterexample-replay"
+  ],
+  "spec": "dev/proofs/quint/cpu-simd-frontier-quant/cpu_simd_frontier_quant.qnt",
+  "main": "cpu_simd_frontier_quant",
+  "sources": [
+    "std/ops/simd-kernels.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/ops/simd-kernels-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "cpu-simd-frontier-quant-unpack-corner",
+      "predicate": "unpackPasses >= 1 and coveredRows >= 1 and maxUlpDrift == 0",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "cpu-simd-frontier-quant-master-safety",
+      "predicate": "invAll",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "simd-kernels-naive-unpacked-quant-and-stride"
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "name": "gpu-crucible-capability-and-raii-scope-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/gpu_crucible_capability_and_raii_scope_safety_spec.qnt",
+  "main": "gpu_crucible_capability_and_raii_scope_safety_spec",
+  "sources": [
+    "std/contracts/gpu-tape-capability.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (totalTracked < 0) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "scoped-raii-alloc-dedup-and-unwind-corner",
+      "predicate": "registered and freedBufs >= 1 and liveBufs == 0 and lastDispatchOps >= 1 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-double-free-or-oob-gpu-xfer-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "duplicate-scope-double-free-oob-xfer-or-short-dispatch-bypass",
+      "traceFile": "dev/proofs/attacks/gpu-crucible-capability-and-raii-scope-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

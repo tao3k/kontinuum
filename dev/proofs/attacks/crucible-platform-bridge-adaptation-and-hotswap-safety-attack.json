@@ -1,0 +1,41 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "crucible-platform-bridge-adaptation-and-hotswap-safety",
+  "name": "invalid-report-crash-nonpos-iters-or-jitter-overflow-bypass",
+  "depth": 2,
+  "initial": {
+    "reportAdmitted": true,
+    "warmupIters": 1,
+    "timedIters": 3,
+    "jitterPct": 0,
+    "weightsId": 1,
+    "kvToks": 4096,
+    "unsafeObserved": false
+  },
+  "steps": [
+    {
+      "action": "crucibleBridgeStep",
+      "state": {
+        "reportAdmitted": true,
+        "warmupIters": 0,
+        "timedIters": 3,
+        "jitterPct": 25,
+        "weightsId": 2,
+        "kvToks": 4096,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "buggy_invalid_report_or_jitter_overflow",
+      "state": {
+        "reportAdmitted": false,
+        "warmupIters": -1,
+        "timedIters": 0,
+        "jitterPct": 101,
+        "weightsId": 0,
+        "kvToks": -1,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

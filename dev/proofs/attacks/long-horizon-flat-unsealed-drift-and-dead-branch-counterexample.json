@@ -1,0 +1,13 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "long-horizon-lineage-coordinator",
+  "kind": "theoretical-bound",
+  "property": "naive-flat-unsealed-chain-matches-bounded-subhorizon-drift-and-zero-dead-reads",
+  "leanTheorem": "Kontinuum.LongHorizonLineageCausalCollapseSafety.long_horizon_naive_flat_unsealed_drift_refuted",
+  "witness": {
+    "kMax": 8,
+    "maxStepDrift": 3,
+    "horizonSteps": 100,
+    "maxActiveBytes": 4096
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "name": "model-graph-family-catalog-and-admissibility-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/model_graph_family_catalog_and_admissibility_safety_spec.qnt",
+  "main": "model_graph_family_catalog_and_admissibility_safety_spec",
+  "sources": [
+    "profiles/inference/model-graph-families.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (archIdLen < 0) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "registered-and-scoped-override-family-corner",
+      "predicate": "registeredCount >= 1 and scopedDepth >= 1 and overrideActive and protoAdmissible",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-ghost-arch-or-inadmissible-proto-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "empty-arch-ghost-reg-or-inadmissible-proto-bypass",
+      "traceFile": "dev/proofs/attacks/model-graph-family-catalog-and-admissibility-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

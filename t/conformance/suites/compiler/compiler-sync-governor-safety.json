@@ -1,0 +1,36 @@
+{
+  "name": "compiler-sync-governor-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/compiler_sync_governor_safety_spec.qnt",
+  "main": "compiler_sync_governor_safety_spec",
+  "sources": [
+    "compiler/stratum-graph-kv/compiler-sync-governor.ss"
+  ],
+  "fault": {
+    "anchor": "negativeEpochHits' = if (curEpoch < 0) negativeEpochHits + 1 else negativeEpochHits,",
+    "mutant": "negativeEpochHits' = negativeEpochHits + 1,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "publish-epoch-fifo-cap-and-oracle-corner",
+      "predicate": "curEpoch >= 1 and memoSize == MEMO_CAP and oraclePublished and oracleBuilt and negativeEpochHits == 0",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-negative-epoch-stale-memo-or-torn-oracle",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "negative-epoch-or-stale-memo-bypass",
+      "traceFile": "dev/proofs/attacks/compiler-sync-governor-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

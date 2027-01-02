@@ -1,0 +1,36 @@
+{
+  "name": "shm-slab-ring-and-batch-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/shm_slab_ring_and_batch_safety_spec.qnt",
+  "main": "shm_slab_ring_and_batch_safety_spec",
+  "sources": [
+    "std/lease/shm-slab-engine.ss"
+  ],
+  "fault": {
+    "anchor": "staleClobbers'  = if (slotState != ST_WRITING) staleClobbers + 1 else staleClobbers,",
+    "mutant": "staleClobbers'  = staleClobbers + 1,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "seal-pin-retire-recycle-and-epoch-advance-corner",
+      "predicate": "slotEpoch >= 2 and recycledCount >= 1 and publishedCount >= 1 and slotState == ST_FREE and staleClobbers == 0 and uafRecycles == 0",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-stale-clobber-or-uaf-recycle",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "stale-epoch-seal-clobber-or-pinned-uaf-recycle",
+      "traceFile": "dev/proofs/attacks/shm-slab-ring-and-batch-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

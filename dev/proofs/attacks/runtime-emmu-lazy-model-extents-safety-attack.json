@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "runtime-emmu-lazy-model-extents-safety",
+  "description": "Adversarial attack trace attempting OOB slot access or physical floor budget breach.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "backingProtoCount": 2,
+        "oobOrFloorBreachObserved": false,
+        "lazyExtentsSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_oob_or_floor_breach",
+      "state": {
+        "backingProtoCount": 2,
+        "oobOrFloorBreachObserved": true,
+        "lazyExtentsSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

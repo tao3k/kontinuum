@@ -1,0 +1,33 @@
+{
+  "name": "single-machine-memory-floor-residency",
+  "extends": [
+    "native-gxtest",
+    "dom-bound",
+    "dom-opt",
+    "witness-replay"
+  ],
+  "main": "single_machine_memory_floor_residency_spec",
+  "sources": [
+    "std/lease/memory-floor-governor.ss",
+    "std/lease/memory-floor-reclaim.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/lease/memory-floor-residency-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "memory-floor-aux-hibernate-and-primary-corner",
+      "predicate": "primaries == 1 and auxCount == 1 and auxHibernated",
+      "mode": "reach"
+    },
+    {
+      "name": "memory-floor-master-safety",
+      "predicate": "invMaster"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "memory-floor-naive-static-oversubscribe-counterexample"
+    }
+  ]
+}

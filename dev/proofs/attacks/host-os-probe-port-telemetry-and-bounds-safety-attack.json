@@ -1,0 +1,33 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "probeIdx": 0,
+        "totalMb": 36864,
+        "availMb": 24576,
+        "cpus": 12,
+        "pcores": 8,
+        "ecores": 4,
+        "pressureLevel": 0,
+        "freePct": 66,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_oob_vector_overflow_telemetry_or_false_50pct_free",
+      "state": {
+        "probeIdx": 99,
+        "totalMb": 0,
+        "availMb": 8192,
+        "cpus": 4,
+        "pcores": 6,
+        "ecores": 4,
+        "pressureLevel": 5,
+        "freePct": 50,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

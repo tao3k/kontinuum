@@ -1,0 +1,44 @@
+{
+  "backend": "apple-metal",
+  "max-abs-err-budget": 2e-4,
+  "min-non-regression-ratio": 0.96,
+  "min-improvement-ratio": 1.03,
+  "peak-bandwidth-gb-s": 150.0,
+  "peak-tflops": 10.0,
+  "baseline-config": {
+    "fusion-mode": "unfused",
+    "silu-mode": "exp",
+    "vec-width": 1,
+    "tg-size": 256
+  },
+  "factor-axes": [
+    {
+      "name": "fusion-mode",
+      "domain": ["unfused", "fused-twopass", "fused-regcache"],
+      "default": "unfused",
+      "kind": "fusion",
+      "description": "unfused=2 kernels (67.1MB UMA); fused-twopass=1 kernel L1 re-read (50.3MB); fused-regcache=1 kernel thread-private xv[] register cache (zero X re-read)"
+    },
+    {
+      "name": "silu-mode",
+      "domain": ["exp", "exp2-clamped"],
+      "default": "exp",
+      "kind": "transcendental",
+      "description": "SiLU denominator exponential: standard metal::exp vs fast clamped base-2 exp2(-g*log2e)"
+    },
+    {
+      "name": "vec-width",
+      "domain": [1, 4],
+      "default": 1,
+      "kind": "vectorization",
+      "description": "Vector width per thread (1=scalar coalesced stride; 4=contiguous 4-wide unrolled float4 chunk — watch for Apple Silicon register/SFU pressure)"
+    },
+    {
+      "name": "tg-size",
+      "domain": [128, 256],
+      "default": 256,
+      "kind": "occupancy",
+      "description": "Threadgroup threads per 2048-element row (128=16 elems/thread; 256=8 elems/thread)"
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "kind": "theoretical-bound",
+  "property": "naive-sink-tail-eviction-satisfies-ratio-floor-and-lease-conservation",
+  "module": "Kontinuum.EpistemicFabricGovernor",
+  "theorem": "fabric_naive_sink_tail_evict_refuted_constructively",
+  "witness": {
+    "totalPages": 100,
+    "sinkPages": 4,
+    "tailPages": 24,
+    "bridgePages": 4,
+    "ratioFloorBp": 395,
+    "leaseLimit": 10,
+    "debitStep1": 8,
+    "debitStep2": 5
+  },
+  "expected": {
+    "ratioCertified": false,
+    "secondDebitOverdraws": false
+  },
+  "actual": {
+    "ratioCertified": true,
+    "secondDebitOverdraws": true
+  }
+}

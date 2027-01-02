@@ -1,0 +1,45 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "headroom-overclock-policy-safety",
+  "name": "over-100-ram-pct-or-negative-geometry-bypass",
+  "depth": 3,
+  "initial": {
+    "usableMib": 28672,
+    "floorMib": 4096,
+    "headroomMib": 24576,
+    "allocMib": 24574,
+    "unsafeBudget": false
+  },
+  "steps": [
+    {
+      "action": "bindAndActuate",
+      "state": {
+        "usableMib": 28672,
+        "floorMib": 2048,
+        "headroomMib": 26624,
+        "allocMib": 26624,
+        "unsafeBudget": false
+      }
+    },
+    {
+      "action": "rejectInvalidPolicyOrGeometry",
+      "state": {
+        "usableMib": 28672,
+        "floorMib": 2048,
+        "headroomMib": 26624,
+        "allocMib": 26624,
+        "unsafeBudget": false
+      }
+    },
+    {
+      "action": "buggy_over_100_ram_pct_and_negative_geometry_budget",
+      "state": {
+        "usableMib": 49152,
+        "floorMib": 64,
+        "headroomMib": 49088,
+        "allocMib": 52000,
+        "unsafeBudget": true
+      }
+    }
+  ]
+}

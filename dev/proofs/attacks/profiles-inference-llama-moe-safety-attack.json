@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "nLayers": 48,
+        "generation": 1,
+        "profileValid": true,
+        "backendValid": true,
+        "regimeValid": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_bad_backend_or_nl",
+      "state": {
+        "nLayers": 0,
+        "generation": 0,
+        "profileValid": false,
+        "backendValid": false,
+        "regimeValid": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

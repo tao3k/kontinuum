@@ -1,0 +1,105 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 01.19 RFC-0019: Cross-Architecture Two-Sort Byzantine Epistemic Federation Over 32 MiB Staging Ring
+#+PROPERTY: header-args :eval never-export
+#+startup: overview
+#+PROPERTY: ARTIFACT_CLASS rfc
+
+* 01.19 RFC-0019: Cross-Architecture Two-Sort Byzantine Epistemic Federation Over 32 MiB Staging Ring :rfc:sdd:
+:PROPERTIES:
+:ID: kont-rfc-0019
+:CUSTOM_ID: jd-01-19
+:JD_AREA: 00-09
+:JD_ID: 01.19
+:CONTRACT_REF: kontinuum.rfc.v1
+:ARTIFACT_KIND: rfc
+:PROPERTY_SCHEMA: kontinuum.sdd.rfc.v1
+:SDD_KIND: capability
+:SDD_STATUS: review
+:SDD_VIEWPOINT: protocol
+:SDD_PARENT: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+:SYSML_PACKAGE: KontinuumHeterogeneousEpistemicFederationAndCartridgeProtocol
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/FabricBackends/HeterogeneousEpistemicEnvelopeAndReanchorSafety.lean
+:QUINT_SPEC: dev/proofs/quint/heterogeneous_epistemic_federation_spec.qnt
+:END:
+
+:RELATIONS:
+- UPSTREAM_INDEX :: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+- PEER_THEORY_RFC :: [[id:kont-rfc-0010][01.10 RFC-0010 Cross-Architecture Epistemic Federation & Proof-Carrying Self-Evolving Silicon]]
+- PEER_STATE_RFC :: [[id:kont-rfc-0017][01.17 RFC-0017 Quaternary Right-Affine State Manifold & Transactional Test-Time Plasticity]]
+- PEER_SPACETIME_RFC :: [[id:kont-rfc-0018][01.18 RFC-0018 3D Adaptive Compute Spacetime & 5-Tier Shannon Thermodynamic Hierarchy]]
+- STAGING_RING_SPEC :: [[file:../40-49-specs/48.02-universal-staging-ring-shannon-roofline-abi.org::#jd-48-02-10][48.02.10 Universal 32 MiB Four-Bucket Staging Ring ABI]]
+- POO_CONTRACT :: [[file:../../std/contracts/epistemic-federation-envelope.ss::EpistemicEnvelopeContractMixin.][EpistemicEnvelopeContractMixin.]]
+- LEAN_THEOREM :: [[file:../../dev/proofs/lean/FabricBackends/HeterogeneousEpistemicEnvelopeAndReanchorSafety.lean::zero_trust_reanchor_eliminates_forgery_and_false_slashing][zero_trust_reanchor_eliminates_forgery_and_false_slashing]]
+:END:
+
+Inverts the **Raw-Tensor Transport Axiom** of distributed inference (binding homogeneous GPUs over lossless RDMA switches to ship hundreds of megabytes of raw KV matrices). Over the sealed `32 MiB` four-bucket staging ring of [[file:../40-49-specs/48.02-universal-staging-ring-shannon-roofline-abi.org][48.02]] (`0` new primitives in `csrc/`, `7` blind interconnect actuators preserved), Kontinuum defines a **Two-Sort Byzantine Epistemic Federation Protocol** enabling heterogeneous silicon (UMA workstations, discrete RoCE GPUs, DaVinci `AIC/AIV` NPUs) and entirely different model architectures/vocabularies to exchange proof-carrying cognitive resonance while surviving lossy `UC` drops and `SIGKILL` node failures.
+
+** 01.19.10 Two-Sort Epistemic Wire Envelope Algebra ($\mathcal{E}_{\text{univ}}$ vs $\mathcal{E}_{\text{iso}}$)
+:PROPERTIES:
+:CUSTOM_ID: jd-01-19-10
+:END:
+
+#+begin_invariant
+Every epistemic federation packet staged in the `32 MiB` ring MUST carry an exact `64-byte` cache-line header separating model-agnostic Universal envelopes ($\mathcal{E}_{\text{univ}}$: canonical UTF-8, `ThoughtGraphAST`, `ASCENT` proof closures, and `L0` byte-DFA cartridges—strictly forbidding raw token IDs or KV tensors across distinct vocabularies) from checkpoint-locked Isomorphic envelopes ($\mathcal{E}_{\text{iso}}$: `Bucket 3` `2 x 8 MiB` Ping-Pong $\Sigma_c^{(4)}$ takeover locked to identical `weightMerkleRoot` and `layoutDigest`).
+#+end_invariant
+
+As constructively falsified in [[file:../../dev/proofs/attacks/heterogeneous-vocab-mismatch-and-forged-lcb-counterexample.json][heterogeneous-vocab-mismatch-and-forged-lcb-counterexample.json]], shipping raw token IDs or hidden tensors across models with distinct tokenizers ($|\mathcal{V}_A| \neq |\mathcal{V}_B|$) or hidden dimensions ($d_A \neq d_B$) silently corrupts semantics. RFC-0019 partitions all federation traffic across the four `48.02` buckets (`4 KiB`, `64 KiB`, `1 MiB`, `8 MiB`) into two disjoint algebraic sorts:
+1. **Universal Epistemic Sort $\mathcal{E}_{\text{univ}}$ (`Bucket 0 = 4 KiB`, `Bucket 1 = 64 KiB`)**: Carries canonical UTF-8 byte spans, `:gerbil-parser` `ThoughtGraphAST` subgoal skeletons, `:gerbil-ascent` proof DAGs, and distilled `L0` byte-level constrained-automaton skill cartridges. Proven in `universal_utf8_ast_envelope_invariant_across_architectures` to be $100\%$ invariant to $(d_A, |\mathcal{V}_A|) \neq (d_B, |\mathcal{V}_B|)$.
+2. **Isomorphic State-Cut Sort $\mathcal{E}_{\text{iso}}$ (`Bucket 2 = 1 MiB`, `Bucket 3 = 8 MiB`)**: Carries compressed low-rank `TTT` deltas or complete quaternary state cuts $\Sigma_c^{(4)}$, admitted **if and only if** the 64-bit `weight_merkle_lo` and 32-bit `layout_digest_u32` match the receiver's active backbone checkpoint bitwise, writing strictly into inactive Ping-Pong slot `1 - activeSlot` with monotonic generation `rgen + 1` for `< 16`-tail-token `SIGKILL` hot takeover.
+
+** 01.19.20 Zero-Trust Two-Tier Byzantine Receiver Verification (`0%` Forgery, `0%` False Slashing)
+:PROPERTIES:
+:CUSTOM_ID: jd-01-19-20
+:END:
+
+A Byzantine peer can trivially spoof `risk_lcb_mnats = 10 <= 105` in an outbound header around a hallucinated lemma. Receivers (`EpistemicEnvelopeContractMixin.` in [[file:../../std/contracts/epistemic-federation-envelope.ss][epistemic-federation-envelope.ss]]) therefore treat sender risk stamps as untrusted hints and enforce a **Zero-Trust Two-Tier Firewall**:
+- **`Tier-0` Deductive Proof Cartridges (`0` GPU Waves)**: Envelopes carrying a complete `:gerbil-ascent` proof closure are re-checked locally on host E-cores in microseconds (`0` GPU wakeups); invalid proof closures are rejected and slashed immediately.
+- **`Tier-1` Neural Lemma / Tree-Graft Proposals (`Tier-C` Margin Re-Anchor)**: Envelopes lacking a self-contained `Tier-0` deductive closure are routed through a coalesced `Tier-C` logit-margin verification wave against hardware reduction tolerance $\varepsilon_{\text{hw}}$:
+  - $m_t^{\text{recv}} > 2\varepsilon_{\text{hw}}$: zero-re-reasoning mount;
+  - $-2\varepsilon_{\text{hw}} \le m_t^{\text{recv}} \le 2\varepsilon_{\text{hw}}$: honest cross-silicon FP16/BF16 reduction tie band—routed to a 1-wave local re-anchor with **`0.00%` honest false slashing**;
+  - $m_t^{\text{recv}} < -2\varepsilon_{\text{hw}}$: deterministic Byzantine forgery rejection (`0.00%` forgery acceptance).
+
+** 01.19.30 Requirements & Scenarios
+:PROPERTIES:
+:CUSTOM_ID: jd-01-19-30
+:END:
+
+*** Requirement: Two-Sort Wire Envelope Separation Over `48.02` Staging Buckets
+:PROPERTIES:
+:ID: kont-rfc-0019-req-1
+:REQ_ID: REQ-RFC-0019-1
+:END:
+
+`EpistemicEnvelopeContractMixin.` SHALL enforce the `64-byte` header budget inside `48.02` bucket capacities, reject cross-vocabulary raw token-ID/KV payloads in $\mathcal{E}_{\text{univ}}$, and enforce exact `weightMerkle` + `layoutDigest` parity plus `1 - activeSlot` Ping-Pong disjointness in $\mathcal{E}_{\text{iso}}$.
+
+**** Scenario: Cross-Architecture Cognitive Resonance Blocks Raw Token Bleed While Allowing UTF-8 AST Cartridges
+- WHEN an edge SSM node ($d = 2560, |\mathcal{V}| = 151,936$) sends both a canonical UTF-8 `ThoughtGraphAST` lemma cartridge and a raw token-ID frame to a MoE server node ($d = 3840, |\mathcal{V}| = 262,144$)
+- THEN `EpistemicEnvelopeContractMixin.` SHALL reject the cross-vocabulary raw token-ID frame fail-closed and admit the canonical UTF-8 `ThoughtGraphAST` cartridge into `Tier-0`/`Tier-1` verification.
+
+*** Requirement: Zero-Trust Two-Tier Byzantine Verification and Lossy-UC Resilience
+:PROPERTIES:
+:ID: kont-rfc-0019-req-2
+:REQ_ID: REQ-RFC-0019-2
+:END:
+
+Receivers SHALL verify `Tier-0` proof cartridges via local `ASCENT` re-deduction at `0` GPU waves and gate `Tier-1` neural proposals on receiver-measured `Tier-C` margin $m_t^{\text{recv}}$ relative to $\pm 2\varepsilon_{\text{hw}}$, deflecting lossy `UC` drops idempotently to the parallel IP escape ring without pinning main-memory pages.
+
+**** Scenario: Rejecting Header-Spoofed Hallucination Without Slashing Honest Cross-Silicon FP16 Drift
+- WHEN a Byzantine peer injects a spoofed header (`risk_lcb_mnats = 10`, receiver margin `-340 milli < -30`) alongside an honest heterogeneous NPU peer with cross-silicon reduction drift (`margin = -12 milli in [-30, +30]`)
+- THEN the receiver SHALL reject and slash the Byzantine forgery (`0` mounted forgeries), route the honest NPU peer to 1-wave tie re-anchoring (`0` honest false slashes), and re-certify mounted lemmas via `FormalProofKernelCap.` `closePending` in $O(1)$.
+
+** 01.19.40 Formal Verification & Falsification Evidence Chain
+:PROPERTIES:
+:CUSTOM_ID: jd-01-19-40
+:END:
+
+- *Red-Team Counterexample Fixture*: [[file:../../dev/proofs/attacks/heterogeneous-vocab-mismatch-and-forged-lcb-counterexample.json][heterogeneous-vocab-mismatch-and-forged-lcb-counterexample.json]].
+- *CBMC Bit-Precise C11 `64B` Wire-Envelope Proof*: [[file:../../dev/proofs/cbmc/heterogeneous-epistemic-envelope-c11/harness.c][heterogeneous-epistemic-envelope-c11/harness.c]] (`_Static_assert(sizeof == 64)`, baseline `rc == 0`, `6 / 6` Red-Team mutants killed at `rc == 10`).
+- *Lean 4 `LeanPoo` Unbounded Two-Sort & Zero-Trust Proof*: [[file:../../dev/proofs/lean/FabricBackends/HeterogeneousEpistemicEnvelopeAndReanchorSafety.lean][HeterogeneousEpistemicEnvelopeAndReanchorSafety.lean]] (`4` theorems + `2` constructive refutations, `0` `sorry`, `0` `axiom`, `-DwarningAsError=true`).
+- *Quint Bounded Model Checking & Adversarial Mutant Suite*: [[file:../../dev/proofs/quint/heterogeneous_epistemic_federation_spec.qnt][heterogeneous_epistemic_federation_spec.qnt]] (`2500` $\times$ `40` steps `invAll` green) and [[file:../../dev/proofs/quint/heterogeneous_epistemic_federation_adversarial.qnt][heterogeneous_epistemic_federation_adversarial.qnt]] (`10 / 10` Red-Team mutants killed, `100%` kill rate).
+- *SysML v2 Structural & Adversarial Contract*: [[file:../../dev/sysml/compiler/structural-context/heterogeneous-epistemic-federation-and-cartridge-protocol.sysml][heterogeneous-epistemic-federation-and-cartridge-protocol.sysml]] (`Audit() == true`, `2 / 2` witnesses admitted + `6 / 6` mutants rejected).
+- *Pure-Scheme Tier-1 POO Algebra & PBT Crucible*: [[file:../../std/contracts/epistemic-federation-envelope.ss][epistemic-federation-envelope.ss]] and [[file:../../t/yanxu/Std/heterogeneous-epistemic-federation-envelope-pbt-test.ss][heterogeneous-epistemic-federation-envelope-pbt-test.ss]].

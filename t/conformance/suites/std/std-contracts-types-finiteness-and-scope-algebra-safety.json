@@ -1,0 +1,36 @@
+{
+  "name": "std-contracts-types-finiteness-and-scope-algebra-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/std_contracts_types_finiteness_and_scope_algebra_safety_spec.qnt",
+  "main": "std_contracts_types_finiteness_and_scope_algebra_safety_spec",
+  "sources": [
+    "std/contracts/types.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (pv <= 0 or um < 0 or um > 1000 or dt < 0 or dt > 8 or mv <= 0) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "std-contracts-finite-unit-dtype-and-scope-export-corner",
+      "predicate": "posVal == 64 and unitMilli == 1000 and finiteFlag and dtypeIdx == 8 and mopVersion == 3 and scopeExportBound and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-nonfinite-pos-real-oob-unit-or-zero-mop-version-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "nonfinite-pos-real-oob-unit-or-zero-mop-version-bypass",
+      "traceFile": "dev/proofs/attacks/std-contracts-types-finiteness-and-scope-algebra-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

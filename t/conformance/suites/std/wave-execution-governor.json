@@ -1,0 +1,93 @@
+{
+  "name": "wave-execution-governor",
+  "extends": [
+    "quint-itf-conformance",
+    "dom-opt",
+    "dom-bound",
+    "dom-alg",
+    "goals-300-30",
+    "itf-attack-replay"
+  ],
+  "main": "wave_execution_governor_spec",
+  "sources": [
+    "std/algorithms/wave-execution-governor-policy.ss"
+  ],
+  "fault": {
+    "anchor": "and obsTauMilli > 0\n          and obsTauMilli <= min2(2400, max2(1200, maxTauMilli)))",
+    "mutant": "and obsTauMilli > 0)"
+  },
+  "adversarialGoals": [
+    {
+      "name": "wave-execution-governor-master-invariants",
+      "predicate": "invAll",
+      "step": "stepSafe"
+    },
+    {
+      "name": "reach-prewarm-staging-fit-plain-prose-and-moe-roi-block",
+      "predicate": "prewarmed and prewarmSubranges and stagingFitHits >= 1 and plainProseChecked and specMoeBlocked >= 1",
+      "mode": "reach",
+      "step": "stepSafe"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "prefill-cert-skew"
+    },
+    {
+      "name": "short-prompt-prefill-and-zero-ulp-drop"
+    },
+    {
+      "name": "cold-dlopen-on-plain-prose"
+    },
+    {
+      "name": "prewarm-bloat-and-tape-cache-thrash"
+    },
+    {
+      "name": "moe-no-mtp-negative-roi-speculation"
+    },
+    {
+      "name": "invalid-json-proto-bounds"
+    },
+    {
+      "name": "swap-unsafe-envelope"
+    },
+    {
+      "name": "zero-ulp-union-truncation"
+    },
+    {
+      "name": "b1-iommu-promote-storm"
+    },
+    {
+      "name": "dense-arena-pressure-or-exhaust"
+    },
+    {
+      "name": "cold-dlopen-or-tight-moe-mcone"
+    },
+    {
+      "name": "prewired-decode-bkl-drift"
+    },
+    {
+      "name": "pdrv-argmax-spiked-to-0ulp"
+    },
+    {
+      "name": "envelope-burst-pressure-unsafe"
+    },
+    {
+      "name": "partial-residency-superblock-waste"
+    },
+    {
+      "name": "recurrent-dense-b1-q4gpu-regression"
+    },
+    {
+      "name": "snapshot-kv-clobber-bleed"
+    },
+    {
+      "name": "prewired-redundant-holographic-moe"
+    },
+    {
+      "name": "safe-wave-execution-governor",
+      "traceFile": "t/conformance/attacks/${self.name}/defensive-safe-wave-execution-governor.json",
+      "expectRejected": false
+    }
+  ]
+}

@@ -1,0 +1,114 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 01.13 RFC-0013: Epistemic Virtual Memory & Spectral-Graph Page Table (SGPT)
+#+PROPERTY: header-args :eval never-export
+#+startup: overview
+#+PROPERTY: ARTIFACT_CLASS rfc
+
+* 01.13 RFC-0013: Epistemic Virtual Memory & Spectral-Graph Page Table (SGPT) :rfc:sdd:
+:PROPERTIES:
+:ID: kont-rfc-0013
+:CUSTOM_ID: jd-01-13
+:JD_AREA: 00-09
+:JD_ID: 01.13
+:CONTRACT_REF: kontinuum.rfc.v1
+:ARTIFACT_KIND: rfc
+:PROPERTY_SCHEMA: kontinuum.sdd.rfc.v1
+:SDD_KIND: capability
+:SDD_STATUS: review
+:SDD_VIEWPOINT: memory
+:SDD_PARENT: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+:SYSML_PACKAGE: KontinuumBeyondTransformerEdvm
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/BeyondTransformerEdvm/EpistemicVirtualMemoryAndSpectralGraphPaging.lean
+:QUINT_SPEC: dev/proofs/quint/beyond_transformer_evm_concept_spec.qnt
+:END:
+
+:RELATIONS:
+- UPSTREAM_INDEX :: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+- UPSTREAM_ICS_RFC :: [[id:kont-rfc-0006][01.06 RFC-0006 Inference Context System (ICS) & Scale-Free KV Hits]]
+- PEER_APF_BELLMAN_RFC :: [[id:kont-rfc-0011][01.11 RFC-0011 Multi-Scale Spectral Page-Fault Attention & Two-Sided Bellman Control]]
+- PEER_CONCEPT_POO_RFC :: [[id:kont-rfc-0014][01.14 RFC-0014 Multi-Rate Dynamic Concept Manifold & Six-Layer POO Blueprint]]
+- SUPER32_SPEC :: [[file:../40-49-specs/41.05-emmu-super32-attention-gdn-and-compaction.org::#jd-41-05][41.05 EMMU Super32 Block-Sparse Attention, Chunked-WY GDN & Compaction]]
+- SYSML_CONTRACT :: [[file:../../dev/sysml/compiler/structural-context/beyond-transformer-edvm-constitution.sysml::KontinuumBeyondTransformerEdvm][KontinuumBeyondTransformerEdvm]]
+- LEAN_SGPT_PRUNE_THEOREM :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/EpistemicVirtualMemoryAndSpectralGraphPaging.lean::sgpt_ball_pruning_zero_false_negatives][sgpt_ball_pruning_zero_false_negatives]]
+- LEAN_DRED_FENCE_THEOREM :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/EpistemicVirtualMemoryAndSpectralGraphPaging.lean::dred_fenced_sgpt_zero_zombie_mounts][dred_fenced_sgpt_zero_zombie_mounts]]
+- LEAN_SPECTRAL_LYAPUNOV_THEOREM :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/EpistemicVirtualMemoryAndSpectralGraphPaging.lean::two_sided_spectral_contraction_and_zone0_anchor_sound][two_sided_spectral_contraction_and_zone0_anchor_sound]]
+:END:
+
+Unifies `RFC-0011` (*Attention-as-Page-Fault*) with `RFC-0006` (*ICS Micro-GraphAR `DRed` & `L1`-Spine GDN Keyframes*), establishing **Epistemic Virtual Memory (`EVM`)** over `EMUU-KV` via a verified **Spectral-Graph Page Table (`SGPT`)**.
+
+** 01.13.10 Core Thesis: Turning `EMUU-KV` + Spectral State into Hardware-Bounded Virtual Memory
+:PROPERTIES:
+:CUSTOM_ID: jd-01-13-10
+:END:
+
+#+begin_invariant
+Every epistemic page fault triggered by Gramian residual overflow MUST locate candidate `Super32` `EMUU-KV` pages through sub-linear `SGPT` triangle-inequality centroid-ball pruning (**0 false negatives**), filter surviving leaves through `ICS Micro-GraphAR DRed` liveness (**0 zombie page mounts** on `:SUPERSEDES:` / `:CONTRADICTS:` vertices, **0 `L1`-spine GDN replay** on leaf edits), and maintain multi-scale spectral energy inside a two-sided contraction band $0 < \rho_{\min} \le \rho \le \rho_{\max} < D$ with permanent `Zone-0` prompt-anchor eviction immunity.
+#+end_invariant
+
+Cross-calibrating `RFC-0011` against `1000M`-token `RFC-0006` repositories reveals three hidden traps in existing hybrid SSM + sparse/RAG KV systems (`Mamba-2 Hybrid`, `InfLLM`, `Quest`, `ArkVale`):
+
+1. *Flat Centroid-Scan Page-Table Thrashing (=EVM-F1a=)*: Even if only $k \le B_{\text{cap}}$ `Super32` blocks are mounted per page fault, scanning a flat list of $N/32$ block centroids still reads $O(N)$ metadata bytes per fault (`262 KiB` at `4096` blocks vs `1 KiB` tree probes), silently reintroducing linear memory wall latency.
+2. *Unfenced ANN/Tier Cache Zombie Mounts (=EVM-F1b=)*: Similarity-only block indices mount high-cosine pages whose facts were logically defeated by `:SUPERSEDES:` or `:CONTRADICTS:` edges in `ICS Micro-GraphAR`, poisoning generation with revoked code or stale hypotheses.
+3. *Undamped Unit-Decay Spectral Standing-Wave Overflow (=EVM-F1c=)*: Linear attention / uncontracted fast weights with $\rho = 1.0$ accumulate unbounded Gramian energy under persistent token injections, causing chronic page-fault storms; conversely, naive LRU eviction drops `Zone-0` system/schema anchors.
+
+** 01.13.20 Mechanized Laws of the Spectral-Graph Page Table (`SGPT`)
+:PROPERTIES:
+:CUSTOM_ID: jd-01-13-20
+:END:
+
+*** 2.1 Law `EVM-1`: Sub-Linear Centroid-Ball Triangle-Inequality Page Addressing
+
+Each internal node of `SGPT` covers a causal cluster of `Super32` `EMUU-KV` blocks with fixed-point Cauchy-Schwarz envelope $\max_{p \in C} (q \cdot k_p) \le \text{centroidScore} + \text{radiusBound}$.
+
+1. *Zero False-Negative Page Drops*: Pruning every ball satisfying $\text{centroidScore} + \text{radiusBound} \le \tau_{\text{fault}}$ provably never omits any `Super32` page with score $> \tau_{\text{fault}}$ ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/EpistemicVirtualMemoryAndSpectralGraphPaging.lean::sgpt_ball_pruning_zero_false_negatives][sgpt_ball_pruning_zero_false_negatives]]).
+2. *Monotone Sub-Linear Bandwidth Dominance*: Whenever `internalTreeProbes + mountedLeafPages < totalSuper32Blocks`, `SGPT` strictly dominates flat centroid scanning, with byte savings expanding strictly as context scales (`blocks1 < blocks2`, [[file:../../dev/proofs/lean/BeyondTransformerEdvm/EpistemicVirtualMemoryAndSpectralGraphPaging.lean::sgpt_sublinear_lookup_strictly_dominates_flat_scan][sgpt_sublinear_lookup_strictly_dominates_flat_scan]], constructively refuting flat linear scans in [[file:../../dev/proofs/lean/BeyondTransformerEdvm/EpistemicVirtualMemoryAndSpectralGraphPaging.lean::flat_centroid_scan_page_table_thrash_refuted][flat_centroid_scan_page_table_thrash_refuted]]).
+
+*** 2.2 Law `EVM-2`: `DRed` Defeat-Fenced Isolation & `L1`-Spine GDN Keyframe `0-ULP` Reuse
+
+1. *Zero Zombie Mounts*: Intersecting `SGPT` leaf survivors with `dredLive && (pageRectificationEpoch == queryRectificationEpoch)` guarantees `0` defeated vertices enter the selective `Super32` attention cone ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/EpistemicVirtualMemoryAndSpectralGraphPaging.lean::dred_fenced_sgpt_zero_zombie_mounts][dred_fenced_sgpt_zero_zombie_mounts]], refuting similarity-only ANN KV retrieval in [[file:../../dev/proofs/lean/BeyondTransformerEdvm/EpistemicVirtualMemoryAndSpectralGraphPaging.lean::unfenced_tier_cache_mounts_dred_zombie_page_refuted][unfenced_tier_cache_mounts_dred_zombie_page_refuted]]).
+2. *`L1`-Spine GDN Keyframe Invariance*: When `:SUPERSEDES:` / `:CONTRADICTS:` updates defeat or append leaf topic sediment without invalidating the `L1` structural spine (`spineDefeatCount = 0`), prefix GDN keyframe replay collapses to `0` steps (`0 < fullSpinePrefixSteps`, [[file:../../dev/proofs/lean/BeyondTransformerEdvm/EpistemicVirtualMemoryAndSpectralGraphPaging.lean::l1_spine_keyframe_zero_replay_on_leaf_sediment_dred][l1_spine_keyframe_zero_replay_on_leaf_sediment_dred]]).
+
+*** 2.3 Law `EVM-3`: Division-Free Two-Sided Spectral Contraction & `Zone-0` Anchor Pinning
+
+Under dimensionless scale denominator $D > 0$ and contraction band $0 < \rho_{\min} \le \rho \le \rho_{\max} < D$:
+- Steady-state dissipation $D \cdot \Delta_t \le (D - \rho_{\max}) E_{\max}$ guarantees $\rho E_t + D \Delta_t \le D E_{\max}$ (zero standing-wave rank overflow), $\rho_{\min} > 0$ preserves positive state retention, and `isZone0Anchor = true` enforces `zone0SafeShouldEvict = false` ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/EpistemicVirtualMemoryAndSpectralGraphPaging.lean::two_sided_spectral_contraction_and_zone0_anchor_sound][two_sided_spectral_contraction_and_zone0_anchor_sound]], refuting $\rho = D$ undamped accumulation in [[file:../../dev/proofs/lean/BeyondTransformerEdvm/EpistemicVirtualMemoryAndSpectralGraphPaging.lean::undamped_unit_spectral_decay_standing_wave_overflow_refuted][undamped_unit_spectral_decay_standing_wave_overflow_refuted]]).
+
+** 01.13.30 Requirements & Scenarios
+:PROPERTIES:
+:CUSTOM_ID: jd-01-13-30
+:END:
+
+*** Requirement: Sub-Linear `SGPT` Triangle-Inequality Paging and `DRed` Zombie Isolation
+:PROPERTIES:
+:ID: kont-rfc-0013-req-1
+:END:
+
+`EMUU-KV` epistemic page-fault resolution SHALL prune `SGPT` metric balls by exact Cauchy-Schwarz triangle-inequality upper bounds and SHALL reject any candidate `Super32` page whose `DRed` liveness bit is false or whose rectification epoch mismatches the active query cone.
+
+**** Scenario: Resolving High-Interference Page Fault Across `4096` Blocks With `:SUPERSEDES:` Tombstones
+- WHEN a Gramian page fault queries `4096` `Super32` blocks containing a high-similarity `:SUPERSEDES:`-defeated page `42` and live `L1`-spine page `10`
+- THEN `SGPT` SHALL prune sub-threshold metric balls in sub-linear tree probes (`16` probes vs `4096` flat scans), mount live page `10`, reject defeated page `42` (`0` zombie mounts), and reuse the `L1`-spine GDN keyframe with `0` prefix replay steps.
+
+*** Requirement: Two-Sided Spectral Contraction Envelope and `Zone-0` Anchor Eviction Immunity
+:PROPERTIES:
+:ID: kont-rfc-0013-req-2
+:END:
+
+Multi-scale spectral state updates SHALL enforce $0 < \rho_{\min} \le \rho \le \rho_{\max} < D$ and SHALL pin `Zone-0` structural prompt anchors against novelty-driven eviction.
+
+**** Scenario: Sustained Long-Horizon Stream With Transient Low-Novelty Dip on `Zone-0` Anchor
+- WHEN `currentEnergy = 100` receives bounded injection `stepInjection = 5` under `scaleDenom = 1000, rho = 900, rhoMax = 950, energyCeiling = 100` while a `Zone-0` anchor experiences `noveltyBelowEvictThreshold = true`
+- THEN scaled spectral energy SHALL remain bounded (`95,000 <= 100,000`, avoiding `105,000` undamped overflow) and `zone0SafeShouldEvict` SHALL evaluate to `false`.
+
+** 01.13.40 Formal Verification & Adversarial Falsification Closure
+:PROPERTIES:
+:CUSTOM_ID: jd-01-13-40
+:END:
+
+- *SysML v2 Structural Contract*: [[file:../../dev/sysml/compiler/structural-context/beyond-transformer-edvm-constitution.sysml::KontinuumBeyondTransformerEdvm][beyond-transformer-edvm-constitution.sysml]] (`REQ-EDVM-10`).
+- *Lean 4 Mechanized Proofs & Constructive Refutations* ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/EpistemicVirtualMemoryAndSpectralGraphPaging.lean][EpistemicVirtualMemoryAndSpectralGraphPaging.lean]], umbrella [[file:../../dev/proofs/lean/BeyondTransformerEdvmSafety.lean][BeyondTransformerEdvmSafety.lean]], `0 sorry`, `0` custom axioms, `-DwarningAsError=true`): proves `EVM-1a`, `EVM-1b`, `EVM-2a`, `EVM-2b`, `EVM-3`, and constructive disproofs `EVM-F1a`, `EVM-F1b`, `EVM-F1c`.
+- *POO-Unified Quint Temporal Model & Red-Team Mutants* ([[file:../../dev/proofs/lean/QuintProjection/BeyondTransformerEvmConceptSpec.lean][BeyondTransformerEvmConceptSpec.lean]] -> [[file:../../dev/proofs/quint/beyond_transformer_evm_concept_spec.qnt][beyond_transformer_evm_concept_spec.qnt]]): verifies `invEpistemicVirtualMemory` and kills `neg_flat_scan_exceeds_sgpt_budget`, `neg_unfenced_cache_mounts_dred_zombie_page`, and `neg_undamped_unit_spectral_standing_wave`.

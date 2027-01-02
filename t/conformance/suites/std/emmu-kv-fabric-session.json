@@ -1,0 +1,20 @@
+{
+  "name": "emmu-kv-fabric-session",
+  "extends": "quint-itf-gxi",
+  "main": "emmu_kv_fabric_session_spec",
+  "maxSteps": 25,
+  "sources": [
+    "std/lease/profile-bundle.ss",
+    "runtime/emmu-kv/still-arena-ops.ss",
+    "runtime/emmu-kv/container-lineage-ops.ss",
+    "runtime/emmu-kv/spec-memo-index.ss",
+    "runtime/emmu-kv/epoch-continuation-ring.ss"
+  ],
+  "implArgs": [
+    "t/conformance/fabric-session-itf-conformance.ss"
+  ],
+  "fault": {
+    "anchor": "ringEpoch' = if (doDestroy or ringClosed) ringEpoch else ringEpoch + 1,",
+    "mutant": "ringEpoch' = if (doDestroy or ringClosed) ringEpoch else ringEpoch + 2,"
+  }
+}

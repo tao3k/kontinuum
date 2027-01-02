@@ -1,0 +1,36 @@
+{
+  "name": "tile-crucible-llm-feedback-cas-tier-and-parser-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/tile_crucible_llm_feedback_cas_tier_and_parser_safety_spec.qnt",
+  "main": "tile_crucible_llm_feedback_cas_tier_and_parser_safety_spec",
+  "sources": [
+    "kernel/tile-crucible/llm-feedback.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (tot < 0 or l1 < 0 or l2 < 0 or ex < 0 or (l1 + l2 + ex) > tot or tier < 0 or tier > 5) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "mixed-cas-and-blocked-corner",
+      "predicate": "gateAdmitted and totalNodes == 4 and l1Hits == 1 and l2Hits == 1 and executedCount == 0 and casTierIdx == 5 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-overcount-or-forged-json",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "overcount-or-forged-json",
+      "traceFile": "dev/proofs/attacks/tile-crucible-llm-feedback-cas-tier-and-parser-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

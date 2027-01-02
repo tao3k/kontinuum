@@ -1,0 +1,35 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "clos-contract-protocol-and-bundle-safety",
+  "name": "empty-bundle-id-guard-bypass-or-duplicate-activation",
+  "depth": 2,
+  "initial": {
+    "executedCount": 1,
+    "rejectedCount": 0,
+    "activatedBundles": 0,
+    "duplicateActivations": 0,
+    "unsafeDispatch": false
+  },
+  "steps": [
+    {
+      "action": "executeAdmissible",
+      "state": {
+        "executedCount": 2,
+        "rejectedCount": 0,
+        "activatedBundles": 1,
+        "duplicateActivations": 0,
+        "unsafeDispatch": false
+      }
+    },
+    {
+      "action": "buggy_admit_empty_symbol_malformed_lens_or_duplicate_bundle",
+      "state": {
+        "executedCount": 3,
+        "rejectedCount": 0,
+        "activatedBundles": 2,
+        "duplicateActivations": 1,
+        "unsafeDispatch": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,41 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "hybrid-ssm-types-and-schedule-contract-safety",
+  "name": "empty-schedule-invalid-char-or-conv1-bypass",
+  "depth": 2,
+  "initial": {
+    "ssmHeads": 4,
+    "headKDim": 64,
+    "headVDim": 64,
+    "convKernel": 4,
+    "schedLen": 4,
+    "layerKindCode": 1,
+    "unsafeObserved": false
+  },
+  "steps": [
+    {
+      "action": "validateHybridSsmTypesStep",
+      "state": {
+        "ssmHeads": 32,
+        "headKDim": 128,
+        "headVDim": 128,
+        "convKernel": 4,
+        "schedLen": 8,
+        "layerKindCode": 2,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "buggy_empty_sched_or_conv1",
+      "state": {
+        "ssmHeads": 0,
+        "headKDim": -1,
+        "headVDim": 0,
+        "convKernel": 1,
+        "schedLen": 0,
+        "layerKindCode": 9,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

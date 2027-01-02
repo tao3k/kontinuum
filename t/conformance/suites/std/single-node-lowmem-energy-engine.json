@@ -1,0 +1,33 @@
+{
+  "name": "single-node-lowmem-energy-engine",
+  "extends": [
+    "native-gxtest",
+    "dom-bound",
+    "dom-opt",
+    "witness-replay"
+  ],
+  "main": "asymmetric_silicon_energy_optimal_lowering_spec",
+  "sources": [
+    "std/algorithms/single-node-lowmem-energy-engine.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/std-single-node-lowmem-energy-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "asymmetric-cube-vector-routing-corner",
+      "predicate": "cubeDispatches >= 1 and vectorDispatches >= 1",
+      "mode": "reach"
+    },
+    {
+      "name": "asymmetric-silicon-energy-safety",
+      "predicate": "inv"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "asymmetric-silicon-naive-cube-energy-dominance",
+      "traceFile": "dev/proofs/attacks/asymmetric-silicon-naive-cube-energy-counterexample.json"
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "schema": "kontinuum.formal.attack-catalog.v1",
+  "id": "margin-guarded-entropy-residency-and-warm-mtp-attack",
+  "domain": "shannon-entropy-bpat",
+  "lean_proof": "dev/proofs/lean/ShannonEntropyBpat/MarginGuardedEntropyResidencyAndWarmMtpLaw.lean",
+  "quint_spec": "dev/proofs/quint/shannon-entropy-bpat/margin_guarded_entropy_residency_and_warm_mtp_spec.qnt",
+  "attacks": [
+    {
+      "id": "ATK-P3-1-DISCONNECTED-SENSOR",
+      "title": "Over-RAM Cert-Morph Decoupling Accidentally Disconnects Read-Only Entropy Telemetry",
+      "vector": "Setting slab-drv-opt=#f on Over-RAM to prevent ZeroUlpExact morph storms leaves live-entropy-mbits permanently stuck at -1, locking 100% of calm decode waves into active 60% floor + k_min=3.",
+      "mitigation": "Orthogonal entropy-slab-drv-opt read-only telemetry sink in EntropyCertificateBridge. (p3_1a_orthogonal_entropy_telemetry_preserves_cert)."
+    },
+    {
+      "id": "ATK-P3-2-NARROW-MARGIN-RELAXATION",
+      "title": "Low-Entropy Narrow-Margin Decision Fork Relaxes Root Floor to 30%",
+      "vector": "A bimodal decision point with H=400 mbits but top1-top2 logit margin=100 milli (< 250 milli) relaxes root floor to 19661 (30%) and flips the argmax.",
+      "mitigation": "RateDistortionContractMixin. effective-live-entropy-mbits enforces margin >= 250 milli and fresh?=#t, snapping in 0 waves to -1 ('active 60%, k_min=3) on any ambiguity (p3_1b_margin_guarded_fail_closed)."
+    },
+    {
+      "id": "ATK-P3-3-TIER2-BUDGET-OVERRUN",
+      "title": "Expanding Tier-2 Staging Ring Exceeds 128 MiB Law NDB-1 Envelope or UMA Budget",
+      "vector": "Unbounded stage_cap on wide 3-4 MiB expert slices pushes staging > 128 MiB or triggers host swapouts.",
+      "mitigation": "Budget-exact min(64, max(32, floor(128 MiB / sliceBytes))) checked by fits? <= 128 MiB and dkv+t1+sm <= budgetMib (p3_2a_adaptive_stage_cap_budget_safe, p3_2b_expands_tier2_ring_within_128mib)."
+    }
+  ]
+}

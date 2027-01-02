@@ -1,0 +1,18 @@
+{
+  "$schema": "kontinuum.conformance.suite.v1",
+  "name": "staging-roofline-coalescing-telemetry",
+  "spec": "docs/40-49-specs/48.06-linux-rocev2-infiniband-libibverbs-fabric.org",
+  "lean_proof": "dev/proofs/lean/FabricBackendsAndOneshotSafety.lean",
+  "quint_spec": "dev/proofs/quint/fabric_backends_and_oneshot_spec.qnt",
+  "test_file": "t/yanxu/Server/staging-roofline-coalescing-telemetry-test.ss",
+  "invariants": [
+    "roce_coalescing_buffer_conserves_wrs_and_amortizes_doorbells",
+    "law3_rejected_capsule_emits_zero_roce_doorbells",
+    "naive_roce_doorbell_before_law3_leaks_phantom_mmio_refuted",
+    "naive_coalesce_buffer_drops_pending_on_congestion_escape_refuted"
+  ],
+  "quint_mutants": [
+    "neg_roce_doorbell_before_law3_phantom_mmio",
+    "neg_roce_coalesce_drops_pending_on_escape"
+  ]
+}

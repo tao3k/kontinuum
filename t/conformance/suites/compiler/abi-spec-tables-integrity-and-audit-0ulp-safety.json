@@ -1,0 +1,36 @@
+{
+  "name": "abi-spec-tables-integrity-and-audit-0ulp-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/abi_spec_tables_integrity_and_audit_0ulp_safety_spec.qnt",
+  "main": "abi_spec_tables_integrity_and_audit_0ulp_safety_spec",
+  "sources": [
+    "compiler/abi/spec-tables.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (bp < 0 or bp > 31 or st != mw + 1 or (req0 and fastSafe)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "abi-spec-tables-stride-dtype-and-0ulp-corner",
+      "predicate": "flagBit == 31 and require0Ulp and not(fastOnlySet) and stride == maxW + 1 and dtypeSlot == 7 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-dup-bit-stride-drift-or-0ulp-fast-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "dup-flag-bit-stride-drift-or-0ulp-fast-only-bypass",
+      "traceFile": "dev/proofs/attacks/abi-spec-tables-integrity-and-audit-0ulp-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

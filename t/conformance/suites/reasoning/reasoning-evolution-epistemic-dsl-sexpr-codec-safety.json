@@ -1,0 +1,36 @@
+{
+  "name": "reasoning-evolution-epistemic-dsl-sexpr-codec-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/reasoning_evolution_epistemic_dsl_sexpr_codec_safety_spec.qnt",
+  "main": "reasoning_evolution_epistemic_dsl_sexpr_codec_safety_spec",
+  "sources": [
+    "reasoning/evolution/epistemic-dsl-sexpr-codec.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = (unsafeObserved or false),",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "heads-24-repair-4-and-roundtrip-corner",
+      "predicate": "allowedHeads == 24 and maxParenRepair == 4 and calibratedCount >= 2 and not(evalSyntaxAdmitted) and not(repairExceededBound) and contractSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-eval-syntax-or-unbounded-repair",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "eval-syntax-or-unbounded-repair-admit",
+      "traceFile": "dev/proofs/attacks/reasoning-evolution-epistemic-dsl-sexpr-codec-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

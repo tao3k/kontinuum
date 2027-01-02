@@ -1,0 +1,14 @@
+{
+  "attackName": "monolithic-no-readahead-storm",
+  "targetBadState": "ColdPageFaultStorm(16200MiB, majflt>1M)",
+  "steps": [
+    {
+      "action": "attemptMonolithicMmapNoReadahead",
+      "fileMb": 16200,
+      "availMb": 12797,
+      "requestedChunkMb": 16384,
+      "requestedReadahead": false,
+      "checkMetalSource": true
+    }
+  ]
+}

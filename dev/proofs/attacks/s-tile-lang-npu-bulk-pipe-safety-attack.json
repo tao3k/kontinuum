@@ -1,0 +1,56 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "s-tile-lang-npu-bulk-pipe-safety",
+  "name": "illegal-dma-reentry-sram-overflow-and-cross-core-deadlock",
+  "depth": 2,
+  "initial": {
+    "illegalDmaAdmitted": false,
+    "slot0Pending": false,
+    "slot1Pending": false,
+    "reentryFault": false,
+    "unmatchedWaitFault": false,
+    "aicCrossSent": 0,
+    "aivCrossWaited": 0,
+    "l0aUsedBytes": 0,
+    "ubUsedBytes": 0,
+    "doubleBuffer": 2,
+    "kAccumCount": 0,
+    "kOrderFault": false
+  },
+  "steps": [
+    {
+      "action": "legalDmaGmToL1",
+      "state": {
+        "illegalDmaAdmitted": false,
+        "slot0Pending": true,
+        "slot1Pending": false,
+        "reentryFault": false,
+        "unmatchedWaitFault": false,
+        "aicCrossSent": 0,
+        "aivCrossWaited": 0,
+        "l0aUsedBytes": 0,
+        "ubUsedBytes": 0,
+        "doubleBuffer": 2,
+        "kAccumCount": 0,
+        "kOrderFault": false
+      }
+    },
+    {
+      "action": "bugAdmitGmToL0C",
+      "state": {
+        "illegalDmaAdmitted": true,
+        "slot0Pending": true,
+        "slot1Pending": false,
+        "reentryFault": true,
+        "unmatchedWaitFault": false,
+        "aicCrossSent": 0,
+        "aivCrossWaited": 1,
+        "l0aUsedBytes": 40960,
+        "ubUsedBytes": 0,
+        "doubleBuffer": 2,
+        "kAccumCount": 0,
+        "kOrderFault": true
+      }
+    }
+  ]
+}

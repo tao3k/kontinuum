@@ -11,12 +11,12 @@
 ;;;   4. ContinuationSchedule / OnlineContinuationSchedule Joint Solver & Metal
 ;;;      execution plan lowering.
 
-(import :clan/poo/object
-        (only-in :clan/poo/type Type. define-type String Bool Symbol Or Exactly element?)
-        (only-in :clan/poo/number Integer)
-        :clan/poo/types/object-contract
-        :gerbil-ascent/program/api
-        "./funcs.ss")
+(import :gerbil-ascent/program/api
+        "./funcs.ss"
+        "./task-descriptor.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
+
+(declare (block) (standard-bindings) (extended-bindings))
 
 (export KernelBackendTier
         DeterminismFlag
@@ -30,6 +30,10 @@
         TreeAttentionTile.
         SSMStepTile.
         tile-task-valid?
+        tile-schedule-cut-policy-valid?
+        tile-schedule-dispatch-width-valid?
+        tile-schedule-tile-dims-valid?
+        tile-schedule-objects-sealed?
         synthesize-megakernel-schedule
         ;; Exo 2 composable schedule & Legion region IR structs
         (struct-out region-access)
@@ -58,138 +62,16 @@
         sched-select-tile
         sched-set-dispatch-width
         compose-schedules
-        ;; Independent Ascent legality verifier, joint solver & lowering
+        ;; Independent Ascent legality verifier, joint solver & portable device lowering
         verify-schedule-legality
         solve-joint-schedule
+        device-exec-plan?
+        lower-schedule-to-device-plan
         lower-schedule-to-metal-plan)
 
 ;;; -------------------------------------------------------------------------
-;;; 1. Phase-0.5 Persistent Megakernel TileTaskDescriptor. & Barrier Synthesis
+;;; 1. Phase-0.5 TileTaskDescriptor. & Barrier Synthesis (in `task-descriptor.ss`)
 ;;; -------------------------------------------------------------------------
-
-(define-type KernelBackendTier
-  (Or (Exactly 'tier1-cuda-graph)
-      (Exactly 'tier2-persistent-megakernel)))
-
-(define-type DeterminismFlag Bool)
-
-(define-type (PositiveTileCount @ Type.)
-  .element?: (lambda (v) (and (exact-integer? v) (>= v 1))))
-
-(define-type TileOpKind
-  (Or (Exactly 'rmsnorm)
-      (Exactly 'qkv-proj)
-      (Exactly 'tree-attention)
-      (Exactly 'ssm-step)))
-
-(define-type WarpRoleKind
-  (Or (Exactly 'tma-producer)
-      (Exactly 'mma-consumer)
-      (Exactly 'reduction-epilogue)))
-
-(def TileTaskContract
-  (.cc ObjectContract.
-       identity: 'kontinuum.kernel.tile-task
-       responsibilities:
-       (.o task-id: Integer
-           op-kind: TileOpKind
-           warp-role: WarpRoleKind
-           depends-on: Integer
-           batch-invariant?: Bool)))
-
-(.def TileTaskDescriptor.
-  task-id: 1
-  op-kind: 'rmsnorm
-  warp-role: 'tma-producer
-  depends-on: 0
-  batch-invariant?: #t)
-
-(.def (RMSNormTile. @ TileTaskDescriptor.)
-  task-id: 1
-  op-kind: 'rmsnorm
-  warp-role: 'tma-producer
-  depends-on: 0
-  batch-invariant?: #t)
-
-(.def (QKVProjectionTile. @ TileTaskDescriptor.)
-  task-id: 2
-  op-kind: 'qkv-proj
-  warp-role: 'mma-consumer
-  depends-on: 1
-  batch-invariant?: #t)
-
-(.def (TreeAttentionTile. @ TileTaskDescriptor.)
-  task-id: 3
-  op-kind: 'tree-attention
-  warp-role: 'reduction-epilogue
-  depends-on: 2
-  batch-invariant?: #t)
-
-(.def (SSMStepTile. @ TileTaskDescriptor.)
-  task-id: 4
-  op-kind: 'ssm-step
-  warp-role: 'mma-consumer
-  depends-on: 1
-  batch-invariant?: #t)
-
-(def (tile-task-valid? task)
-  => :boolean
-  (:- (element? TileTaskContract task) :boolean))
-
-(def (synthesize-megakernel-schedule (tasks :~ (list-of? tile-task-valid?) :- :list))
-  (let* ((task-rows (map (lambda (t) (list (.@ t task-id))) tasks))
-         (root-rows
-          (let loop ((rest tasks) (acc '()))
-            (if (null? rest)
-              (reverse acc)
-              (let ((t (car rest)))
-                (loop (cdr rest)
-                      (if (= (.@ t depends-on) 0)
-                        (cons (list (.@ t task-id)) acc)
-                        acc))))))
-         (edge-rows
-          (let loop ((rest tasks) (acc '()))
-            (if (null? rest)
-              (reverse acc)
-              (let* ((t (car rest))
-                     (tid (.@ t task-id))
-                     (dep (.@ t depends-on)))
-                (loop (cdr rest)
-                      (if (> dep 0) (cons (list dep tid) acc) acc))))))
-         (prog
-          (relational-program
-           (relation task_node (tid) task-rows)
-           (relation root_node (tid) root-rows)
-           (relation dep_edge (src dst) edge-rows)
-           (relation barrier (src dst))
-           (relation cycle_node (tid))
-           (relation wave_candidate (tid wave))
-           (relation task_wave (tid max_wave))
-           (rule (barrier ?a ?b) (dep_edge ?a ?b))
-           (rule (barrier ?a ?c) (barrier ?a ?b) (dep_edge ?b ?c))
-           (rule (cycle_node ?a) (barrier ?a ?a))
-           (rule (wave_candidate ?r 0) (root_node ?r))
-           (rule (wave_candidate ?dst ?w2)
-             (wave_candidate ?src ?w1)
-             (dep_edge ?src ?dst)
-             (where (< ?w1 16))
-             (compute ?w2 (+ ?w1 1)))
-           (rule (task_wave ?t ?mw)
-             (task_node ?t)
-             (reduce ?mw (max ?w) (wave_candidate ?t ?w)))
-           (limits 32 512 2048)))
-         (sess (relational-open-program-session prog))
-         (res (relational-program-session-run sess))
-         (barriers (relational-program-query res 'barrier))
-         (cycles (relational-program-query res 'cycle_node))
-         (waves (relational-program-query res 'task_wave))
-         (all-det? (andmap (lambda (t) (.@ t batch-invariant?)) tasks)))
-    (.o backend-tier: 'tier2-persistent-megakernel
-        deterministic-reduction?: all-det?
-        acyclic?: (null? cycles)
-        task-count: (length tasks)
-        barrier-edges: barriers
-        execution-waves: waves)))
 
 ;;; -------------------------------------------------------------------------
 ;;; 2. Exo 2 Composable Schedule IR + Legion Region Accesses (ADR-0005 final)
@@ -317,92 +199,53 @@
 ;;; 3. Three Canonical Workloads (W1 Rollback, W2 Mixed-Family Decode, W3 Tree)
 ;;; -------------------------------------------------------------------------
 
-(def (make-canonical-clause-program (budget-pages : :fixnum := 6))
-  => sched-program
+(def (make-canonical-clause-program (budget-pages : :fixnum := 6)) => sched-program
   (make-sched-program
     'w1-clause-rollback
     (list
-      (make-sched-op 1 'prefix-prefill 'qkv-proj 'r-prefill 64 64
-                     'pure-cow-multishot #t
-                     (list (make-region-access 'kv-prefix 'write 0))
-                     '() 1200 'none)
-      (make-sched-op 2 'clause1-decode 'tree-attention 'r-clause1 16 64
-                     'pure-cow-multishot #t
-                     (list (make-region-access 'kv-prefix 'read 0)
-                           (make-region-access 'kv-clause1 'write 1))
-                     '(1) 600 'none)
-      (make-sched-op 3 'clause1-verify 'rmsnorm 'r-verify 8 32
-                     'pure-cow-multishot #t
-                     (list (make-region-access 'kv-clause1 'read 1)
-                           (make-region-access 'poo-facts 'read 1))
-                     '(2) 40 'none)
-      (make-sched-op 4 'clause2-decode 'tree-attention 'r-clause2 16 64
-                     'pure-cow-multishot #t
-                     (list (make-region-access 'kv-prefix 'read 0)
-                           (make-region-access 'kv-clause1 'read 1)
-                           (make-region-access 'kv-clause2 'write 2))
-                     '(3) 550 'none)
-      (make-sched-op 5 'sse-commit 'ssm-step 'r-commit 8 32
-                     'committed-external #t
-                     (list (make-region-access 'kv-clause2 'read 2)
-                           (make-region-access 'sse-log 'write 2))
-                     '(4) 20 'none))
+      (make-sched-op 1 'prefix-prefill 'qkv-proj 'r-prefill 64 64 'pure-cow-multishot #t
+                     (list (make-region-access 'kv-prefix 'write 0)) '() 1200 'none)
+      (make-sched-op 2 'clause1-decode 'tree-attention 'r-clause1 16 64 'pure-cow-multishot #t
+                     (list (make-region-access 'kv-prefix 'read 0) (make-region-access 'kv-clause1 'write 1)) '(1) 600 'none)
+      (make-sched-op 3 'clause1-verify 'rmsnorm 'r-verify 8 32 'pure-cow-multishot #t
+                     (list (make-region-access 'kv-clause1 'read 1) (make-region-access 'poo-facts 'read 1)) '(2) 40 'none)
+      (make-sched-op 4 'clause2-decode 'tree-attention 'r-clause2 16 64 'pure-cow-multishot #t
+                     (list (make-region-access 'kv-prefix 'read 0) (make-region-access 'kv-clause1 'read 1)
+                           (make-region-access 'kv-clause2 'write 2)) '(3) 550 'none)
+      (make-sched-op 5 'sse-commit 'ssm-step 'r-commit 8 32 'committed-external #t
+                     (list (make-region-access 'kv-clause2 'read 2) (make-region-access 'sse-log 'write 2)) '(4) 20 'none))
     '() 1 'serial #t budget-pages 5 '()))
 
-(def (make-mixed-family-decode-program (budget-pages : :fixnum := 16))
-  => sched-program
+(def (make-mixed-family-decode-program (budget-pages : :fixnum := 16)) => sched-program
   (make-sched-program
     'w2-mixed-family-cow-decode
     (list
-      (make-sched-op 1 'famA-norm 'rmsnorm 'r-famA-0 8 64
-                     'pure-cow-multishot #t
-                     (list (make-region-access 'kv-famA 'read 0)
-                           (make-region-access 'act-famA 'write 1))
-                     '() 90 'none)
-      (make-sched-op 2 'famA-gqa 'tree-attention 'r-famA-1 8 64
-                     'pure-cow-multishot #t
-                     (list (make-region-access 'kv-famA 'read 0)
-                           (make-region-access 'act-famA 'read 1)
-                           (make-region-access 'out-famA 'write 1))
-                     '(1) 240 'none)
-      (make-sched-op 3 'famB-norm 'rmsnorm 'r-famB-0 8 64
-                     'pure-cow-multishot #t
-                     (list (make-region-access 'kv-famB 'read 0)
-                           (make-region-access 'act-famB 'write 1))
-                     '() 90 'none)
-      (make-sched-op 4 'famB-gqa 'tree-attention 'r-famB-1 8 64
-                     'pure-cow-multishot #t
-                     (list (make-region-access 'kv-famB 'read 0)
-                           (make-region-access 'act-famB 'read 1)
-                           (make-region-access 'out-famB 'write 1))
-                     '(3) 240 'none))
+      (make-sched-op 1 'famA-norm 'rmsnorm 'r-famA-0 8 64 'pure-cow-multishot #t
+                     (list (make-region-access 'kv-famA 'read 0) (make-region-access 'act-famA 'write 1)) '() 90 'none)
+      (make-sched-op 2 'famA-gqa 'tree-attention 'r-famA-1 8 64 'pure-cow-multishot #t
+                     (list (make-region-access 'kv-famA 'read 0) (make-region-access 'act-famA 'read 1)
+                           (make-region-access 'out-famA 'write 1)) '(1) 240 'none)
+      (make-sched-op 3 'famB-norm 'rmsnorm 'r-famB-0 8 64 'pure-cow-multishot #t
+                     (list (make-region-access 'kv-famB 'read 0) (make-region-access 'act-famB 'write 1)) '() 90 'none)
+      (make-sched-op 4 'famB-gqa 'tree-attention 'r-famB-1 8 64 'pure-cow-multishot #t
+                     (list (make-region-access 'kv-famB 'read 0) (make-region-access 'act-famB 'read 1)
+                           (make-region-access 'out-famB 'write 1)) '(3) 240 'none))
     '() 1 'serial #t budget-pages 6 '()))
 
-(def (make-speculative-tree-program (budget-pages : :fixnum := 12))
-  => sched-program
+(def (make-speculative-tree-program (budget-pages : :fixnum := 12)) => sched-program
   (make-sched-program
     'w3-speculative-tree-tool
     (list
-      (make-sched-op 1 'root-prefill 'qkv-proj 'r-root 64 64
-                     'pure-cow-multishot #t
-                     (list (make-region-access 'kv-root 'write 0))
-                     '() 1000 'none)
-      (make-sched-op 2 'tool-quote-rpc 'ssm-step 'r-tool 8 32
-                     'linear-one-shot #t
-                     (list (make-region-access 'tool-ledger 'write 1))
-                     '(1) 150 'none)
-      (make-sched-op 3 'branch-a-draft 'tree-attention 'r-bra 16 64
-                     'pure-cow-multishot #t
-                     (list (make-region-access 'kv-root 'read 0)
-                           (make-region-access 'tool-ledger 'read 1)
-                           (make-region-access 'kv-branch-a 'write 2))
-                     '(2) 320 'none)
-      (make-sched-op 4 'branch-b-draft 'tree-attention 'r-brb 16 64
-                     'pure-cow-multishot #t
-                     (list (make-region-access 'kv-root 'read 0)
-                           (make-region-access 'tool-ledger 'read 1)
-                           (make-region-access 'kv-branch-b 'write 2))
-                     '(2) 320 'none))
+      (make-sched-op 1 'root-prefill 'qkv-proj 'r-root 64 64 'pure-cow-multishot #t
+                     (list (make-region-access 'kv-root 'write 0)) '() 1000 'none)
+      (make-sched-op 2 'tool-quote-rpc 'ssm-step 'r-tool 8 32 'linear-one-shot #t
+                     (list (make-region-access 'tool-ledger 'write 1)) '(1) 150 'none)
+      (make-sched-op 3 'branch-a-draft 'tree-attention 'r-bra 16 64 'pure-cow-multishot #t
+                     (list (make-region-access 'kv-root 'read 0) (make-region-access 'tool-ledger 'read 1)
+                           (make-region-access 'kv-branch-a 'write 2)) '(2) 320 'none)
+      (make-sched-op 4 'branch-b-draft 'tree-attention 'r-brb 16 64 'pure-cow-multishot #t
+                     (list (make-region-access 'kv-root 'read 0) (make-region-access 'tool-ledger 'read 1)
+                           (make-region-access 'kv-branch-b 'write 2)) '(2) 320 'none))
     '() 1 'serial #t budget-pages 6 '()))
 
 ;;; -------------------------------------------------------------------------
@@ -433,13 +276,20 @@
 (def (inspect-region-footprint (prog : sched-program))
   => :list
   (using (p prog :- sched-program)
-    (:- (apply append
-               (map (lambda ((op :- sched-op))
-                      (map (lambda ((a :- region-access))
-                             (list a.region-id a.perm a.version op.id))
-                           op.accesses))
-                    p.ops))
-        :list)))
+    (let lp-ops ((ops p.ops) (acc '()))
+      (if (null? ops)
+        (reverse acc)
+        (let ((op (:- (car ops) sched-op)))
+          (let lp-acc ((accs (sched-op-accesses op)) (a2 acc))
+            (if (null? accs)
+              (lp-ops (cdr ops) a2)
+              (let ((a (:- (car accs) region-access)))
+                (lp-acc (cdr accs)
+                        (cons (list (region-access-region-id a)
+                                    (region-access-perm a)
+                                    (region-access-version a)
+                                    (sched-op-id op))
+                              a2))))))))))
 
 (def (inspect-cuts (prog : sched-program))
   => :list
@@ -474,15 +324,21 @@
                       (cut-id : :symbol)
                       (policy : :symbol))
   => sched-program
+  (unless (tile-schedule-cut-policy-valid? policy)
+    (error "sched-place-cut: invalid cut policy" policy))
   (using (p prog :- sched-program)
     (let* ((cut-op-id (sched-cursor-op-id after-cursor))
            (saved-regs (if (eq? policy 'keep)
-                         (apply append
-                                (map (lambda ((op :- sched-op))
-                                       (if (fx<= op.id cut-op-id)
-                                         (map region-access-region-id op.accesses)
-                                         '()))
-                                     p.ops))
+                         (let lp ((ops p.ops) (acc '()))
+                           (if (null? ops)
+                             (reverse acc)
+                             (let ((op (:- (car ops) sched-op)))
+                               (if (fx<= (sched-op-id op) cut-op-id)
+                                 (let lp2 ((accs (sched-op-accesses op)) (a2 acc))
+                                   (if (null? accs)
+                                     (lp (cdr ops) a2)
+                                     (lp2 (cdr accs) (cons (region-access-region-id (car accs)) a2))))
+                                 (lp (cdr ops) acc)))))
                          '()))
            (new-cut (make-sched-cut cut-id cut-op-id policy saved-regs))
            (new-ops (map (lambda ((op :- sched-op))
@@ -501,6 +357,8 @@
 
 (def (sched-set-cut-policy (prog : sched-program) (cut-id : :symbol) (policy : :symbol))
   => sched-program
+  (unless (tile-schedule-cut-policy-valid? policy)
+    (error "sched-set-cut-policy: invalid cut policy" policy))
   (using (p prog :- sched-program)
     (let ((new-cuts (map (lambda ((c :- sched-cut))
                            (if (eq? c.cut-id cut-id)
@@ -515,6 +373,8 @@
 
 (def (sched-pack-shared-prefix (prog : sched-program) (group-width : :fixnum))
   => sched-program
+  (unless (fx>= group-width 1)
+    (error "sched-pack-shared-prefix: group-width must be >= 1" group-width))
   (using (p prog :- sched-program)
     (make-sched-program
       p.name p.ops p.cuts group-width p.dispatch-width p.require-0ulp?
@@ -526,6 +386,8 @@
                         (tile-m : :fixnum)
                         (tile-n : :fixnum))
   => sched-program
+  (unless (tile-schedule-tile-dims-valid? tile-m tile-n)
+    (error "sched-select-tile: tile dimensions must be positive" tile-m tile-n))
   (using (p prog :- sched-program)
     (let ((target-id (sched-cursor-op-id cursor)))
       (make-sched-program
@@ -543,6 +405,8 @@
 
 (def (sched-set-dispatch-width (prog : sched-program) (width : :symbol))
   => sched-program
+  (unless (tile-schedule-dispatch-width-valid? width)
+    (error "sched-set-dispatch-width: invalid dispatch width" width))
   (using (p prog :- sched-program)
     (make-sched-program
       p.name p.ops p.cuts p.pack-group-width width p.require-0ulp?
@@ -557,28 +421,28 @@
 ;;; 5. Independent Gerbil-Ascent Legality Verifier
 ;;; -------------------------------------------------------------------------
 
-(def (lookup-cut-policy (cuts : :list) (cut-id : :symbol))
-  => :fixnum
-  (if (eq? cut-id 'none)
-    0
-    (let loop ((xs cuts))
-      (cond
-       ((null? xs) 0)
-       ((eq? (sched-cut-cut-id (car xs)) cut-id)
-        (cut-policy->code (sched-cut-policy (car xs))))
-       (else (loop (cdr xs)))))))
+(def (%build-cut-policy-table (cuts : :list))
+  (let ((tbl (make-table test: eq?)))
+    (for-each (lambda ((c :- sched-cut))
+                (unless (table-ref tbl c.cut-id #f)
+                  (table-set! tbl c.cut-id (cut-policy->code c.policy))))
+              cuts)
+    tbl))
 
 (def (verify-schedule-legality (prog : sched-program))
   => legality-report
-  (let ((t0 (time->seconds (current-time))))
+  (let ((t0 (host-clock-now-s)))
     (using (p prog :- sched-program)
-      (let* ((reg-tbl (make-table))
+      (let* ((reg-tbl (make-table test: eq?))
+             (cut-tbl (and (pair? p.cuts) (%build-cut-policy-table p.cuts)))
              (op-rows
               (map (lambda ((op :- sched-op))
                      (list op.id
                            (effect-class->code op.effect-kind)
                            (if op.batch-invariant? 1 0)
-                           (lookup-cut-policy p.cuts op.replay-scope-cut)))
+                           (if (or (not cut-tbl) (eq? op.replay-scope-cut 'none))
+                             0
+                             (:- (table-ref cut-tbl op.replay-scope-cut 0) :fixnum))))
                    p.ops))
              (root-rows
               (let loop ((xs p.ops) (acc '()))
@@ -590,20 +454,29 @@
                             (cons (list (sched-op-id op)) acc)
                             acc))))))
              (edge-rows
-              (apply append
-                     (map (lambda ((op :- sched-op))
-                            (map (lambda (d) (list d op.id)) op.after-ids))
-                          p.ops)))
+              (let lp-ops ((xs p.ops) (acc '()))
+                (if (null? xs)
+                  (reverse acc)
+                  (let ((op (:- (car xs) sched-op)))
+                    (let lp-d ((ds (sched-op-after-ids op)) (a2 acc))
+                      (if (null? ds)
+                        (lp-ops (cdr xs) a2)
+                        (lp-d (cdr ds) (cons (list (car ds) (sched-op-id op)) a2))))))))
              (acc-rows
-              (apply append
-                     (map (lambda ((op :- sched-op))
-                            (map (lambda ((a :- region-access))
-                                   (list op.id
-                                         (symbol->stable-id reg-tbl a.region-id)
-                                         (perm->code a.perm)
-                                         a.version))
-                                 op.accesses))
-                          p.ops)))
+              (let lp-ops ((xs p.ops) (acc '()))
+                (if (null? xs)
+                  (reverse acc)
+                  (let ((op (:- (car xs) sched-op)))
+                    (let lp-a ((as (sched-op-accesses op)) (a2 acc))
+                      (if (null? as)
+                        (lp-ops (cdr xs) a2)
+                        (let ((a (:- (car as) region-access)))
+                          (lp-a (cdr as)
+                                (cons (list (sched-op-id op)
+                                            (symbol->stable-id reg-tbl (region-access-region-id a))
+                                            (perm->code (region-access-perm a))
+                                            (region-access-version a))
+                                      a2)))))))))
              (req-det-rows (if p.require-0ulp? '((1)) '()))
              (ascent-prog
               (relational-program
@@ -667,15 +540,17 @@
              (bad-replays (map car (relational-program-query res 'illegal_replay_op)))
              (non-dets (map car (relational-program-query res 'non_det_op)))
              (waves (relational-program-query res 'op_wave))
-             (max-w (if (null? waves) 0 (foldl (lambda (w m) (max m (cadr w))) 0 waves)))
-             (budget-ok? (fx<= p.peak-pages p.budget-pages))
+             (max-w (if (null? waves) 0 (foldl (lambda (w m) (fxmax m (:- (cadr w) :fixnum))) 0 waves)))
+             (budget-ok? (and (fx> p.budget-pages 0)
+                              (fx>= p.peak-pages 0)
+                              (fx<= p.peak-pages p.budget-pages)))
              (acyclic? (null? cycles))
              (legal? (and acyclic?
                           (null? hazards)
                           (null? bad-replays)
                           (null? non-dets)
                           budget-ok?))
-             (us (max 1 (inexact->exact (round (* (- (time->seconds (current-time)) t0) 1000000.0))))))
+             (us (max 1 (inexact->exact (round (* (- (host-clock-now-s) t0) 1000000.0))))))
         (make-legality-report
           legal? acyclic? hazards bad-replays non-dets budget-ok?
           (if (null? waves) 0 (fx+ max-w 1))
@@ -688,61 +563,45 @@
 (def (solve-joint-schedule (prof : joint-cost-profile) (windows : :list))
   => joint-schedule-decision
   (using (p prof :- joint-cost-profile)
-    (let-values (((r-ser-ok? r-ser-us r-ser-pk _rw0 _rws0)
-                  (evaluate-layout-trace
-                    p.forward-us p.setup-us p.restore-us p.replay-extra-us p.suffix-us
-                    p.pair-tax-keep-us p.pair-tax-replay-us
-                    p.base-pages p.saved-pages p.lane-pages-keep p.lane-pages-replay
-                    p.cold-peak-pages p.budget-pages 'replay 'serial windows))
-                 ((k-ser-ok? k-ser-us k-ser-pk _kw0 _kws0)
-                  (evaluate-layout-trace
-                    p.forward-us p.setup-us p.restore-us p.replay-extra-us p.suffix-us
-                    p.pair-tax-keep-us p.pair-tax-replay-us
-                    p.base-pages p.saved-pages p.lane-pages-keep p.lane-pages-replay
-                    p.cold-peak-pages p.budget-pages 'keep 'serial windows))
-                 ((r-best-ok? r-best-us r-best-pk r-best-wait? r-best-widths)
-                  (evaluate-layout-trace
-                    p.forward-us p.setup-us p.restore-us p.replay-extra-us p.suffix-us
-                    p.pair-tax-keep-us p.pair-tax-replay-us
-                    p.base-pages p.saved-pages p.lane-pages-keep p.lane-pages-replay
-                    p.cold-peak-pages p.budget-pages 'replay 'adaptive-best windows))
-                 ((k-best-ok? k-best-us k-best-pk k-best-wait? k-best-widths)
-                  (evaluate-layout-trace
-                    p.forward-us p.setup-us p.restore-us p.replay-extra-us p.suffix-us
-                    p.pair-tax-keep-us p.pair-tax-replay-us
-                    p.base-pages p.saved-pages p.lane-pages-keep p.lane-pages-replay
-                    p.cold-peak-pages p.budget-pages 'keep 'adaptive-best windows)))
-      ;; Separate forward-only compilation chooses 'replay; greedy width tries paired on replay
-      (let* ((sep-fwd (if r-ser-ok? r-ser-us -1))
-             (sep-keep (if k-ser-ok? k-ser-us -1))
-             (sep-greedy (if r-best-ok? r-best-us -1)))
-        (cond
-         ((and r-best-ok? k-best-ok?)
-          (if (< k-best-us r-best-us)
-            (make-joint-schedule-decision
-              #t 'keep k-best-widths k-best-us k-best-pk k-best-wait?
-              sep-fwd sep-keep sep-greedy)
-            (make-joint-schedule-decision
-              #t 'replay r-best-widths r-best-us r-best-pk r-best-wait?
-              sep-fwd sep-keep sep-greedy)))
-         (k-best-ok?
-          (make-joint-schedule-decision
-            #t 'keep k-best-widths k-best-us k-best-pk k-best-wait?
-            sep-fwd sep-keep sep-greedy))
-         (r-best-ok?
-          (make-joint-schedule-decision
-            #t 'replay r-best-widths r-best-us r-best-pk r-best-wait?
-            sep-fwd sep-keep sep-greedy))
-         (else
-          (make-joint-schedule-decision
-            #f 'infeasible '() -1 (max r-ser-pk k-ser-pk) #f
-            sep-fwd sep-keep sep-greedy)))))))
+    (let ((eval-layout
+            (lambda (pol width)
+              (evaluate-layout-trace
+                p.forward-us p.setup-us p.restore-us p.replay-extra-us p.suffix-us
+                p.pair-tax-keep-us p.pair-tax-replay-us
+                p.base-pages p.saved-pages p.lane-pages-keep p.lane-pages-replay
+                p.cold-peak-pages p.budget-pages pol width windows))))
+      (let-values (((r-ser-ok? r-ser-us r-ser-pk _rw0 _rws0) (eval-layout 'replay 'serial))
+                   ((k-ser-ok? k-ser-us k-ser-pk _kw0 _kws0) (eval-layout 'keep 'serial))
+                   ((r-best-ok? r-best-us r-best-pk r-best-wait? r-best-widths) (eval-layout 'replay 'adaptive-best))
+                   ((k-best-ok? k-best-us k-best-pk k-best-wait? k-best-widths) (eval-layout 'keep 'adaptive-best)))
+        (let* ((sep-fwd (if r-ser-ok? r-ser-us -1))
+               (sep-keep (if k-ser-ok? k-ser-us -1))
+               (sep-greedy (if r-best-ok? r-best-us -1)))
+          (cond
+           ((and r-best-ok? k-best-ok?)
+            (if (< k-best-us r-best-us)
+              (make-joint-schedule-decision #t 'keep k-best-widths k-best-us k-best-pk k-best-wait? sep-fwd sep-keep sep-greedy)
+              (make-joint-schedule-decision #t 'replay r-best-widths r-best-us r-best-pk r-best-wait? sep-fwd sep-keep sep-greedy)))
+           (k-best-ok?
+            (make-joint-schedule-decision #t 'keep k-best-widths k-best-us k-best-pk k-best-wait? sep-fwd sep-keep sep-greedy))
+           (r-best-ok?
+            (make-joint-schedule-decision #t 'replay r-best-widths r-best-us r-best-pk r-best-wait? sep-fwd sep-keep sep-greedy))
+           (else
+            (make-joint-schedule-decision #f 'infeasible '() -1 (max r-ser-pk k-ser-pk) #f sep-fwd sep-keep sep-greedy))))))))
 
 (def (distinct-region-count (ops : :list))
   => :fixnum
-  (let ((tbl (make-table)))
+  (let ((tbl (make-table test: eq?)))
     (for-each (lambda ((op :- sched-op)) (table-set! tbl op.region-id #t)) ops)
     (:- (table-length tbl) :fixnum)))
+
+(def (device-exec-plan? x) => :boolean
+  (metal-exec-plan? x))
+
+(def (lower-schedule-to-device-plan (prog : sched-program)
+                                    (decision : joint-schedule-decision))
+  => metal-exec-plan
+  (lower-schedule-to-metal-plan prog decision))
 
 (def (lower-schedule-to-metal-plan (prog : sched-program)
                                    (decision : joint-schedule-decision))

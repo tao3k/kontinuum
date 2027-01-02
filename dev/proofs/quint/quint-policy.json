@@ -1,0 +1,91 @@
+{
+  "defaultProfile": "ci-balanced",
+  "noisePolicy": "strict",
+  "scanRoots": [
+    "dev/proofs/quint"
+  ],
+  "runner": {
+    "cacheDir": ".cache/quint-verify",
+    "useCache": true,
+    "workers": 8,
+    "maxJobRssMb": 2048,
+    "jobTimeoutMs": 120000,
+    "$max": {
+      "maxJobRssMb": 4096,
+      "jobTimeoutMs": 300000
+    }
+  },
+  "profiles": {
+    "ci-balanced": {
+      "extends": "balanced",
+      "$sealed": [
+        "includeTest",
+        "includeSim",
+        "includeMutants"
+      ],
+      "$min": {
+        "simSamples": 500,
+        "simSteps": 16,
+        "mutantSimSamples": 200,
+        "mutantSimSteps": 16
+      },
+      "$max": {
+        "simSamples": 50000,
+        "simSteps": 80
+      }
+    },
+    "agent-deep": {
+      "extends": "aggressive",
+      "simSamples": 10000,
+      "simSteps": 40,
+      "mutantSimSamples": 2000,
+      "mutantSimSteps": 25
+    },
+    "bmc-apalache": {
+      "extends": "ci-balanced",
+      "includeApalache": true,
+      "maxSteps": 10
+    }
+  },
+  "ruleTemplates": {
+    "blocking-core": {
+      "tier": "blocking",
+      "$sealed": [
+        "tier",
+        "includeTest",
+        "includeSim",
+        "includeMutants"
+      ],
+      "$min": {
+        "simSamples": 500,
+        "simSteps": 16
+      }
+    },
+    "exploratory-deep": {
+      "tier": "exploratory",
+      "profile": "agent-deep"
+    }
+  },
+  "rules": [
+    {
+      "extends": "blocking-core",
+      "name": "atomic-and-seqlock-core",
+      "match": "seqlock"
+    },
+    {
+      "extends": "blocking-core",
+      "name": "emmu-kv-residency-core",
+      "match": "emmu"
+    },
+    {
+      "extends": "blocking-core",
+      "name": "actor-concurrency-core",
+      "match": "actor"
+    },
+    {
+      "extends": "blocking-core",
+      "name": "inference-context-system-core",
+      "match": "inference-context-system"
+    }
+  ]
+}

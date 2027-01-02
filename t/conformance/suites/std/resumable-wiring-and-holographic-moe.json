@@ -1,0 +1,50 @@
+{
+  "name": "resumable-wiring-and-holographic-moe",
+  "extends": [
+    "quint-itf-conformance",
+    "dom-opt",
+    "dom-alg",
+    "goals-300-30",
+    "itf-attack-replay"
+  ],
+  "main": "resumable_wiring_and_holographic_moe_spec",
+  "sources": [
+    "std/algorithms/resumable-wiring-and-holographic-moe-policy.ss"
+  ],
+  "fault": {
+    "anchor": "hasMoe\n      and (not(alreadyAttached))",
+    "mutant": "(not(alreadyAttached))"
+  },
+  "adversarialGoals": [
+    {
+      "name": "resumable-wiring-and-holographic-moe-master-invariants",
+      "predicate": "invAll",
+      "step": "stepSafe"
+    },
+    {
+      "name": "reach-resumed-wiring-holographic-sync-and-clean-close",
+      "predicate": "wiringResumes >= 1 and hologramSyncCount >= 1 and not(sessionOpen) and not(tapLive) and not(corouterLive)",
+      "mode": "reach",
+      "step": "stepSafe"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "double-turn-release-underflow"
+    },
+    {
+      "name": "resume-wiring-during-active-turn-or-cancel"
+    },
+    {
+      "name": "dense-or-inflight-holographic-moe-attach"
+    },
+    {
+      "name": "session-close-leaks-holographic-buffers"
+    },
+    {
+      "name": "safe-resumable-wiring-and-holographic-moe",
+      "traceFile": "t/conformance/attacks/${self.name}/defensive-safe-resumable-wiring-and-holographic-moe.json",
+      "expectRejected": false
+    }
+  ]
+}

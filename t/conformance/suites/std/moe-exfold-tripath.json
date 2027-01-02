@@ -1,0 +1,35 @@
+{
+  "name": "moe-exfold-tripath",
+  "extends": [
+    "native-gxtest",
+    "dom-opt",
+    "dom-bound",
+    "witness-replay"
+  ],
+  "main": "epistemic_mmu_epistemic_bypass_exfold",
+  "spec": "dev/proofs/quint/epistemic-mmu-epistemic-bypass-exfold/epistemic_mmu_epistemic_bypass_exfold.qnt",
+  "sources": [
+    "std/lease/moe-exfold-tripath.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/lease/moe-exfold-tripath-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "exfold-tripath-fanin-and-reduction-corner",
+      "predicate": "maxObservedFanin > 0 and foldedUniqueExperts <= rawUniqueExperts and inv",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "exfold-tripath-master-safety",
+      "predicate": "inv"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "moe-exfold-naive-spine-fold-and-fanin-overflow-counterexample"
+    }
+  ]
+}

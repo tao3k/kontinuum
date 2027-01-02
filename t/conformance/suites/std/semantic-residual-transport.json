@@ -1,0 +1,21 @@
+{
+  "name": "semantic-residual-transport",
+  "extends": [
+    "native-gxtest",
+    "dom-bound",
+    "dom-alg"
+  ],
+  "main": "semantic_residual_compression_transport_spec",
+  "sources": [
+    "std/algorithms/semantic-residual-transport.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/std-wave-twentythree-semantic-residual-transport-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "residual-transport-safety",
+      "predicate": "invAllSafety"
+    }
+  ]
+}

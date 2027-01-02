@@ -1,0 +1,58 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 22.00 Contributor Guide Template: POO Composite Operator Assembly
+#+PROPERTY: ARTIFACT_CLASS template
+
+* 22.00 Contributor Guide Template: POO Composite Operator Assembly :template:sdd:
+:PROPERTIES:
+:ID: kont-template-contrib-guide
+:CUSTOM_ID: jd-22-00
+:JD_AREA: 20-29
+:JD_ID: 22.00
+:ARTIFACT_KIND: template
+:PROPERTY_SCHEMA: kontinuum.sdd.template.v1
+:SDD_KIND: guide
+:SDD_STATUS: draft
+:SDD_VIEWPOINT: kernel
+:ABSTRACTION_LEVEL: poo-composition
+:POO_CONTRACT: runtime/residency/composable-residency-mesh.ss::ComposedStrataMesh.
+:SETTLEMENT_FIXTURE: t/yanxu/Kernel/tile-pipeline/tile-pipeline-test.ss
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:END:
+
+:RELATIONS:
+- UPSTREAM_INDEX :: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+- CODE_CONTRACT :: [[file:../../runtime/residency/composable-residency-mesh.ss::ComposedStrataMesh.][ComposedStrataMesh.]]
+- SETTLEMENT_GATE :: [[file:../../t/yanxu/Kernel/tile-pipeline/tile-pipeline-test.ss][tile-pipeline-test.ss]]
+:END:
+
+** 22.00.10 Abstraction Boundary & Ownership Contract
+:PROPERTIES:
+:CUSTOM_ID: jd-22-00-boundary
+:END:
+
+#+begin_invariant
+Contributors at category =22= (=poo-composition=) compose existing Gerbil-POO
+prototypes via =.def=, =.o=, and =.mix= without introducing C11/GPU actuator code
+or compatibility shims.
+#+end_invariant
+
+** 22.00.20 Authoring Pattern & POO Implementation
+:PROPERTIES:
+:CUSTOM_ID: jd-22-00-pattern
+:END:
+
+#+name: contrib-template-poo-example
+#+begin_src scheme
+(.def (CompositeBlock. @ [ComposedStrataMesh.])
+  attn-mode: 'super32-epistemic)
+#+end_src
+
+** 22.00.30 Settlement Gate & Adversarial Verification
+:PROPERTIES:
+:CUSTOM_ID: jd-22-00-settlement
+:END:
+
+- [[file:../../t/yanxu/Kernel/tile-pipeline/tile-pipeline-test.ss][tile-pipeline-test.ss]]

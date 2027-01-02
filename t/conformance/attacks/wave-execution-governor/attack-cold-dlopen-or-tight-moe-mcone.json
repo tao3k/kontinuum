@@ -1,0 +1,15 @@
+{
+  "name": "cold-dlopen-or-tight-moe-mcone",
+  "steps": [
+    {
+      "op": "natural-fork-dispatch",
+      "turnAdm": true,
+      "compilerReady": false,
+      "prewiredMoe": false,
+      "envCap": 0,
+      "press": 0,
+      "minPrewiredCap": 40,
+      "claimedAdmit": true
+    }
+  ]
+}

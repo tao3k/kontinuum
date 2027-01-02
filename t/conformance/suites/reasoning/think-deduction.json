@@ -1,0 +1,36 @@
+{
+  "name": "think-deduction",
+  "extends": [
+    "native-gxtest",
+    "dom-opt",
+    "counterexample-replay"
+  ],
+  "spec": "dev/proofs/quint/bitemporal-rewind-saga/bitemporal_rewind_saga.qnt",
+  "main": "bitemporal_rewind_saga",
+  "sources": [
+    "reasoning/temporal-causality/think-deduction.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Reasoning/think-deduction-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "bitemporal-rewind-saga-corner",
+      "predicate": "frontierClosed == true and sseCrossed == false and livelockOverBudget == false and fake0UlpReuse == false",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "bitemporal-rewind-saga-master-safety",
+      "predicate": "invAll",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "think-deduction-naive-early-close-and-uncertified"
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "numOptions": 2,
+        "setDim": 4,
+        "numHeads": 2,
+        "tempPositive": true,
+        "geomValid": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_nan_temp_or_bad_geom",
+      "state": {
+        "numOptions": 1,
+        "setDim": 5,
+        "numHeads": 2,
+        "tempPositive": false,
+        "geomValid": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

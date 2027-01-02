@@ -1,0 +1,36 @@
+{
+  "name": "graph-ir-frontier-fusion-and-admission-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/graph_ir_frontier_fusion_and_admission_safety_spec.qnt",
+  "main": "graph_ir_frontier_fusion_and_admission_safety_spec",
+  "sources": [
+    "compiler/graph-ir/objects.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (generation < 0) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "fused-frontier-repair-and-c-abi-corner",
+      "predicate": "generation >= 2 and savedDispatches >= 4 and cAbiAdmitted and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-unknown-arch-or-unverified-c-abi-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "unknown-arch-negative-batch-or-unverified-c-abi-bypass",
+      "traceFile": "dev/proofs/attacks/graph-ir-frontier-fusion-and-admission-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

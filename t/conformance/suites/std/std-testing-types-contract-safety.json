@@ -1,0 +1,36 @@
+{
+  "name": "std-testing-types-contract-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/std_testing_types_contract_safety_spec.qnt",
+  "main": "std_testing_types_contract_safety_spec",
+  "sources": [
+    "std/testing/types.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (lr < 0 or rr > 4 or lr > rr or nv < 1 or not(ok)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "alias-lut-and-order-corner",
+      "predicate": "lhsRank == 2 and rhsRank == 4 and nonVacuousCount == 3 and canonicalOk and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-bad-class-or-vacuous",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "bad-class-or-vacuous",
+      "traceFile": "dev/proofs/attacks/std-testing-types-contract-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

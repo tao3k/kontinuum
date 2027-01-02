@@ -1,0 +1,49 @@
+{
+  "catalog_id": "shannon-quantum-decode-and-zero-waste-attack",
+  "lean_module": "dev/proofs/lean/ShannonEntropyBpat/ShannonQuantumDecodeAndZeroWasteLaw.lean",
+  "quint_spec": "dev/proofs/quint/shannon-entropy-bpat/shannon_quantum_decode_and_zero_waste_spec.qnt",
+  "attacks": [
+    {
+      "id": "SQ-ATK-1",
+      "law": "SQ-1",
+      "name": "jacobi-padding-skipped-dflash-moe-b1",
+      "description": "Padding a DFlash-skipped/blocked MoE v_n=1 wave with 2 Jacobi lookahead slots inflates B=1 (21.6ms) to effN=3 (46.2ms) for 1 accepted token (>2.1x regression).",
+      "expected_guard": "dflash-moe-pure-b1-admissible? returns #t for v_n=1 on DFlash-owned MoE waves regardless of budget > 0."
+    },
+    {
+      "id": "SQ-ATK-2",
+      "law": "SQ-2a",
+      "name": "low-entropy-fork-tax-spine-truncation",
+      "description": "Allowing 3 Top-2 forks (p1 >= 0.10) under deterministic lock-in (p0_1 >= 0.85) chops an 8-slot tree spine down to depth 4 (acc <= 5) and triggers extra KV compaction CBs.",
+      "expected_guard": "dflash-adaptive-max-forks returns 0 when p0_1_milli >= 850, dedicating all 7/15 slots to the zero-compaction linear spine."
+    },
+    {
+      "id": "SQ-ATK-3",
+      "law": "SQ-2b",
+      "name": "syntactic-roofline-b4-dark-slot-starvation",
+      "description": "Stopping at B=4 (45.2ms) when B=8 sits on the identical BM=8 hardware quantum (46.4ms, +2.6%) leaves 4 free verification slots empty despite strictly positive marginal survival.",
+      "expected_guard": "dflash-quantum-fill-width promotes 4 -> 8 whenever tau(8)/tau(4) <= 1.08 and Renewal-Reward strictly improves."
+    },
+    {
+      "id": "SQ-ATK-4",
+      "law": "SQ-2b",
+      "name": "non-flat-overram-quantum-promotion-guard",
+      "description": "Promoting B=4 -> B=8 on an Over-RAM model where tau(8)/tau(4) > 1.08 (e.g., 3.10 vs 2.05) would cause cold-DMA regression.",
+      "expected_guard": "dflash-quantum-fill-width refuses promotion when tau_ceil * 10000 > tau_best * quantum_ratio_bps."
+    },
+    {
+      "id": "SQ-ATK-5",
+      "law": "SQ-3",
+      "name": "wide-vocab-lmhead-narrow-bn-reduction-bloat",
+      "description": "Selecting BN=32 (8192 TGs) over BN=64 (4096 TGs) for N=262144 Q6_K LM-Head doubles argmax reduction blocks and sA reload traffic (+1.5-2.0ms at B=3..4).",
+      "expected_guard": "tile-solver-lmhead-tg-overhead-penalty returns 1.15 for lm-head when bn < 64 and ceil(N/bn) > 32*cus, while returning 1.0 for non-lm-head or bn >= 64."
+    },
+    {
+      "id": "SQ-ATK-6",
+      "law": "SQ-4",
+      "name": "stale-dflash-fifo-cb-t1-ewma-poisoning",
+      "description": "Timing direct-b1 without draining an in-flight async DFlash prefetch CB includes +7..10ms of prior-wave DFlash GPU time inside t1_ewma (21.6ms -> 29.9ms).",
+      "expected_guard": "dflash-b1-pre-drain-required? triggers FIFO drain strictly before t_b1_0 so t1_ewma tracks pure B=1 target latency."
+    }
+  ]
+}

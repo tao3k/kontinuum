@@ -1,0 +1,58 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "id": "memory-benchmark-protocol-blindness-refutations-97-99",
+  "lean_module": "Reasoning.EfficiencyCeilingHalting.MemoryBenchmarkProtocolAndBlindnessCalculus",
+  "quint_spec": "dev/proofs/quint/memory_benchmark_protocol_blindness_spec.qnt",
+  "papers": [
+    "arXiv:2605.12477v3 (MEME: Multi-entity & Evolving Memory Evaluation)",
+    "arXiv:2605.12493v1 (LongMemEval-V2: Evaluating Long-Term Agent Memory Toward Experienced Colleagues)"
+  ],
+  "refutations": [
+    {
+      "id": "refutation-97a-trivial-pass-inflation",
+      "theorem": "refutation_97a_ignorant_agent_naive_inflation",
+      "broken_assumption": "Scoring MEME Cas/Abs/Del using post-change answers alone without pairing pre-change state-check checkpoints",
+      "counterexample": {
+        "before_pass": false,
+        "after_pass": true,
+        "naive_credit": 1,
+        "filtered_credit": 0,
+        "classification": "trivialPass"
+      },
+      "remediation": "Pair every after_questions Cas/Abs/Del item with its entity's before_questions checkpoint (`classifyTrivialPass`) and credit only `realPass`."
+    },
+    {
+      "id": "refutation-97b-leaky-deletion-and-contaminated-cascade",
+      "theorem": "refutation_97b_legacy_del_and_cas_bugs",
+      "broken_assumption": "Accepting Deletion answers that repeat the deleted secret value or Cascade answers that list both old and new values or use future tense",
+      "counterexample": {
+        "leaky_del": {"signalsRemovedOrUnknown": true, "revealsDeletedValue": true, "strict_pass": false},
+        "dual_cas": {"containsNewValue": true, "containsOldValue": true, "usesFutureHedge": false, "strict_pass": false},
+        "future_cas": {"containsNewValue": true, "containsOldValue": false, "usesFutureHedge": true, "strict_pass": false}
+      },
+      "remediation": "Enforce strict Deletion non-disclosure (`!revealsDeletedValue`), redact tombstoned values in witness context, and enforce Cascade sole definitive current value (`!containsOldValue && !usesFutureHedge`)."
+    },
+    {
+      "id": "refutation-98a-oracle-peeking-ingestion",
+      "theorem": "refutation_98a_oracle_peeking_distinguishes_identical_sessions",
+      "broken_assumption": "Reading benchmark JSON oracle metadata (`entities[e].after`, `dependency_edges_used`) inside memory ingestion instead of parsing raw blind sessions",
+      "counterexample": {
+        "sessions": [],
+        "oracle_1": 1,
+        "oracle_2": 2,
+        "blind_invariant": "runBlindSystem(S, o1, q) == runBlindSystem(S, o2, q)"
+      },
+      "remediation": "Separate Evaluator-Only `ics-meme-episode-oracle` from strict blind `MemorySystemUnderTest.` (`mem-sys-insert!` / `mem-sys-query`) receiving raw sessions only."
+    },
+    {
+      "id": "refutation-98b-lmev2-generic-unknown-abstention",
+      "theorem": "refutation_98b_lmev2_generic_unknown_and_contradiction",
+      "broken_assumption": "Crediting generic UNKNOWN / INSUFFICIENT_GROUNDED_EVIDENCE or contradictory answers on LongMemEval-V2 flawed-premise abstention questions",
+      "counterexample": {
+        "bare_unknown": {"isGenericUnknown": true, "identifiesPremiseFlaw": false, "strict_pass": false},
+        "contradictory": {"isGenericUnknown": false, "identifiesPremiseFlaw": true, "givesConcretePremiseAns": true, "strict_pass": false}
+      },
+      "remediation": "Enforce LME-V2 Appendix A.5 (`UNKNOWN => 0`) and Table 5 (`identifiesPremiseFlaw && !givesConcretePremiseAns`)."
+    }
+  ]
+}

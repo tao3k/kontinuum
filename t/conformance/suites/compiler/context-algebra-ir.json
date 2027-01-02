@@ -1,0 +1,36 @@
+{
+  "name": "context-algebra-ir",
+  "extends": [
+    "native-gxtest",
+    "ics-spec",
+    "dom-alg",
+    "counterexample-replay"
+  ],
+  "main": "ics_structural_kv_hit_and_pyramidal_residency",
+  "sources": [
+    "compiler/stratum-graph-kv/context-algebra-ir.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Compiler/context-algebra-ir-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "structural-kv-hit-and-pyramidal-residency-corner",
+      "predicate": "structuralHitToks > prefixHitToks and agentLeakCount == 0",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "structural-kv-hit-and-pyramidal-residency-master-safety",
+      "predicate": "invAll",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "context-algebra-ir-naive-noncommutative-sibling"
+    }
+  ]
+}

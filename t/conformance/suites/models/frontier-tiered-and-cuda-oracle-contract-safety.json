@@ -1,0 +1,36 @@
+{
+  "name": "frontier-tiered-and-cuda-oracle-contract-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/frontier_tiered_and_cuda_oracle_contract_safety_spec.qnt",
+  "main": "frontier_tiered_and_cuda_oracle_contract_safety_spec",
+  "sources": [
+    "models/oracles/frontier-tiered-and-cuda-oracles.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (nextKv < 0 or nextPref + nextRel != nextTot or nextDk <= 0 or nextDv <= 0 or (nextReq0 and nextQ8)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "tier3-conservation-split8-mla-and-gdn-q8-corner",
+      "predicate": "kvLen >= 65 and prefixLen >= 2 and releasedTrailing >= 1 and req0Ulp and not(gdnQ8Allowed) and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-negative-kv-sign-cancel-or-audit-q8-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "negative-kv-len-sign-cancelled-gdn-or-zero-mask-audit-bypass",
+      "traceFile": "dev/proofs/attacks/frontier-tiered-and-cuda-oracle-contract-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

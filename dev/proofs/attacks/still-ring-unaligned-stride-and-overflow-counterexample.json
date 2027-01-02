@@ -1,0 +1,15 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "still-arena-shm-ring",
+  "kind": "algebraic-law",
+  "property": "naive-still-ring-misaligns-stride-and-overwrites-full-ring",
+  "leanTheorem": "StillArenaShmRingSafety.still_ring_naive_unaligned_stride_and_overflow_refuted",
+  "witness": {
+    "wantSlots": 3,
+    "maxPayloadBytes": 24,
+    "headerOffsetBytes": 8,
+    "oversizeLen": 25
+  },
+  "expected": "power-of-two capacity, 128B cache-line aligned stride, and full/oversize enqueue rejected fail-closed",
+  "actual": "naive ring uses non-aligned stride causing false sharing and overwrites unread FIFO slots when full"
+}

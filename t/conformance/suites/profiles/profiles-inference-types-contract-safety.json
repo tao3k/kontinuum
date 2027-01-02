@@ -1,0 +1,36 @@
+{
+  "name": "profiles-inference-types-contract-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/profiles_inference_types_contract_safety_spec.qnt",
+  "main": "profiles_inference_types_contract_safety_spec",
+  "sources": [
+    "profiles/inference/types.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (sp < 50 or sp >= hp or hp >= cp or cp > 100 or nr < 1 or not(bij) or not(uniq)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "matrix-bijection-and-enum-corner",
+      "predicate": "softPct == 50 and hardPct == 75 and critPct == 100 and matrixRows == 1 and slotsBijective and uniqueDtypes and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-dup-dtype-or-watermark",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "dup-dtype-or-watermark",
+      "traceFile": "dev/proofs/attacks/profiles-inference-types-contract-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

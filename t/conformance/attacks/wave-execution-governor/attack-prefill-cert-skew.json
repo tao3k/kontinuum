@@ -1,0 +1,7 @@
+{
+  "name": "prefill-cert-skew",
+  "description": "RED-NEG-WEG-1: Turn 1 prefill runs under ZeroUlp (rank 2) when caller floor is BoundedKl (rank 0).",
+  "steps": [
+    {"op": "prefill-cert", "prewiredMoe": true, "callerFloorRank": 0, "claimedCertRank": 2}
+  ]
+}

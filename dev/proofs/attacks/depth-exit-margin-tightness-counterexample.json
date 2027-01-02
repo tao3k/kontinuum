@@ -1,0 +1,18 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "kind": "optimization-refinement",
+  "property": "depth-adaptive-exit-margin-tightness",
+  "witness": {
+    "z1": 110,
+    "z2": 100,
+    "remBound": 5,
+    "checkUs": 900
+  },
+  "expected": {
+    "strictArgmaxPreserved": false
+  },
+  "actual": {
+    "weakenedMarginAdmits": true
+  },
+  "note": "Lean refuteOptimization disproves weakened margin z1 - z2 >= 2 * remBound: at (110, 100, 5), worst-case perturbation (-5, +5) ties at 105 == 105, proving strict > is tight."
+}

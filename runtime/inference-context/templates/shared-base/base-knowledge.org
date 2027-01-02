@@ -1,0 +1,39 @@
+:PROPERTIES:
+:ID: shared-base-knowledge-doc-root
+:CONTRACT_ID: context.inference.emmu-kv.v1
+:CONTRACT_REVISION: 1
+:EMUU_VERIFY_TRACK: strict-bit-zero-ulp
+:END:
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+#+title: Shared Ancestor Knowledge Layer (Zero-Copy Cross-Session EMUU-KV Base)
+#+language: en
+
+* Shared Stratum-0 Constitution
+:PROPERTIES:
+:ID: anc-shared-0
+:EMUU_STRATUM: 0
+:C4_RANK: 0
+:DISCLOSURE_LEVEL: L3
+:END:
+Immutable Stratum-0 shared constitution inherited zero-copy across all child sessions in the OrgContextLayer DAG. Every child document layer extends this root without shadowing Stratum-0 and grounds its answers strictly in active disclosed Org Elements.
+
+* Base Propulsion Physics
+:PROPERTIES:
+:ID: base-physics
+:EMUU_STRATUM: 1
+:C4_RANK: 1
+:SUPPORTS: anc-shared-0
+:DISCLOSURE_LEVEL: L1
+:END:
+Shared Propulsion Physics Specification: The Hall-effect ion thruster operates on Xenon-131 propellant at a nominal discharge voltage of exactly 340 Volts with an anode mass flow rate of 12.6 mg/s. Its magnetic shielding coils sustain a peak flux density of 4.8 Tesla across the ceramic discharge channel to eliminate wall erosion during multi-year deep-space burns. The paired carbon-composite thermal radiator holds an infrared emissivity of 0.91 at equilibrium operating temperature.
+
+* Base Navigation Protocol
+:PROPERTIES:
+:ID: base-protocol
+:EMUU_STRATUM: 1
+:C4_RANK: 1
+:SUPPORTS: anc-shared-0
+:DISCLOSURE_LEVEL: L1
+:END:
+Shared Navigation Protocol Specification: Deep-space autonomous navigation locks onto millisecond pulsar beacon PSR-B1937+21 using X-ray photon arrival time stamps folded over 600-second epochs. The onboard unscented Kalman filter enforces a strict clock drift ceiling of 0.42 microseconds relative to the rubidium frequency standard. Dual orthogonal star trackers sample inertial attitude quaternions at a deterministic cadence of 25 Hz.

@@ -1,0 +1,8 @@
+{
+  "damping_margin_nats": 2.0,
+  "subspace_ttl_waves": 3,
+  "rolling_d3_moderate_bp": 4800,
+  "novel_bigram_min_bp": 4500,
+  "collapse_debt_limit": 24,
+  "think_close_debt_limit": 6
+}

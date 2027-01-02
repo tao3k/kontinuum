@@ -1,0 +1,36 @@
+{
+  "name": "compiler-graph-ir-types-and-index-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/compiler_graph_ir_types_and_index_safety_spec.qnt",
+  "main": "compiler_graph_ir_types_and_index_safety_spec",
+  "sources": [
+    "compiler/graph-ir/types.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (nc <= 0 or okFusd > orig or savd != orig - okFusd) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "fused-ir-and-index-corner",
+      "predicate": "nodeCount == 8 and uniqueIds == 8 and origDispatches == 16 and fusedDispatches == 4 and savedDispatches == 12 and not(admittedFlag) and reasonCode == 2 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-dup-id-or-bad-adm",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "dup-id-or-bad-adm",
+      "traceFile": "dev/proofs/attacks/compiler-graph-ir-types-and-index-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

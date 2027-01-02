@@ -1,0 +1,32 @@
+{
+  "name": "still-arena-shm-ring",
+  "extends": [
+    "native-gxtest",
+    "dom-alg",
+    "dom-bound",
+    "witness-replay"
+  ],
+  "main": "still_arena_shm_ring_lifecycle_spec",
+  "sources": [
+    "std/algorithms/still-ring-slab.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/algorithms/still-ring-slab-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "still-arena-ring-seal-and-close-corner",
+      "predicate": "arenas.get(1).closeCount == 1 and slotStates[0] == ST_SEALED",
+      "mode": "reach"
+    },
+    {
+      "name": "still-arena-shm-ring-master-safety",
+      "predicate": "invAll"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "still-ring-unaligned-stride-and-overflow-counterexample"
+    }
+  ]
+}

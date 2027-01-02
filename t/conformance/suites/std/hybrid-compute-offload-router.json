@@ -1,0 +1,32 @@
+{
+  "name": "hybrid-compute-offload-router",
+  "extends": [
+    "native-gxtest",
+    "dom-opt",
+    "dom-bound",
+    "witness-replay"
+  ],
+  "main": "hybrid_offload_bitplane_spec",
+  "sources": [
+    "std/lease/hybrid-compute-offload-router.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/lease/hybrid-compute-offload-router-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "bitplane-upgrade-cpu-lane-and-shed-corner",
+      "predicate": "bpResidentBytes > 0 and cpuInflight >= 1 and liveEvictedCold >= 1",
+      "mode": "reach"
+    },
+    {
+      "name": "hybrid-offload-bitplane-master-safety",
+      "predicate": "invAll"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "hybrid-offload-naive-cold-p1-prefill-starve-counterexample"
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "server-http-plane-emmu-dsc-serving-safety",
+  "description": "Adversarial attack claiming an unadmitted durable-checkpoint route or zero-tenant rehydrate bypassed fail-closed checks.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "admittedRoutes": 4,
+        "dispatchedCalls": 0,
+        "lastHttpStatus": 200,
+        "unadmittedRouteBypass": false,
+        "zeroTenantRehydrateBypass": false,
+        "contractSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_unadmitted_route_or_zero_tenant_rehydrate",
+      "state": {
+        "admittedRoutes": 4,
+        "dispatchedCalls": 1,
+        "lastHttpStatus": 200,
+        "unadmittedRouteBypass": true,
+        "zeroTenantRehydrateBypass": true,
+        "contractSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

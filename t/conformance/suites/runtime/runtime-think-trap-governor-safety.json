@@ -1,0 +1,36 @@
+{
+  "name": "runtime-think-trap-governor-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/runtime_think_trap_governor_safety_spec.qnt",
+  "main": "runtime_think_trap_governor_safety_spec",
+  "sources": [
+    "runtime/continuation/features/think-trap/governor.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "six-guard-and-barrier-corner",
+      "predicate": "slotCount == 9 and budgetFloor == 32 and stableKFloor == 3 and not(badInputAdmitted) and governorSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-neg-slot-or-bad-receipt",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "neg-slot-or-bad-receipt",
+      "traceFile": "dev/proofs/attacks/runtime-think-trap-governor-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

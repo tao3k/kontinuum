@@ -1,0 +1,12 @@
+{
+  "policy-id": "chat-wave-convergence",
+  "exact-min-cap-pct": 75,
+  "bkl-single-cb-min-cap-pct": 40,
+  "prefill-cold-union-cap": 6,
+  "prefill-chunk-cap-prewired": 512,
+  "spec-min-draft-len-bkl": 2,
+  "envelope-clean-share-pct": 80,
+  "envelope-warn-share-pct": 70,
+  "envelope-os-safety-floor-mib": 3072,
+  "breaker-headroom-mib": 1024
+}

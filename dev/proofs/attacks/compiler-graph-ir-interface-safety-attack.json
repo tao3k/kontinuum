@@ -1,0 +1,29 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "compiler-graph-ir-interface-safety",
+  "description": "Adversarial trace attempting unknown Compiler.GraphIr export resolution or bogus tag admission",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "exportCount": 33,
+        "tagCount": 5,
+        "unknownQuery": false,
+        "interfaceSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_unk_export_or_tag",
+      "state": {
+        "exportCount": 33,
+        "tagCount": 5,
+        "unknownQuery": true,
+        "interfaceSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

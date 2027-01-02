@@ -1,0 +1,29 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "bufBytes": 64,
+        "ioOffset": 0,
+        "ioLen": 16,
+        "ticketId": 1,
+        "opCount": 13,
+        "portSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_oob_buf_or_bad_tkt",
+      "state": {
+        "bufBytes": 0,
+        "ioOffset": 48,
+        "ioLen": 32,
+        "ticketId": 0,
+        "opCount": 12,
+        "portSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

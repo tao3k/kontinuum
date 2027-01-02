@@ -1,0 +1,36 @@
+{
+  "name": "profiles-platforms-cuda-tensor-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/profiles_platforms_cuda_tensor_safety_spec.qnt",
+  "main": "profiles_platforms_cuda_tensor_safety_spec",
+  "sources": [
+    "profiles/platforms/cuda-tensor.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (tc < 1 or tc > 3 or sc < 0 or nm <= 0 or zm <= 0 or em <= 0 or not(sealed)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "factor-lut-and-seal-corner",
+      "predicate": "tierCode == 2 and softcapMilli == 500 and narrowMilli == 950 and zeroShiftMilli >= 780 and epilogueMilli == 1060 and machineSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-bad-factor-or-tier",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "bad-factor-or-tier",
+      "traceFile": "dev/proofs/attacks/profiles-platforms-cuda-tensor-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

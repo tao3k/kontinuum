@@ -1,0 +1,31 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "nodeCount": 4,
+        "uniqueIds": 4,
+        "origDispatches": 12,
+        "fusedDispatches": 6,
+        "savedDispatches": 6,
+        "admittedFlag": true,
+        "reasonCode": 1,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_duplicate_node_id_and_bogus_admission_reason",
+      "state": {
+        "nodeCount": 4,
+        "uniqueIds": 3,
+        "origDispatches": 12,
+        "fusedDispatches": 14,
+        "savedDispatches": 5,
+        "admittedFlag": true,
+        "reasonCode": 2,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

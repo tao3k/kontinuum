@@ -1,0 +1,35 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "reasoning-evolution-epistemic-memory-evolution-safety",
+  "description": "Adversarial attack claiming a stale GPU KV leak or unverified upstream fix bypassed the Law 11 epistemic memory purity guard.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "generations": 0,
+        "peakEntropy": 6,
+        "activeEntropy": 6,
+        "staleLeakInGpuKv": 0,
+        "unverifiedFixAccepted": 0,
+        "purityGuardPassed": true,
+        "contractSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_stale_kv_leak_or_unverified_fix_promotion",
+      "state": {
+        "generations": 1,
+        "peakEntropy": 6,
+        "activeEntropy": 9,
+        "staleLeakInGpuKv": 2,
+        "unverifiedFixAccepted": 1,
+        "purityGuardPassed": false,
+        "contractSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

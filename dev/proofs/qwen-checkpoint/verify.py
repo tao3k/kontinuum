@@ -1,4 +1,4 @@
-"""Run the bounded Qwen architecture witness with one Gerbil SMP HTTP runtime."""
+"""Run the bounded Qwen architecture witness with one Gerbil actor HTTP runtime."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
@@ -94,12 +94,12 @@ def run(gxi, store, model_dir):
         # fallback cannot silently supply the weights for this verification.
         for name in ("config.json", "kontinuum_q4_0.bin"):
             (d / name).symlink_to((model_dir / name).resolve())
-        (d / "smp-store/lib").mkdir(parents=True)
+        (d / "toolchain-store/lib").mkdir(parents=True)
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
         prefix = gxi.resolve().parent.parent
-        env = dict(os.environ, GERBIL_HOME=str(prefix), GERBIL_PATH=str(d/"smp-store"),
+        env = dict(os.environ, GERBIL_HOME=str(prefix), GERBIL_PATH=str(d/"toolchain-store"),
                    GERBIL_LOADPATH=str(store.resolve()/"smp-lib"), KONTINUUM_WITNESS_PORT=str(port),
                    KONTINUUM_WITNESS_MODEL=tmp, KONTINUUM_WITNESS_PLANS=str(plan_file))
         log = d/"server.log"
@@ -110,13 +110,13 @@ def run(gxi, store, model_dir):
             sel.register(proc.stdout, selectors.EVENT_READ)
             def message():
                 if not sel.select(120):
-                    raise TimeoutError("SMP witness stopped responding")
+                    raise TimeoutError("actor witness stopped responding")
                 line = proc.stdout.readline()
-                require(line, "SMP witness exited: " + log.read_text()[-2000:])
+                require(line, "actor witness exited: " + log.read_text()[-2000:])
                 try:
                     return json.loads(line)
                 except json.JSONDecodeError as exc:
-                    raise ValueError("SMP protocol error: " + line.strip() + " " +
+                    raise ValueError("actor protocol error: " + line.strip() + " " +
                                      log.read_text()[-1000:]) from exc
             def reply(value):
                 proc.stdin.write(json.dumps(value)+"\n")
@@ -192,8 +192,8 @@ def run(gxi, store, model_dir):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--smp-gxi", required=True, type=Path)
+    parser.add_argument("--toolchain-gxi", required=True, type=Path)
     parser.add_argument("--store", type=Path, default=Path(".gerbil"))
     parser.add_argument("--model-dir", type=Path, default=Path(".cache/models/Qwen2.5-0.5B-Instruct"))
     args = parser.parse_args()
-    print(json.dumps(run(args.smp_gxi, args.store, args.model_dir), indent=2, sort_keys=True))
+    print(json.dumps(run(args.toolchain_gxi, args.store, args.model_dir), indent=2, sort_keys=True))

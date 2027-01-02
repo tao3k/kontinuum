@@ -1,0 +1,47 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "macos-apple-silicon-profile-and-family-safety",
+  "name": "neg-sram-32k-ceiling-breach-or-bad-qos-tier-bypass",
+  "depth": 2,
+  "initial": {
+    "tileM": 32,
+    "tileN": 32,
+    "tileK": 32,
+    "maxBatch": 1024,
+    "sramBytes": 0,
+    "sramCapBytes": 16384,
+    "hwMaxSram": 32768,
+    "qosTierCode": 1,
+    "unsafeObserved": false
+  },
+  "steps": [
+    {
+      "action": "specializeFamilyStep",
+      "state": {
+        "tileM": 32,
+        "tileN": 64,
+        "tileK": 32,
+        "maxBatch": 256,
+        "sramBytes": 16384,
+        "sramCapBytes": 32768,
+        "hwMaxSram": 32768,
+        "qosTierCode": 3,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "buggy_neg_sram_or_ceiling_breach",
+      "state": {
+        "tileM": 32,
+        "tileN": 64,
+        "tileK": 32,
+        "maxBatch": 16,
+        "sramBytes": -1024,
+        "sramCapBytes": 65536,
+        "hwMaxSram": 32768,
+        "qosTierCode": 9,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

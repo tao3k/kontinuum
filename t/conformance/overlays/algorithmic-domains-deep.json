@@ -1,0 +1,10 @@
+{
+  "extends": "./deep-hunt-base.json",
+  "select": {
+    "domains": [
+      "algorithmic-convergence",
+      "theoretical-bound",
+      "algebraic-law"
+    ]
+  }
+}

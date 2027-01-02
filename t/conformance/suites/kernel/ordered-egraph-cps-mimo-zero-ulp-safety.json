@@ -1,0 +1,36 @@
+{
+  "name": "ordered-egraph-cps-mimo-zero-ulp-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/ordered_egraph_cps_mimo_zero_ulp_safety_spec.qnt",
+  "main": "ordered_egraph_cps_mimo_zero_ulp_safety_spec",
+  "sources": [
+    "kernel/tile-schedule/ordered-egraph-cps-mimo.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (ph < 1 or ph > 3 or pr < 1 or tot > 8 or tgs <= 0 or tgs > 32 or sl < 0 or sl > 1500 or cb <= 0 or cb > 256 or ka < 8) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "zero-ulp-egraph-cps-mimo-and-cartridge-corner",
+      "predicate": "phaseCode == 3 and totalRows == 8 and launchedTgs == 32 and cartridgeBytes == 256 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-neg-row-unknown-phase-or-bad-fence-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "inverted-interval-neg-mimo-row-or-bogus-phase-bypass",
+      "traceFile": "dev/proofs/attacks/ordered-egraph-cps-mimo-zero-ulp-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

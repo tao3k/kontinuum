@@ -1,0 +1,50 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "graph-ir-frontier-fusion-and-admission-safety",
+  "name": "unknown-arch-negative-batch-or-unverified-c-abi-bypass",
+  "depth": 2,
+  "initial": {
+    "archKind": 0,
+    "nLayers": 2,
+    "generation": 1,
+    "backendCode": 2,
+    "batchSize": 8,
+    "audit0Ulp": true,
+    "fusedNodes": 22,
+    "savedDispatches": 0,
+    "cAbiAdmitted": false,
+    "unsafeObserved": false
+  },
+  "steps": [
+    {
+      "action": "fuseValidFrontierGraph",
+      "state": {
+        "archKind": 0,
+        "nLayers": 2,
+        "generation": 2,
+        "backendCode": 2,
+        "batchSize": 8,
+        "audit0Ulp": true,
+        "fusedNodes": 12,
+        "savedDispatches": 8,
+        "cAbiAdmitted": false,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "buggy_admit_unknown_arch_zero_batch_or_unverified_c_abi",
+      "state": {
+        "archKind": 99,
+        "nLayers": -1,
+        "generation": 2,
+        "backendCode": 0,
+        "batchSize": 0,
+        "audit0Ulp": true,
+        "fusedNodes": 0,
+        "savedDispatches": -1,
+        "cAbiAdmitted": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

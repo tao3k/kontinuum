@@ -1,0 +1,36 @@
+{
+  "name": "profiles-inference-llama-moe-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/profiles_inference_llama_moe_safety_spec.qnt",
+  "main": "profiles_inference_llama_moe_safety_spec",
+  "sources": [
+    "profiles/inference/llama-moe.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (nl <= 0 or gen <= 0 or not(profOk) or not(bkOk) or not(regOk)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "lower-lut-and-plan-corner",
+      "predicate": "nLayers == 8 and generation == 3 and profileValid and backendValid and regimeValid and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-bad-backend-or-nl",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "bad-backend-or-nl",
+      "traceFile": "dev/proofs/attacks/profiles-inference-llama-moe-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

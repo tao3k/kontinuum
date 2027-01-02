@@ -1,0 +1,21 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "epistemic-delta-sediment-holo",
+  "kind": "theoretical-bound",
+  "property": "naive-delta-sediment-rewrites-historical-base-and-bleeds-interwave-tenant-hologram",
+  "leanTheorem": "Kontinuum.InferenceContextSystem.DeltaChunkSedimentAndInterWaveHoloSafety.delta_sediment_naive_historical_rewrite_and_cross_tenant_refuted",
+  "witness": {
+    "baseTotalVertices": 1201,
+    "baseTotalBytes": 2521837,
+    "deltaVertices": 2,
+    "deltaBytes": 960,
+    "historicalBytesRewritten": 2521837,
+    "zombiesInCut": 1,
+    "waveFrom": 0,
+    "waveTo": 1,
+    "numGlobalLayers": 5,
+    "plane0Budget": 2
+  },
+  "expected": "delta commit rewrites 0 historical bytes, selective hydration admits 0 zombies, and inter-wave hologram transfer blocks cross-tenant bleed and few-global floor breach",
+  "actual": "naive policy rewrites 2.52 MB historical base per delta turn, revives cross-chunk defeated zombies, and promotes cross-tenant coordinates"
+}

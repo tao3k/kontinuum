@@ -1,0 +1,28 @@
+{
+  "expectRejected": true,
+  "states": [
+    {
+      "action": "swapGuardArenaAdmit",
+      "availRamMb": 16384,
+      "estPackMb": 2400,
+      "floorRamMb": 8192,
+      "swapUsedMb": 6700,
+      "pressureLevel": 0
+    },
+    {
+      "action": "swapGuardArenaAdmit",
+      "availRamMb": 16384,
+      "estPackMb": 2400,
+      "floorRamMb": 8192,
+      "swapUsedMb": 512,
+      "pressureLevel": 1
+    },
+    {
+      "action": "swapGuardWiringAdmit",
+      "availRamMb": 12288,
+      "floorRamMb": 8192,
+      "swapUsedMb": 7200,
+      "pressureLevel": 1
+    }
+  ]
+}

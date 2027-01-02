@@ -1,0 +1,32 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "epistemic-gain-calibration-governor",
+  "kind": "theoretical-bound",
+  "property": "naive-eager-jit-slc-cascade-and-unbounded-slice-preserve-positive-roi",
+  "leanTheorem": "Kontinuum.EpistemicGainCalibrationAndRegimeOptimality.epistemic_governor_negative_roi_and_double_tax_refuted",
+  "witness": {
+    "jitFilesK": 3,
+    "jitDeoptsD": 1,
+    "jitCompileCost": 200,
+    "jitSymCost": 10,
+    "jitDirectCost": 100,
+    "slcTries": 10,
+    "slcHits": 1,
+    "slcVerCost": 20,
+    "slcL3Cost": 100,
+    "overSlicedUs": 200,
+    "vsyncBreachUs": 2000,
+    "paretoSliceUs": 1200
+  },
+  "expected": {
+    "jitDirectBaselineCost": 300,
+    "slcDirectBaselineCost": 1000,
+    "paretoWindowAdmissible": true
+  },
+  "actual": {
+    "naiveEagerJitCost": 330,
+    "naiveSlcDoubleTaxCost": 1100,
+    "overSlicedAdmissible": false,
+    "vsyncBreachAdmissible": false
+  }
+}

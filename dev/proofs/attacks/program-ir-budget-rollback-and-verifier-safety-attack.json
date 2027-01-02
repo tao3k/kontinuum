@@ -1,0 +1,41 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "program-ir-budget-rollback-and-verifier-safety",
+  "name": "rlvr-eval-injection-neg-budget-or-inf-margin-bypass",
+  "depth": 2,
+  "initial": {
+    "maxTokens": 256,
+    "usedTokens": 0,
+    "maxBranches": 4,
+    "usedRewinds": 0,
+    "maxRewinds": 2,
+    "savedPrefixBlocks": 0,
+    "unsafeObserved": false
+  },
+  "steps": [
+    {
+      "action": "admitStepAndRollback",
+      "state": {
+        "maxTokens": 256,
+        "usedTokens": 16,
+        "maxBranches": 4,
+        "usedRewinds": 1,
+        "maxRewinds": 2,
+        "savedPrefixBlocks": 6,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "buggy_rlvr_eval_or_neg_budget",
+      "state": {
+        "maxTokens": 256,
+        "usedTokens": -1,
+        "maxBranches": 4,
+        "usedRewinds": -1,
+        "maxRewinds": 2,
+        "savedPrefixBlocks": -3,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "name": "hash-ops-prefix-and-checksum-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/hash_ops_prefix_and_checksum_safety_spec.qnt",
+  "main": "hash_ops_prefix_and_checksum_safety_spec",
+  "sources": [
+    "std/ops/hash-ops.ss"
+  ],
+  "fault": {
+    "anchor": "oobWrites' = if (nb > 0 and (oOff + nb > outCap or tOff + nb * blockSize > tokCap)) oobWrites + 1 else oobWrites,",
+    "mutant": "oobWrites' = oobWrites + 1,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "clamped-output-capacity-and-invalid-reject-corner",
+      "predicate": "outOff == 6 and blocksWritten == 2 and oobWrites == 0 and invalidRejects >= 1",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-prefix-hash-oob-write",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "prefix-blocks-oob-write-or-negative-offset",
+      "traceFile": "dev/proofs/attacks/hash-ops-prefix-and-checksum-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

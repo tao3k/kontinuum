@@ -1,0 +1,36 @@
+{
+  "name": "continuation-watch-index",
+  "extends": [
+    "native-gxtest",
+    "dom-opt",
+    "counterexample-replay"
+  ],
+  "spec": "dev/proofs/quint/continuation-epoch-reclamation/continuation_epoch_reclamation.qnt",
+  "main": "continuation_epoch_reclamation",
+  "sources": [
+    "runtime/concurrency/continuation-watch-index.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Runtime/continuation-watch-index-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "continuation-epoch-reclamation-watch-corner",
+      "predicate": "curEpoch >= 1 and retracted != Set() and faultUaf == false and faultImmuneKilled == false",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "continuation-epoch-reclamation-watch-master-safety",
+      "predicate": "invAll",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "continuation-watch-index-naive-opaque-skip-and-empty-retract"
+    }
+  ]
+}

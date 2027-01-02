@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "kernel-tile-crucible-core-safety",
+  "description": "Adversarial trace attempting unknown cache regime or NaN/non-positive timing measurement admission",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "cacheRegimeCount": 2,
+        "badRegimeOrNanMeasAdmitted": false,
+        "tileCrucibleSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_bad_regime_or_nan_meas",
+      "state": {
+        "cacheRegimeCount": 2,
+        "badRegimeOrNanMeasAdmitted": true,
+        "tileCrucibleSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

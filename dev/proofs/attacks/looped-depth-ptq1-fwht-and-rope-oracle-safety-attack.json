@@ -1,0 +1,35 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "looped-depth-ptq1-fwht-and-rope-oracle-safety",
+  "name": "negative-budget-nan-ptq1-or-invalid-rope-bypass",
+  "depth": 2,
+  "initial": {
+    "evalCount": 1,
+    "rejectedCount": 0,
+    "lastPasses": 1,
+    "lastRopeDim": 0,
+    "unsafeOracle": false
+  },
+  "steps": [
+    {
+      "action": "evalValidOracle",
+      "state": {
+        "evalCount": 2,
+        "rejectedCount": 0,
+        "lastPasses": 3,
+        "lastRopeDim": 64,
+        "unsafeOracle": false
+      }
+    },
+    {
+      "action": "buggy_admit_zero_pass_nan_ptq1_or_neg_theta",
+      "state": {
+        "evalCount": 3,
+        "rejectedCount": 0,
+        "lastPasses": 0,
+        "lastRopeDim": 65,
+        "unsafeOracle": true
+      }
+    }
+  ]
+}

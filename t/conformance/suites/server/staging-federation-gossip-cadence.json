@@ -1,0 +1,20 @@
+{
+  "name": "staging-federation-gossip-cadence",
+  "extends": [
+    "native-gxtest",
+    "dom-conv",
+    "dom-bound"
+  ],
+  "main": "universal_staging_ring_fabric_spec",
+  "maxSteps": 25,
+  "sources": [
+    "server/actor-protocol/features/staging-transport/federation-gossip-cadence.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Server/staging-federation-gossip-cadence-test.ss"
+  ],
+  "fault": {
+    "anchor": "all { riskLcbMnats <= 105,",
+    "mutant": "all { riskLcbMnats <= 200,"
+  }
+}

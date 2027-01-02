@@ -1,0 +1,41 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "core-spec-sampler-oracle-contract-safety",
+  "name": "short-mask-jagged-splitk-or-nan-temperature-bypass",
+  "depth": 2,
+  "initial": {
+    "vocabSize": 16,
+    "allowedPopcount": 8,
+    "draftLen": 3,
+    "acceptedLen": 1,
+    "splitCount": 2,
+    "chosenToken": 0,
+    "unsafeObserved": false
+  },
+  "steps": [
+    {
+      "action": "stepSpecAndSample",
+      "state": {
+        "vocabSize": 16,
+        "allowedPopcount": 6,
+        "draftLen": 2,
+        "acceptedLen": 2,
+        "splitCount": 2,
+        "chosenToken": 3,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "buggy_short_mask_jagged_splitk_or_nan_temp",
+      "state": {
+        "vocabSize": 16,
+        "allowedPopcount": 20,
+        "draftLen": 2,
+        "acceptedLen": 5,
+        "splitCount": 0,
+        "chosenToken": 19,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

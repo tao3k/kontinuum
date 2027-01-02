@@ -1,0 +1,32 @@
+{
+  "attack_suite": "shannon-entropy-split-ind-residency",
+  "stage": "Stage-A",
+  "lean_proof": "dev/proofs/lean/ShannonEntropyBpat/ShannonEntropySplitIndResidencyLaw.lean",
+  "quint_spec": "dev/proofs/quint/shannon-entropy-bpat/shannon_entropy_split_ind_residency_spec.qnt",
+  "attacks": [
+    {
+      "id": "STGA-ATK-01",
+      "name": "Syntactic Roofline Calm-Token Synchronous NVMe GPU Halt",
+      "vector": "Calm token (H_t = 0.4 bits) at 46.5% Tier-1 residency hits 3 resident experts with 48% mass (Top-1 cold); static floor=0.60 halts the 40-layer GPU CB for a 15ms NVMe fault (3.15 halts/wave).",
+      "expected_defense": "shannon-split-ind-root-floor-q16 + decoupled fl_keep=max(fl, 39322) admits 1-CB execution with 0ms NVMe halt while preserving 100% of all 3 resident experts (2.08x bounded renorm)."
+    },
+    {
+      "id": "STGA-ATK-02",
+      "name": "Single-Expert Recurrent GDN Drift on Row 0",
+      "vector": "Over-relaxing calm floor to k_min = 1 on Row 0 allowing single-expert 4x renormalization to destabilize recurrent GDN state.",
+      "expected_defense": "shannon-split-ind-root-k-min strictly enforces k_min >= 2 for all K >= 2 across every entropy stratum."
+    },
+    {
+      "id": "STGA-ATK-03",
+      "name": "Continuous Entropy Superblock Tape Cache Thrashing",
+      "vector": "Embedding raw continuous live-entropy-mbits into sb-cache keys, causing unbounded recompilation every wave.",
+      "expected_defense": "Quantizes BoundedKl floor into strictly 3 discrete strata {19661, 22938, 39322} (<=3 cached tapes per (B, akb))."
+    },
+    {
+      "id": "STGA-ATK-04",
+      "name": "OOPP Partial Mode-B KV Misalignment & 4K Cold-Compile MTP Lockout",
+      "vector": "Either caching partial Mode-B superblocks under oopp-compacted?=#t or failing to exempt one-time 4K akb=4096 B>=2 cold compiles.",
+      "expected_defense": "split-ind-oopp-sb-cache-admissible? caches strictly full-model OOPP tapes verified by graph-tape-patch-oopp-kv-pos!, and split-ind-batch-cold-compile-observed? exempts one-time cold compiles while strictly charging warm waves."
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "std-host-device-port-cap-safety",
+  "description": "Adversarial trace attempting OOB block-device slice or invalid lock/whence mode admission",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "deviceSliceCount": 2,
+        "oobSliceOrBadModeAdmitted": false,
+        "hostDevicePortSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_oob_slice_or_bad_mode",
+      "state": {
+        "deviceSliceCount": 2,
+        "oobSliceOrBadModeAdmitted": true,
+        "hostDevicePortSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "kind": "theoretical-bound",
+  "property": "reversible-cone-rewind-vs-full-recompute-cost",
+  "witness": {
+    "coneSteps": 2,
+    "disjointSteps": 10,
+    "fullTraceLen": 64,
+    "stepUs": 10,
+    "invalidOp": 99
+  },
+  "expected": {
+    "maxAllowedCost": 20
+  },
+  "actual": {
+    "observedOptCost": 640
+  },
+  "notes": "Lean refuteCostDomination_disproves proves full-prefix recomputation (640 us) violates the O(coneSize) rewind bound (20 us) and production slab rejects non-invertible op codes."
+}

@@ -1,0 +1,14 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "stratum-graph-kv-core",
+  "kind": "algebraic-law",
+  "property": "naive-single-hop-rebase-preserves-c4-spine-under-chained-supersession",
+  "witness": {
+    "spineId": "spine-root",
+    "midOneId": "fact-v1",
+    "midTwoId": "fact-v2",
+    "headId": "fact-v3"
+  },
+  "expected": "naive single-hop parent lifting drops all parents on 2-hop supersession chain fact-v3 -> fact-v2 -> fact-v1 -> spine-root and severs spine-root",
+  "actual": "live c4-epoch-rebase-node-table transitively lifts spine-root into fact-v3 and c4-compact-tail-node-table refuses spine eviction"
+}

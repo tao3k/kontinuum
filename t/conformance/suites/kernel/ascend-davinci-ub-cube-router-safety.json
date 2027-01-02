@@ -1,0 +1,36 @@
+{
+  "name": "ascend-davinci-ub-cube-router-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/ascend_davinci_ub_cube_router_safety_spec.qnt",
+  "main": "ascend_davinci_ub_cube_router_safety_spec",
+  "sources": [
+    "kernel/tile-schedule/ascend-davinci-ub-cube-router.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeDispatch' = if (rejections < 0) true else unsafeDispatch,",
+    "mutant": "unsafeDispatch' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "ping-pong-cube-and-vector-crossover-corner",
+      "predicate": "cubeDispatches >= 1 and vectorDispatches >= 1 and rejections >= 1 and cubeBank != vectorBank",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-bank-race-or-tdp-ub-overflow",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "indivisible-gqa-or-ub-tdp-overflow-dispatch",
+      "traceFile": "dev/proofs/attacks/ascend-davinci-ub-cube-router-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

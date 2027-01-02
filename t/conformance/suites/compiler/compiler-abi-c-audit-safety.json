@@ -1,0 +1,36 @@
+{
+  "name": "compiler-abi-c-audit-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/compiler_abi_c_audit_safety_spec.qnt",
+  "main": "compiler_abi_c_audit_safety_spec",
+  "sources": [
+    "compiler/abi/c/audit.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "luts-0ulp-and-cake-corner",
+      "predicate": "fp16TypeCount == 12 and not(fastmathOrBadSlotAdmitted) and cAbiAuditSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-fastmath-or-bad-slot",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "fastmath-or-bad-slot",
+      "traceFile": "dev/proofs/attacks/compiler-abi-c-audit-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

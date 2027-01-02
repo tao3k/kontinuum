@@ -1,0 +1,22 @@
+{
+  "entry": "shared-base/star-west",
+  "layers": {
+    "policy/dag": {
+      "layer_id": "inference-context/emmu-kv-dag-policy",
+      "role": "policy",
+      "source_path": "../contracts/emmu-kv-dag-policy.org"
+    },
+    "shared-base/star-anchor": {
+      "layer_id": "inference-context/shared-star-anchor",
+      "role": "document",
+      "source_path": "./star-anchor.org",
+      "extends": ["policy/dag"]
+    },
+    "shared-base/star-west": {
+      "layer_id": "inference-context/shared-star-west",
+      "role": "document",
+      "source_path": "./star-west.org",
+      "extends": ["shared-base/star-anchor"]
+    }
+  }
+}

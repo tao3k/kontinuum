@@ -1,0 +1,35 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "runtime-emmu-merkle-hybrid-graph-safety",
+  "description": "Adversarial attack claiming an LCP overflow or physical-slot conservation violation bypassed merkle-hybrid-graph sealing.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "batchSize": 2,
+        "nBlocks": 4,
+        "lcpBlocks": 0,
+        "naiveBlocks": 8,
+        "dedupBlocks": 8,
+        "savedBlocks": 0,
+        "contractSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_lcp_overflow_or_conservation_breach",
+      "state": {
+        "batchSize": 2,
+        "nBlocks": 4,
+        "lcpBlocks": 9,
+        "naiveBlocks": 8,
+        "dedupBlocks": 5,
+        "savedBlocks": 1,
+        "contractSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

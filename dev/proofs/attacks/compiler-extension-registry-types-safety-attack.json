@@ -1,0 +1,37 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "manifestCount": 2,
+        "uniqueExtIds": 2,
+        "deviceCode": 1,
+        "minBatch": 1,
+        "maxBatch": 8,
+        "batchSize": 4,
+        "detRequired": false,
+        "detSupported": true,
+        "quintVerified": true,
+        "admitted": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_invalid_device_code_and_unverified_det_bypass",
+      "state": {
+        "manifestCount": 2,
+        "uniqueExtIds": 1,
+        "deviceCode": 9,
+        "minBatch": 8,
+        "maxBatch": 2,
+        "batchSize": 4,
+        "detRequired": true,
+        "detSupported": false,
+        "quintVerified": false,
+        "admitted": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

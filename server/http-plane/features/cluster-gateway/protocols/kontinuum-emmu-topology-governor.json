@@ -1,0 +1,30 @@
+{
+  "protocol-id": "kontinuum-emmu-topology-governor-v1",
+  "extends": "kontinuum-emmu-federated-reconciler-v1",
+  "vendor": "kontinuum-emmu-silicon",
+  "base-path": "/v1/protocols/topology",
+  "routes": [
+    "GET /v1/protocols/topology/telemetry",
+    "POST /v1/protocols/topology/score-affinity",
+    "POST /v1/protocols/topology/evacuate-sla",
+    "POST /v1/protocols/topology/rebalance"
+  ],
+  "backpressure-status": 503,
+  "metrics-namespace": "kontinuum_emmu_topology_governor",
+  "prometheus-metrics": [
+    "kontinuum_emmu_topology_affinity_scores_total",
+    "kontinuum_emmu_topology_sla_plans_total",
+    "kontinuum_emmu_topology_sla_admitted_total",
+    "kontinuum_emmu_topology_sla_deferred_total",
+    "kontinuum_emmu_topology_rebalance_evals_total",
+    "kontinuum_emmu_topology_rebalance_triggers_total",
+    "kontinuum_emmu_topology_rebalance_rejects_total"
+  ],
+  "extension-capabilities": [
+    "table-driven-distributed-control-route-convergence",
+    "merkle-prefix-affinity-fixed-point-peer-scoring",
+    "strict-three-tier-sla-evacuation-with-critical-reservation",
+    "hysteresis-anti-thrash-topology-rebalance",
+    "fips-sha256-topology-epoch-seal"
+  ]
+}

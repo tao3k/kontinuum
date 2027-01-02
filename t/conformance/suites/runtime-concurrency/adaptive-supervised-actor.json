@@ -1,0 +1,15 @@
+{
+  "name": "adaptive-supervised-actor",
+  "extends": "quint-itf-conformance",
+  "main": "adaptive_supervised_actor_spec",
+  "sources": [
+    "runtime/concurrency/features/adaptive-actor-plan/plan.ss",
+    "runtime/concurrency/features/adaptive-actor-supervisor/actor-types.ss",
+    "runtime/concurrency/features/adaptive-actor-supervisor/supervisor.ss",
+    "runtime/concurrency/features/adaptive-actor-supervisor/serving-runtime.ss"
+  ],
+  "fault": {
+    "anchor": "val withinBudget = recentRestarts.length() < MAX_RESTARTS",
+    "mutant": "val withinBudget = true"
+  }
+}

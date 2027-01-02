@@ -1,0 +1,41 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "abi-spec-tables-integrity-and-audit-0ulp-safety",
+  "name": "dup-flag-bit-stride-drift-or-0ulp-fast-only-bypass",
+  "depth": 2,
+  "initial": {
+    "flagBit": 0,
+    "require0Ulp": false,
+    "fastOnlySet": false,
+    "maxW": 63,
+    "stride": 64,
+    "dtypeSlot": 0,
+    "unsafeObserved": false
+  },
+  "steps": [
+    {
+      "action": "validateAbiSpecTablesStep",
+      "state": {
+        "flagBit": 10,
+        "require0Ulp": true,
+        "fastOnlySet": false,
+        "maxW": 63,
+        "stride": 64,
+        "dtypeSlot": 7,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "buggy_0ulp_fast_only_or_stride_drift",
+      "state": {
+        "flagBit": 32,
+        "require0Ulp": true,
+        "fastOnlySet": true,
+        "maxW": 63,
+        "stride": 63,
+        "dtypeSlot": 9,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,1 @@
+{"schema":"leanpoo.attack-trace.v1","target":"global-atomic-toctou-and-ownership-take","name":"unlocked-toctou-double-free-race","depth":2,"initial":{"handlePresent":true,"closeCount":0},"steps":[{"action":"unlocked-toctou-close-before-clear","state":{"handlePresent":true,"closeCount":1}},{"action":"unlocked-toctou-final-clear","state":{"handlePresent":false,"closeCount":2}}]}

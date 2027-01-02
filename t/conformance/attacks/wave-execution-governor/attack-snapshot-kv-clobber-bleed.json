@@ -1,0 +1,7 @@
+{
+  "name": "snapshot-kv-clobber-bleed",
+  "description": "RED-NEG-WEG-17: Restoring a GDN-only prefix snapshot (slotLen=21) whose global KV tail was overwritten by an intervening turn (liveLcp=11) must be rejected.",
+  "steps": [
+    { "op": "snapshot-kv-coherence", "liveOk": true, "liveLcp": 11, "slotLen": 21, "claimedAdmit": true }
+  ]
+}

@@ -3,6 +3,32 @@
 
 package InferenceRegion {
     private import ScalarValues::*;
+    item def FirstKvEntry {
+        doc /* Immutable instruction and operands retained by the home for
+           an admitted private wait. The timeout binding supplies scope and generation. */
+        attribute planRevision : Integer; attribute entryPc : Integer; attribute effectOrdinal : Integer;
+        attribute pathRoot : Integer; attribute logicalPage : Integer; attribute valueOffset : Integer;
+    }
+    calc def CanLowerFirstKvEntry {
+        in preparedCapture : Boolean; in operandsFrozen : Boolean; in pureThroughRead : Boolean;
+        in allNativeLandingsJoinOnly : Boolean; return : Boolean;
+        preparedCapture and operandsFrozen and pureThroughRead and allNativeLandingsJoinOnly
+    }
+    calc def SameFirstKvEntry {
+        in item a : FirstKvEntry; in item b : FirstKvEntry; return : Boolean;
+        a.planRevision==b.planRevision and a.entryPc==b.entryPc and a.effectOrdinal==b.effectOrdinal and
+          a.pathRoot==b.pathRoot and a.logicalPage==b.logicalPage and a.valueOffset==b.valueOffset
+    }
+    calc def CertifiedCausalLookback {
+        doc /* The registered hidden-row transfer proves locality for the
+           effective mask and a fixed numerical execution. Form 1 is a causal
+           window counting self; form 2 is full causal. A missing proof or
+           an unsupported operator has no transfer descriptor. */
+        in form : Integer; in window : Integer; in length : Integer;
+        in provedLocality : Boolean; in pointwiseKV : Boolean; return : Integer;
+        if length <= 0 or not provedLocality or not pointwiseKV ? -1
+        else if form == 1 and window >= 1 ? window-1 else if form == 2 ? length-1 else -1
+    }
     item def PeerCutUses {
         doc /* Resource IDs are normalized alias classes at one bound plan and invocation. The peer dependency closure includes state, terminal status, grammar, sampling and the effect sink. Child effects include writes, revocation and failure propagation. Shared immutable reads may appear in both stages. */
         attribute complete : Boolean; attribute peerDependsOn : Integer[0..*];
@@ -200,5 +226,14 @@ package InferenceRegion {
         attribute finalLayer : Boolean; attribute completeUses : Boolean;
         attribute kvDependsOnlyOnLayerInput : Boolean; attribute tailOnlyProducesHidden : Boolean;
         attribute otherHiddenRows : Integer[0..*];
+    }
+
+    calc def SamePhysicalParent {
+        doc /* Producer identity interns authorized input closure, operator, model,
+           adapter, positions, numeric contract and execution island in this wave.
+           The compiler must expose independent legal materialization boundaries. */
+        in firstId : Integer; in otherId : Integer; in closedReads : Boolean;
+        in sameShareDomain : Boolean; in oneEvaluationLive : Boolean; return : Boolean;
+        firstId >= 0 and firstId == otherId and closedReads and sameShareDomain and oneEvaluationLive
     }
 }

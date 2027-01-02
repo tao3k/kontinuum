@@ -1,0 +1,38 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "tile-crucible-catalog-persistence-and-recovery-safety",
+  "name": "manifest-path-traversal-epoch-spoof-or-module-tamper-bypass",
+  "depth": 2,
+  "initial": {
+    "epochCount": 1,
+    "uniqueOps": 1,
+    "bundleSealed": true,
+    "pathSafe": true,
+    "tornReads": 0,
+    "unsafeObserved": false
+  },
+  "steps": [
+    {
+      "action": "persistAndRecoverStep",
+      "state": {
+        "epochCount": 2,
+        "uniqueOps": 2,
+        "bundleSealed": true,
+        "pathSafe": true,
+        "tornReads": 0,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "buggy_path_traversal_or_tamper",
+      "state": {
+        "epochCount": 0,
+        "uniqueOps": 0,
+        "bundleSealed": false,
+        "pathSafe": false,
+        "tornReads": 1,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

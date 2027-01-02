@@ -1,0 +1,35 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "model-graph-contract-and-mop-admissibility-safety",
+  "name": "bogus-mode-negative-softcap-or-indivisible-gdn-bypass",
+  "depth": 2,
+  "initial": {
+    "admittedCount": 1,
+    "rejectedCount": 0,
+    "lastGdnNk": 16,
+    "lastGdnNv": 32,
+    "unsafeProfile": false
+  },
+  "steps": [
+    {
+      "action": "admitValidProfile",
+      "state": {
+        "admittedCount": 2,
+        "rejectedCount": 0,
+        "lastGdnNk": 8,
+        "lastGdnNv": 48,
+        "unsafeProfile": false
+      }
+    },
+    {
+      "action": "buggy_admit_bogus_mode_neg_softcap_or_indivisible_gdn",
+      "state": {
+        "admittedCount": 3,
+        "rejectedCount": 0,
+        "lastGdnNk": 16,
+        "lastGdnNv": 30,
+        "unsafeProfile": true
+      }
+    }
+  ]
+}

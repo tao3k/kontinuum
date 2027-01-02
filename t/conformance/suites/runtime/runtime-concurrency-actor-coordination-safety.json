@@ -1,0 +1,36 @@
+{
+  "name": "runtime-concurrency-actor-coordination-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/runtime_concurrency_actor_coordination_safety_spec.qnt",
+  "main": "runtime_concurrency_actor_coordination_safety_spec",
+  "sources": [
+    "runtime/concurrency/actor-coordination.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = (unsafeObserved or false),",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "regime-chunk-and-single-authority-coordinator-corner",
+      "predicate": "coldNoveltyRegime and chunkSize == 8 and workers == 4 and not(closedPoolAdmitted) and contractSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-chunk-underflow-or-closed-pool-admit",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "zero-chunk-or-invalid-workers-admit",
+      "traceFile": "dev/proofs/attacks/runtime-concurrency-actor-coordination-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

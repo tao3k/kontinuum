@@ -28,4 +28,4 @@
   (admit-module-test-layout! context files
     require-owner-tests?: #t
     independent-directories:
-    '("fixtures" "harness" "integration" "support")))
+    '("conformance" "fixtures" "harness" "integration" "support")))

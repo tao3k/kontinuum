@@ -1,0 +1,36 @@
+{
+  "name": "contract-decoder-dependent-funcs",
+  "extends": [
+    "native-gxtest",
+    "dom-opt",
+    "counterexample-replay"
+  ],
+  "spec": "dev/proofs/quint/contract_decoder_objects_and_dfa_state_safety_spec.qnt",
+  "main": "contract_decoder_objects_and_dfa_state_safety_spec",
+  "sources": [
+    "compiler/contract-decoder/funcs.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Compiler/contract-decoder-dependent-funcs-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "contract-decoder-dependent-funcs-rollback-corner",
+      "predicate": "stepCount >= 3 and totalCost >= 60 and totalCost <= budgetLimit and backtracks >= 1 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "contract-decoder-dependent-funcs-master-safety",
+      "predicate": "invAll",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "contract-decoder-dependent-funcs-naive-cfg-retry-waste"
+    }
+  ]
+}

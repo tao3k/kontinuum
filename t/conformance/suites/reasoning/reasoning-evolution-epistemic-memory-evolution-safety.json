@@ -1,0 +1,36 @@
+{
+  "name": "reasoning-evolution-epistemic-memory-evolution-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/reasoning_evolution_epistemic_memory_evolution_safety_spec.qnt",
+  "main": "reasoning_evolution_epistemic_memory_evolution_safety_spec",
+  "sources": [
+    "reasoning/evolution/epistemic-memory-evolution.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = (unsafeObserved or false),",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "anti-entropy-purity-guard-and-healing-corner",
+      "predicate": "generations >= 2 and activeEntropy < peakEntropy and staleLeakInGpuKv == 0 and unverifiedFixAccepted == 0 and purityGuardPassed and contractSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-stale-kv-leak-or-unverified-fix",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "stale-kv-leak-or-unverified-fix-promotion",
+      "traceFile": "dev/proofs/attacks/reasoning-evolution-epistemic-memory-evolution-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "name": "std-contracts-memo-and-wire-dtype-codec-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/std_contracts_memo_and_wire_dtype_codec_safety_spec.qnt",
+  "main": "std_contracts_memo_and_wire_dtype_codec_safety_spec",
+  "sources": [
+    "std/contracts/objects.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (wid < 0 or wid > 143 or bb <= 0 or be <= 0 or thunkRuns != 1) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "falsy-memo-and-ptq1-corner",
+      "predicate": "dtypeIdx == 2 and wireId == 143 and blockBytes == 25 and blockElems == 128 and thunkRuns == 1 and falsyHits >= 2 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-wire-drift-or-miss",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "wire-drift-or-miss",
+      "traceFile": "dev/proofs/attacks/std-contracts-memo-and-wire-dtype-codec-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

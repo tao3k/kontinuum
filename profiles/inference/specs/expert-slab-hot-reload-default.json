@@ -1,0 +1,13 @@
+{
+  "policy-id": "expert-slab-uma-adaptive-hot-reload",
+  "mono-safety-margin-mib": 1536,
+  "pool-safety-margin-mib": 4096,
+  "lookahead-prefetch-k": 4,
+  "uma-refresh-waves": 16,
+  "corouter-sample-stride": 4,
+  "single-cb-min-cap-pct": 25,
+  "single-cb-roi-cooldown-floor": 2,
+  "single-cb-cooldown-waves": 4,
+  "single-cb-promote-consec": 2,
+  "single-cb-shallow-split-layers": 4
+}

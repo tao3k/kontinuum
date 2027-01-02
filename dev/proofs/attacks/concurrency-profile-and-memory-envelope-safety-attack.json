@@ -1,0 +1,38 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "concurrency-profile-and-memory-envelope-safety",
+  "name": "unknown-patch-slot-or-sub-64mb-envelope-bypass",
+  "depth": 3,
+  "initial": {
+    "poolWorkers": 4,
+    "maxUnifiedMb": 0,
+    "softPct": 80,
+    "hardPct": 92,
+    "critPct": 98,
+    "unsafeDispatch": false
+  },
+  "steps": [
+    {
+      "action": "applyValidProfiles",
+      "state": {
+        "poolWorkers": 8,
+        "maxUnifiedMb": 4096,
+        "softPct": 75,
+        "hardPct": 88,
+        "critPct": 96,
+        "unsafeDispatch": false
+      }
+    },
+    {
+      "action": "buggy_admit_unknown_patch_sub_64mb_envelope_and_invalid_parallel",
+      "state": {
+        "poolWorkers": 0,
+        "maxUnifiedMb": 16,
+        "softPct": 95,
+        "hardPct": 80,
+        "critPct": 70,
+        "unsafeDispatch": true
+      }
+    }
+  ]
+}

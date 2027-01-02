@@ -1,0 +1,130 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Kontinuum Stratified Contributor Guide Org-SDD Contract
+#+PROPERTY: ARTIFACT_CLASS contract
+
+* Kontinuum Stratified Contributor Guide Contract
+:PROPERTIES:
+:CONTRACT_ID: kontinuum.contrib-guide.v1
+:CONTRACT_SCOPE: subtree
+:CONTRACT_TARGET_PROPERTY: ARTIFACT_KIND
+:CONTRACT_TARGET_VALUE: contrib-guide
+:END:
+
+Fail-closed S-expression contract for contributor extension guides under
+=docs/20-29-contributing/= (=:ARTIFACT_KIND: contrib-guide=). Stratifies
+contributions cleanly across Johnny.Decimal categories =21..25= and Kontinuum's
+five semantic POO abstraction levels (zero ad-hoc =l1-=..=l5-= prefixes):
+- =21= / =declarative-config=: Typed =json-proto= machine specs, workload presets & DynamicConfig overlays.
+- =22= / =poo-composition=: Pure native =:clan/poo/object= =.mix= composite operators & declarative model topologies.
+- =23= / =tile-ir-primitive=: New =defrules= =Tile-IR= kernel primitives, linear DPS epilogues & =WaveScheduleSolver= rules.
+- =24= / =scheme-engine=: Pure-Scheme Yuanxu =+feature= subsystems (=std/=, =runtime/=, =compiler/=, =reasoning/=, =server/=) + 3-layer formal proofs.
+- =25= / =hardware-actuator=: Minimal allow-listed C11/GPU blind actuators & =dlopen()= provider plugins.
+
+#+name: kontinuum-contrib-guide-assertions
+#+begin_src scheme :org-contract
+(assert-org-element "contrib-guide.id-prefix" error
+  (bindings)
+  (org-elements headline (at scope)
+    (property "property:ID" (prefix "kont-contrib-")))
+  (expect exactly 1)
+  (message "Contributor Guide root :ID: must use the kont-contrib- prefix")
+  (fix "set :ID: kont-contrib-<jd-or-slug> on the root headline"))
+
+(assert-org-element "contrib-guide.sdd-kind" error
+  (bindings)
+  (org-elements headline (at scope)
+    (property "property:SDD_KIND" "guide"))
+  (expect exactly 1)
+  (message "Contributor Guide root must declare :SDD_KIND: guide")
+  (fix "set :SDD_KIND: guide in the root :PROPERTIES: drawer"))
+
+(assert-org-element "contrib-guide.sdd-status-enum" error
+  (bindings)
+  (org-elements headline (at scope)
+    (property "property:SDD_STATUS" (one-of "draft" "review" "accepted" "superseded")))
+  (expect exactly 1)
+  (message "Contributor Guide :SDD_STATUS: must be draft|review|accepted|superseded")
+  (fix "set :SDD_STATUS: to draft, review, accepted, or superseded"))
+
+(assert-org-element "contrib-guide.sdd-viewpoint-enum" error
+  (bindings)
+  (org-elements headline (at scope)
+    (property "property:SDD_VIEWPOINT"
+              (one-of "runtime" "kernel" "compiler" "memory"
+                      "protocol" "verification" "governance")))
+  (expect exactly 1)
+  (message "Contributor Guide :SDD_VIEWPOINT: must belong to the 7-viewpoint taxonomy")
+  (fix "set :SDD_VIEWPOINT: to runtime|kernel|compiler|memory|protocol|verification|governance"))
+
+(assert-org-element "contrib-guide.abstraction-level-enum" error
+  (bindings)
+  (org-elements headline (at scope)
+    (property "property:ABSTRACTION_LEVEL"
+              (one-of "declarative-config"
+                      "poo-composition"
+                      "tile-ir-primitive"
+                      "scheme-engine"
+                      "hardware-actuator")))
+  (expect exactly 1)
+  (message "Contributor Guide must declare semantic :ABSTRACTION_LEVEL: (declarative-config|poo-composition|tile-ir-primitive|scheme-engine|hardware-actuator)")
+  (fix "set :ABSTRACTION_LEVEL: matching the Johnny.Decimal 21..25 abstraction tier"))
+
+(assert-org-element "contrib-guide.has-poo-contract-anchor" error
+  (bindings)
+  (org-elements headline (at scope)
+    (property "property:POO_CONTRACT" (contains "::")))
+  (expect exactly 1)
+  (message "Contributor Guide :POO_CONTRACT: must bind to a live <path>::<ContractOrPrototype> symbol anchor")
+  (fix "set :POO_CONTRACT: profiles/platforms/types.ss::MachineProfileSpecContract"))
+
+(assert-org-element "contrib-guide.has-settlement-fixture" error
+  (bindings)
+  (org-elements headline (at scope)
+    (property "property:SETTLEMENT_FIXTURE" (non-empty)))
+  (expect exactly 1)
+  (message "Contributor Guide must bind :SETTLEMENT_FIXTURE: to the live test suite or boundary gate settling this tier")
+  (fix "set :SETTLEMENT_FIXTURE: to a live test/verifier path"))
+
+(assert-org-element "contrib-guide.sdd-parent-id-edge" error
+  (bindings)
+  (org-elements headline (at scope)
+    (property "property:SDD_PARENT" (contains "[[id:")))
+  (expect exactly 1)
+  (message "Contributor Guide :SDD_PARENT: must carry a semantic [[id:...]] link")
+  (fix "set :SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]"))
+
+(assert-org-element "contrib-guide.has-boundary-section" error
+  (bindings)
+  (org-elements headline (child-of scope)
+    (any-of (property "source-title" (contains "Abstraction"))
+            (property "source-title" (contains "Boundary"))
+            (property "source-title" (contains "Scope"))
+            (property "source-title" (contains "Ownership"))
+            (property "source-title" (contains "Contract"))))
+  (expect at-least 1)
+  (message "Contributor Guide must have a direct Abstraction Boundary / Ownership Contract section")
+  (fix "add a direct child heading defining what files/contracts this tier owns and what lower layers guarantee"))
+
+(assert-org-element "contrib-guide.has-authoring-code-example" error
+  (bindings)
+  (org-elements src-block (descendant-of scope))
+  (expect at-least 1)
+  (message "Contributor Guide must contain at least one concrete POO / JSON / DSL code block")
+  (fix "add a #+begin_src scheme / json / c block demonstrating the canonical extension pattern"))
+
+(assert-org-element "contrib-guide.has-settlement-gate-section" error
+  (bindings
+   (bind verification
+     (org-elements headline (child-of scope)
+       (any-of (property "source-title" (contains "Verification"))
+               (property "source-title" (contains "Settlement"))
+               (property "source-title" (contains "Gate"))
+               (property "source-title" (contains "Qualification"))))))
+  (org-elements link (descendant-of verification))
+  (expect at-least 1)
+  (message "Contributor Guide Settlement/Verification section must cite at least one live test or gate link")
+  (fix "add verified [[file:...]] links to the tier's test suite or verifier script under Settlement / Verification"))
+#+end_src

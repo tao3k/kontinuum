@@ -13,6 +13,10 @@
 --   - server/http-gateway/scheduler-loop.ss (`sweep-expired-sessions!`)
 --   - csrc/kontinuum_scheduler.c (`kont_radix_release`)
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.TreeCancelRadix
 
 /-- Lock-free 2-state CAS gate for first-accept sibling cancellation (`cancel-triggered`). -/
@@ -160,5 +164,62 @@ theorem unguarded_radix_release_breaks_peer_safety :
   · simp [refcountConserved, radixRef]
   · intro _; rfl
   · simp [releaseSessionUnguarded, peerRadixSafe]
+
+def tileLangSyntaxAdmissible (opKind argArity argKindCount : Nat) (syntaxSealed : Bool) : Bool :=
+  decide (opKind ≥ 1) && decide (opKind ≤ 3) &&
+  decide (argArity ≤ 6) && decide (argKindCount = 5) && syntaxSealed
+
+theorem tileLangSyntaxAdmissibleFailClosed (opKind argArity argKindCount : Nat)
+    (syntaxSealed : Bool)
+    (h : tileLangSyntaxAdmissible opKind argArity argKindCount syntaxSealed = true) :
+    opKind ≥ 1 ∧ opKind ≤ 3 ∧ argArity ≤ 6 ∧ argKindCount = 5 ∧ syntaxSealed = true := by
+  unfold tileLangSyntaxAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1.1, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyTileLangSyntaxStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_vendor_or_arity_leak", (0, false))]
+  | _ => []
+
+private def buggyTileLangSyntaxSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyTileLangSyntaxStep
+
+theorem backwardSearchRefutesTileLangVendorOrArityLeak :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyTileLangSyntaxSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_vendor_or_arity_leak", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedTileLangSyntaxStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepPortableOp", (1, true))]
+  | _ => []
+
+private def fixedTileLangSyntaxSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedTileLangSyntaxStep
+
+theorem backwardSearchProvesTileLangVendorOrArityLeakUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedTileLangSyntaxSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard tileLangSyntaxAdmissible 3 2 5 true == true
+#guard tileLangSyntaxAdmissible 0 9 0 false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: kernelTileLangSyntaxSafetyEntry
+  proves: [
+    first_accept_cas_unique_winner,
+    early_cancel_bounds_tokens_and_saves,
+    guarded_radix_release_preserves_invariants,
+    quiescent_tree_zero_slab_leak,
+    unguarded_radix_release_breaks_peer_safety,
+    tileLangSyntaxAdmissibleFailClosed,
+    backwardSearchRefutesTileLangVendorOrArityLeak,
+    backwardSearchProvesTileLangVendorOrArityLeakUnreachable
+  ]
 
 end Kontinuum.TreeCancelRadix

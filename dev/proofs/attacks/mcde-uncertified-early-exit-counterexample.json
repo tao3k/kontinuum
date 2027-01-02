@@ -1,0 +1,23 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "kind": "optimization-refinement",
+  "property": "mcde-naive-uncertified-early-exit",
+  "witness": {
+    "totalLayers": 32,
+    "minRecLayer": 16,
+    "lipPerLayer": 50,
+    "layer": 16,
+    "z1": 1050,
+    "z2": 1000,
+    "remBound": 800,
+    "checkUs": 10,
+    "sliceUs": 100
+  },
+  "expected": {
+    "certifiedExit": false
+  },
+  "actual": {
+    "certifiedExit": true
+  },
+  "notes": "Lean refuteOptimization_disproves proves naive greedy early-exit (z1 > z2) admits exit at margin 50 <= 2 * 800, violating argmax preservation."
+}

@@ -1,0 +1,24 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "kind": "algebraic-law",
+  "property": "cartridge-skip-probation-fastpath",
+  "claim": "Foreign skill cartridges with high originHits may bypass capability-lattice confinement and local probation directly into L0Active",
+  "witness": {
+    "schemaEpoch": 7,
+    "hostCapCeiling": 3,
+    "foreignEscalatedCap": 7,
+    "foreignConfinedCap": 3,
+    "namespaceId": 42,
+    "originHits": 1000,
+    "localProofPasses": 0
+  },
+  "expected": {
+    "capEscalatedAdmitted": false,
+    "foreignPromotedL0": false
+  },
+  "actual": {
+    "naiveCapEscalatedAdmitted": true,
+    "naiveForeignPromotedL0": true
+  },
+  "notes": "Lean 4 refuteOptimization witness (CrossRepoProofCarryingCartridgeSafety.lean): capability lattice subset (7 not subset 3) and zero-trust local probation (localProofPasses=0) strictly block direct L0 promotion regardless of originHits=1000."
+}

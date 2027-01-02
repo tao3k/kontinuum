@@ -1,0 +1,36 @@
+{
+  "name": "tile-crucible-crystallize-evidence-and-verdict-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/tile_crucible_crystallize_evidence_and_verdict_safety_spec.qnt",
+  "main": "tile_crucible_crystallize_evidence_and_verdict_safety_spec",
+  "sources": [
+    "kernel/tile-crucible/crystallize.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (nextUniq > nextWin or nextLo > nextHi or nextCal <= 0) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "pareto-crystallize-dedup-clamp-and-cal-corner",
+      "predicate": "admitted and winnerCount >= 3 and uniqueOpCount < winnerCount and clampLo <= clampHi and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-unadmitted-report-or-bad-clamp-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "unadmitted-report-bad-clamp-or-nonpos-calibration-bypass",
+      "traceFile": "dev/proofs/attacks/tile-crucible-crystallize-evidence-and-verdict-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

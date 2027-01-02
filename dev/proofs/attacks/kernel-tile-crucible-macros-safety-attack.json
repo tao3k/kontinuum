@@ -1,0 +1,31 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "kernel-tile-crucible-macros-safety",
+  "description": "Adversarial trace attempting duplicate crucible sections/subclauses and unknown grammar clauses",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "topSections": 6,
+        "axesSubclauses": 7,
+        "hasDuplicate": false,
+        "hasUnknown": false,
+        "macrosSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_dup_or_bad_clause",
+      "state": {
+        "topSections": 6,
+        "axesSubclauses": 7,
+        "hasDuplicate": true,
+        "hasUnknown": true,
+        "macrosSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

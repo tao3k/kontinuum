@@ -1,0 +1,7 @@
+{
+  "name": "pdrv-argmax-spiked-to-0ulp",
+  "description": "Reject spiking pre-wired Sparse-MoE slab driver to ZeroUlpExact (100%-mass Single-CB lockout) when caller floor is ArgmaxInvariant (1).",
+  "steps": [
+    {"op": "pdrv-effective-cert", "floorRank": 1, "highSurprisal": false, "claimedPdrvRank": 2}
+  ]
+}

@@ -1,0 +1,34 @@
+{
+  "name": "shannon-entropy-tree-governor",
+  "extends": [
+    "native-gxtest",
+    "dom-opt",
+    "dom-alg",
+    "dom-bound",
+    "witness-replay"
+  ],
+  "spec": "dev/proofs/quint/shannon-entropy-bpat/entropy_gate_and_lazy_tape_spec.qnt",
+  "main": "entropy_gate_and_lazy_tape_spec",
+  "sources": [
+    "std/algorithms/entropy-tree-governor.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/algorithms/entropy-tree-governor-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "entropy-governor-high-surprisal-and-lazy-flush-corner",
+      "predicate": "totalAccToks >= 1 and highSurprisalProbesBlocked >= 1",
+      "mode": "reach"
+    },
+    {
+      "name": "entropy-governor-lazy-tape-master-safety",
+      "predicate": "invAll"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "entropy-governor-maxwell-demon-observer-breach-counterexample"
+    }
+  ]
+}

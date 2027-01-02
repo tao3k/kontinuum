@@ -1,0 +1,17 @@
+{
+  "name": "high-surprisal-unthrottled-widening",
+  "expectRejected": true,
+  "states": [
+    {
+      "action": "governGamma",
+      "curGamma": 8,
+      "nAcc": 4,
+      "batchB": 8,
+      "maxGamma": 15,
+      "fresh": true,
+      "hEwmaMbits": 4500,
+      "marginMilli": 100,
+      "forbidGammaGt": 4
+    }
+  ]
+}

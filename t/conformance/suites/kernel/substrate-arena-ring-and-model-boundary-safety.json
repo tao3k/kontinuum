@@ -1,0 +1,36 @@
+{
+  "name": "substrate-arena-ring-and-model-boundary-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/substrate_arena_ring_and_model_boundary_safety_spec.qnt",
+  "main": "substrate_arena_ring_and_model_boundary_safety_spec",
+  "sources": [
+    "kernel/substrate/objects.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (ringCapacity < 0) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "substrate-cow-ring-and-decode-corner",
+      "predicate": "liveBlocks >= 1 and ringEpoch >= 1 and hiddenDim == 128 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-invalid-geometry-or-zero-ops-div0-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "invalid-geometry-negative-slab-or-zero-ops-bench-bypass",
+      "traceFile": "dev/proofs/attacks/substrate-arena-ring-and-model-boundary-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

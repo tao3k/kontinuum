@@ -1,0 +1,111 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 01.16 RFC-0016: Progressive Bitplane Paging, Four-Axis Compound Shannon Gain & Conformal Risk Conservation
+#+PROPERTY: header-args :eval never-export
+#+startup: overview
+#+PROPERTY: ARTIFACT_CLASS rfc
+
+* 01.16 RFC-0016: Progressive Bitplane Paging, Four-Axis Compound Shannon Gain & Conformal Risk Conservation :rfc:sdd:
+:PROPERTIES:
+:ID: kont-rfc-0016
+:CUSTOM_ID: jd-01-16
+:JD_AREA: 00-09
+:JD_ID: 01.16
+:CONTRACT_REF: kontinuum.rfc.v1
+:ARTIFACT_KIND: rfc
+:PROPERTY_SCHEMA: kontinuum.sdd.rfc.v1
+:SDD_KIND: capability
+:SDD_STATUS: review
+:SDD_VIEWPOINT: memory
+:SDD_PARENT: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+:SYSML_PACKAGE: KontinuumBeyondTransformerEdvm
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/BeyondTransformerEdvm/ProgressiveBitplanePagingAndCompoundShannonGain.lean
+:QUINT_SPEC: dev/proofs/quint/beyond_transformer_concurrency_bitplane_spec.qnt
+:END:
+
+:RELATIONS:
+- UPSTREAM_INDEX :: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+- PEER_EVM_RFC :: [[id:kont-rfc-0013][01.13 RFC-0013 Epistemic Virtual Memory & Spectral-Graph Page Table (SGPT)]]
+- PEER_CONCEPT_POO_RFC :: [[id:kont-rfc-0014][01.14 RFC-0014 Multi-Rate Dynamic Concept Manifold & Six-Layer POO Blueprint]]
+- PEER_CONCURRENCY_RFC :: [[id:kont-rfc-0015][01.15 RFC-0015 Speculative Epistemic Concurrency Control & Wait-Free Causal STM]]
+- IDWR_BITPLANE_SPEC :: [[file:../40-49-specs/43.01-idwr-inline-router-and-decision-heads.org::#jd-43-01][43.01 IDWR Inline Router, CEGAR Bitplane & UMA Decision Heads]]
+- SYSML_CONTRACT :: [[file:../../dev/sysml/compiler/structural-context/beyond-transformer-edvm-constitution.sysml::KontinuumBeyondTransformerEdvm][KontinuumBeyondTransformerEdvm]]
+- LEAN_BITPLANE_WINNER_THEOREM :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/ProgressiveBitplanePagingAndCompoundShannonGain.lean::cegar_msb_bitplane_margin_preserves_exact_winner][cegar_msb_bitplane_margin_preserves_exact_winner]]
+- LEAN_COMPOUND_SHANNON_GAIN_THEOREM :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/ProgressiveBitplanePagingAndCompoundShannonGain.lean::grand_compound_edvm_four_axis_strict_dominance][grand_compound_edvm_four_axis_strict_dominance]]
+- LEAN_RISK_CONSERVATION_THEOREM :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/ProgressiveBitplanePagingAndCompoundShannonGain.lean::sequential_conformal_risk_ledger_conservation][sequential_conformal_risk_ledger_conservation]]
+- LEAN_SELECTIVE_RECERT_THEOREM :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/ProgressiveBitplanePagingAndCompoundShannonGain.lean::progressive_bitplane_envelope_patch_selective_recertification][progressive_bitplane_envelope_patch_selective_recertification]]
+:END:
+
+Unifies `RFC-0008..0015`, `41.05`, and `43.01` under **CEGAR Progressive `MSB`-First Bitplane Paging**, the **Grand 4-Axis Multiplicative Compound Shannon Source-Coding Gain Law**, and **Thermodynamic Multi-Stage Conformal Risk Conservation**.
+
+** 01.16.10 Core Thesis: Multiplicative Bandwidth Collapse Under Exact Risk Conservation
+:PROPERTIES:
+:CUSTOM_ID: jd-01-16-10
+:END:
+
+#+begin_invariant
+Columnar `EMUU-KV` `Super32` page faults and cold `S2` elastic expert wakes MUST stream `MSB` bitplane strata first, returning `0-ULP` exact winners at `0` `LSB` DRAM reads whenever $2 \cdot \varepsilon_{\text{rem}} < \text{msbBest} - \text{msbRunnerUp}$ and escalating fail-closed to `LSB` refinement otherwise; across all composed EDVM acceleration stages, sequential risk admission MUST conserve $\text{admittedRisk} + \text{remainingBudget} = \tau_{\text{cert}}$ fail-closed via automatic exact `0`-risk fallback whenever remaining conformal budget is insufficient.
+#+end_invariant
+
+Mainstream quantization and multi-heuristic engines (`KIVI INT2`, `Quest INT4`, static `FP4/INT4` KV caches, stacked speculative/skip heuristics) fail on two fronts:
+
+1. *Static Uniform Low-Bit Needle Corruption (=TMBP-F2a=)*: Permanently discarding `LSB` mantissa bitplanes flips narrow-margin needle/UUID/arithmetic winners whenever true `LSB` residuals reverse a `1-ULP` `MSB` lead (`msb 100 > 99`, full `98 < 101`).
+2. *Unbudgeted Multi-Stage Approximation Drift (=TMBP-F2b=)*: Stacking sparse attention + early depth exit + KV quantization + draft speculation under independent local thresholds (`35 mnats <= 40 mnats` each) silently compounds to `140 mnats > 105 mnats`, breaching global conformal safety.
+
+** 01.16.20 Mechanized Laws of Progressive Bitplanes & Compound EDVM Dominance
+:PROPERTIES:
+:CUSTOM_ID: jd-01-16-20
+:END:
+
+*** 2.1 Law `TMBP-1`: CEGAR Progressive `MSB`-First Bitplane Paging (`0-ULP` Exact Winner)
+
+Decomposing full-precision scores into `fullScore = msbScore + lsbResidual` with $|\text{lsbResidual}| \le \varepsilon_{\text{rem}}$:
+
+1. *Exact `0-ULP` Winner Parity*: Whenever $2 \varepsilon_{\text{rem}} < \text{msbBest} - \text{msbRunnerUp}$, the `MSB`-only winner strictly dominates every runner-up in full precision, and fail-closed `LSB` escalation on narrow margins guarantees `cegarProgressiveWinner = fullPrecisionWinner` across **all** inputs ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/ProgressiveBitplanePagingAndCompoundShannonGain.lean::cegar_msb_bitplane_margin_preserves_exact_winner][cegar_msb_bitplane_margin_preserves_exact_winner]], constructively refuting static low-bit KV truncation in [[file:../../dev/proofs/lean/BeyondTransformerEdvm/ProgressiveBitplanePagingAndCompoundShannonGain.lean::static_low_bit_kv_quantization_flips_narrow_margin_winner_refuted][static_low_bit_kv_quantization_flips_narrow_margin_winner_refuted]]).
+2. *Monotone Bitplane Bandwidth Savings*: Whenever `0 < certifiedPages` and `0 < lsbStratumBytes`, progressive paging strictly reduces DRAM bytes by `certifiedPages * lsbStratumBytes` ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/ProgressiveBitplanePagingAndCompoundShannonGain.lean::cegar_progressive_bitplane_strictly_dominates_full_precision][cegar_progressive_bitplane_strictly_dominates_full_precision]]).
+
+*** 2.2 Law `TMBP-2`: Grand 4-Axis Multiplicative Compound Shannon Source-Coding Gain & Conformal Risk Conservation
+
+1. *Four-Axis Multiplicative DRAM Dominance*: Composing `RFC-0015` Single-Flight Coalescing ($K \ge 1$) $\times$ `RFC-0014` Concept Span Coalescing ($S \ge 1$) $\times$ `RFC-0013` `SGPT` Sub-Linear Paging ($P_{\text{mount}} \le P_{\text{total}}$) $\times$ `RFC-0016` Progressive Bitplanes ($B_{\text{eff}} \le B_{\text{full}}$) satisfies
+   $$P_{\text{mount}} \cdot B_{\text{eff}} \;<\; K \cdot S \cdot P_{\text{total}} \cdot B_{\text{full}}$$
+   whenever **any one** of the four levers engages strictly ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/ProgressiveBitplanePagingAndCompoundShannonGain.lean::grand_compound_edvm_four_axis_strict_dominance][grand_compound_edvm_four_axis_strict_dominance]]).
+2. *Thermodynamic Conformal Risk Conservation & `O(1)` `LeanPoo` Recertification*: By structural induction over arbitrary stage sequences `[r_1, ..., r_m]`, sequential ledger-gated admission satisfies $\text{admittedRisk} + \text{remainingBudget} = \tau_{\text{cert}}$ and $\text{admittedRisk} \le \tau_{\text{cert}}$ unconditionally ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/ProgressiveBitplanePagingAndCompoundShannonGain.lean::sequential_conformal_risk_ledger_conservation][sequential_conformal_risk_ledger_conservation]], refuting unbudgeted local heuristics in [[file:../../dev/proofs/lean/BeyondTransformerEdvm/ProgressiveBitplanePagingAndCompoundShannonGain.lean::unbudgeted_per_stage_risk_heuristics_breach_conformal_ceiling_refuted][unbudgeted_per_stage_risk_heuristics_breach_conformal_ceiling_refuted]]), while live-tuning `.msbBitplaneBytes` recertifies only `1/5` `LeanPoo.Proof` obligation via `closePending` ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/ProgressiveBitplanePagingAndCompoundShannonGain.lean::progressive_bitplane_envelope_patch_selective_recertification][progressive_bitplane_envelope_patch_selective_recertification]]).
+
+** 01.16.30 Requirements & Scenarios
+:PROPERTIES:
+:CUSTOM_ID: jd-01-16-30
+:END:
+
+*** Requirement: CEGAR `MSB`-First Bitplane Paging With Narrow-Margin `LSB` Escalation
+:PROPERTIES:
+:ID: kont-rfc-0016-req-1
+:END:
+
+Columnar `EMUU-KV` `Super32` page mounts SHALL evaluate `MSB` bitplanes first and SHALL stream `LSB` residual bitplanes whenever `msbBestScore - msbRunnerUpScore <= 2 * epsRem`.
+
+**** Scenario: Narrow-Margin Numeric Needle Query Under `epsRem = 2`
+- WHEN candidate `10` (`msb=100, lsb=-2`) and candidate `99` (`msb=99, lsb=+2`) compete with `msbBest - msbRunnerUp = 1 <= 4`
+- THEN progressive CEGAR paging SHALL escalate to Stratum-B `LSB` bitplanes and select exact full-precision winner `99` (`101 > 98`), preventing static `INT4` digit corruption.
+
+*** Requirement: Multi-Stage Conformal Risk Ledger Conservation With Exact `0`-Risk Fallback
+:PROPERTIES:
+:ID: kont-rfc-0016-req-2
+:END:
+
+Composed EDVM approximation stages SHALL debit a shared per-request conformal risk ledger initialized to `tauCertMilliNats` and SHALL force exact `0`-risk execution whenever a candidate stage exceeds `remainingBudget`.
+
+**** Scenario: Four `35 mnat` Approximation Stages Under `tauCertMilliNats = 105`
+- WHEN four consecutive EDVM stages each propose `35 mnats` approximation risk under `tauCertMilliNats = 105`
+- THEN the ledger SHALL admit the first three stages (`admittedRisk = 105, remaining = 0`) and route the fourth stage through exact `0`-risk evaluation, preventing `140 mnat` compound drift.
+
+** 01.16.40 Formal Verification & Adversarial Falsification Closure
+:PROPERTIES:
+:CUSTOM_ID: jd-01-16-40
+:END:
+
+- *SysML v2 Structural Contract*: [[file:../../dev/sysml/compiler/structural-context/beyond-transformer-edvm-constitution.sysml::KontinuumBeyondTransformerEdvm][beyond-transformer-edvm-constitution.sysml]] (`REQ-EDVM-14`).
+- *Lean 4 Mechanized Proofs & Constructive Refutations* ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/ProgressiveBitplanePagingAndCompoundShannonGain.lean][ProgressiveBitplanePagingAndCompoundShannonGain.lean]], umbrella [[file:../../dev/proofs/lean/BeyondTransformerEdvmSafety.lean][BeyondTransformerEdvmSafety.lean]], `0 sorry`, `0` custom axioms, `-DwarningAsError=true`): proves `TMBP-1a`, `TMBP-1b`, `TMBP-2a`, `TMBP-2b`, `TMBP-3`, and constructive disproofs `TMBP-F2a`, `TMBP-F2b`.
+- *POO-Unified Quint Temporal Model & Red-Team Mutants* ([[file:../../dev/proofs/lean/QuintProjection/BeyondTransformerConcurrencyBitplaneSpec.lean][BeyondTransformerConcurrencyBitplaneSpec.lean]] -> [[file:../../dev/proofs/quint/beyond_transformer_concurrency_bitplane_spec.qnt][beyond_transformer_concurrency_bitplane_spec.qnt]]): verifies `invProgressiveBitplanePaging` and `invCompoundRiskConservation`, killing `neg_static_int4_kv_flips_narrow_margin_winner` and `neg_unbudgeted_multi_stage_risk_breaches_conformal_cap`.

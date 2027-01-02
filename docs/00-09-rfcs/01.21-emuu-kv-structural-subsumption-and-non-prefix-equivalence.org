@@ -1,0 +1,110 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 01.21 RFC-0021: EMUU-KV Zero-Pointer Columnar Subsumption, Non-Prefix Canonical Equivalence & Split-Merkle Delta Cuts
+#+PROPERTY: header-args :eval never-export
+#+startup: overview
+#+PROPERTY: ARTIFACT_CLASS rfc
+
+* 01.21 RFC-0021: EMUU-KV Zero-Pointer Columnar Subsumption, Non-Prefix Canonical Equivalence & Split-Merkle Delta Cuts :rfc:sdd:
+:PROPERTIES:
+:ID: kont-rfc-0021
+:CUSTOM_ID: jd-01-21
+:JD_AREA: 00-09
+:JD_ID: 01.21
+:CONTRACT_REF: kontinuum.rfc.v1
+:ARTIFACT_KIND: rfc
+:PROPERTY_SCHEMA: kontinuum.sdd.rfc.v1
+:SDD_KIND: capability
+:SDD_STATUS: review
+:SDD_VIEWPOINT: memory
+:SDD_PARENT: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+:SYSML_PACKAGE: KontinuumBeyondTransformerEdvm
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/BeyondTransformerEdvm/EmuuKvSubsumptionAndNonPrefixEquivalence.lean
+:QUINT_SPEC: dev/proofs/quint/beyond_transformer_emuu_subsumption_spec.qnt
+:END:
+
+:RELATIONS:
+- UPSTREAM_INDEX :: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+- CONVERGED_ARCH_BLUEPRINT :: [[file:../30-39-architecture/31.10-beyond-transformer-edvm-open-evolution-blueprint.org::#jd-31-10][31.10 Beyond-Transformer EDVM Open-Ended Blueprint]]
+- PEER_EMUU_RETRIEVAL_ARCH :: [[file:../30-39-architecture/31.04-shannon-entropy-emuu-kv-retrieval-and-placement.org::#jd-31-04][31.04 Shannon Predictive Entropy & EMUU-KV Retrieval]]
+- PEER_ICS_RFC :: [[id:kont-rfc-0006][01.06 RFC-0006 Inference Context System (ICS) & Non-Prefix Structural KV Hits]]
+- PEER_EVM_SGPT_RFC :: [[id:kont-rfc-0013][01.13 RFC-0013 Epistemic Virtual Memory & Spectral-Graph Page Table (SGPT)]]
+- PEER_PARETO_RFC :: [[id:kont-rfc-0020][01.20 RFC-0020 Preemptive SRFI-226 Micro-Quantum SLO & Open-Ended Pareto Evolution]]
+- EMMU_SUPER32_SPEC :: [[file:../40-49-specs/41.05-emmu-super32-attention-gdn-and-compaction.org::#jd-41-05-10][41.05.10 EMMU Super32 Block-Sparse Attention & Chunked-WY GDN]]
+- DELC_EMUU_SPEC :: [[file:../40-49-specs/47.03-delc-epistemic-backbone-and-continuation-folding.org::#jd-47-03-10][47.03.10 DELC EMUU-KV Epistemic Backbone]]
+- SYSML_CONTRACT :: [[file:../../dev/sysml/compiler/structural-context/beyond-transformer-edvm-constitution.sysml::KontinuumBeyondTransformerEdvm][KontinuumBeyondTransformerEdvm]]
+- LEAN_ZERO_PTR_SUBSUMPTION :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/EmuuKvSubsumptionAndNonPrefixEquivalence.lean::emuu_kv_zero_pointer_super32_subsumes_and_strictly_dominates_pointer_graph][emuu_kv_zero_pointer_super32_subsumes_and_strictly_dominates_pointer_graph]]
+- LEAN_NON_PREFIX_EQUIV :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/EmuuKvSubsumptionAndNonPrefixEquivalence.lean::emuu_kv_position_decoupled_canonical_reuse_exact_and_strictly_dominant][emuu_kv_position_decoupled_canonical_reuse_exact_and_strictly_dominant]]
+- LEAN_DELTA_MIGRATION :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/EmuuKvSubsumptionAndNonPrefixEquivalence.lean::split_merkle_emuu_kv_delta_migration_strictly_dominates_full_ship][split_merkle_emuu_kv_delta_migration_strictly_dominates_full_ship]]
+- LEAN_SELECTIVE_RECERT :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/EmuuKvSubsumptionAndNonPrefixEquivalence.lean::emuu_kv_subsumption_envelope_patch_selective_recertification][emuu_kv_subsumption_envelope_patch_selective_recertification]]
+:END:
+
+Unifies `01.06`, `31.04`, `31.10`, `41.05`, `47.03`, and `53.01` so all relational DAG context lineage, non-prefix multi-agent clause deduplication, and Split-Merkle delta migration operate strictly under **`EMUU-KV`**.
+
+** 01.21.10 Core Thesis: Single-Authority `EMUU-KV` Over Pointer Node Stores & Prefix Trees
+:PROPERTIES:
+:CUSTOM_ID: jd-01-21-10
+:END:
+
+#+begin_invariant
+`EMUU-KV` is Kontinuum's single authoritative KV ontology: all relational DAG dependencies and bitemporal retractions MUST be indexed out-of-band via `SGPT` centroids and `:gerbil-ascent` `DRed` liveness bitmaps over zero-pointer `16B/128B`-aligned `Super32` columnar bitplane slabs (`0` interior heap pointers, `0` tombstone byte leaks); all non-prefix multi-branch clause sharing MUST key pre-RoPE canonical `Super32` slabs by `(modelEpoch, plasticityEpoch, canonicalClauseDigest)` with exact on-chip relative rotary phase + `Chunked-WY` right-affine transport (`0` cross-epoch aliasing, `0` relative phase drift); and federated cut migration across the `32 MiB` staging ring MUST intersect Split-Merkle slab digests before transmitting missing delta slabs.
+#+end_invariant
+
+Prior KV designs suffer from three mechanized structural failures:
+
+1. *Pointer-Chasing Node Scatter & Tombstone Fragmentation (=EMSUB-F1a=)*: Encoding context graphs via interior node/edge pointers forces `liveSlabs + causalEdges` uncoalesced cache-line dereferences, inflates resident memory by `causalEdges * ptrBytes`, and leaks tombstone dead bytes upon bitemporal retraction.
+2. *Chronological Prefix-Tree Reordered-Clause Miss (=EMSUB-F2a=)*: Prefix-locked `PagedAttention` APC and `RadixAttention` hash chronological token prefixes; when `M >= 2` multi-agent branches or RAG/Org-DAG topologies permute `U` shared clauses at the root, prefix trees duplicate `M * U` slabs.
+3. *Naive Post-RoPE Non-Prefix Phase Corruption (=EMSUB-F2b=)*: Reusing post-RoPE keys across shifted sequence positions without relative rotary phase transport corrupts `queryPos - targetPos`, violating `0-ULP` Ordered-Spine parity.
+
+** 01.21.20 Mechanized Laws of `EMUU-KV` Subsumption & Non-Prefix Equivalence
+:PROPERTIES:
+:CUSTOM_ID: jd-01-21-20
+:END:
+
+*** 2.1 Law `EMSUB-1`: Zero-Pointer `Super32` Columnar Subsumption
+
+Out-of-band `DRed` liveness bitmaps project the exact same live causal ancestor cone as pointer adjacency lists (`emuuOutOfBandDredCone = pointerAdjacencyCone`) while executing `1` coalesced burst DMA per live `Super32` slab (`emuuSuper32CoalescedBursts < pointerNodeScatterReads`), eliminating interior edge-pointer overhead (`emuuSuper32ResidentBytes < pointerNodeResidentBytes`) and guaranteeing `0` tombstone fragmentation bytes ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/EmuuKvSubsumptionAndNonPrefixEquivalence.lean::emuu_kv_zero_pointer_super32_subsumes_and_strictly_dominates_pointer_graph][emuu_kv_zero_pointer_super32_subsumes_and_strictly_dominates_pointer_graph]], refuting `EMSUB-F1a`).
+
+*** 2.2 Law `EMSUB-2..3`: Position-Decoupled Canonical Equivalence & Split-Merkle Delta Cuts
+
+1. *Exact Relative Phase Homomorphism, Epoch Fencing & Strict Memory Dominance*: Lazy on-chip shift `canonicalPos + (targetPos - canonicalPos) = targetPos` preserves exact relative query-key angles `queryPos - targetPos`, fails closed on `modelEpoch` or `plasticityEpoch` mismatch (`canShareEmuuSlab = false`), and compresses `M >= 2` root-divergent permutations of `U` canonical clauses from `M * U * slabBytes` (`RadixAttention`) to `U * slabBytes` ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/EmuuKvSubsumptionAndNonPrefixEquivalence.lean::emuu_kv_position_decoupled_canonical_reuse_exact_and_strictly_dominant][emuu_kv_position_decoupled_canonical_reuse_exact_and_strictly_dominant]], refuting `EMSUB-F2a` and `EMSUB-F2b`).
+2. *Split-Merkle Delta-Cut Wire Dominance & `O(1)` Selective Recertification*: Intersecting `merkleDigestBytes < slabPayloadBytes` over `sharedSlabsOnPeer > 0` across the `32 MiB` staging ring strictly dominates monolithic KV migration ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/EmuuKvSubsumptionAndNonPrefixEquivalence.lean::split_merkle_emuu_kv_delta_migration_strictly_dominates_full_ship][split_merkle_emuu_kv_delta_migration_strictly_dominates_full_ship]]), while open C3 extension (`emuuSubsumptionEdvmHierarchy`) and `LeanPoo.Proof.closePending` re-verify only `1/5` obligation on `maxDeltaCapsuleSlabs` patches ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/EmuuKvSubsumptionAndNonPrefixEquivalence.lean::emuu_kv_subsumption_envelope_patch_selective_recertification][emuu_kv_subsumption_envelope_patch_selective_recertification]]).
+
+** 01.21.30 Requirements & Scenarios
+:PROPERTIES:
+:CUSTOM_ID: jd-01-21-30
+:END:
+
+*** Requirement: Zero-Pointer `Super32` Columnar `EMUU-KV` Data Plane
+:PROPERTIES:
+:ID: kont-rfc-0021-req-1
+:END:
+
+`EMUU-KV` SHALL store physical KV payloads exclusively in zero-pointer `16B/128B`-aligned `Super32` columnar bitplane slabs with out-of-band `SGPT` + `DRed` bitmap indexing and `O(1)` zero-tombstone reclamation.
+
+**** Scenario: Bitemporal Branch Retraction Over `64` Live Slabs and `192` Causal Edges
+- WHEN `16` retracted slabs are pruned from a `64`-slab, `192`-edge context DAG
+- THEN `EMUU-KV` SHALL execute `64` coalesced `Super32` burst reads (versus `256` pointer-scatter reads) and retain `0` tombstone bytes.
+
+*** Requirement: Epoch-Fenced Position-Decoupled Non-Prefix Canonical Clause Reuse
+:PROPERTIES:
+:ID: kont-rfc-0021-req-2
+:END:
+
+`EMUU-KV` SHALL share canonical `Super32` slabs across arbitrary non-prefix DAG orders only when `(modelEpoch, plasticityEpoch, canonicalClauseDigest)` matches and lazy relative rotary + `Chunked-WY` transport is applied.
+
+**** Scenario: Four Multi-Agent Branches Permuting `32` Shared Canonical Clauses
+- WHEN `4` root-divergent agent continuations reference the same `32` canonical `16 KiB` clauses under matching `(modelEpoch, plasticityEpoch)`
+- THEN `EMUU-KV` SHALL store `512 KiB` (`32` slabs) with `0` relative phase drift, strictly dominating `2,048 KiB` (`128` duplicated slabs) in prefix-locked `RadixAttention`.
+
+** 01.21.40 Formal Verification & Adversarial Falsification Closure
+:PROPERTIES:
+:CUSTOM_ID: jd-01-21-40
+:END:
+
+- *SysML v2 Structural Contract*: [[file:../../dev/sysml/compiler/structural-context/beyond-transformer-edvm-constitution.sysml::KontinuumBeyondTransformerEdvm][beyond-transformer-edvm-constitution.sysml]] (`REQ-EDVM-17`, `REQ-EDVM-18`).
+- *Lean 4 Mechanized Proofs & Constructive Refutations* ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/EmuuKvSubsumptionAndNonPrefixEquivalence.lean][EmuuKvSubsumptionAndNonPrefixEquivalence.lean]], umbrella [[file:../../dev/proofs/lean/BeyondTransformerEdvmSafety.lean][BeyondTransformerEdvmSafety.lean]], `0 sorry`, `0` custom axioms, `-DwarningAsError=true`): proves `EMSUB-1a`, `EMSUB-2a`, `EMSUB-3a`, `EMSUB-3b`, open C3 MRO extension `#guard`, and constructive disproofs `EMSUB-F1a`, `EMSUB-F2a`, `EMSUB-F2b`.
+- *POO-Unified Quint Temporal Model & Red-Team Mutants* ([[file:../../dev/proofs/lean/QuintProjection/BeyondTransformerEmuuSubsumptionSpec.lean][BeyondTransformerEmuuSubsumptionSpec.lean]] -> [[file:../../dev/proofs/quint/beyond_transformer_emuu_subsumption_spec.qnt][beyond_transformer_emuu_subsumption_spec.qnt]]): verifies `invEmuuZeroPointerSubsumption` and `invEmuuNonPrefixEquivalenceAndDelta`, killing all `6` delta mutants.

@@ -1,0 +1,29 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "tenantDomain": 7,
+        "epochGen": 1,
+        "committedSeq": 0,
+        "totalTokens": 256,
+        "slotCode": 0,
+        "codecSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_tamper_or_regress",
+      "state": {
+        "tenantDomain": 0,
+        "epochGen": 0,
+        "committedSeq": 512,
+        "totalTokens": 256,
+        "slotCode": 99,
+        "codecSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

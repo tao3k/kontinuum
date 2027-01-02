@@ -1,0 +1,109 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 01.12 RFC-0012: Cross-Silicon Shannon Source-Channel Algebra & Tie-Safe Byzantine Mechanism Design
+#+PROPERTY: header-args :eval never-export
+#+startup: overview
+#+PROPERTY: ARTIFACT_CLASS rfc
+
+* 01.12 RFC-0012: Cross-Silicon Shannon Source-Channel Algebra & Tie-Safe Byzantine Mechanism Design :rfc:sdd:
+:PROPERTIES:
+:ID: kont-rfc-0012
+:CUSTOM_ID: jd-01-12
+:JD_AREA: 00-09
+:JD_ID: 01.12
+:CONTRACT_REF: kontinuum.rfc.v1
+:ARTIFACT_KIND: rfc
+:PROPERTY_SCHEMA: kontinuum.sdd.rfc.v1
+:SDD_KIND: capability
+:SDD_STATUS: review
+:SDD_VIEWPOINT: compiler
+:SDD_PARENT: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+:SYSML_PACKAGE: KontinuumBeyondTransformerEdvm
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/BeyondTransformerEdvm/CrossSiliconShannonChannelLaw.lean
+:QUINT_SPEC: dev/proofs/quint/beyond_transformer_deep_dive_spec.qnt
+:END:
+
+:RELATIONS:
+- UPSTREAM_INDEX :: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+- PEER_FEDERATION_RFC :: [[id:kont-rfc-0010][01.10 RFC-0010 Cross-Architecture Epistemic Federation & Proof-Carrying Self-Evolving Silicon]]
+- PEER_APF_BELLMAN_RFC :: [[id:kont-rfc-0011][01.11 RFC-0011 Multi-Scale Spectral Page-Fault Attention & Two-Sided Bellman Spacetime Control]]
+- SUPERWAVE_ARCH :: [[file:../30-39-architecture/31.09-cross-layer-persistent-superwave-and-proof-carrying-evolution.org::#jd-31-09][31.09 Persistent Multi-Stage Wave Graphs & Proof-Carrying Evolution]]
+- STAGING_RING_SPEC :: [[file:../40-49-specs/48.02-universal-staging-ring-shannon-roofline-abi.org::#jd-48-02][48.02 Layer-4 Universal Staging Ring & Thin C ABI]]
+- SYSML_CONTRACT :: [[file:../../dev/sysml/compiler/structural-context/beyond-transformer-edvm-constitution.sysml::KontinuumBeyondTransformerEdvm][KontinuumBeyondTransformerEdvm]]
+- LEAN_SHANNON_CHANNEL_THEOREM :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/CrossSiliconShannonChannelLaw.lean::shannon_source_channel_subsumes_degenerate_roofline][shannon_source_channel_subsumes_degenerate_roofline]]
+- LEAN_PHASE_TRANSITION_THEOREM :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/CrossSiliconShannonChannelLaw.lean::asymmetric_vector_vs_matrix_phase_transition_optimal][asymmetric_vector_vs_matrix_phase_transition_optimal]]
+- LEAN_BYZANTINE_THEOREM :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/ByzantineEpistemicMechanismDesign.lean::honest_cross_silicon_peer_never_falsely_slashed][honest_cross_silicon_peer_never_falsely_slashed]]
+:END:
+
+Establishes Shannon Rate-Distortion & Joint Source-Channel Coding as Kontinuum's governing physical law across Apple Silicon UMA (`AMX / Metal4 simdgroup_matrix` + TB5 `librdma`), NVIDIA Hopper/Blackwell (`TMA / WGMMA` + RoCEv2 `libibverbs`), and Huawei Ascend DaVinci (`1 AIC : 2 AIV / Ping-Pong UB-Cube` + `HIXL`)—proving classical Williams-Waterman-Patterson Roofline is strictly the information-blind `G_Shannon = 1` degenerate limit (`SIL-0a`, `SIL-F0`)—and establishes *Tie-Safe Cross-Silicon Byzantine Mechanism Design* over the `32 MiB` Universal Staging Ring.
+
+** 01.12.10 Core Thesis: Zero-Heuristic Cross-Silicon Phase Laws and Zero-False-Slash Byzantine Economics
+:PROPERTIES:
+:CUSTOM_ID: jd-01-12-10
+:END:
+
+#+begin_invariant
+Cross-chip compute dispatch MUST select asymmetric Vector/AMX vs Ping-Pong Matrix/Cube strictly by the dimensionless wakeup-amortized Pareto minimum over =DimensionlessSiliconEnvelope= and bound multi-stage ($n \ge 3$) Persistent Super-Wave scratchpad via 2-bank interval coloring ($\text{base} + 2 \max_i S_i \le C_{\text{SRAM}}$); cross-silicon federated cartridge auditing MUST quarantine $[0, 2\varepsilon_{\text{hw}}]$ floating-point reduction ties with **0 slashed stake** while enforcing negative-EV Sybil stake bonds against Byzantine forgeries.
+#+end_invariant
+
+Vendor-fragmented inference stacks (`vLLM`, `SGLang`, `TensorRT-LLM`, `MindIE`) hardcode per-GPU kernel heuristics and assume homogeneous bit-identical hardware across distributed nodes. Formal cost-domination and game-theoretic falsification exposes four subtle cross-chip failure modes closed by RFC-0012:
+
+1. *Below-Knee Matrix/Cube Wakeup Waste (=SIL-F3a=)*: Unconditionally dispatching narrow Stage-1 AST skeleton or single-token waves ($M_{\text{eff}}$ below matrix wakeup knee) onto TensorCore/Ascend-Cube units burns wakeup overhead and tile-padding waste strictly exceeding asymmetric Vector/AMX execution.
+2. *Uncolored Super-Wave SRAM Spill Cliff (=SIL-F3b=)*: Fusing an $n \ge 3$ stage decoder layer without 2-bank interval coloring ($\text{base} + \sum_{i=1}^n S_i > C_{\text{SRAM}}$) triggers an HBM spill cliff strictly worse than unfused $2(n-1)A$ handoffs.
+3. *False Slashing of Honest Cross-Silicon Peers on FP16/BF16 Ties (=BYZ-F4a=)*: Bit-exact (`diff == 0`) verification falsely slashes honest heterogeneous peers (`Apple AMX <-> NVIDIA WGMMA <-> Ascend Cube`) when non-associative hardware fractal reductions land within $[1, 2\varepsilon_{\text{hw}}]$ of a logit midpoint.
+4. *Positive-EV Unstaked Sybil Cartridge Flooding (=BYZ-F4b=)*: Open gossip with `stakeBond = 0` gives zero-cost fabricated cartridges positive expected payoff under spot-auditing, exhausting `Bucket-1` staging bandwidth.
+
+** 01.12.20 Dimensionless Silicon Phase-Transition Laws & Tie-Safe Byzantine Incentive Compatibility
+:PROPERTIES:
+:CUSTOM_ID: jd-01-12-20
+:END:
+
+*** 2.1 Unified =DimensionlessSiliconEnvelope= & 2-Bank Interval-Colored Super-Waves
+
+1. *Exact Wakeup-Aware Compute Phase Transition (`SIL-1`)*: Parameterizing any accelerator purely by `(sramBudgetBytes, tileRowGranularity, matrixWakeupOverhead, vectorCostPerRow, matrixCostPerTile, spillPenaltyMultiplier)` proves that `routeDimensionlessComputePath` achieves the exact Pareto minimum across all $M_{\text{eff}}$, selecting Vector/AMX below the wakeup knee and Matrix/Cube above the tile-amortization knee ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/CrossSiliconShannonChannelLaw.lean::asymmetric_vector_vs_matrix_phase_transition_optimal][asymmetric_vector_vs_matrix_phase_transition_optimal]], refuting unconditional Cube/Tensor dispatch in [[file:../../dev/proofs/lean/BeyondTransformerEdvm/CrossSiliconShannonChannelLaw.lean::unconditional_cube_tensor_dispatch_below_knee_refuted][unconditional_cube_tensor_dispatch_below_knee_refuted]]).
+2. *2-Bank Interval-Colored Ping-Pong Super-Wave Dominance (`SIL-2`)*: Reusing disjoint stage lifetimes across 2 Ping-Pong SRAM banks bounds $n$-stage ($n \ge 3$) peak scratchpad to $\text{base} + 2 \max_i S_i < \text{base} + n \max_i S_i$, fitting `176 KiB` Ascend UB / GPU SMEM at **0 inter-stage HBM bytes** vs $2(n-1)A$ unfused traffic ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/CrossSiliconShannonChannelLaw.lean::interval_colored_pingpong_superwave_zero_interstage_hbm][interval_colored_pingpong_superwave_zero_interstage_hbm]], refuting uncolored over-fusion spill in [[file:../../dev/proofs/lean/BeyondTransformerEdvm/CrossSiliconShannonChannelLaw.lean::overfused_uncolored_superwave_sram_spill_cliff_refuted][overfused_uncolored_superwave_sram_spill_cliff_refuted]]).
+
+*** 2.2 Three-Zone =Tier-C= Byzantine Adjudication, Truthfulness & =O(1)= Selective Recertification
+
+1. *Zero Honest Cross-Silicon False Slashing (`BYZ-1`)*: `adjudicateCrossSiliconCartridge` partitions incoming federated claims into (a) clean-margin reward ($\Delta \le 2\varepsilon_{\text{hw}} \land m_t > 2\varepsilon_{\text{hw}}$), (b) `TIE_REANCHOR` quarantine ($\Delta \le 2\varepsilon_{\text{hw}} \land m_t \le 2\varepsilon_{\text{hw}}$, **0 slash**), and (c) Byzantine slash ($\Delta > 2\varepsilon_{\text{hw}} \lor \neg\text{ASCENT} \lor R^{\text{LCB}} > \tau_{\text{cert}}$), guaranteeing `slashedBond = 0` for every honest cross-silicon peer ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/ByzantineEpistemicMechanismDesign.lean::honest_cross_silicon_peer_never_falsely_slashed][honest_cross_silicon_peer_never_falsely_slashed]], refuting bit-exact slashing in [[file:../../dev/proofs/lean/BeyondTransformerEdvm/ByzantineEpistemicMechanismDesign.lean::naive_bit_exact_slashing_penalizes_honest_cross_silicon_tie_refuted][naive_bit_exact_slashing_penalizes_honest_cross_silicon_tie_refuted]]).
+2. *Strict Dominant-Strategy Truthfulness & Negative-EV Sybil Deterrence (`BYZ-2`)*: Enforcing `(totalWeight - auditCatchWeight) * reward < auditCatchWeight * stakeBond` makes Byzantine fabrication strictly negative-EV while honest proof-carrying participation yields strictly positive utility (`byzantine < 0 < honest`, [[file:../../dev/proofs/lean/BeyondTransformerEdvm/ByzantineEpistemicMechanismDesign.lean::staked_epistemic_mechanism_strictly_incentive_compatible][staked_epistemic_mechanism_strictly_incentive_compatible]], refuting unstaked gossip in [[file:../../dev/proofs/lean/BeyondTransformerEdvm/ByzantineEpistemicMechanismDesign.lean::unstaked_gossip_invites_positive_ev_sybil_flooding_refuted][unstaked_gossip_invites_positive_ev_sybil_flooding_refuted]]).
+3. *`O(1)` Hardware-Retarget Selective Proof Recertification (`BYZ-3`)*: Retargeting `.sramBudgetKiB` across silicon envelopes (`176 KiB -> 228 KiB`) re-verifies **only 1 of 4 deep-dive obligations** via `LeanPoo.Proof.closePending` ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/ByzantineEpistemicMechanismDesign.lean::deep_dive_hardware_retarget_selective_recertification][deep_dive_hardware_retarget_selective_recertification]]).
+
+** 01.12.30 Requirements & Scenarios
+:PROPERTIES:
+:CUSTOM_ID: jd-01-12-30
+:END:
+
+*** Requirement: Dimensionless Wakeup-Aware Compute Routing and Two-Bank Interval-Colored Super-Waves
+:PROPERTIES:
+:ID: kont-rfc-0012-req-1
+:END:
+
+`S-Tile-Lang` schedule lowering SHALL route narrow waves below the dimensionless matrix wakeup knee to asymmetric Vector/AMX execution and SHALL enforce 2-bank interval-colored SRAM bounds (`baseSram + 2 * maxStageSram <= sramBudgetBytes`) before emitting persistent multi-stage Super-Waves.
+
+**** Scenario: Routing Stage-1 AST Skeleton vs Multi-Cone Wave Within 176 KiB UB Budget
+- WHEN a 4-stage hybrid layer (`baseSram = 48 KiB`, `maxStageSram = 64 KiB`) executes a `B_Q = 1` skeleton step followed by an `M_eff = 32` `M-Cone` wave under a `176 KiB` SRAM ceiling
+- THEN `B_Q = 1` SHALL route to Vector/AMX without matrix wakeup waste, `M_eff = 32` SHALL route to 2-bank Ping-Pong Matrix/Cube fitting exactly in `176 KiB` (`0` HBM spill, saving `96 KiB` inter-stage HBM handoffs).
+
+*** Requirement: Tie-Safe Cross-Silicon Byzantine Adjudication and Negative-EV Sybil Staking
+:PROPERTIES:
+:ID: kont-rfc-0012-req-2
+:END:
+
+Federated cartridge verification over the `32 MiB` Universal Staging Ring SHALL quarantine `[0, 2 * epsHw]` cross-silicon hardware rounding ties with zero bond slashing and SHALL require staked bonds satisfying negative-EV Sybil deterrence.
+
+**** Scenario: Honest Apple-to-Ascend FP16 Tie vs Byzantine Forgery on Bucket-1 Cartridge
+- WHEN an honest peer submits an ASCENT-valid cartridge with cross-silicon drift `6 <= 2 * 4` inside tie margin `5 <= 8`, while a Sybil peer submits an uncertified drift-`25` forgery under `stakeBond = 500`
+- THEN the honest peer SHALL enter `TIE_REANCHOR` with `0` slashed bond, whereas the Sybil peer SHALL be rejected fail-closed at the staging ring with full `500` bond slashed.
+
+** 01.12.40 Formal Verification & Adversarial Falsification Closure
+:PROPERTIES:
+:CUSTOM_ID: jd-01-12-40
+:END:
+
+- *SysML v2 Structural Contract*: [[file:../../dev/sysml/compiler/structural-context/beyond-transformer-edvm-constitution.sysml::KontinuumBeyondTransformerEdvm][beyond-transformer-edvm-constitution.sysml]] (`REQ-EDVM-9`, `REQ-EDVM-23`).
+- *Lean 4 Mechanized Proofs & Constructive Refutations* ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/CrossSiliconShannonChannelLaw.lean][CrossSiliconShannonChannelLaw.lean]], [[file:../../dev/proofs/lean/BeyondTransformerEdvm/ByzantineEpistemicMechanismDesign.lean][ByzantineEpistemicMechanismDesign.lean]], umbrella [[file:../../dev/proofs/lean/BeyondTransformerEdvmSafety.lean][BeyondTransformerEdvmSafety.lean]], `0 sorry`, `0` custom axioms, `-DwarningAsError=true`): proves `SIL-0a`, `SIL-1..2`, `BYZ-1..3`, and constructive disproofs `SIL-F0`, `SIL-F3a`, `SIL-F3b`, `BYZ-F4a`, `BYZ-F4b`.
+- *POO-Unified Quint Temporal Model & Red-Team Mutants* ([[file:../../dev/proofs/lean/QuintProjection/BeyondTransformerDeepDiveSpec.lean][BeyondTransformerDeepDiveSpec.lean]] -> [[file:../../dev/proofs/quint/beyond_transformer_deep_dive_spec.qnt][beyond_transformer_deep_dive_spec.qnt]]): verifies `invCrossSiliconShannonChannel` (`shannonChannelCostUnits < degenerateRooflineCostUnits`) and `invByzantineMechanism`, killing `neg_unconditional_cube_below_wakeup_knee`, `neg_uncolored_superwave_sram_spill`, and `neg_bit_exact_slashes_honest_cross_silicon_tie`.

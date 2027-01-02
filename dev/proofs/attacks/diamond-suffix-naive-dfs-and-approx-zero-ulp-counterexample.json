@@ -1,0 +1,16 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "diamond-suffix-salvage",
+  "kind": "optimization-refinement",
+  "property": "naive-dfs-and-approx-kv-reuse-match-c4-diamond-zero-ulp-salvage",
+  "leanTheorem": "Kontinuum.EmmuShortlistC4Diamond.diamond_suffix_naive_dfs_and_approx_zero_ulp_refuted",
+  "witness": {
+    "cosineMilli": 990,
+    "cosineThreshMilli": 950,
+    "strictZeroUlp": true,
+    "allowApproxState": true,
+    "oldSpanLen": 2,
+    "newSpanLen": 5,
+    "waveBudget": 5
+  }
+}

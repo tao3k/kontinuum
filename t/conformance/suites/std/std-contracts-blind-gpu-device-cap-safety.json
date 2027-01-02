@@ -1,0 +1,36 @@
+{
+  "name": "std-contracts-blind-gpu-device-cap-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/std_contracts_blind_gpu_device_cap_safety_spec.qnt",
+  "main": "std_contracts_blind_gpu_device_cap_safety_spec",
+  "sources": [
+    "std/contracts/blind-gpu-device-capability.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (bb <= 0 or bb > 67108864 or off < 0 or len < 0 or off + len > bb or tkt <= 0 or ops != 13 or not(sealed)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "op-lut-and-hermetic-corner",
+      "predicate": "bufBytes == 256 and ioOffset == 32 and ioLen == 64 and ticketId == 3 and opCount == 13 and portSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-oob-buf-or-bad-tkt",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "oob-buf-or-bad-tkt",
+      "traceFile": "dev/proofs/attacks/std-contracts-blind-gpu-device-cap-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

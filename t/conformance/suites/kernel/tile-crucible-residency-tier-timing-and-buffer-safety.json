@@ -1,0 +1,36 @@
+{
+  "name": "tile-crucible-residency-tier-timing-and-buffer-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/tile_crucible_residency_tier_timing_and_buffer_safety_spec.qnt",
+  "main": "tile_crucible_residency_tier_timing_and_buffer_safety_spec",
+  "sources": [
+    "kernel/tile-crucible/residency-tier-timing.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (src == dst or bm <= 0 or kin <= 0 or nmid <= 0 or sb <= 0 or leakedBuffers != 0 or not(silentBlocked)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "packstore-warm-corner",
+      "predicate": "edgeIdx == 2 and srcTierId == 3 and dstTierId == 1 and stagingBytes == 4352 and leakedBuffers == 0 and silentBlocked and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-same-tier-or-leak",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "same-tier-or-leak",
+      "traceFile": "dev/proofs/attacks/tile-crucible-residency-tier-timing-and-buffer-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

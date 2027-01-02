@@ -1,0 +1,14 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "utf-bpe-normalizer",
+  "kind": "algebraic-law",
+  "property": "naive-stateless-byte-mask-and-greedy-split-preserve-utf8-phase-and-maximal-munch",
+  "leanTheorem": "Kontinuum.BpeTokenizerUtf8AndFanoutSafety.utf_bpe_naive_mid_utf_split_and_unbounded_coalesce_refuted",
+  "witness": {
+    "prevDebt": 2,
+    "asciiTokId": 1,
+    "contTokId": 3,
+    "coalescedTokId": 4,
+    "rawTokenCount": 3
+  }
+}

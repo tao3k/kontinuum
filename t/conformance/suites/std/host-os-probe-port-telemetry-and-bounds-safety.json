@@ -1,0 +1,36 @@
+{
+  "name": "host-os-probe-port-telemetry-and-bounds-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/host_os_probe_port_telemetry_and_bounds_safety_spec.qnt",
+  "main": "host_os_probe_port_telemetry_and_bounds_safety_spec",
+  "sources": [
+    "std/contracts/host-os-probe-port-capability.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (tot < 0 or av < 0 or av > tot or nc < 1 or pc < 0 or ec < 0 or (pc + ec > nc) or lvl < 0 or lvl > 2 or pct < 0 or pct > 100 or (tot == 0 and pct != 0)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "critical-pressure-corner",
+      "predicate": "probeIdx == 2 and totalMb == 0 and availMb == 0 and pressureLevel == 2 and freePct == 0 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-oob-or-false-free",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "oob-or-false-free",
+      "traceFile": "dev/proofs/attacks/host-os-probe-port-telemetry-and-bounds-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

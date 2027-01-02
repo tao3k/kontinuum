@@ -1,0 +1,36 @@
+{
+  "name": "hybrid-ssm-types-and-schedule-contract-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/hybrid_ssm_types_and_schedule_contract_safety_spec.qnt",
+  "main": "hybrid_ssm_types_and_schedule_contract_safety_spec",
+  "sources": [
+    "models/hybrid-ssm/types.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (nh <= 0 or kd <= 0 or vd <= 0 or ck < 2 or sl <= 0 or lk < 1 or lk > 2) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "hybrid-ssm-deltanet-schedule-and-type-corner",
+      "predicate": "ssmHeads == 32 and headKDim == 128 and convKernel == 8 and schedLen == 8 and layerKindCode == 2 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-bad-schedule-nonpos-head-or-conv1-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "empty-schedule-invalid-char-or-conv1-bypass",
+      "traceFile": "dev/proofs/attacks/hybrid-ssm-types-and-schedule-contract-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

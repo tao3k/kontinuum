@@ -1,0 +1,36 @@
+{
+  "name": "reasoning-ascent-federation-oracle-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/reasoning_ascent_federation_oracle_safety_spec.qnt",
+  "main": "reasoning_ascent_federation_oracle_safety_spec",
+  "sources": [
+    "reasoning/evolution/ascent-evolution-federation-oracle.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (bits < 0 or bits > 31 or adm != (bits == 16) or bp != (bits == 17)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "quota-lut-and-mask-corner",
+      "predicate": "quotaStateBits == 17 and eligibleCount == 1 and not(admitted) and backpressure and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-malformed-or-revoked",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "malformed-or-revoked",
+      "traceFile": "dev/proofs/attacks/reasoning-ascent-federation-oracle-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

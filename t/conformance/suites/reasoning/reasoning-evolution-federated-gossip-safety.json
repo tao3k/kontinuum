@@ -1,0 +1,36 @@
+{
+  "name": "reasoning-evolution-federated-gossip-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/reasoning_evolution_federated_gossip_safety_spec.qnt",
+  "main": "reasoning_evolution_federated_gossip_safety_spec",
+  "sources": [
+    "reasoning/evolution/federated-strategy-gossip.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = (unsafeObserved or false),",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "inbox-cap-1024-fresh-and-pool-corner",
+      "predicate": "inboxCap == 1024 and admittedCount >= 2 and pooledPeers >= 2 and not(tamperAdmitObserved) and not(staleAdmitObserved) and contractSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-tamper-self-echo-or-stale-admit",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "tampered-digest-or-stale-epoch-admit",
+      "traceFile": "dev/proofs/attacks/reasoning-evolution-federated-gossip-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

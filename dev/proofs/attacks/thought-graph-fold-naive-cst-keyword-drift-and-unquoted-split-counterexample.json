@@ -1,0 +1,21 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "thought-graph-fold",
+  "kind": "optimization-refinement",
+  "property": "naive-cst-keyword-drift-and-unquoted-split-match-zero-cst-fold",
+  "witness": {
+    "doc": "thought {\n  hole h1 = [root] : solved(\"alpha;beta{x}[y]\");\n  hole h2 = [h1] : culprit(\"delta_⊥_conflict\");\n  hole h3 = [h2] : pending;\n  goal g0 = [h1, h3];\n}"
+  },
+  "expected": {
+    "clauseCount": 4,
+    "holeCount": 3,
+    "goalId": "g0",
+    "matchesCstExact": true
+  },
+  "actual": {
+    "clauseCount": 5,
+    "holeCount": 4,
+    "goalId": "goal",
+    "matchesCstExact": false
+  }
+}

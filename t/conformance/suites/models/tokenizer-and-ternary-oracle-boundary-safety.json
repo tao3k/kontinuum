@@ -1,0 +1,36 @@
+{
+  "name": "tokenizer-and-ternary-oracle-boundary-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/tokenizer_and_ternary_oracle_boundary_safety_spec.qnt",
+  "main": "tokenizer_and_ternary_oracle_boundary_safety_spec",
+  "sources": [
+    "models/oracles/tokenizer-and-ternary-oracles.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (cudaFlags < 0) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "bpe-utf8-q2t-repack-and-ssm-slab-corner",
+      "predicate": "tritIdx >= 80 and ssmSlabBytes >= 64 and q2tAllowed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-oob-ptq1-or-negative-cuda-flags-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "oob-ptq1-trit-negative-ssm-or-negative-cuda-flags-bypass",
+      "traceFile": "dev/proofs/attacks/tokenizer-and-ternary-oracle-boundary-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

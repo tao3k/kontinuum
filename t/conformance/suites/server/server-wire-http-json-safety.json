@@ -1,0 +1,36 @@
+{
+  "name": "server-wire-http-json-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/server_wire_http_json_safety_spec.qnt",
+  "main": "server_wire_http_json_safety_spec",
+  "sources": [
+    "server/wire/http-json.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "dialects-cow-and-fault-corner",
+      "predicate": "faultsAccounted >= 0 and not(silentFaultOrEmptyDialectObserved) and httpWireSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-silent-fault-or-empty-dialect",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "silent-fault-or-empty-dialect",
+      "traceFile": "dev/proofs/attacks/server-wire-http-json-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

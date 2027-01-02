@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "gdnOpCount": 6,
+        "devOpCount": 7,
+        "allocBytes": 256,
+        "dispCount": 1,
+        "capsSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_unreg_or_bad_arg",
+      "state": {
+        "gdnOpCount": 0,
+        "devOpCount": 0,
+        "allocBytes": 0,
+        "dispCount": -1,
+        "capsSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

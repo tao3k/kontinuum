@@ -1,0 +1,36 @@
+{
+  "name": "host-endpoints-and-paths-capability-confinement-and-byte-port-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/host_endpoints_and_paths_capability_confinement_and_byte_port_safety_spec.qnt",
+  "main": "host_endpoints_and_paths_capability_confinement_and_byte_port_safety_spec",
+  "sources": [
+    "std/contracts/host-endpoints-and-paths-capability.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (nextPos < 0 or nextPos > bufLen or (portClosed and nextPos != cursorPos)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "byte-port-grow-seek-corner",
+      "predicate": "bufLen >= 12 and cursorPos >= 4 and portClosed and safeSubpath and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-traversal-or-oob-slice",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "traversal-or-oob-slice",
+      "traceFile": "dev/proofs/attacks/host-endpoints-and-paths-capability-confinement-and-byte-port-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

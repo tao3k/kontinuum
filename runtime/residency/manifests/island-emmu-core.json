@@ -1,0 +1,36 @@
+{
+  "island-id": "island-emmu-core",
+  "island-name": "emmu",
+  "plane": "plane-three-http-plane",
+  "description": "Island 2 Core: Whole-Layer Adaptive EMMU Serving (ADR-0114..0119, ADR-0132..0133)",
+  "default-tenant-seal": "required-u32",
+  "strict-allowlist": true,
+  "reserved-namespaces": [
+    "/v1/emmu/"
+  ],
+  "routes": [
+    { "path": "/v1/emmu/unified-wave",                            "match": "exact+stream", "methods": ["POST"], "tenant-seal": "required-u32",    "sse": true,  "role": "emmu-tenant-post", "adr": "ADR-0114" },
+    { "path": "/v1/emmu/host/uma-headroom",                       "match": "exact",        "methods": ["GET"],  "tenant-seal": "none",            "sse": false, "role": "emmu-get",         "adr": "ADR-0116" },
+    { "path": "/v1/emmu/sessions/telemetry",                      "match": "exact+query",  "methods": ["GET"],  "tenant-seal": "none",            "sse": false, "role": "emmu-get",         "adr": "ADR-0115" },
+    { "path": "/v1/emmu/sessions/wave",                           "match": "exact",        "methods": ["POST"], "tenant-seal": "required-u32",    "sse": false, "role": "emmu-tenant-post", "adr": "ADR-0115" },
+    { "path": "/v1/emmu/sessions/governed-wave",                  "match": "exact",        "methods": ["POST"], "tenant-seal": "required-u32",    "sse": false, "role": "emmu-tenant-post", "adr": "ADR-0116" },
+    { "path": "/v1/emmu/sessions/firewall",                       "match": "exact",        "methods": ["POST"], "tenant-seal": "required-u32",    "sse": false, "role": "emmu-tenant-post", "adr": "ADR-0117" },
+    { "path": "/v1/emmu/sessions/escape-residency-wave",          "match": "exact",        "methods": ["POST"], "tenant-seal": "required-u32",    "sse": false, "role": "emmu-tenant-post", "adr": "ADR-0117" },
+    { "path": "/v1/emmu/sessions/resumable-wave/resume/stream",   "match": "exact",        "methods": ["POST"], "tenant-seal": "required-u32",    "sse": true,  "role": "emmu-tenant-post", "adr": "ADR-0119" },
+    { "path": "/v1/emmu/sessions/resumable-wave/resume",          "match": "exact",        "methods": ["POST"], "tenant-seal": "required-u32",    "sse": false, "role": "emmu-tenant-post", "adr": "ADR-0118" },
+    { "path": "/v1/emmu/sessions/resumable-wave/stream",          "match": "exact",        "methods": ["POST"], "tenant-seal": "required-u32",    "sse": true,  "role": "emmu-tenant-post", "adr": "ADR-0119" },
+    { "path": "/v1/emmu/sessions/resumable-wave",                 "match": "exact",        "methods": ["POST"], "tenant-seal": "required-u32",    "sse": false, "role": "emmu-tenant-post", "adr": "ADR-0118" },
+    { "path": "/v1/emmu/sessions/silicon-bank/reap",              "match": "exact",        "methods": ["POST"], "tenant-seal": "operator-reaper", "sse": false, "role": "emmu-reaper-post", "adr": "ADR-0118" },
+    { "path": "/v1/emmu/sessions/silicon-bank/telemetry",         "match": "exact",        "methods": ["GET"],  "tenant-seal": "none",            "sse": false, "role": "emmu-get",         "adr": "ADR-0118" },
+    { "path": "/v1/emmu/sessions/streaming-fabric/reap",          "match": "exact",        "methods": ["POST"], "tenant-seal": "operator-reaper", "sse": false, "role": "emmu-reaper-post", "adr": "ADR-0119" },
+    { "path": "/v1/emmu/sessions/streaming-fabric/telemetry",     "match": "exact",        "methods": ["GET"],  "tenant-seal": "none",            "sse": false, "role": "emmu-get",         "adr": "ADR-0119" },
+    { "path": "/v1/emmu/sessions/durable-stream/drain/begin",     "match": "exact",        "methods": ["POST"], "tenant-seal": "required-u32",    "sse": false, "role": "emmu-tenant-post", "adr": "ADR-0133" },
+    { "path": "/v1/emmu/sessions/durable-stream/drain/handoff",   "match": "exact",        "methods": ["POST"], "tenant-seal": "required-u32",    "sse": false, "role": "emmu-tenant-post", "adr": "ADR-0133" },
+    { "path": "/v1/emmu/sessions/durable-stream/drain/admit",     "match": "exact",        "methods": ["POST"], "tenant-seal": "required-u32",    "sse": false, "role": "emmu-tenant-post", "adr": "ADR-0133" },
+    { "path": "/v1/emmu/sessions/durable-stream/drain/telemetry", "match": "exact",        "methods": ["GET"],  "tenant-seal": "none",            "sse": false, "role": "emmu-get",         "adr": "ADR-0133" },
+    { "path": "/v1/emmu/sessions/durable-stream/start",           "match": "exact",        "methods": ["POST"], "tenant-seal": "required-u32",    "sse": true,  "role": "emmu-tenant-post", "adr": "ADR-0132" },
+    { "path": "/v1/emmu/sessions/durable-stream/resume",          "match": "exact",        "methods": ["POST"], "tenant-seal": "required-u32",    "sse": true,  "role": "emmu-tenant-post", "adr": "ADR-0132" },
+    { "path": "/v1/emmu/sessions/durable-stream/rehydrate",       "match": "exact",        "methods": ["POST"], "tenant-seal": "required-u32",    "sse": false, "role": "emmu-tenant-post", "adr": "ADR-0132" },
+    { "path": "/v1/emmu/sessions/durable-stream/telemetry",       "match": "exact",        "methods": ["GET"],  "tenant-seal": "none",            "sse": false, "role": "emmu-get",         "adr": "ADR-0132" }
+  ]
+}

@@ -1,0 +1,75 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 01.00 Capability RFC Template: Constitutional Engine Axioms & Formal Closure
+#+PROPERTY: ARTIFACT_CLASS template
+#+PROPERTY: header-args :eval never-export
+
+* 01.00 Capability RFC Template: Constitutional Engine Axioms & Formal Closure :template:sdd:
+:PROPERTIES:
+:ID: kont-template-rfc
+:CUSTOM_ID: jd-01-00
+:JD_AREA: 00-09
+:JD_ID: 01.00
+:ARTIFACT_KIND: template
+:PROPERTY_SCHEMA: kontinuum.sdd.template.v1
+:SDD_KIND: capability
+:SDD_STATUS: draft
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+:SYSML_PACKAGE: KontinuumEpistemicMmu
+:FORMAL_SCOPE: algebraic-lean
+:LEAN_PROOF: dev/proofs/lean/EmmuTheory.lean
+:END:
+
+:RELATIONS:
+- UPSTREAM_INDEX :: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+- ARCH_VIEW_SECTION :: [[file:../30-39-architecture/31.01-six-layer-pure-scheme-and-poo-mop-foundation.org::#jd-31-01-10][31.01.10 Six-Layer Pure-Scheme Foundation]]
+- CODE_CONTRACT :: [[file:../../runtime/residency/composable-residency-mesh.ss::ComposedStrataMesh.][ComposedStrataMesh.]]
+- LEAN_THEOREM :: [[file:../../dev/proofs/lean/EmmuTheory.lean][EmmuTheory.lean]]
+:END:
+
+** 01.00.10 Core Thesis & Engine Responsibility Boundary
+:PROPERTIES:
+:CUSTOM_ID: jd-01-00-10
+:END:
+
+#+begin_invariant
+Every Capability RFC in =docs/00-09-rfcs/01.NN-<slug>.org= (=:ID: kont-rfc-00NN=)
+MUST stay strictly inside the pure-Scheme inference engine boundary, declare
+first-class =:RELATIONS:= edges across SDD, peer =::#jd-...= sections, POO
+prototypes, and four-layer mechanized proofs, and contain zero chronological
+=Wave-N= / =Phase N= construction logs.
+#+end_invariant
+
+** 01.00.20 Mathematical Axioms & Subsystem Architecture
+:PROPERTIES:
+:CUSTOM_ID: jd-01-00-20
+:END:
+
+State timeless mathematical definitions, state-machine laws, and POO/CST boundaries.
+
+** 01.00.30 Requirements & Scenarios
+:PROPERTIES:
+:CUSTOM_ID: jd-01-00-30
+:END:
+
+*** Requirement: Certified Capability Invariant
+:PROPERTIES:
+:ID: kont-template-rfc-req-1
+:END:
+
+The engine capability SHALL uphold bit-exact and risk-bounded invariants across all hardware backends.
+
+**** Scenario: Adversarial Violation Attempt
+- WHEN an uncertified or out-of-bounds state transition is proposed
+- THEN the admission gate SHALL reject the transition fail-closed before accelerator dispatch.
+
+** 01.00.40 Verification & Four-Layer Formal Proofs
+:PROPERTIES:
+:CUSTOM_ID: jd-01-00-40
+:END:
+
+- SysML v2 Package: [[file:../../project.sysml][project.sysml]]
+- Lean 4 Theorem Suite: [[file:../../dev/proofs/lean/EmmuTheory.lean][EmmuTheory.lean]]

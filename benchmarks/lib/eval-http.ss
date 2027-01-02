@@ -26,8 +26,8 @@
         str-repeat hget hpath
         sort-nums percentile
         pick-free-port host-uptime kill-pid!
-        http-json http-sse-stream get-metrics
-        wait-health launch-serve-env
+        http-json http-sse-frames http-sse-stream get-metrics
+        wait-health launch-serve-env launch-serve-backend
         run-parallel)
 
 (def %json-opts
@@ -75,13 +75,29 @@
 (def (kill-pid! pid)
   (with-catch void (lambda () (kill pid SIGTERM))))
 
-(def (http-json port method path (payload #f))
+(def (parse-extra-header h)
+  (cond
+   ((pair? h) h)
+   ((string? h)
+    (let* ((n (string-length h))
+           (colon (let lp ((i 0))
+                    (cond ((>= i n) #f)
+                          ((char=? (string-ref h i) #\:) i)
+                          (else (lp (+ i 1)))))))
+      (if colon
+        (cons (string-trim (substring h 0 colon))
+              (string-trim (substring h (+ colon 1) n)))
+        (cons h ""))))
+   (else (cons "" ""))))
+
+(def (http-json port method path (payload #f) (extra-headers '()))
   (let* ((url (string-append "http://127.0.0.1:" (number->string port) path))
          (body-u8 (if payload (string->utf8 (json->string payload)) '#u8()))
-         (hdrs (if payload
-                 '(("Content-Type" . "application/json")
-                   ("Connection" . "close"))
-                 '(("Connection" . "close"))))
+         (base-hdrs (if payload
+                      '(("Content-Type" . "application/json")
+                        ("Connection" . "close"))
+                      '(("Connection" . "close"))))
+         (hdrs (append base-hdrs (map parse-extra-header extra-headers)))
          (req (cond
                ((string=? method "GET")    (http-get url headers: hdrs))
                ((string=? method "POST")   (http-post url headers: hdrs body: body-u8))
@@ -95,6 +111,68 @@
                        (string->json body %json-opts)
                        (hash))))))
     (values status parsed)))
+
+(def (parse-http-status-line line)
+  (if (not (string? line))
+    0
+    (let* ((n (string-length line))
+           (sp1 (let lp ((i 0))
+                  (cond ((>= i n) #f)
+                        ((char=? (string-ref line i) #\space) i)
+                        (else (lp (+ i 1))))))
+           (sp2 (and sp1
+                     (let lp ((i (+ sp1 1)))
+                       (cond ((>= i n) n)
+                             ((char=? (string-ref line i) #\space) i)
+                             (else (lp (+ i 1))))))))
+      (if (and sp1 sp2 (> sp2 (+ sp1 1)))
+        (or (string->number (substring line (+ sp1 1) sp2)) 0)
+        0))))
+
+;; Pure-Gerbil `:std/io` HTTP/1.1 SSE Frame Client (shared by E2E tests and live benchmarks).
+;; Returns `(values status-code frames-list saw-done?)`.
+(def (http-sse-frames port path payload)
+  (let* ((body-u8 (string->utf8 (json->string payload)))
+         (req-str (string-append
+                    "POST " path " HTTP/1.1\r\n"
+                    "Host: 127.0.0.1:" (number->string port) "\r\n"
+                    "Connection: close\r\n"
+                    "Content-Type: application/json\r\n"
+                    "Content-Length: " (number->string (u8vector-length body-u8)) "\r\n\r\n"))
+         (sock (tcp-connect (make-InetAddress localhost4 port)))
+         (wtr (open-buffered-writer (StreamSocket-writer sock)))
+         (rdr (open-buffered-reader (StreamSocket-reader sock)))
+         (status 0)
+         (frames '())
+         (saw-done? #f))
+    (try
+      (BufferedWriter-write wtr (string->utf8 req-str))
+      (BufferedWriter-write wtr body-u8)
+      (BufferedWriter-flush wtr)
+      (let ((status-ln (BufferedReader-read-line-utf8 rdr)))
+        (set! status (parse-http-status-line status-ln)))
+      (let hdr-lp ()
+        (let ((ln (BufferedReader-read-line-utf8 rdr)))
+          (when (and (string? ln) (> (string-length (string-trim ln)) 0))
+            (hdr-lp))))
+      (let sse-lp ()
+        (let ((ln (BufferedReader-read-line-utf8 rdr)))
+          (unless (eof-object? ln)
+            (let ((clean (string-trim ln)))
+              (cond
+               ((string=? clean "data: [DONE]") (set! saw-done? #t))
+               ((and (>= (string-length clean) 6)
+                     (string=? (substring clean 0 6) "data: "))
+                (let ((d (substring clean 6 (string-length clean))))
+                  (with-catch void
+                    (lambda ()
+                      (set! frames (cons (string->json d %json-opts) frames))))))))
+            (sse-lp))))
+      (values status (reverse frames) saw-done?)
+      (finally
+        (with-catch void (lambda () (BufferedReader-close rdr)))
+        (with-catch void (lambda () (BufferedWriter-close wtr)))
+        (with-catch void (lambda () (StreamSocket-close sock)))))))
 
 ;; Live SSE Streaming Client: uses upstream `:std/io` (`tcp-connect` + `BufferedReader-read-line-utf8`)
 ;; directly on the TCP stream rather than `:std/net/http/client`'s `open-chunked-reader`,
@@ -184,14 +262,14 @@
                         (and (= st 200) (equal? (hget body "status") "ok")))))))
           (if ok #t (begin (thread-sleep! 0.15) (lp))))))))
 
-(def (launch-serve-env serve-bin port model-dir dtype arena-blocks max-seq
-                       (extra-env '()) (timeout-s 180))
+(def (launch-serve-backend serve-bin port model-dir dtype backend arena-blocks max-seq
+                           (extra-env '()) (timeout-s 180))
   (let* ((base-env
            (list (string-append "KONTINUUM_PORT=" (number->string port))
                  (string-append "KONTINUUM_MODEL_DIR=" model-dir)
                  (string-append "KONTINUUM_DTYPE=" dtype)
                  "KONTINUUM_FORMAT=auto"
-                 "KONTINUUM_BACKEND=metal"
+                 (string-append "KONTINUUM_BACKEND=" backend)
                  "KONTINUUM_MAX_BATCH=16"
                  (string-append "KONTINUUM_MAX_SEQ_LEN=" (number->string max-seq))
                  "KONTINUUM_PREFILL_CHUNK=64"
@@ -206,6 +284,10 @@
                        stderr-redirection: #t))))
     (wait-health port proc timeout-s)
     proc))
+
+(def (launch-serve-env serve-bin port model-dir dtype arena-blocks max-seq
+                       (extra-env '()) (timeout-s 180))
+  (launch-serve-backend serve-bin port model-dir dtype "metal" arena-blocks max-seq extra-env timeout-s))
 
 ;; Execute a list of thunks concurrently via upstream `:std/sync/wg` workgroup,
 ;; returning their results in exact input order.

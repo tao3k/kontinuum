@@ -1,0 +1,20 @@
+{
+  "attack_suite": "recurrent-multi-field-collapse",
+  "stage": "Stage-B",
+  "lean_proof": "dev/proofs/lean/ShannonEntropyBpat/RecurrentMultiFieldCollapseLaw.lean",
+  "quint_spec": "dev/proofs/quint/shannon-entropy-bpat/recurrent_multi_field_collapse_spec.qnt",
+  "attacks": [
+    {
+      "id": "STGB-ATK-01",
+      "name": "Recurrent GDN Dirty State on Multi-Field Mismatch Rewind",
+      "vector": "Rewinding kvPos to rTgt < pos0 + B on a multi-field speculative mismatch without restoring GDN conv_state/S and replaying exact committed prefix [pos0..rTgt).",
+      "expected_defense": "gpu-prog-recur-snapshot! + save_rec=1 + recur-multi-field-replay-action strictly restores and replays exact (rTgt - pos0) rows so gdnPos == kvPos on every exit path."
+    },
+    {
+      "id": "STGB-ATK-02",
+      "name": "save_rec Saved-Input Buffer Overflow (>64) or OOPP Misaligned Rewind",
+      "vector": "Submitting a B > 64 recurrent multi-field wave or rewinding an OOPP-compacted KV cache.",
+      "expected_defense": "multi-field-grouped-wave-admissible? enforces maxBatch <= 64 and !ooppCompacted for recurrent waves."
+    }
+  ]
+}

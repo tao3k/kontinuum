@@ -1,0 +1,36 @@
+{
+  "name": "eagle-keg3-codec",
+  "extends": [
+    "native-gxtest",
+    "dom-bound",
+    "counterexample-replay"
+  ],
+  "spec": "dev/proofs/quint/mcone_coalescing_continuation_and_strata_admission_spec.qnt",
+  "main": "mcone_coalescing_continuation_and_strata_admission_spec",
+  "sources": [
+    "runtime/epistemic-collapse/eagle-keg3-codec.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Runtime/eagle-keg3-codec-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "eagle-keg3-codec-budget-and-rollout-corner",
+      "predicate": "regLiveEntries >= 1 and coalGpuAfterAbort == 0 and qsbrTimeTravelUaf == 0",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "eagle-keg3-codec-master-safety",
+      "predicate": "invAll",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "eagle-keg3-codec-naive-uma-overflow-and-bad-rollout"
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "name": "byte-codec-endian-varint-and-bounds-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/byte_codec_endian_varint_and_bounds_safety_spec.qnt",
+  "main": "byte_codec_endian_varint_and_bounds_safety_spec",
+  "sources": [
+    "std/ops/byte-codec-ops.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (srcLen < 0) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "rfc3629-utf8-hex-still-index-and-bpe-heap-corner",
+      "predicate": "srcLen >= 4 and hexWritten == 2 * srcLen and bpeInLen >= 4 and bpeOutLen >= 1 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-overlong-utf8-or-oob-slice-write-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "overlong-utf8-surrogate-or-oob-hex-write-bypass",
+      "traceFile": "dev/proofs/attacks/byte-codec-endian-varint-and-bounds-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

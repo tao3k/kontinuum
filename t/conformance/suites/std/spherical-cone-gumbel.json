@@ -1,0 +1,37 @@
+{
+  "name": "spherical-cone-gumbel",
+  "extends": [
+    "native-gxtest",
+    "dom-alg",
+    "dom-bound",
+    "counterexample-replay"
+  ],
+  "spec": "dev/proofs/quint/zero_graph_exact_pruning_compaction_spec.qnt",
+  "main": "zero_graph_exact_pruning_compaction_spec",
+  "sources": [
+    "std/algorithms/spherical-cone-gumbel.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/algorithms/spherical-cone-gumbel-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "zero-graph-pruning-step-corner",
+      "predicate": "stepNum >= 1 and pillar1Exact0Ulp and pillar2Exact0Ulp",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-graph-pruning-master-safety",
+      "predicate": "allInvariants",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "spherical-cone-naive-strict-prune-and-unbounded-gumbel"
+    }
+  ]
+}

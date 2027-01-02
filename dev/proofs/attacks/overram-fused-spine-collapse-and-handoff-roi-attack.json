@@ -1,0 +1,43 @@
+{
+  "catalog-id": "overram-fused-spine-collapse-and-handoff-roi-attack",
+  "law-family": "SMH-3",
+  "lean-proof": "dev/proofs/lean/ShannonEntropyBpat/OverramFusedSpineCollapseAndHandoffRoiLaw.lean",
+  "quint-spec": "dev/proofs/quint/shannon-entropy-bpat/overram_fused_spine_collapse_and_handoff_roi_spec.qnt",
+  "attacks": [
+    {
+      "id": "SMH3-ATK-1",
+      "name": "In-RAM Fused Compaction Leak",
+      "target": "overram-fused-spine-compact-admissible?",
+      "scenario": "Caller sets fused? = #t, sp-row = B - 1, floor-q16 = 39322 on an In-RAM model (over-ram? = #f).",
+      "expected": "Strictly returns #f so In-RAM models never take the Over-RAM compaction branch."
+    },
+    {
+      "id": "SMH3-ATK-2",
+      "name": "Zero-ULP Exact Pruning Bypass",
+      "target": "overram-fused-spine-compact-admissible? + pre-wired-overram-prefill-compact!",
+      "scenario": "Caller requests zero-ulp-exact (floor-q16 = 65536) on an Over-RAM fused shortlist hop.",
+      "expected": "Strictly fails closed (#f / 0 pruned experts)."
+    },
+    {
+      "id": "SMH3-ATK-3",
+      "name": "Fused Verify-Suffix Over-Pruning",
+      "target": "overram-fused-spine-compact-admissible?",
+      "scenario": "Fused prefill+verify wave with speculative suffix rows after sp-row (sp-row < B - 1).",
+      "expected": "Strictly returns #f so verify suffix rows are never pruned as bulk prefill."
+    },
+    {
+      "id": "SMH3-ATK-4",
+      "name": "Zero-Coverage Row Stage-Cap Spill (nw = 2 Cliff)",
+      "target": "overram-zero-cov-priority-alloc + pre-wired-overram-prefill-compact!",
+      "scenario": "B = 39 chunk with stage-cap = ccap = 16, sp-used = 5, 2 zero-coverage rows (kn = 0) and 15 partial-coverage deficit rows.",
+      "expected": "Allocates (2, 9) so zero-coverage rows get Top-1 inside ccap = 16 (nw = 1) with zero spill past stage-cap."
+    },
+    {
+      "id": "SMH3-ATK-5",
+      "name": "Persistent Handoff ROI Exemption / Steady-State Fallback Masking",
+      "target": "overram-wave-roi-cold?",
+      "scenario": "Steady-state Over-RAM fallback wave (handoff-io? = #f, split-1cb-hit? = #f, cold-tape? = #t) attempts to evade ROI gate.",
+      "expected": "Strictly returns #f so steady-state fallback remains charged; only one-time Wave-0 handoff-io? = #t is isolated."
+    }
+  ]
+}

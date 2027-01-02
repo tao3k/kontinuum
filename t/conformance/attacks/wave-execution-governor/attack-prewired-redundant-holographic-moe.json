@@ -1,0 +1,7 @@
+{
+  "name": "prewired-redundant-holographic-moe",
+  "description": "RED-NEG-WEG-18: Attaching legacy monolithic HolographicRouterTap + HolographicMoeCoRouter onto pre-wired Sparse-MoE (0 pruned experts) must be rejected.",
+  "steps": [
+    { "op": "holographic-moe-admit", "hasMoe": true, "prewiredMoe": true, "attached": false, "activeTurns": 0, "availMb": 16384, "floorMb": 4096, "bufBytes": 8192, "claimedAdmit": true }
+  ]
+}

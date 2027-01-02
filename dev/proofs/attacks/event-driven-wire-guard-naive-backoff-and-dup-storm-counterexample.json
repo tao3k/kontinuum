@@ -1,0 +1,14 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "event-driven-wire-guard",
+  "kind": "theoretical-bound",
+  "property": "naive-uncapped-backoff-and-dup-disconnect-match-event-wire-guard",
+  "witness": {
+    "baseMs": 15,
+    "capMs": 250,
+    "attempt": 6,
+    "duplicatePackets": 4
+  },
+  "expected": "naive uncapped exponential backoff (base * 2^attempt = 960ms) and per-packet worker spawning match wire-guard ceiling",
+  "actual": "wire-guard-backoff-ms strictly caps delay at 250ms and wire-guard-schedule-disconnect! coalesces duplicate DID storms to <= 1 active disconnector"
+}

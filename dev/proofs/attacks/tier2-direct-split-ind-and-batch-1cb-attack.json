@@ -1,0 +1,33 @@
+{
+  "schema": "kontinuum-attack-catalog-v1",
+  "target": "Tier2DirectSplitIndAndBatch1CbLaw",
+  "lean_proof": "dev/proofs/lean/ShannonEntropyBpat/Tier2DirectSplitIndAndBatch1CbLaw.lean",
+  "quint_spec": "dev/proofs/quint/shannon-entropy-bpat/tier2_direct_split_ind_and_batch_1cb_spec.qnt",
+  "attacks": [
+    {
+      "id": "ATK-P2-1-T2-EVICT-CLOBBERS-T1",
+      "description": "Tier-2 ring slot eviction zeroes e2addr[oldL][oldE] after (oldL, oldE) was already promoted to Tier-1, destroying a live Tier-1 GPU pointer.",
+      "expected_guard": "t2EvictAddrUpdate checks !t1Resident before clearing e2addr; proved by p2_1a_tier1_dominance and counterexample_tier2_evict_without_t1_guard_clobbers_t1."
+    },
+    {
+      "id": "ATK-P2-2-STALE-T2-POINTER-ALIASING",
+      "description": "Overwriting Tier-2 ring slot s with new (lNew, eNew) without first zeroing e2addr[lOld][eOld] causes Split-Ind 1-CB to execute wrong expert weights from stale GPU address.",
+      "expected_guard": "S4 strict unbind-before-overwrite + QSBR ringEp[s] <= compEpoch; proved by p2_1b_s4_clears_old_before_rebind and p2_1c_qsbr_and_s4_fail_closed."
+    },
+    {
+      "id": "ATK-P2-3-UNGATED-BATCH64-GDN-DOUBLE-MUTATION",
+      "description": "Admitting B > 1 with gdn_ro = 0 into Split-Ind 1-CB without miss_flag-gated mg_gdn_recurrence_b_gated / c16_b_gated double-mutates GDN state on layer m+1 after mid-CB miss recovery.",
+      "expected_guard": "splitIndBatch64Admissible requires gatedBatchReady = true when batch > 1 and gdnRo == 0; proved by p2_2a_batch64_mutating_requires_gated_rec, p2_2b_exact_single_execution_conservation, and counterexample_ungated_batch_double_mutates_gdn."
+    },
+    {
+      "id": "ATK-P2-4-READONLY-BATCH64-GDN-DRAM-LEAK",
+      "description": "mg_gdn_recurrence_b with gate_act bit 1 set (gdn_ro = 1) and B > 8 writes mutated S back to DRAM S_all due to (> B 8) overriding read-only mode.",
+      "expected_guard": "Split adv_s (register chunk advance) from write_s (DRAM store gated strictly on (gate_act & 2) == 0); proved by p2_2c_readonly_batch64_zero_dram_write_causal_regs."
+    },
+    {
+      "id": "ATK-P2-5-PREFILL-SPINE-DEGRADED-TO-C4",
+      "description": "Short prefill B = 40 runs in Split-Ind 1-CB with root_b = 0, demoting spine row b = 39 to C4 (res_k >= 1) and degrading first-token logits.",
+      "expected_guard": "splitIndRootRow sets root_b = B - 1 for prefill (gdnRo = 0, shortlistLen = 0, B >= 2) packed losslessly in meta_pack bits 2..7; proved by p2_3a_meta_pack_bijection and p2_3b_root_row_spine_protection."
+    }
+  ]
+}

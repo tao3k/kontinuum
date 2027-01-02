@@ -1,0 +1,36 @@
+{
+  "name": "reasoning-evolution-capacity-rebalance-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/reasoning_evolution_capacity_rebalance_safety_spec.qnt",
+  "main": "reasoning_evolution_capacity_rebalance_safety_spec",
+  "sources": [
+    "reasoning/evolution/capacity-rebalance.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = (unsafeObserved or false),",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "frozen-10-quota-and-drop-corner",
+      "predicate": "frozenSlots == 10 and admittedStreams >= 1 and blockedDrops >= 1 and not(tenantOrSovereignLeakObserved) and policySealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-tenant-or-sovereign-spillover",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "cross-tenant-or-sovereign-spillover",
+      "traceFile": "dev/proofs/attacks/reasoning-evolution-capacity-rebalance-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

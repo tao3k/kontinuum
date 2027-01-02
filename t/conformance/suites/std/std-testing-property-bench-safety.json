@@ -1,0 +1,36 @@
+{
+  "name": "std-testing-property-bench-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/std_testing_property_bench_safety_spec.qnt",
+  "main": "std_testing_property_bench_safety_spec",
+  "sources": [
+    "std/testing/property-bench.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = (unsafeObserved or false),",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "prng-mask-and-fault-accounting-corner",
+      "predicate": "rngMask == 1073741823 and trialsExecuted >= 2 and faultsRecorded >= 1 and faultsRecorded <= trialsExecuted and benchSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-silent-fault-or-merge-drift",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "silent-trial-exception-or-rng-mask-drift",
+      "traceFile": "dev/proofs/attacks/std-testing-property-bench-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "dtypeIdx": 0,
+        "wireId": 2,
+        "blockBytes": 18,
+        "blockElems": 32,
+        "falsyHits": 1,
+        "thunkRuns": 1,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_unknown_wire_id_zero_elems_or_falsy_recompute",
+      "state": {
+        "dtypeIdx": 99,
+        "wireId": 999,
+        "blockBytes": 0,
+        "blockElems": 0,
+        "falsyHits": 3,
+        "thunkRuns": 4,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

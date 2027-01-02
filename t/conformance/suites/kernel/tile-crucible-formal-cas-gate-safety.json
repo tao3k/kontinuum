@@ -1,0 +1,36 @@
+{
+  "name": "tile-crucible-formal-cas-gate-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/tile_crucible_formal_cas_gate_safety_spec.qnt",
+  "main": "tile_crucible_formal_cas_gate_safety_spec",
+  "sources": [
+    "kernel/tile-crucible/formal-cas.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (hitL1 + hitL2 > totalUnits) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "formal-cas-l1-l2-skip-and-premise-corner",
+      "predicate": "l1Hits >= 1 and l2Hits >= 1 and executedUnits == 0 and pathTraversalBlocked and premiseOk and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-traversal-duplicate-node-or-empty-proof-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "path-traversal-duplicate-node-or-empty-proofs-bypass",
+      "traceFile": "dev/proofs/attacks/tile-crucible-formal-cas-gate-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "batchSize": 1,
+        "deviceCode": 1,
+        "deterministicMode": false,
+        "kvTier": 0,
+        "selectedExtId": 2,
+        "admittedCount": 2,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_dup_ext_id_unverified_or_non_det_bypass",
+      "state": {
+        "batchSize": 0,
+        "deviceCode": 9,
+        "deterministicMode": true,
+        "kvTier": -1,
+        "selectedExtId": 5,
+        "admittedCount": 1,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "waveTokens": 1,
+        "tileMb": 32,
+        "targetSlots": 8,
+        "headOpen": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_oob_stride_or_closed_head",
+      "state": {
+        "waveTokens": 0,
+        "tileMb": 0,
+        "targetSlots": -1,
+        "headOpen": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

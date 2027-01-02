@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "compiler-abi-c-audit-safety",
+  "description": "Adversarial trace attempting forbidden fast-math or malformed buffer slot admission in C ABI audit",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "fp16TypeCount": 12,
+        "fastmathOrBadSlotAdmitted": false,
+        "cAbiAuditSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_fastmath_or_bad_slot",
+      "state": {
+        "fp16TypeCount": 12,
+        "fastmathOrBadSlotAdmitted": true,
+        "cAbiAuditSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

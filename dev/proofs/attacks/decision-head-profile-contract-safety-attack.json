@@ -1,0 +1,45 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "decision-head-profile-contract-safety",
+  "name": "indivisible-heads-or-infinite-temperature-admit",
+  "depth": 3,
+  "initial": {
+    "setDim": 0,
+    "setHeads": 0,
+    "tempMilli": 1000,
+    "tempFinite": true,
+    "contractViolations": 0
+  },
+  "steps": [
+    {
+      "action": "derive_valid_option_set_profile",
+      "state": {
+        "setDim": 128,
+        "setHeads": 8,
+        "tempMilli": 1000,
+        "tempFinite": true,
+        "contractViolations": 0
+      }
+    },
+    {
+      "action": "attempt_indivisible_set_dim_130_heads_8",
+      "state": {
+        "setDim": 130,
+        "setHeads": 8,
+        "tempMilli": 1000,
+        "tempFinite": true,
+        "contractViolations": 1
+      }
+    },
+    {
+      "action": "buggy_admit_nonfinite_temperature",
+      "state": {
+        "setDim": 130,
+        "setHeads": 8,
+        "tempMilli": 0,
+        "tempFinite": false,
+        "contractViolations": 2
+      }
+    }
+  ]
+}

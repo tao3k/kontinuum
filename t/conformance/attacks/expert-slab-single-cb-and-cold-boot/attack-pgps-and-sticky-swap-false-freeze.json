@@ -1,0 +1,24 @@
+{
+  "expectRejected": true,
+  "states": [
+    {
+      "action": "rejectFalseFreezeUnderPgps",
+      "availMb": 14800,
+      "swapoutPs": 0,
+      "pgps": 240,
+      "pressure": 0,
+      "claimedPrefetchOk": false
+    },
+    {
+      "action": "rejectFalseClampUnderStickySwap",
+      "um2aFloorMb": 4901,
+      "fullMb": 14400,
+      "availMb": 14800,
+      "swapoutPs": 0,
+      "stickySwapMb": 12047,
+      "pressure": 0,
+      "marginMb": 4096,
+      "claimedBudgetMb": 4901
+    }
+  ]
+}

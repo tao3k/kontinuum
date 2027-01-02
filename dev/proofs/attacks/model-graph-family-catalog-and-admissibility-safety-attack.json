@@ -1,0 +1,38 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "model-graph-family-catalog-and-admissibility-safety",
+  "name": "empty-arch-ghost-reg-or-inadmissible-proto-bypass",
+  "depth": 2,
+  "initial": {
+    "archIdLen": 6,
+    "registeredCount": 0,
+    "scopedDepth": 0,
+    "protoAdmissible": true,
+    "overrideActive": false,
+    "unsafeObserved": false
+  },
+  "steps": [
+    {
+      "action": "registerValidFamily",
+      "state": {
+        "archIdLen": 6,
+        "registeredCount": 1,
+        "scopedDepth": 0,
+        "protoAdmissible": true,
+        "overrideActive": false,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "buggy_empty_arch_or_inadmissible_proto",
+      "state": {
+        "archIdLen": 0,
+        "registeredCount": 2,
+        "scopedDepth": 0,
+        "protoAdmissible": false,
+        "overrideActive": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

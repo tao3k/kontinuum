@@ -1,0 +1,36 @@
+{
+  "name": "epistemic-collapse-continuum-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/epistemic_collapse_continuum_safety_spec.qnt",
+  "main": "epistemic_collapse_continuum_safety_spec",
+  "sources": [
+    "std/algorithms/epistemic-collapse-continuum-policy.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (r > 105) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "shannon-dpi-waterfill-and-silent-zero-gate-corner",
+      "predicate": "riskLcbMnats >= 120 and logZDriftMnats <= 20 and netDensity >= 150 and waterfillAdmitted and activeSlots <= 8 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-slot-stuffing-fano-truncation-or-logz-drift-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "zero-gain-slot-stuffing-fano-truncation-or-logz-drift-bypass",
+      "traceFile": "dev/proofs/attacks/epistemic-collapse-continuum-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

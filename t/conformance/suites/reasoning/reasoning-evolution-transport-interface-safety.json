@@ -1,0 +1,36 @@
+{
+  "name": "reasoning-evolution-transport-interface-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/reasoning_evolution_transport_interface_safety_spec.qnt",
+  "main": "reasoning_evolution_transport_interface_safety_spec",
+  "sources": [
+    "reasoning/evolution/transport-interface.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (sid < 0 or blk < 0 or off < 0 or len < 0 or blen < 0 or off > blen or len > blen - off) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "raw-slab-and-span-corner",
+      "predicate": "streamId == 3 and blockIdx == 7 and spanOff == 16 and spanLen == 48 and bufLen == 64 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-bad-slab-or-span-oob",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "bad-slab-or-span-oob",
+      "traceFile": "dev/proofs/attacks/reasoning-evolution-transport-interface-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

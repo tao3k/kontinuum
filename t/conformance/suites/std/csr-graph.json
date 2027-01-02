@@ -1,0 +1,37 @@
+{
+  "name": "csr-graph",
+  "extends": [
+    "native-gxtest",
+    "dom-alg",
+    "dom-bound",
+    "counterexample-replay"
+  ],
+  "spec": "dev/proofs/quint/speculative-coexec-dfa-sampling/speculative_coexec_dfa_sampling.qnt",
+  "main": "speculative_coexec_dfa_sampling",
+  "sources": [
+    "std/algorithms/csr-graph.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/algorithms/csr-graph-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "speculative-dfa-step-corner",
+      "predicate": "specStep >= 1",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "speculative-dfa-master-safety",
+      "predicate": "invAll",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "csr-graph-naive-cyclic-topo-and-forward-parent"
+    }
+  ]
+}

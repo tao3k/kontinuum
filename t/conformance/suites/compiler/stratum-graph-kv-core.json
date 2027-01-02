@@ -1,0 +1,36 @@
+{
+  "name": "stratum-graph-kv-core",
+  "extends": [
+    "native-gxtest",
+    "dom-alg",
+    "counterexample-replay"
+  ],
+  "spec": "dev/proofs/quint/c4-graph-kv-cache/c4_graph_kv_cache.qnt",
+  "main": "c4_graph_kv_cache",
+  "sources": [
+    "compiler/stratum-graph-kv/core.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Compiler/stratum-graph-kv-core-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "stratum-graph-kv-core-rebase-corner",
+      "predicate": "rebaseCount >= 1 and invC4SuffixPrefixStable and invEpochRebaseZeroLeak",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "stratum-graph-kv-core-master-safety",
+      "predicate": "invAll",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "stratum-graph-kv-core-naive-single-hop-rebase-and-spine-evict"
+    }
+  ]
+}

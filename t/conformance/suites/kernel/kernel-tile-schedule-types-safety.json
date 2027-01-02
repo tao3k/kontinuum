@@ -1,0 +1,36 @@
+{
+  "name": "kernel-tile-schedule-types-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/kernel_tile_schedule_types_safety_spec.qnt",
+  "main": "kernel_tile_schedule_types_safety_spec",
+  "sources": [
+    "kernel/tile-schedule/types.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (not(acy) or tc <= 0 or (leg and (viol > 0 or not(bok) or pol == 0))) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "acyclic-wave-index-corner",
+      "predicate": "waveCount == 4 and taskCount == 6 and uniqueTasks == 6 and srcWave == 1 and dstWave == 3 and acyclicFlag and budgetOk and violationCount == 0 and legalFlag and cutPolicyCode == 1 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-cycle-or-bad-legal",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "cycle-or-bad-legal",
+      "traceFile": "dev/proofs/attacks/kernel-tile-schedule-types-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

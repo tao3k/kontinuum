@@ -1,0 +1,36 @@
+{
+  "name": "csrc-ffi-syntax-wall-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/csrc_ffi_syntax_wall_safety_spec.qnt",
+  "main": "csrc_ffi_syntax_wall_safety_spec",
+  "sources": [
+    "csrc/ffi-syntax.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "cap-37-and-header-corner",
+      "predicate": "hardwareFfiCap == 37 and not(headerInjectOrCapBreachObserved) and ffiSyntaxSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-header-inject-or-cap-breach",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "header-inject-or-cap-breach",
+      "traceFile": "dev/proofs/attacks/csrc-ffi-syntax-wall-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

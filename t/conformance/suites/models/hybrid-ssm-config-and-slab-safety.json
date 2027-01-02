@@ -1,0 +1,36 @@
+{
+  "name": "hybrid-ssm-config-and-slab-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/hybrid_ssm_config_and_slab_safety_spec.qnt",
+  "main": "hybrid_ssm_config_and_slab_safety_spec",
+  "sources": [
+    "models/hybrid-ssm/objects.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeAlloc' = if (rejectedCalls < 0) true else unsafeAlloc,",
+    "mutant": "unsafeAlloc' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "aligned-hybrid-slab-and-reject-corner",
+      "predicate": "validConfigs >= 2 and rejectedCalls >= 2 and slabBytes > 0 and slabBytes % 64 == 0",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-unaligned-or-unknown-dtype-slab",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "unknown-dtype-or-negative-conv-underalloc",
+      "traceFile": "dev/proofs/attacks/hybrid-ssm-config-and-slab-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

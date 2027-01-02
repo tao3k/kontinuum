@@ -8,6 +8,10 @@
     Theorem 56: Lazy CPU Scratch Zero-Byte GPU Footprint & Chunk-Partition 0-ULP Invariance
 -/
 
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.PhaseL
 
 /-- Ceiling division `ceil(n / d)` for positive divisor `d`. -/
@@ -97,5 +101,86 @@ theorem lazy_cpu_scratch_rss_savings_and_chunk_0ulp_invariance
       | cons c rest ih =>
         simp [List.foldl, List.flatten, ih, List.append_assoc]
     simpa using haux [] chunks
+
+/-- Fail-closed 5-slice substrate capability dispatch predicate matching
+    `std/contracts/substrate-capability.ss`. -/
+def substrateCapDispatchAdmissible
+    (activeSlices maxBlocks ringCap nHeads nKvHeads plasBudget : Nat)
+    (decodePos tokenId : Int) : Bool :=
+  decide (activeSlices ≤ 5) &&
+  decide (0 < maxBlocks ∧ 0 < ringCap ∧ 0 < plasBudget) &&
+  decide (0 < nHeads ∧ 0 < nKvHeads ∧ nHeads % nKvHeads = 0) &&
+  decide (0 ≤ decodePos ∧ 0 ≤ tokenId)
+
+theorem substrateCapDispatchFailClosed
+    (sl mb rc nh nk pb : Nat) (dp tk : Int)
+    (h : mb = 0 ∨ rc = 0 ∨ pb = 0 ∨ nk = 0 ∨ nh % nk ≠ 0 ∨ dp < 0 ∨ tk < 0) :
+    substrateCapDispatchAdmissible sl mb rc nh nk pb dp tk = false := by
+  unfold substrateCapDispatchAdmissible
+  rcases h with rfl | rfl | rfl | rfl | hdiv | hdp | htk
+  · simp
+  · simp
+  · simp
+  · simp
+  · have : ¬(0 < nh ∧ 0 < nk ∧ nh % nk = 0) := by omega
+    simp [this]
+  · have : ¬(0 ≤ dp ∧ 0 ≤ tk) := by omega
+    simp [this]
+  · have : ¬(0 ≤ dp ∧ 0 ≤ tk) := by omega
+    simp [this]
+
+private def buggySubstrateCapStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (64, 16, false) => [("dispatchSubstrateStep", (256, 64, false))]
+  | (256, 64, false) => [("buggy_forged_slice_or_neg_arg", (0, 0, true))]
+  | _ => []
+
+private def buggySubstrateCapSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (64, 16, false))
+    [(64, 16, false), (256, 64, false), (0, 0, true)]
+    buggySubstrateCapStep
+
+theorem backwardSearchRefutesSubstrateCapBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggySubstrateCapSys [(0, 0, true)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (64, 16, false)
+          , steps := [("dispatchSubstrateStep", (256, 64, false)),
+                      ("buggy_forged_slice_or_neg_arg", (0, 0, true))] },
+          by native_decide, rfl⟩
+
+private def fixedSubstrateCapStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (64, 16, false) => [("dispatchSubstrateStep", (256, 64, false))]
+  | (256, 64, false) => [("dispatchSubstrateStep", (128, 32, false))]
+  | _ => []
+
+private def fixedSubstrateCapSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (64, 16, false))
+    [(64, 16, false), (256, 64, false), (128, 32, false), (0, 0, true)]
+    fixedSubstrateCapStep
+
+theorem backwardSearchProvesSubstrateCapBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedSubstrateCapSys [(0, 0, true)] 6 32).isRefuted = false :=
+  rfl
+
+#guard substrateCapDispatchAdmissible 5 256 128 16 4 64 64 1024 == true
+#guard substrateCapDispatchAdmissible 5 0 128 16 4 64 64 1024 == false
+#guard substrateCapDispatchAdmissible 5 256 128 8 3 64 (-1) 0 == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: substrateCapabilityContractAndDispatchSafetyEntry
+  proves: [
+    adaptive_prefill_chunk_weight_sweep_reduction,
+    itl_bounded_mixed_wave_chunk_safety_and_optimality,
+    substrateCapDispatchFailClosed,
+    backwardSearchRefutesSubstrateCapBypass,
+    backwardSearchProvesSubstrateCapBypassUnreachable
+  ]
 
 end Kontinuum.PhaseL

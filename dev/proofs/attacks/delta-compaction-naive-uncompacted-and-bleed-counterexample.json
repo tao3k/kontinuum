@@ -1,0 +1,15 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "epistemic-delta-compaction-focal",
+  "kind": "optimization-refinement",
+  "property": "naive-uncompacted-chain-and-base-rewrite-preserve-law-compaction-safety",
+  "leanTheorem": "Kontinuum.InferenceContextSystem.Law19CompactionFocal.delta_compaction_naive_uncompacted_and_bleed_refuted",
+  "witness": {
+    "chainDepthBefore": 8,
+    "compactedDepth": 1,
+    "mutatedBaseBytes": 4096,
+    "revivedZombies": 2,
+    "summaryLossBytes": 128,
+    "survivingLiveFacts": 12
+  }
+}

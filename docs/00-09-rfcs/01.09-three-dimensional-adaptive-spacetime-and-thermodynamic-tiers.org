@@ -1,0 +1,115 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 01.09 RFC-0009: Three-Dimensional Adaptive Spacetime & Five-Tier Shannon Thermodynamic Hierarchy
+#+PROPERTY: header-args :eval never-export
+#+startup: overview
+#+PROPERTY: ARTIFACT_CLASS rfc
+
+* 01.09 RFC-0009: Three-Dimensional Adaptive Spacetime & Five-Tier Shannon Thermodynamic Hierarchy :rfc:sdd:
+:PROPERTIES:
+:ID: kont-rfc-0009
+:CUSTOM_ID: jd-01-09
+:JD_AREA: 00-09
+:JD_ID: 01.09
+:CONTRACT_REF: kontinuum.rfc.v1
+:ARTIFACT_KIND: rfc
+:PROPERTY_SCHEMA: kontinuum.sdd.rfc.v1
+:SDD_KIND: capability
+:SDD_STATUS: review
+:SDD_VIEWPOINT: memory
+:SDD_PARENT: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+:SYSML_PACKAGE: KontinuumBeyondTransformerEdvm
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/BeyondTransformerEdvm/ThreeDimSpacetimeAndThermodynamicTiers.lean
+:QUINT_SPEC: dev/proofs/quint/beyond_transformer_edvm_spec.qnt
+:END:
+
+:RELATIONS:
+- UPSTREAM_INDEX :: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+- PEER_PLASTICITY_RFC :: [[id:kont-rfc-0008][01.08 RFC-0008 Quaternary State Semigroup & ACID Snapshot-Isolated Test-Time Plasticity]]
+- PEER_CLOSURE_RFC :: [[id:kont-rfc-0018][01.18 RFC-0018 3D Adaptive Compute Spacetime & 5-Tier Shannon Thermodynamic Hierarchy]]
+- PEER_MIMO_RFC :: [[id:kont-rfc-0005][01.05 RFC-0005 Four-Dimensional MIMO Megakernel & Quotient Rate-Distortion Axioms]]
+- PEER_DFLASH_RFC :: [[id:kont-rfc-0007][01.07 RFC-0007 Post-100 tok/s Sparse-MoE Speculative Collapse, Sub-2ms DFlash & M-Cone Unification]]
+- EMMU_DECISION :: [[file:../50-59-decisions/53.01-epistemic-mmu-packstore-and-residency-strata-decisions.org::#jd-53-01-10][53.01.10 EMMU Ontology & Four-Tier Residency Decisions]]
+- LEAN_COORD_THEOREM :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/ThreeDimSpacetimeAndThermodynamicTiers.lean::gdn_ro_mode_preserves_causal_coordinates][gdn_ro_mode_preserves_causal_coordinates]]
+- LEAN_LENDING_THEOREM :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/ThreeDimSpacetimeAndThermodynamicTiers.lean::compound_s1_s3_memory_lending_expands_s2_hot_experts][compound_s1_s3_memory_lending_expands_s2_hot_experts]]
+:END:
+
+Calibrates Dimensions II and III of Kontinuum's Beyond-Transformer *Epistemic Dynamical Virtual Machine (EDVM)*: replacing 1D token-by-token fixed-depth autoregression with a *3D Adaptive Spacetime Tensor* ($D_{\text{depth}} \times T_{\text{block}} \times B_{\text{cone}}$) coupled to a *5-Tier Shannon Thermodynamic Memory Hierarchy* (`L0` Morphism TLB + `S0` Recurrent Core + `S1` Zero-VRAM Engram + `S2` Fisher/Zipf MoE Hot-Core + `S3` $O(1)$ `EMUU-KV`).
+
+** 01.09.10 Core Thesis: Escaping Fixed-Depth 1D Autoregression and Linear KV-vs-MoE Cannibalization
+:PROPERTIES:
+:CUSTOM_ID: jd-01-09-10
+:END:
+
+#+begin_invariant
+On-chip continuous latent recurrence MUST execute intermediate iterations strictly in read-only causal state mode (=gdnRoMode = 1=) so =kvPos = gdnSteps = ropePos= holds across arbitrary loop depth $K^* \ge 1$; discrete bimodal saddles MUST branch spatially via =SRFI-226= =M-Cone= dark MMA rows rather than 1D latent averaging; and =L0= Morphism TLB hits MUST be fenced by the active =plasticityEpoch= while =S1= Zero-VRAM Engram and =S3= $O(1)$ =EMUU-KV= lend reclaimed UMA bytes directly to =S2= MoE Hot-Core slots.
+#+end_invariant
+
+Conventional Transformer engines expend identical full-network HBM weight reads on deterministic punctuation (`}` / `\n`) and undecidable mathematical branch points alike, while letting $O(N)$ KV growth and VRAM-resident embedding tables (`Engram`) cannibalize hot MoE expert residency. Naive Beyond-Transformer latent-loop proposals (=Coconut= / =Huginn=-style looped recurrence) and unfenced semantic caches introduce three structural defects caught by formal refutation:
+
+1. *Causal Coordinate Drift (=EDVM-F2a=)*: Running $K > 1$ continuous latent recurrence iterations at token index $t$ while updating `GDN` / `Short-Conv1D` state in-place (`gdnRoMode = 0`) advances recurrent decay $\alpha_t^K$ by $K$ steps while RoPE and KV advance by $1$, breaking `gdnSteps == ropePos`.
+2. *Bimodal Saddle Mode-Averaging (=EDVM-F2b=)*: Routing high-entropy tokens solely by scalar entropy $H > H_{\text{collapse}}$ sends discrete bimodal saddles (`z_1 - z_2 < delta_saddle`, `top2Mass >= mu_bimodal`) into a 1D continuous latent loop that averages two incompatible discrete hypotheses into an OOD midpoint.
+3. *Stale Pre-Plasticity L0 Short-Circuiting (=EDVM-F3=)*: Serving ~250 ns `L0` Morphism TLB entries without fencing on the tenant's committed TTT `plasticityEpoch` returns pre-adaptation outputs after fast-weight consolidation.
+
+** 01.09.20 Coordinate-Pinned 3D Spacetime, Three-Regime Diagram & Compound Memory Lending
+:PROPERTIES:
+:CUSTOM_ID: jd-01-09-20
+:END:
+
+*** 2.1 High-Leverage Calibration 2a: Coordinate-Pinned =gdnRoMode = 1= Latent Depth & VCV Bound
+
+When continuous latent recurrence runs $K^* \ge 1$ on-chip iterations in SLC/UB before emitting one discrete token, iterations $1 \dots K^* - 1$ read causal `GDN` / `Short-Conv1D` state strictly in `gdnRoMode = 1` (writing deltas only to ephemeral SRAM registers) and commit exactly $+1$ causal state transition at exit $m = K^*$:
+- Preserves exact causal coordinate lockstep $\text{kvPos}' = \text{gdnSteps}' = \text{ropePos}' = t + 1$ for all $K^* \ge 1$ ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/ThreeDimSpacetimeAndThermodynamicTiers.lean::gdn_ro_mode_preserves_causal_coordinates][gdn_ro_mode_preserves_causal_coordinates]]), whereas `gdnRoMode = 0` is constructively refuted in [[file:../../dev/proofs/lean/BeyondTransformerEdvm/ThreeDimSpacetimeAndThermodynamicTiers.lean::inplace_latent_loop_desynchronizes_gdn_rope_refuted][inplace_latent_loop_desynchronizes_gdn_rope_refuted]].
+- Enforcing positive VCV entropy drop $H_{m-1} - H_m \ge \nu_{\min} > 0$ per admitted latent iteration strictly bounds loop depth by $K^* \le \lfloor (H_0 - H_{\text{target}}) / \nu_{\min} \rfloor$ ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/ThreeDimSpacetimeAndThermodynamicTiers.lean::vcv_lyapunov_latent_loop_step_bound][vcv_lyapunov_latent_loop_step_bound]]).
+
+*** 2.2 High-Leverage Calibration 2b: Three-Regime Entropy-Margin Diagram & Zero-Weight Dark-Slot =M-Cone=
+
+Using the zero-extra-pass Split-K Top-2 Merge scalars $(H, m_{12}, M_{\text{top2}})$, `classifySpacetimeRegime` partitions execution across three orthogonal spacetime axes ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/ThreeDimSpacetimeAndThermodynamicTiers.lean::spacetime_regime_diagram_sound][spacetime_regime_diagram_sound]]):
+1. *Collapsed Regime ($H \le H_{\text{collapse}}$)* $\to$ `DFlash` Non-Causal Block Diffusion ($T_{\text{block}} \in [16, 32]$ parallel tokens in one verification wave at quotient entropy $H(Y/{\sim})$).
+2. *Discrete Bimodal Saddle ($H > H_{\text{collapse}} \land m_{12} < \delta_{\text{saddle}} \land M_{\text{top2}} \ge \mu_{\text{bimodal}}$)* $\to$ `SRFI-226` `M-Cone` spatial branching along $B_{\text{cone}}$. Packing `spawnedCones <= tileRows - activeRows` into dark MMA tile rows moves **0 extra dense weight DRAM bytes** ($\lceil (\text{activeRows} + \text{spawnedCones}) / \text{tileRows} \rceil W = W$, [[file:../../dev/proofs/lean/BeyondTransformerEdvm/ThreeDimSpacetimeAndThermodynamicTiers.lean::dark_slot_mcone_zero_extra_weight_bytes][dark_slot_mcone_zero_extra_weight_bytes]]), refuting naive entropy-only routing ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/ThreeDimSpacetimeAndThermodynamicTiers.lean::naive_entropy_only_router_mishandles_bimodal_saddle_refuted][naive_entropy_only_router_mishandles_bimodal_saddle_refuted]]).
+3. *Diffuse High-Entropy Cloud ($H > H_{\text{collapse}} \land M_{\text{top2}} < \mu_{\text{bimodal}}$)* $\to$ On-chip `gdnRoMode = 1` continuous latent depth loop along $D_{\text{depth}}$.
+
+*** 2.3 High-Leverage Calibration 3: Plasticity-Fenced =L0= & Compound =S1 + S3 -> S2= Lending Dominance
+
+1. *Plasticity-Epoch-Fenced `L0` Morphism TLB*: Binding every ~250 ns `0`-GPU `L0` entry to `(specDigest, plasticityEpoch, completenessWitness, intentClosed)` guarantees stale pre-plasticity entries never fire after TTT consolidation ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/ThreeDimSpacetimeAndThermodynamicTiers.lean::plasticity_fenced_l0_never_serves_stale_ttt_epoch][plasticity_fenced_l0_never_serves_stale_ttt_epoch]], refuting unfenced `L0` in [[file:../../dev/proofs/lean/BeyondTransformerEdvm/ThreeDimSpacetimeAndThermodynamicTiers.lean::unfenced_l0_tlb_serves_stale_plasticity_refuted][unfenced_l0_tlb_serves_stale_plasticity_refuted]]).
+2. *Parametric `S1 + S3 -> S2` Memory-Lending Theorem (Zero Hardcoded RAM Constants)*: Offloading static $N$-gram knowledge to `S1` Zero-VRAM `Engram/PLE` (`0` GPU bytes via N:M Actor wake-pipe overlap) and bounding causal working memory in `S3` `EMUU-KV` ($C_{\text{emuu}}$ independent of sequence length $N$) lends $M_{\text{Engram}} + (\alpha N - C_{\text{emuu}})$ directly into `S2` MoE Hot-Core expert slots:
+   $$C_{\text{Hot}}^{\text{legacy}}(N) = \left\lfloor \frac{M_{\text{UMA}} - M_{\text{Spine}} - M_{\text{Engram}} - \alpha N}{B_{\text{exp}}} \right\rfloor < \left\lfloor \frac{M_{\text{UMA}} - M_{\text{Spine}} - C_{\text{emuu}}}{B_{\text{exp}}} \right\rfloor = C_{\text{Hot}}^{\text{EDVM}}$$
+   As context grows ($N_1 \le N_2$), legacy hot MoE capacity monotonically degrades ($C_{\text{Hot}}^{\text{legacy}}(N_2) \le C_{\text{Hot}}^{\text{legacy}}(N_1)$), whereas $C_{\text{Hot}}^{\text{EDVM}}$ remains strictly context-length invariant ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/ThreeDimSpacetimeAndThermodynamicTiers.lean::compound_s1_s3_memory_lending_expands_s2_hot_experts][compound_s1_s3_memory_lending_expands_s2_hot_experts]]).
+
+** 01.09.30 Requirements & Scenarios
+:PROPERTIES:
+:CUSTOM_ID: jd-01-09-30
+:END:
+
+*** Requirement: Coordinate-Pinned On-Chip Latent Loop and Three-Regime Spacetime Dispatch
+:PROPERTIES:
+:ID: kont-rfc-0009-req-1
+:END:
+
+The runtime wavefront scheduler SHALL classify each step via `(entropy, margin12, top2Mass)` into `DFlash` block diffusion, dark-slot `M-Cone` spatial branching, or VCV-bounded `gdnRoMode = 1` continuous latent recurrence while preserving `kvPos = gdnSteps = ropePos`.
+
+**** Scenario: Multi-Iteration Latent Recurrence and Bimodal Saddle Dispatch Without Coordinate Drift
+- WHEN a diffuse reasoning step executes $K^* = 4$ on-chip latent iterations followed by a discrete bimodal saddle ($m_{12} < \delta_{\text{saddle}}, M_{\text{top2}} \ge \mu_{\text{bimodal}}$) inside an under-filled hardware MMA tile
+- THEN `gdnRoMode = 1` SHALL preserve `kvPos = gdnSteps = ropePos` upon exit and the bimodal saddle SHALL branch into dark MMA rows with `0` extra dense weight DRAM reads.
+
+*** Requirement: Plasticity-Epoch-Fenced L0 Short-Circuit and Context-Invariant S2 Hot-Core Residency
+:PROPERTIES:
+:ID: kont-rfc-0009-req-2
+:END:
+
+`L0` Morphism TLB lookups SHALL verify `queryPlasticityEpoch == entryPlasticityEpoch`, and `S1` Zero-VRAM Engram plus `S3` bounded `EMUU-KV` residency SHALL preserve context-length-invariant `S2` MoE Hot-Core slot capacity.
+
+**** Scenario: Rejecting Stale L0 Entries After TTT Consolidation Under Long-Context Load
+- WHEN a tenant consolidates `plasticityEpoch` from `1` to `2` while sequence context expands from $N_1$ to $N_2 \gg N_1$
+- THEN `L0` lookup against an epoch-`1` entry SHALL miss fail-closed (`staleL0Faults = 0`) and `S2` hot MoE expert slot count SHALL remain strictly constant and strictly above the linear-KV baseline.
+
+** 01.09.40 Formal Verification & Adversarial Falsification Closure
+:PROPERTIES:
+:CUSTOM_ID: jd-01-09-40
+:END:
+
+- *Lean 4 Mechanized Proofs & Constructive Refutations* ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/ThreeDimSpacetimeAndThermodynamicTiers.lean][ThreeDimSpacetimeAndThermodynamicTiers.lean]] & [[file:../../dev/proofs/lean/BeyondTransformerEdvmSafety.lean][BeyondTransformerEdvmSafety.lean]], `0 sorry`, `0` custom axioms, `-DwarningAsError=true`): proves `gdn_ro_mode_preserves_causal_coordinates`, `vcv_lyapunov_latent_loop_step_bound`, `spacetime_regime_diagram_sound`, `dark_slot_mcone_zero_extra_weight_bytes`, `plasticity_fenced_l0_never_serves_stale_ttt_epoch`, `compound_s1_s3_memory_lending_expands_s2_hot_experts`, and constructive disproofs `inplace_latent_loop_desynchronizes_gdn_rope_refuted` (`EDVM-F2a`), `naive_entropy_only_router_mishandles_bimodal_saddle_refuted` (`EDVM-F2b`), and `unfenced_l0_tlb_serves_stale_plasticity_refuted` (`EDVM-F3`).
+- *POO-Unified Quint Temporal Model & Red-Team Mutants* ([[file:../../dev/proofs/lean/QuintProjection/BeyondTransformerEdvmSpec.lean][BeyondTransformerEdvmSpec.lean]] -> [[file:../../dev/proofs/quint/beyond_transformer_edvm_spec.qnt][beyond_transformer_edvm_spec.qnt]]): verifies `invSpacetimeAndThermodynamicTiers` and kills oracle-preserving mutants `neg_latent_loop_mutates_causal_gdn_coord` and `neg_unfenced_l0_serves_stale_plasticity`.

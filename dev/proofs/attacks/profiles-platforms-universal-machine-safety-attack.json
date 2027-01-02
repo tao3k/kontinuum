@@ -1,0 +1,25 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "archCount": 5,
+        "opCount": 4,
+        "coreSramBytes": 32768,
+        "forcedReady": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_drop_canonical_arch_and_sram",
+      "state": {
+        "archCount": 2,
+        "opCount": 0,
+        "coreSramBytes": 0,
+        "forcedReady": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

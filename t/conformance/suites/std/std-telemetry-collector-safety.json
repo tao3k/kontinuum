@@ -1,0 +1,36 @@
+{
+  "name": "std-telemetry-collector-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/std_telemetry_collector_safety_spec.qnt",
+  "main": "std_telemetry_collector_safety_spec",
+  "sources": [
+    "std/telemetry/collector.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (capacity <= 0 or usedSlots > capacity or valIn < 0 or slotCount > u60Max or slotSum > u60Max) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "u60-sat-and-prom-corner",
+      "predicate": "capacity == 4 and usedSlots == 2 and slotCount >= 1 and slotSum == 1000000 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-u60-wrap-or-bad-init",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "u60-wrap-or-bad-init",
+      "traceFile": "dev/proofs/attacks/std-telemetry-collector-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

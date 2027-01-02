@@ -29,6 +29,7 @@ module speculative_tree_budget {
   }
   pure val first = need(left,4)
   pure val balanced = cover(3)
+  pure def cutRows(near:int,far:int): Set[Path] = need(left,near).union(need(right,far))
   run treeSourceOrderTest = assert(and {
     hits(history)==[[1,0,0],[1,2,3]], byLead(hits(history))==[[1,0,0]],
     first.size()==4,balanced.size()==4,

@@ -1,0 +1,36 @@
+{
+  "name": "runtime-continuation-control-sync-governor-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/runtime_continuation_control_sync_governor_safety_spec.qnt",
+  "main": "runtime_continuation_control_sync_governor_safety_spec",
+  "sources": [
+    "runtime/continuation/control-sync-governor.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = (unsafeObserved or false),",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "cas-epoch-max-cow-bounded-and-zero-mutex-corner",
+      "predicate": "epochMax >= 3 and cowEntries >= 2 and cowEntries <= cowCap and rawMutexCount == 0 and contractSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-cow-overflow-or-raw-mutex",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "cow-overflow-or-raw-mutex-bypass",
+      "traceFile": "dev/proofs/attacks/runtime-continuation-control-sync-governor-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

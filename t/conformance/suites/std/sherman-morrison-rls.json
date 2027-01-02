@@ -1,0 +1,37 @@
+{
+  "name": "sherman-morrison-rls",
+  "extends": [
+    "native-gxtest",
+    "dom-alg",
+    "dom-conv",
+    "counterexample-replay"
+  ],
+  "spec": "dev/proofs/quint/nonlinear_causal_coupling_spec.qnt",
+  "main": "nonlinear_causal_coupling_spec",
+  "sources": [
+    "std/algorithms/sherman-morrison-rls.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/algorithms/sherman-morrison-rls-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "nonlinear-coupling-collapse-and-discovery-corner",
+      "predicate": "xorJointProbesUsed >= 2 and knownPhysics >= 4",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "nonlinear-coupling-master-safety",
+      "predicate": "allInvariants",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "sherman-morrison-naive-unclamped-and-asymmetric-cov"
+    }
+  ]
+}

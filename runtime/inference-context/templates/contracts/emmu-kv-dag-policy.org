@@ -1,0 +1,43 @@
+:PROPERTIES:
+:ID: kontinuum-emmu-kv-dag-policy-root
+:CONTRACT_ID: context.org.v1
+:CONTRACT_REVISION: 1
+:END:
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+#+title: Kontinuum Multi-Document EMUU-KV OrgContextLayer DAG Policy Contract
+#+language: en
+
+* Multi-Document EMUU-KV DAG Policy Contract
+:PROPERTIES:
+:ID: contract-inference-emmu-kv-dag-doc
+:CONTRACT_ID: contract.inference.emmu-kv.dag.v1
+:CONTRACT_SCOPE: document
+:END:
+
+#+begin_src scheme :org-contract
+(assert-org-element "emmu-kv.dag.require-verify-track" error
+  (bindings
+   (bind file-properties (org-elements property-drawer (child-of scope))))
+  (org-elements node-property (child-of file-properties)
+                (property key "EMUU_VERIFY_TRACK"))
+  (expect exactly 1)
+  (message "Every OrgContextLayer document in an EMUU-KV DAG must declare root :EMUU_VERIFY_TRACK:")
+  (fix "Add :EMUU_VERIFY_TRACK: strict-bit-zero-ulp to the root :PROPERTIES: drawer"))
+
+(assert-org-element "emmu-kv.dag.require-at-least-one-stratum-section" error
+  (bindings)
+  (org-elements node-property (descendant-of scope)
+                (property key "EMUU_STRATUM"))
+  (expect at-least 1)
+  (message "Every OrgContextLayer document in an EMUU-KV DAG must declare at least one :EMUU_STRATUM: section")
+  (fix "Annotate at least one top-level headline with :EMUU_STRATUM: 0, 1, or 2"))
+
+(assert-org-element "emmu-kv.dag.advise-discourse-notes" warning
+  (bindings)
+  (org-elements headline (descendant-of scope)
+                (property title "Discourse Notes"))
+  (expect at-least 1)
+  (message "Advisory: consider adding '* Discourse Notes' for open-ended divergent prose")
+  (fix "Optionally add a '* Discourse Notes' section without restricting prose"))
+#+end_src

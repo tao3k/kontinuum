@@ -1,0 +1,4 @@
+{
+  "max-tail-jitter-ratio": 1.25,
+  "target-tail-jitter-ratio": 1.1
+}

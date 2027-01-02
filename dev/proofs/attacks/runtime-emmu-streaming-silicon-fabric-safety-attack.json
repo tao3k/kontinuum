@@ -1,0 +1,29 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "runtime-emmu-streaming-silicon-fabric-safety",
+  "description": "Adversarial attack trace attempting parked-session cap overflow or cursor monotonicity violation.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "maxSessionsCap": 64,
+        "parkedCount": 0,
+        "parkOverflowOrCursorDriftObserved": false,
+        "fabricSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_park_overflow_or_cursor_drift",
+      "state": {
+        "maxSessionsCap": 64,
+        "parkedCount": 65,
+        "parkOverflowOrCursorDriftObserved": true,
+        "fabricSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

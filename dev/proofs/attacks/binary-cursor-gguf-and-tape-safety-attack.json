@@ -1,0 +1,41 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "binary-cursor-gguf-and-tape-safety",
+  "name": "oob-gpu-tape-or-silent-arg-truncation-bypass",
+  "depth": 3,
+  "initial": {
+    "tapeRecords": 4,
+    "packedCount": 0,
+    "ggufScanned": 0,
+    "unsafeWrite": false
+  },
+  "steps": [
+    {
+      "action": "packValidRecord",
+      "state": {
+        "tapeRecords": 4,
+        "packedCount": 1,
+        "ggufScanned": 0,
+        "unsafeWrite": false
+      }
+    },
+    {
+      "action": "scanValidGguf",
+      "state": {
+        "tapeRecords": 4,
+        "packedCount": 1,
+        "ggufScanned": 1,
+        "unsafeWrite": false
+      }
+    },
+    {
+      "action": "buggy_oob_tape_write_and_silent_buffer_truncation",
+      "state": {
+        "tapeRecords": 4,
+        "packedCount": 2,
+        "ggufScanned": 1,
+        "unsafeWrite": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "platform-catalog-port-geometry-and-det-safety",
+  "name": "invalid-dtype-oob-det-flag-or-negative-digest-bypass",
+  "depth": 2,
+  "initial": {
+    "kvDim": 128,
+    "kvDtype": 0,
+    "formatKind": 1,
+    "detFlag": 1,
+    "slotBytes": 1024,
+    "unsafeObserved": false
+  },
+  "steps": [
+    {
+      "action": "queryCatalogGeometry",
+      "state": {
+        "kvDim": 128,
+        "kvDtype": 6,
+        "formatKind": 2,
+        "detFlag": 1,
+        "slotBytes": 272,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "buggy_invalid_dtype_or_rogue_det_flag",
+      "state": {
+        "kvDim": 128,
+        "kvDtype": 99,
+        "formatKind": 9,
+        "detFlag": 7,
+        "slotBytes": 512,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

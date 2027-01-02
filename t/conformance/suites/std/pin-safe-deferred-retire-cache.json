@@ -1,0 +1,36 @@
+{
+  "name": "pin-safe-deferred-retire-cache",
+  "extends": [
+    "native-gxtest",
+    "dom-opt"
+  ],
+  "main": "pin_safe_deferred_retire_cache_spec",
+  "sources": [
+    "std/cache/store.ss",
+    "std/cache/policies.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/std-wave-eighteen-pin-safe-deferred-retire-cache-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "deferred-retire-pin-corner",
+      "predicate": "retiredMap.keys().size() >= 1 and totalReleased >= 1",
+      "mode": "reach",
+      "maxSteps": 30
+    },
+    {
+      "name": "pin-safe-conservation-safety",
+      "predicate": "invAll",
+      "maxSteps": 30
+    },
+    {
+      "name": "closed-drain-after-pin-stress",
+      "predicate": "closed and totalReleased >= 2",
+      "mode": "reach",
+      "maxSamples": 800,
+      "maxSteps": 35,
+      "tier": "exploratory"
+    }
+  ]
+}

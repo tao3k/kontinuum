@@ -1,0 +1,36 @@
+{
+  "name": "compiler-extension-registry-types-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/compiler_extension_registry_types_safety_spec.qnt",
+  "main": "compiler_extension_registry_types_safety_spec",
+  "sources": [
+    "compiler/extension-registry/types.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (dev < 1 or dev > 3 or mc <= 0 or (adm and (not(qv) or (detReq and not(detSup))))) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "det-regime-index-corner",
+      "predicate": "manifestCount == 4 and uniqueExtIds == 4 and deviceCode == 3 and batchSize == 8 and detRequired and detSupported and quintVerified and admitted and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-bad-dev-or-dup-ext",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "bad-dev-or-dup-ext",
+      "traceFile": "dev/proofs/attacks/compiler-extension-registry-types-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

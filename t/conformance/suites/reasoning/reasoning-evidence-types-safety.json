@@ -1,0 +1,36 @@
+{
+  "name": "reasoning-evidence-types-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/reasoning_evidence_types_safety_spec.qnt",
+  "main": "reasoning_evidence_types_safety_spec",
+  "sources": [
+    "reasoning/evidence/types.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (slots != 7 or not(sealedOk) or not(depOk) or not(payOk) or not(slotOk)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "slot-lut-and-sealed-corner",
+      "predicate": "slotCount == 7 and scopeSealed and depKeyValid and payloadValid and slotKnown and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-empty-dep-or-unsealed",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "empty-dep-or-unsealed",
+      "traceFile": "dev/proofs/attacks/reasoning-evidence-types-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

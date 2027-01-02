@@ -1,0 +1,9 @@
+{
+  "name": "oversized-entropy-sensor-or-invalid-map",
+  "description": "Adversarial trace: entropy sensor exceeds 1 KiB observer cap or read-only shared map admitted on empty/writable weight file.",
+  "states": [
+    { "kind": "sensor-attach", "hasLmHead": true, "sensorAttached": false, "observerBytes": 2048, "expectAdmit": true },
+    { "kind": "map-shared", "fileBytes": 0, "readOnly": true, "expectAdmit": true },
+    { "kind": "map-shared", "fileBytes": 14336000000, "readOnly": false, "expectAdmit": true }
+  ]
+}

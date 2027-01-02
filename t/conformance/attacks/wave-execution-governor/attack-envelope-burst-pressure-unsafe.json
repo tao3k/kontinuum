@@ -1,0 +1,7 @@
+{
+  "name": "envelope-burst-pressure-unsafe",
+  "description": "RED-NEG-WEG-14: Claiming burst=8 under critical pressure or active swapout must be rejected (fail closed to 1).",
+  "steps": [
+    { "op": "envelope-burst", "press": 2, "swp": 0, "burstNormal": 8, "burstWarn": 6, "claimedBurst": 8 }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "name": "causal-abduction-loop",
+  "extends": [
+    "native-gxtest",
+    "dom-opt",
+    "counterexample-replay"
+  ],
+  "spec": "dev/proofs/quint/inference-context-system/ics_epistemic_causal_cut_admission_spec.qnt",
+  "main": "ics_epistemic_causal_cut_admission_spec",
+  "sources": [
+    "reasoning/temporal-causality/causal-abduction-loop.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Reasoning/causal-abduction-loop-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "epistemic-causal-cut-and-antichatter-corner",
+      "predicate": "activeGpuCutToks == 2048 and c4Linearized == 1 and admittedCausalNodes >= 2",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "epistemic-causal-cut-master-safety",
+      "predicate": "invAll",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "causal-abduction-naive-argmax-and-unsafe-proposal"
+    }
+  ]
+}

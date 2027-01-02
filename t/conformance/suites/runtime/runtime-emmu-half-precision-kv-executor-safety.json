@@ -1,0 +1,36 @@
+{
+  "name": "runtime-emmu-half-precision-kv-executor-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/runtime_emmu_half_precision_kv_executor_safety_spec.qnt",
+  "main": "runtime_emmu_half_precision_kv_executor_safety_spec",
+  "sources": [
+    "runtime/emmu-kv/half-precision-kv-executor.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = (unsafeObserved or false),",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "fp16-kv-2d-even-gqa-and-byte-conservation-corner",
+      "predicate": "batchSize >= 8 and fp16Bytes * 2 == fp32Bytes and not(crossTenantBypass) and contractSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-cross-tenant-or-odd-gqa-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "cross-tenant-or-odd-gqa-bypass",
+      "traceFile": "dev/proofs/attacks/runtime-emmu-half-precision-kv-executor-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

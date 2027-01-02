@@ -1,0 +1,36 @@
+{
+  "name": "std-protocols-syntax-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/std_protocols_syntax_safety_spec.qnt",
+  "main": "std_protocols_syntax_safety_spec",
+  "sources": [
+    "std/protocols/syntax.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = (unsafeObserved or false),",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "snapshot-pipeline-and-tracked-corner",
+      "predicate": "macroForms == 3 and pipelineSteps >= 2 and not(invalidJkeyObserved) and not(rejectBypassObserved) and contractSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-invalid-jkey-or-pipeline-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "invalid-jkey-or-pipeline-reject-bypass",
+      "traceFile": "dev/proofs/attacks/std-protocols-syntax-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

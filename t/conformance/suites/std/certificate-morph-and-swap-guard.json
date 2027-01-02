@@ -1,0 +1,50 @@
+{
+  "name": "certificate-morph-and-swap-guard",
+  "extends": [
+    "quint-itf-conformance",
+    "dom-opt",
+    "dom-alg",
+    "goals-300-30",
+    "itf-attack-replay"
+  ],
+  "main": "certificate_morph_and_swap_guard_spec",
+  "sources": [
+    "std/algorithms/certificate-morph-and-swap-guard-policy.ss"
+  ],
+  "fault": {
+    "anchor": "pressure == 0\n      and swapUsedMb < SWAP_ARENA_MAX_MB",
+    "mutant": "pressure == 0"
+  },
+  "adversarialGoals": [
+    {
+      "name": "certificate-morph-and-swap-guard-master-invariants",
+      "predicate": "invAll",
+      "step": "stepSafe"
+    },
+    {
+      "name": "reach-relaxed-cert-swap-guarded-wiring-and-tjit-commit",
+      "predicate": "effRank == 1 and morphTransitions >= 1 and wiringActive and tjitHitsRecorded >= 1",
+      "mode": "reach",
+      "step": "stepSafe"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "spike-or-low-margin-fails-to-snap-zero-ulp"
+    },
+    {
+      "name": "caller-floor-weakened-under-calm-entropy"
+    },
+    {
+      "name": "heavy-arena-pack-under-swap-pressure"
+    },
+    {
+      "name": "split-brain-dual-accelerator-cert-or-dropped-tjit-hit"
+    },
+    {
+      "name": "safe-certificate-morph-and-swap-guard",
+      "traceFile": "t/conformance/attacks/${self.name}/defensive-safe-certificate-morph-and-swap-guard.json",
+      "expectRejected": false
+    }
+  ]
+}

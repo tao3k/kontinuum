@@ -1,0 +1,29 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "server-stratum-graph-wire-safety",
+  "description": "Adversarial trace attempting duplicate node IDs, unsupported wire_format, or DReD-defeated root compilation",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "maxNodes": 256,
+        "wireFormatCount": 3,
+        "badGraphAdmitted": false,
+        "wireSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_dup_id_or_bad_fmt",
+      "state": {
+        "maxNodes": 256,
+        "wireFormatCount": 3,
+        "badGraphAdmitted": true,
+        "wireSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

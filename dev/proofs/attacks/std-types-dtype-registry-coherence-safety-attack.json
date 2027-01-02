@@ -1,0 +1,29 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "wireId": 40,
+        "blockElems": 128,
+        "blockBytes": 28,
+        "nElems": 256,
+        "totalBytes": 56,
+        "registryCount": 16,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_negative_wire_id_zero_block_elems_or_wire_collision",
+      "state": {
+        "wireId": -1,
+        "blockElems": 0,
+        "blockBytes": 0,
+        "nElems": 128,
+        "totalBytes": 0,
+        "registryCount": 0,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

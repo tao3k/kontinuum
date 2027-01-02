@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "reasoning-epoch-quorum-consensus-safety",
+  "description": "Adversarial trace attempting sub-quorum seal finalization or equivocator vote admission",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "frozenInvariantCount": 10,
+        "subQuorumOrEquivocationAdmitted": false,
+        "epochQuorumSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_subq_or_equiv_admit",
+      "state": {
+        "frozenInvariantCount": 10,
+        "subQuorumOrEquivocationAdmitted": true,
+        "epochQuorumSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

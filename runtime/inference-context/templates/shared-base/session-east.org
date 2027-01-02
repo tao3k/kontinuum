@@ -1,0 +1,31 @@
+:PROPERTIES:
+:ID: shared-base-session-east-doc-root
+:CONTRACT_ID: context.inference.emmu-kv.child.v1
+:CONTRACT_REVISION: 1
+:EMUU_VERIFY_TRACK: strict-bit-zero-ulp
+:END:
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+#+title: Child Session East (Inherits Shared Base EMUU-KV Slabs Zero-Copy)
+#+language: en
+
+* East Sector Telemetry
+:PROPERTIES:
+:ID: east-telemetry
+:EMUU_STRATUM: 1
+:C4_RANK: 2
+:AFTER: base-physics
+:SUPPORTS: base-physics
+:DISCLOSURE_LEVEL: L3
+:END:
+East Sector Live Telemetry: Station East-Four monitors thruster discharge telemetry derived directly from Base Propulsion Physics and applies a linear power-margin interlock at 92 percent rated anode load. Any revision to Base Propulsion Physics cascades cross-layer EMUU-KV DRed invalidation onto this telemetry section while preserving Base Navigation Protocol untouched.
+
+* East Archive Addendum
+:PROPERTIES:
+:ID: east-archive
+:EMUU_STRATUM: 1
+:C4_RANK: 2
+:SUPPORTS: anc-shared-0
+:DISCLOSURE_LEVEL: L1
+:END:
+East Sector Historical Archive: Quarterly commissioning logs for relay mast East-Alpha confirm nominal waveguide insertion loss of 0.31 dB across the Ka-band uplink chain and zero solar-panel string faults across 180 consecutive orbital cycles.

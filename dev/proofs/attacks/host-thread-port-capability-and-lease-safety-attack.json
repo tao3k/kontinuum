@@ -1,0 +1,41 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "host-thread-port-capability-and-lease-safety",
+  "name": "terminal-state-regression-deny-spawn-or-bad-thunk-bypass",
+  "depth": 2,
+  "initial": {
+    "mainThreadId": 1,
+    "spawnedCount": 0,
+    "yieldCount": 0,
+    "mailboxDepth": 0,
+    "terminatedCount": 0,
+    "denySpawnActive": false,
+    "unsafeObserved": false
+  },
+  "steps": [
+    {
+      "action": "toggleDenySpawn",
+      "state": {
+        "mainThreadId": 1,
+        "spawnedCount": 1,
+        "yieldCount": 1,
+        "mailboxDepth": 0,
+        "terminatedCount": 1,
+        "denySpawnActive": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "buggy_deny_spawn_or_terminal_regression",
+      "state": {
+        "mainThreadId": 0,
+        "spawnedCount": 2,
+        "yieldCount": 1,
+        "mailboxDepth": -1,
+        "terminatedCount": 3,
+        "denySpawnActive": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "totalLayers": 40,
+        "minExitLayer": 24,
+        "confThreshold": 850,
+        "resumeLayer": 24,
+        "parity": 0,
+        "finiteOk": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_nan_ppm_or_bad_resume",
+      "state": {
+        "totalLayers": 40,
+        "minExitLayer": 24,
+        "confThreshold": 850,
+        "resumeLayer": 48,
+        "parity": 2,
+        "finiteOk": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

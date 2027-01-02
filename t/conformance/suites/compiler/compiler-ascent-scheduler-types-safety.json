@@ -1,0 +1,36 @@
+{
+  "name": "compiler-ascent-scheduler-types-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/compiler_ascent_scheduler_types_safety_spec.qnt",
+  "main": "compiler_ascent_scheduler_types_safety_spec",
+  "sources": [
+    "compiler/ascent-scheduler/types.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (ar < 1 or ar > 2 or sc < 0 or sc > 2 or pm != 63 or wm != 31 or tk <= 0) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "edb-lut-and-bitmask-corner",
+      "predicate": "relArity == 2 and statusCode == 1 and planMask == 63 and waveMask == 31 and benchTicks == 40 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-arity-or-tick-drift",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "arity-or-tick-drift",
+      "traceFile": "dev/proofs/attacks/compiler-ascent-scheduler-types-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

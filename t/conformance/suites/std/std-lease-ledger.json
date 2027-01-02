@@ -1,0 +1,22 @@
+{
+  "name": "std-lease-ledger",
+  "extends": "native-gxtest",
+  "main": "std_lease_domain_and_headroom_spec",
+  "sources": [
+    "std/lease/ledger.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/global-spinlock-free-algorithms-and-lease-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "double-release-blocked-corner",
+      "predicate": "doubleReleaseBlocked >= 1",
+      "mode": "reach"
+    },
+    {
+      "name": "lease-conservation-master-safety",
+      "predicate": "invMaster"
+    }
+  ]
+}

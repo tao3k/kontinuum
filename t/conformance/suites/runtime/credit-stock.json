@@ -1,0 +1,36 @@
+{
+  "name": "credit-stock",
+  "extends": [
+    "native-gxtest",
+    "dom-opt",
+    "dom-conv",
+    "counterexample-replay"
+  ],
+  "main": "concurrency_actor_coordination_spec",
+  "sources": [
+    "runtime/concurrency/credit-stock.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Runtime/credit-stock-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "concurrency-actor-credit-conservation-corner",
+      "predicate": "creditFree + creditLeased == creditTotal and orphanPinCount == 0 and ghostFlightCount == 0 and leasePhase >= 1",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "concurrency-actor-credit-conservation-master-safety",
+      "predicate": "invAll",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "credit-stock-naive-double-release-and-split-brain"
+    }
+  ]
+}

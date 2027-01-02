@@ -1,0 +1,38 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "byte-codec-endian-varint-and-bounds-safety",
+  "name": "overlong-utf8-surrogate-or-oob-hex-write-bypass",
+  "depth": 2,
+  "initial": {
+    "utf8ValidScalar": true,
+    "srcLen": 4,
+    "hexWritten": 8,
+    "bpeInLen": 4,
+    "bpeOutLen": 2,
+    "unsafeObserved": false
+  },
+  "steps": [
+    {
+      "action": "encodeValidHexAndMerge",
+      "state": {
+        "utf8ValidScalar": true,
+        "srcLen": 8,
+        "hexWritten": 16,
+        "bpeInLen": 4,
+        "bpeOutLen": 2,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "buggy_overlong_utf8_or_oob_hex_write",
+      "state": {
+        "utf8ValidScalar": false,
+        "srcLen": -2,
+        "hexWritten": 99,
+        "bpeInLen": 4,
+        "bpeOutLen": 9,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "name": "profiles-inference-gemma-family-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/profiles_inference_gemma_family_safety_spec.qnt",
+  "main": "profiles_inference_gemma_family_safety_spec",
+  "sources": [
+    "profiles/inference/gemma-family.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (nl <= 0 or gen <= 0 or (moe and ne <= 0) or (not(moe) and ne != 0)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "gemma4-moe-dense-cache-corner",
+      "predicate": "not(isMoe) and nLayers == 60 and nExperts == 0 and generation == 4 and regimeCode == 2 and backendCode == 3 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-bad-nl-or-gen",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "bad-nl-or-gen",
+      "traceFile": "dev/proofs/attacks/profiles-inference-gemma-family-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

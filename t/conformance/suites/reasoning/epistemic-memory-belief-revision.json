@@ -1,0 +1,33 @@
+{
+  "name": "epistemic-memory-belief-revision",
+  "extends": [
+    "native-gxtest",
+    "ics-spec",
+    "dom-conv",
+    "dom-bound",
+    "witness-replay"
+  ],
+  "main": "ics_temporal_entropy_memory_evolution_spec",
+  "sources": [
+    "reasoning/temporal-causality/epistemic-memory-belief-revision.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Reasoning/temporal-causality/epistemic-memory-belief-revision-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "memory-dred-heal-and-alt-preserve-corner",
+      "predicate": "healedStaleWorkarounds >= 1 and preservedAltWorkarounds >= 1 and bitemporalHistoryIntact == 1",
+      "mode": "reach"
+    },
+    {
+      "name": "temporal-entropy-memory-evolution-safety",
+      "predicate": "invAll"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "memory-blind-overdelete-counterexample"
+    }
+  ]
+}

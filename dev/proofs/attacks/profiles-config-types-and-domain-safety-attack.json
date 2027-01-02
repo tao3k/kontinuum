@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "kindCode": 0,
+        "schemaVersion": 1,
+        "selfAlias": false,
+        "aliasHitsRetired": false,
+        "concreteId": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_self_alias_and_retired_target",
+      "state": {
+        "kindCode": 0,
+        "schemaVersion": 0,
+        "selfAlias": true,
+        "aliasHitsRetired": true,
+        "concreteId": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

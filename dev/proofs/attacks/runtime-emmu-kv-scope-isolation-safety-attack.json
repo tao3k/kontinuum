@@ -1,0 +1,29 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "domainId": 1,
+        "principalId": 1,
+        "restrictionId": 1,
+        "producerId": 1,
+        "delimClean": true,
+        "admitted": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_delim_spoof_and_cross_domain",
+      "state": {
+        "domainId": 2,
+        "principalId": 1,
+        "restrictionId": 1,
+        "producerId": 1,
+        "delimClean": false,
+        "admitted": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

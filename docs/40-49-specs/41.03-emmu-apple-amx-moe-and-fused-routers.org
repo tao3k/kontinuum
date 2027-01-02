@@ -1,0 +1,267 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 41.03 EMMU Apple Silicon AMX MoE Kernels, Fused Routers & Zero-Spill Coalescing
+#+PROPERTY: header-args :eval never-export
+#+PROPERTY: ARTIFACT_CLASS design
+
+* 41.03 EMMU Apple Silicon AMX MoE Kernels, Fused Routers & Zero-Spill Coalescing :design:settled:sdd:
+:PROPERTIES:
+:ID: kont-design-41-03-emmu-apple-amx-moe-routers
+:CUSTOM_ID: jd-41-03
+:JD_AREA: 40-49
+:JD_ID: 41.03
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.settled-spec.v1
+:CONTRACT_REF: kontinuum.settled-spec.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: kernel
+:SDD_PARENT: [[id:kont-adr-0081][ADR-0081]]
+:SYSML_PACKAGE: KontinuumEmmuAppleFp16AmxK64
+:IMPL_INTERFACE: runtime/oopp-prefill/conv-pyramid-gate-compact.ss
+:SETTLEMENT_FIXTURE: t/yanxu/Server/epistemic-mmu-test.ss::epistemic-mmu-test
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/EmmuAppleFp16AmxK64Safety.lean
+:QUINT_SPEC: dev/proofs/quint/epistemic-mmu-apple-fp16-amx-k64/epistemic_mmu_apple_fp16_amx_k64.qnt
+:END:
+
+:RELATIONS:
+- UPSTREAM_ADR :: [[id:kont-adr-0081][ADR-0081 Epistemic MMU Architecture]]
+- PEER_CONTRIB_SECTION :: [[file:../20-29-contributing/23.01-tile-ir-primitives-and-wave-schedule.org::#jd-23-01-10][23.01.10 Tile-IR Primitives]]
+- SETTLEMENT_TEST :: [[file:../../t/yanxu/Server/epistemic-mmu-test.ss::epistemic-mmu-test][epistemic-mmu-test]]
+- LEAN_THEOREM :: [[file:../../dev/proofs/lean/EmmuAppleFp16AmxK64Safety.lean][EmmuAppleFp16AmxK64Safety.lean]]
+:END:
+
+Settles Kontinuum's on-GPU Mixture-of-Experts (MoE) and router compute substrate: FP16-input/FP32-accumulate K64 bank-skewed Apple AMX tiles, 256-thread 4M x 2N 2D-mesh M64xN32 AMX with GPU-resident indirect coalescing, 5-bucket and 6-bucket weight-stationary =WS128= / =WS256= heterogeneous indirect GEMV with active-RSS circuit-breakers, sub-warp 8-lane =SW8-BLK32= IEEE-754 bit-twiddle GEMV with fused on-GPU Router-TopK-Softmax, FWHT 1-bit short-circuit & sparse LM-head, zero-barrier fused Reduce+Next-RMSNorm with live OS VM pressure oracle, all-core parallel epistemic coalescing with zero-spill paired-block tiles, and closed-loop convergence-novelty pyramidal gate compaction.
+
+** 41.03.10 Architecture & Module Budget
+:PROPERTIES:
+:CUSTOM_ID: jd-41-03-10
+:END:
+
+#+begin_invariant
+Apple Silicon AMX/SIMD MoE tile execution MUST preserve K=64 register-tiled zero-spill bounds inside <= 32 KiB threadgroup SRAM with deterministic top-k expert routing parity.
+#+end_invariant
+
+| Module | Settled Architectural Role | Max Budget |
+|--------+----------------------------+------------|
+| =runtime/oopp-prefill/conv-pyramid-gate-compact.ss= | Closed-loop convergence-novelty pyramidal & shared-gate compaction | 520L |
+| =runtime/oopp-prefill/parallel-coalesce-zerospill.ss= | All-core multi-TG parallel coalescer & zero-spill paired-block tiles | 500L |
+| =runtime/oopp-prefill/interface.ss= | Unified OOPP & MoE execution public interface | 350L |
+| =runtime/epistemic-attention/interface.ss= | FWHT 1-bit short-circuit & intensional predicate hooks | 350L |
+| =profiles/platforms/macos-apple-silicon.ss= | AMX wave-group, bank-skew, and 32 KiB SRAM hardware profiles | 420L |
+
+Consolidated SysML v2 packages governed by this settled specification:
+- =KontinuumEmmuAppleFp16AmxK64=
+- =KontinuumEmmuBucketedGemvRssGuard=
+- =KontinuumEmmuConvPyramidGateCompact=
+- =KontinuumEmmuFusedReduceAttn2=
+- =KontinuumEmmuMesh2dGpuIndirect=
+- =KontinuumEmmuParallelCoalesceZeroSpill=
+- =KontinuumEmmuSw8RouterAsyncRing=
+- =KontinuumEmmuWs128ConcurrentDynK=
+- =KontinuumEmmuWs256FwhtLmhead=
+
+** 41.03.20 Requirements & Scenarios
+:PROPERTIES:
+:CUSTOM_ID: jd-41-03-20
+:END:
+
+*** Requirement: REQ-EMMU-34 — Apple Silicon FP16-Input / FP32-Acc K64 Bank-Skewed Tile Contract
+:PROPERTIES:
+:ID: kont-design-emmu-amx-moe-router-execution-req-emmu-34
+:SYSML_REQ: REQ-EMMU-34
+:REQ_MODALITY: MUST
+:END:
+The macOS Apple Silicon platform layer (=apple_silicon.h= and
+
+**** Scenario: Verified Execution Under REQ-EMMU-34
+- WHEN the EMMU runtime executes a production wave subject to =REQ-EMMU-34=
+- THEN all state transitions MUST preserve the =REQ-EMMU-34= invariant and pass mechanized Quint/Lean checks fail-closed.
+
+*** Requirement: REQ-EMMU-35 — Single-Read Super-Block Pair Decoding & Pareto Split-N/Split-M Dispatch
+:PROPERTIES:
+:ID: kont-design-emmu-amx-moe-router-execution-req-emmu-35
+:SYSML_REQ: REQ-EMMU-35
+:REQ_MODALITY: MUST
+:END:
+The Apple Silicon Metal 3 VPT MoE actuator (=metal_vpt_q4_moe.m=) MUST step
+
+**** Scenario: Verified Execution Under REQ-EMMU-35
+- WHEN the EMMU runtime executes a production wave subject to =REQ-EMMU-35=
+- THEN all state transitions MUST preserve the =REQ-EMMU-35= invariant and pass mechanized Quint/Lean checks fail-closed.
+
+*** Requirement: REQ-EMMU-36 — Apple Silicon 256-Thread 4M x 2N 2D-Mesh M64xN32 & Bit-Exact FP16 Mid
+:PROPERTIES:
+:ID: kont-design-emmu-amx-moe-router-execution-req-emmu-36
+:SYSML_REQ: REQ-EMMU-36
+:REQ_MODALITY: MUST
+:END:
+The macOS Apple Silicon platform layer (=apple_silicon.h= and
+
+*** Requirement: REQ-EMMU-37 — GPU-Resident Lock-Free Multi-Layer Wave Coalescer & Hardware Indirect Dispatch
+:PROPERTIES:
+:ID: kont-design-emmu-amx-moe-router-execution-req-emmu-37
+:SYSML_REQ: REQ-EMMU-37
+:REQ_MODALITY: MUST
+:END:
+The platform-neutral core (=kont_emmu_gpu_vpt.h=) MUST enforce
+
+*** Requirement: REQ-EMMU-38 — 5-Bucket Heterogeneous Indirect Coalescer & Zero-Staging Streaming SIMD GEMV (M1..4)
+:PROPERTIES:
+:ID: kont-design-emmu-amx-moe-router-execution-req-emmu-38
+:SYSML_REQ: REQ-EMMU-38
+:REQ_MODALITY: MUST
+:END:
+The Apple Silicon platform contract (=apple_silicon.h=,
+
+*** Requirement: REQ-EMMU-39 — Active-RSS Watermark, Multi-Model Wired-Stratum Budget & Page-Fault Circuit-Breaker
+:PROPERTIES:
+:ID: kont-design-emmu-amx-moe-router-execution-req-emmu-39
+:SYSML_REQ: REQ-EMMU-39
+:REQ_MODALITY: MUST
+:END:
+The platform-neutral core (=kont_emmu_residency_guard.h=) MUST
+
+*** Requirement: REQ-EMMU-40 — SW8-BLK32 Sub-Warp 8-Lane IEEE-754 Bit-Twiddle Streaming GEMV
+:PROPERTIES:
+:ID: kont-design-emmu-amx-moe-router-execution-req-emmu-40
+:SYSML_REQ: REQ-EMMU-40
+:REQ_MODALITY: MUST
+:END:
+The Apple Silicon platform contract (=apple_silicon.h=,
+
+*** Requirement: REQ-EMMU-41 — Fused On-GPU Router-TopK-Softmax & Open N-Slot Async Ring-Buffered Command Queue
+:PROPERTIES:
+:ID: kont-design-emmu-amx-moe-router-execution-req-emmu-41
+:SYSML_REQ: REQ-EMMU-41
+:REQ_MODALITY: MUST
+:END:
+The platform-neutral core (=kont_emmu_async_ring.h=) MUST enforce
+
+*** Requirement: REQ-EMMU-44 — 6-Bucket Half-Core WS128-2Bar AMX & Concurrent Full-FFN Encoder
+:PROPERTIES:
+:ID: kont-design-emmu-amx-moe-router-execution-req-emmu-44
+:SYSML_REQ: REQ-EMMU-44
+:REQ_MODALITY: MUST
+:END:
+The Apple Silicon platform layer (=apple_silicon.h=,
+
+*** Requirement: REQ-EMMU-45 — Mass-Preserving Dynamic Top-K / Confidence-Gated Router Pruning
+:PROPERTIES:
+:ID: kont-design-emmu-amx-moe-router-execution-req-emmu-45
+:SYSML_REQ: REQ-EMMU-45
+:REQ_MODALITY: MUST
+:END:
+The platform-neutral contract (=kont_emmu_dynamic_topk.h=)
+
+*** Requirement: REQ-EMMU-54 — Shared-Expert Bubble-Fill Overlap, Half-Core AMX GDN Gram & WS256 Primitives
+:PROPERTIES:
+:ID: kont-design-emmu-amx-moe-router-execution-req-emmu-54
+:SYSML_REQ: REQ-EMMU-54
+:REQ_MODALITY: MUST
+:END:
+The Metal 3 hybrid actuator MUST schedule =Router Logits || Shared Expert GU=
+
+*** Requirement: REQ-EMMU-55 — ATTN-1 FWHT 1-Bit Short-Circuit, EXEC-5 Sparse LM-Head & Single-Primary OS-Headroom Guardrail
+:PROPERTIES:
+:ID: kont-design-emmu-amx-moe-router-execution-req-emmu-55
+:SYSML_REQ: REQ-EMMU-55
+:REQ_MODALITY: MUST
+:END:
+The runtime MUST enforce:
+
+*** Requirement: REQ-EMMU-56 — Zero-Barrier Fused Reduce+Next-RMSNorm, Disjoint Stage-0 Overlap & M64 Router
+:PROPERTIES:
+:ID: kont-design-emmu-amx-moe-router-execution-req-emmu-56
+:SYSML_REQ: REQ-EMMU-56
+:REQ_MODALITY: MUST
+:END:
+Stage-5 reduction MUST fuse with Layer-(l+1) Stage-1 RMSNorm/FP16/ShGate
+
+*** Requirement: REQ-EMMU-57 — ATTN-2 Intensional Zero-Mask Predicate & Native Live OS VM Pressure Oracle
+:PROPERTIES:
+:ID: kont-design-emmu-amx-moe-router-execution-req-emmu-57
+:SYSML_REQ: REQ-EMMU-57
+:REQ_MODALITY: MUST
+:END:
+ATTN-2 MUST evaluate visibility in =O(1)= (=0 B= mask storage) via DFS interval
+
+*** Requirement: REQ-EMMU-74 — All-Core Multi-TG Parallel Epistemic Coalescing
+:PROPERTIES:
+:ID: kont-design-emmu-amx-moe-router-execution-req-emmu-74
+:SYSML_REQ: REQ-EMMU-74
+:REQ_MODALITY: MUST
+:END:
+Router Top-K Softmax, Mass-Preserving DynK, Spine-Immune Bypass, and pair
+
+*** Requirement: REQ-EMMU-75 — Zero-Spill Paired-Block Compute Tiles & Heterogeneous Context Ceiling Governance
+:PROPERTIES:
+:ID: kont-design-emmu-amx-moe-router-execution-req-emmu-75
+:SYSML_REQ: REQ-EMMU-75
+:REQ_MODALITY: MUST
+:END:
+Zero-spill paired-block Sparse and Shared Expert AMX kernels MUST bound
+
+*** Requirement: REQ-EMMU-82 — Closed-Loop Convergence-Novelty Pyramidal Schedule Synthesis & Compaction
+:PROPERTIES:
+:ID: kont-design-emmu-amx-moe-router-execution-req-emmu-82
+:SYSML_REQ: REQ-EMMU-82
+:REQ_MODALITY: MUST
+:END:
+Closed-loop pyramidal schedule synthesis MUST guarantee monotonic non-increasing per-layer token budgets (=batch_tokens == layer_tokens[0] >= layer_tokens[1] >= ... >= protected_floor=), MUST enforce =protected_floor >= max(sink_tokens + local_tail_tokens + spine_pinned_count, ceil(batch_tokens * 2500 / 10000))=, MUST keep all warmup layers (=l < warmup_layers=) and non-prunable layers (=prunable_mask= bit =0=) uncompacted, MUST lock to a strictly flat schedule (=layer_tokens[l] == batch_tokens=) in Audit-Exact mode or when =target_retention_bps == 10000=, and MUST record live residual convergence novelty (=conv_scores[orig_t]=) on compaction boundaries so radix-histogram selection preserves 100% of AST Spine, Attention Sink, and Local-Tail tokens while compacting already-converged non-protected tokens first.
+
+*** Requirement: REQ-EMMU-83 — Shared-Gate Adaptive Compaction, Warmup-Safe Router-Mass & Disjoint Compact-Bucket Energy Layout
+:PROPERTIES:
+:ID: kont-design-emmu-amx-moe-router-execution-req-emmu-83
+:SYSML_REQ: REQ-EMMU-83
+:REQ_MODALITY: MUST
+:END:
+Shared-gate adaptive compaction MUST unconditionally execute the Shared Expert for AST Spine tokens, warmup layers, and Audit-Exact mode, MUST separate shared and sparse execution flags via a 2-bit active mask so low-gate non-Spine tokens (=sh_gate_bps < sh_gate_skip_tau_bps <= 5000=) skip Shared Expert without corrupting Sparse MoE accumulation or reading stale =sh_out= rows, MUST restrict warmup-layer router-mass pruning (=warmup_mass_bps in [8000..10000]=, =warmup_k_floor >= min(4, top_k)=) strictly to non-Spine tokens (keeping AST Spine tokens at full =top_k=), and MUST assign strictly disjoint block-energy buffer regions across =b4= (=[0..1536)=), =b3= (=[1536..2048)=), and =b2= (=[2048..2560)=) with full =maxT = 1024= occupancy.
+
+** 41.03.30 Failure Modes & Adversarial Mutants
+:PROPERTIES:
+:CUSTOM_ID: jd-41-03-30
+:END:
+
+| Adversarial Mutant / Failure Class | System Hazard | Fail-Closed Formal & Runtime Gate |
+|------------------------------------+---------------+-----------------------------------|
+| Shared-Memory Bank Conflict / Register Spill | K64 tile stride aliases 32-bank threadgroup SRAM or spills registers | Eliminated by bank-skewed padding & paired-block bounds in EmmuParallelCoalesceZeroSpillSafety.lean |
+| Router Probability Mass Drift Under DynK | Dynamic Top-K pruning drops non-negligible expert mass during warmup | Guarded by warmup-safe mass-preserving threshold in EmmuConvPyramidGateCompactSafety.lean |
+| Async Ring Slot Overwrite | N-slot async router ring overwrites unretired GPU indirect dispatch buffer | Prevented by monotonic ring fence invariants in EmmuSw8RouterAsyncRingSafety.lean |
+
+** 41.03.40 Verification & Settlement Gate
+:PROPERTIES:
+:CUSTOM_ID: jd-41-03-40
+:END:
+
+Mechanized formal proofs (Lean 4 & Quint) and live implementation/test anchors conserved across this settled domain:
+
+- [[file:../../dev/proofs/lean/EmmuAppleFp16AmxK64Safety.lean][EmmuAppleFp16AmxK64Safety.lean]]
+- [[file:../../dev/proofs/lean/EmmuBucketedGemvRssGuardSafety.lean][EmmuBucketedGemvRssGuardSafety.lean]]
+- [[file:../../dev/proofs/lean/EmmuConvPyramidGateCompactSafety.lean][EmmuConvPyramidGateCompactSafety.lean]]
+- [[file:../../dev/proofs/lean/EmmuFusedReduceAttn2Safety.lean][EmmuFusedReduceAttn2Safety.lean]]
+- [[file:../../dev/proofs/lean/EmmuMesh2dGpuIndirectSafety.lean][EmmuMesh2dGpuIndirectSafety.lean]]
+- [[file:../../dev/proofs/lean/EmmuParallelCoalesceZeroSpillSafety.lean][EmmuParallelCoalesceZeroSpillSafety.lean]]
+- [[file:../../dev/proofs/lean/EmmuSw8RouterAsyncRingSafety.lean][EmmuSw8RouterAsyncRingSafety.lean]]
+- [[file:../../dev/proofs/lean/EmmuWs128ConcurrentDynKSafety.lean][EmmuWs128ConcurrentDynKSafety.lean]]
+- [[file:../../dev/proofs/lean/EmmuWs256FwhtLmheadSafety.lean][EmmuWs256FwhtLmheadSafety.lean]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-apple-fp16-amx-k64/epistemic_mmu_apple_fp16_amx_k64.qnt][epistemic_mmu_apple_fp16_amx_k64.qnt]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-bucketed-gemv-rss-guard/epistemic_mmu_bucketed_gemv_rss_guard.qnt][epistemic_mmu_bucketed_gemv_rss_guard.qnt]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-conv-pyramid-gate-compact/epistemic_mmu_conv_pyramid_gate_compact.qnt][epistemic_mmu_conv_pyramid_gate_compact.qnt]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-fused-reduce-attn2/epistemic_mmu_fused_reduce_attn2.qnt][epistemic_mmu_fused_reduce_attn2.qnt]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-mesh2d-gpu-indirect/epistemic_mmu_mesh2d_gpu_indirect.qnt][epistemic_mmu_mesh2d_gpu_indirect.qnt]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-parallel-coalesce-zerospill/epistemic_mmu_parallel_coalesce_zerospill.qnt][epistemic_mmu_parallel_coalesce_zerospill.qnt]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-sw8-router-async-ring/epistemic_mmu_sw8_router_async_ring.qnt][epistemic_mmu_sw8_router_async_ring.qnt]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-ws128-concurrent-dynk/epistemic_mmu_ws128_concurrent_dynk.qnt][epistemic_mmu_ws128_concurrent_dynk.qnt]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-ws256-fwht-lmhead/epistemic_mmu_ws256_fwht_lmhead.qnt][epistemic_mmu_ws256_fwht_lmhead.qnt]]
+- [[file:../../csrc/include/platform/apple_silicon.h][apple_silicon.h]]
+- [[file:../../profiles/platforms/macos-apple-silicon.ss][macos-apple-silicon.ss]]
+- [[file:../../runtime/epistemic-attention/interface.ss][interface.ss]]
+- [[file:../../runtime/epistemic-attention/objects.ss][objects.ss]]
+- [[file:../../runtime/oopp-prefill/conv-pyramid-gate-compact.ss][conv-pyramid-gate-compact.ss]]
+- [[file:../../runtime/oopp-prefill/interface.ss][interface.ss]]
+- [[file:../../runtime/oopp-prefill/parallel-coalesce-zerospill.ss][parallel-coalesce-zerospill.ss]]
+- [[file:../../runtime/residency/composable-residency-mesh.ss][composable-residency-mesh.ss]]
+

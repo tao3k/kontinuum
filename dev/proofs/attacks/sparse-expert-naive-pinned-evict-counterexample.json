@@ -1,0 +1,22 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "sparse-expert-residency",
+  "kind": "theoretical-bound",
+  "property": "naive-flat-eviction-preserves-pinned-experts-and-budget-under-pressure",
+  "leanTheorem": "Kontinuum.SparseExpertResidencySafety.sparse_expert_naive_flat_eviction_refuted_constructively",
+  "witness": {
+    "initialBudgetBytes": 200,
+    "droppedBudgetBytes": 100,
+    "expertSizeBytes": 100
+  },
+  "expected": {
+    "overBudgetWaveAdmitted": false,
+    "pinnedBytesPreservedUnderDrop": 200,
+    "cooldownPrefetchAdmitted": false,
+    "spineOrPinnedEvictable": false
+  },
+  "actual": {
+    "naiveFlatEvictsPinned": true,
+    "naiveOverBudgetWaveAdmitted": true
+  }
+}

@@ -1,0 +1,96 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "in-ram-roofline-and-fast-path-architecture",
+  "description": "Six empirical architectural deadlock counterexamples diagnosed on Apple M2 Pro (32 GiB UMA, 200 GB/s): (1) silent 10x fallback on missing gated PSO, (2) stale .kmsl old-binary poisoning, (3) forcing bit-62/staging/reconcile thrash onto an In-RAM 16 GiB model, (4) forcing In-RAM onto an Over-RAM 34 GiB model, (5) 30-layer CPU sync + micro-wave prefill in In-RAM mode, (6) B=1 roofline illusion & heavy-FFI creep.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init_valid_inram_26b",
+      "state": {
+        "regime": 1,
+        "residentExperts": 128,
+        "bit62PerExpertBufs": 0,
+        "tier2StagingCopies": 0,
+        "reconcileMutations": 0,
+        "prefillCpuSyncs": 0,
+        "prefillMicroWaves": 0,
+        "verifyRollbacks": 0,
+        "kmslAdmitted": true,
+        "fastPathOutcome": 0,
+        "ffiAdditions": 0,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "deadlock_silent_10x_pso_fallback_qwen4",
+      "state": {
+        "requireFastPath": true,
+        "psoAndGatedOk": false,
+        "fastPathOutcome": 2,
+        "tier2StagingCopies": 22415,
+        "unsafeObserved": true
+      }
+    },
+    {
+      "step": 2,
+      "action": "deadlock_kmsl_stale_binary_poison",
+      "state": {
+        "kmslSrcMatch": true,
+        "kmslBinMatch": false,
+        "kmslManifestOk": false,
+        "kmslAdmitted": true,
+        "unsafeObserved": true
+      }
+    },
+    {
+      "step": 3,
+      "action": "deadlock_inram_forced_bit62_reconcile_thrash_26b",
+      "state": {
+        "totalRamMib": 32768,
+        "availRamMib": 24576,
+        "modelTotalMib": 16384,
+        "regime": 1,
+        "residentExperts": 63,
+        "bit62PerExpertBufs": 3840,
+        "tier2StagingCopies": 7563,
+        "reconcileMutations": 162,
+        "unsafeObserved": true
+      }
+    },
+    {
+      "step": 4,
+      "action": "deadlock_overram_34g_forced_inram_swap_storm",
+      "state": {
+        "totalRamMib": 32768,
+        "modelTotalMib": 34816,
+        "regime": 1,
+        "swapoutsPerSec": 4096,
+        "unsafeObserved": true
+      }
+    },
+    {
+      "step": 5,
+      "action": "deadlock_inram_prefill_cpu_sync_microwave",
+      "state": {
+        "regime": 1,
+        "prefillCmdBufs": 30,
+        "prefillCpuSyncs": 30,
+        "prefillMicroWaves": 8,
+        "prefillUsesAmx": false,
+        "unsafeObserved": true
+      }
+    },
+    {
+      "step": 6,
+      "action": "deadlock_heavy_ffi_creep_and_mode_a_rollback",
+      "state": {
+        "regime": 1,
+        "verifyBatch": 4,
+        "verifyRollbacks": 1,
+        "ffiAdditions": 1,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

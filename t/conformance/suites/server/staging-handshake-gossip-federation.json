@@ -1,0 +1,21 @@
+{
+  "name": "staging-handshake-gossip-federation",
+  "extends": [
+    "native-gxtest",
+    "dom-conv",
+    "dom-bound"
+  ],
+  "main": "universal_staging_ring_fabric_spec",
+  "maxSteps": 25,
+  "sources": [
+    "server/actor-protocol/features/staging-transport/control-plane-handshake.ss",
+    "server/actor-protocol/serve-ensemble.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Server/staging-handshake-gossip-federation-test.ss"
+  ],
+  "fault": {
+    "anchor": "revocationEpoch' = (revocationEpoch + 1),",
+    "mutant": "revocationEpoch' = (revocationEpoch - 1),"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "name": "staging-federation-session-e2e",
+  "extends": [
+    "native-gxtest",
+    "dom-conv",
+    "dom-bound"
+  ],
+  "main": "universal_staging_ring_fabric_spec",
+  "maxSteps": 25,
+  "sources": [
+    "server/actor-protocol/features/staging-transport/federation-session.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Server/staging-federation-session-e2e-test.ss"
+  ],
+  "fault": {
+    "anchor": "b2FreeSlots' = (b2FreeSlots - 1),",
+    "mutant": "b2FreeSlots' = b2FreeSlots,"
+  }
+}

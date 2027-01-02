@@ -1,0 +1,36 @@
+{
+  "name": "server-http-decision-stream-types-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/server_http_decision_stream_types_safety_spec.qnt",
+  "main": "server_http_decision_stream_types_safety_spec",
+  "sources": [
+    "server/http-plane/features/decision-stream/types.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (fc < 0 or fc > 3 or seq < 0 or mbuf <= 0 or bsz <= 0 or bsz > mbuf or lio or not(sealed)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "profile-lut-and-chunk-corner",
+      "predicate": "familyCode == 2 and chunkSeq == 7 and maxBuffered == 2048 and batchSize == 8 and not(allowLockHeldIo) and typesSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-lock-io-or-bad-chunk",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "lock-io-or-bad-chunk",
+      "traceFile": "dev/proofs/attacks/server-http-decision-stream-types-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}
