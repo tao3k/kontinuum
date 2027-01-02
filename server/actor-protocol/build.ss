@@ -14,6 +14,7 @@
         "features/epistemic-control/program-verifiers"
         "features/epistemic-control/substrate-wave-actuator"
         "features/epistemic-control/thought-graph-transducer-plane"
+        "features/epistemic-control/unified-dual-timescale-plane"
         "features/epistemic-control/types"
         "features/epistemic-control/objects"
         "features/epistemic-control/interface"

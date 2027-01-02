@@ -44,7 +44,7 @@ chronological LLM construction diaries (=Wave-N=, =Phase N=, burndown logs).
 
 | JD Area | Directory / Plane | S-Expression Contract & Schema | Settled Assets |
 |---------+-------------------+--------------------------------+----------------|
-| =00-09= | =docs/README.org=, =docs/00-09-rfcs/=, =contracts/=, =templates/= | =kontinuum.rfc.v1= / =kontinuum.johnny-decimal.v1= | =00.00= root index, 23 capability RFCs (=01.01..01.23=), 10 contracts, 5 templates |
+| =00-09= | =docs/README.org=, =docs/00-09-rfcs/=, =contracts/=, =templates/= | =kontinuum.rfc.v1= / =kontinuum.johnny-decimal.v1= | =00.00= root index, 24 capability RFCs (=01.01..01.24=), 10 contracts, 5 templates |
 | =10-19= | =docs/10-19-users/= | =kontinuum.user-guide.v1= / =kontinuum.sdd.user-guide.v1= | 3 topology & SDK user guides (=11.01..13.01=) |
 | =20-29= | =docs/20-29-contributing/= | =kontinuum.contrib-guide.v1= / =kontinuum.sdd.contrib-guide.v1= | 5 POO abstraction-ladder guides (=21.01..25.01=) + modular per-ORG coding-style registry (=26.01= + =coding-style/=) |
 | =30-39= | =docs/30-39-architecture/= | =kontinuum.arch-spec.v1= / =kontinuum.sdd.architecture.v1= | 10 consolidated architectural views (=31.01..31.10=) |
@@ -113,6 +113,7 @@ Consolidated from 37 legacy architectural and audit documents alongside the 5 fo
   - [[file:00-09-rfcs/01.21-emuu-kv-structural-subsumption-and-non-prefix-equivalence.org][01.21 RFC-0021: EMUU-KV Zero-Pointer Columnar Subsumption, Non-Prefix Canonical Equivalence & Split-Merkle Delta Cuts]]
   - [[file:00-09-rfcs/01.22-holographic-context-moe-corouting-and-proof-carrying-admission.org][01.22 RFC-0022: Holographic Context-MoE Lookahead Co-Routing & Zero-Serialization Proof-Carrying Online Mixin Admission]]
   - [[file:00-09-rfcs/01.23-frontier-transformer-and-ssm-falsification-and-edvm-subsumption.org][01.23 RFC-0023: Post-October 2026 Frontier Hybrid-Attention, Memory-Retention, Shared-TTT & Block-Diffusion Falsification and EDVM Subsumption]]
+  - [[file:00-09-rfcs/01.24-unified-loop-graph-edvm-and-epistemic-evolution.org][01.24 RFC-0024: Unified Dual-Timescale Loop-Graph EDVM Coupling Beyond-Transformer Recurrence, Epistemic Evolution, Reasoning, and Bitemporal Context Memory]]
 
 ** 00.00.50 Settled Subsystem Specifications Plane (40-49)
 :PROPERTIES:
@@ -134,6 +135,7 @@ Consolidated from all 159 historical design drafts with 100% formal conservation
 - [[file:40-49-specs/47.01-ascent-long-horizon-and-bitemporal-lineage.org][47.01 ASCENT Monotonic Fixpoint, Bitemporal Lineage & Zombie-Free State Collapse]]
 - [[file:40-49-specs/47.02-causal-ir-frontier-and-adaptive-depth-exit.org][47.02 Causal-IR Serving Bridge, Counterfactual Refutation & Margin-Certified Depth Exit]]
 - [[file:40-49-specs/47.03-delc-epistemic-backbone-and-continuation-folding.org][47.03 DELC EMUU-KV Epistemic Backbone, Keyless State Folding & Reversible Continuations]]
+- [[file:40-49-specs/47.04-unified-loop-graph-edvm-and-epistemic-evolution-spec.org][47.04 Unified Dual-Timescale Loop-Graph EDVM, Epistemic Evolution & Deterministic Verification Supply Chain]]
 - [[file:40-49-specs/48.01-distributed-federation-epp-and-cartridge-mesh.org][48.01 Distributed Ensemble Federation, Cluster EPP Routing & Proof-Carrying Cartridge Mesh]]
 - [[file:40-49-specs/48.02-universal-staging-ring-shannon-roofline-abi.org][48.02 Layer-4 Universal Staging Ring, Shannon First Law x Roofline Compression & Thin C ABI]]
 - [[file:40-49-specs/48.03-srfi-226-oneshot-srfi-230-atomics-and-zero-gc-staging-theory.org][48.03 SRFI-226 One-Shot Delimited Continuations, SRFI-230 Atomic Memory Orders & Zero-GC Immortal Staging Theory]]
@@ -157,6 +159,7 @@ Consolidated from 245 historical ADRs after excising chronological construction 
 - [[file:50-59-decisions/55.01-zero-copy-actor-fabric-and-zero-mutex-server-decisions.org][55.01 Zero-Copy Off-Heap Actor Fabric, Wait-Free Seqlock & Zero-Mutex Serving Spine Decisions]]
 - [[file:50-59-decisions/56.01-idwr-decision-heads-and-dynamic-config-decisions.org][56.01 Inline Decision Wave Router (IDWR), Subspace Heads & Four-Layer DynamicConfig Decisions]]
 - [[file:50-59-decisions/57.01-beyond-transformer-ascent-and-continuation-decisions.org][57.01 Beyond-Transformer ThoughtGraphAST, ASCENT Conformal CEGAR & M-Cone Thinking Decisions]]
+- [[file:50-59-decisions/57.02-unified-loop-graph-edvm-and-deterministic-supply-chain-decisions.org][57.02 Unified Dual-Timescale Loop-Graph EDVM, Business-Protocol Algebra & Deterministic Verification Supply-Chain Decisions]]
 - [[file:50-59-decisions/58.01-distributed-federation-and-formal-verification-decisions.org][58.01 Distributed Ensemble Federation, Lemma Capsules & Four-Layer Formal Proof Decisions]]
 
 ** 00.00.70 Authoring Contracts, Templates & Verification Commands

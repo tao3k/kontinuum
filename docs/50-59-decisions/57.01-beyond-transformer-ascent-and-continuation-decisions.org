@@ -28,6 +28,7 @@
 - UPSTREAM_RFC :: [[id:kont-rfc-0004][RFC-0004 Beyond-Transformer Pure-Scheme Thinking Engine]]
 - CONVERGED_EDVM_BLUEPRINT :: [[file:../30-39-architecture/31.10-beyond-transformer-edvm-open-evolution-blueprint.org::#jd-31-10-15][31.10.15 Five Scientific Fault Lines & EDVM Escape]]
 - FRONTIER_FAULTLINE_RFC :: [[id:kont-rfc-0023][01.23 RFC-0023 Post-October 2026 Frontier Falsification & Five-Fold Scientific Fault Line]]
+- UNIFIED_LOOP_GRAPH_DECISION :: [[id:kont-adr-0247-unified-loop-graph-edvm-and-supply-chain][57.02 Unified Dual-Timescale Loop-Graph EDVM & Supply-Chain Decisions]]
 - SETTLED_SPEC_SECTION :: [[file:../40-49-specs/47.01-ascent-long-horizon-and-bitemporal-lineage.org::#jd-47-01-10][47.01.10 ASCENT Monotonic Fixpoint]]
 - CODE_CONTRACT :: [[file:../../runtime/oopp-prefill/active-shared-ctx-governor.ss][runtime/oopp-prefill/active-shared-ctx-governor.ss]]
 - LEAN_THEOREM :: [[file:../../dev/proofs/lean/EmmuActiveSharedCtxGovernorSafety.lean][EmmuActiveSharedCtxGovernorSafety.lean]]

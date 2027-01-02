@@ -57,6 +57,7 @@
         "think-stream"
         "think-convergence-governor"
         "think-stagnation-and-branch-governor"
+        "unified-loop-graph-governor"
         "beyond-transformer-deliberation"
         "features/declarative-operator/types"
         "types"

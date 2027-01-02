@@ -30,7 +30,8 @@
         "../t/yanxu/Runtime/lean-equivalence/register-direct-roofline-oracle-test"
         "../t/yanxu/Runtime/lean-equivalence/quad-shuffle-roofline-renewal-oracle-test"
         "../t/yanxu/Runtime/lean-equivalence/wks-moe-dual-pass-oracle-test"
-        "../t/yanxu/Runtime/lean-equivalence/adaptive-swizzle-wave-confidence-oracle-test")
+        "../t/yanxu/Runtime/lean-equivalence/adaptive-swizzle-wave-confidence-oracle-test"
+        "../t/yanxu/Runtime/lean-equivalence/unified-loop-graph-epistemic-evolution-oracle-test")
 
 (export main verify-all-lean-scheme-equivalences!)
 

@@ -21,6 +21,7 @@
         (prefix-in :tao3k/agentic-ai-lab/modules/temporal-causality/interface tc.)
         :tao3k/kontinuum/std/testing/operator-bench
         :tao3k/kontinuum/reasoning/lineage/causal-lineage-projection
+        :tao3k/kontinuum/reasoning/temporal-causality/unified-loop-graph-governor
         "types.ss"
         "causal-context.ss"
         "provenance-chain.ss"
@@ -42,6 +43,7 @@
   opt-reopen-graph-loop-on-perturbation!
   opt-reopen-on-contract-tightening!
   opt-reopen-graph-loop-on-circuit-breaker!
+  opt-evaluate-unified-halt-and-quorum
   graph-loop-projection-sealed?)
 
 (def (%glp-max-headroom (attrs : :list))
@@ -636,5 +638,12 @@
        retracted-evidence-ids: '("ev-goal-certified")
        new-payload: (cons sess det-mv) new-graph: g new-headroom: hr
        new-frontier-count: fcnt new-lyapunov: lyap new-metric-snapshot: snap))))
+
+;; Bridge Evolution graduation & stopping through the verified Layer-6
+;; `unified-loop-graph-governor` 12-outcome lattice and AR01/AR05 quorum.
+(def (opt-evaluate-unified-halt-and-quorum (halt-in : unified-halt-inputs)
+                                           (approvers : :list))
+  (values (decide-unified-epistemic-halt halt-in)
+          (verifier-quorum-admitted? approvers)))
 
 (def (graph-loop-projection-sealed?) => :boolean #t)

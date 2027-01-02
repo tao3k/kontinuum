@@ -38,12 +38,16 @@
         "../org-gql-context/org-contract.ss"
         "../org-gql-context/org-temporal-memory-dsl.ss"
         "../org-gql-context/org-symbiotic-enrich-persistence.ss"
-        "./types.ss")
+        "./types.ss"
+        "./dual-sedimentation-and-lease-protocol.ss")
 
 (export
+  (import: "./dual-sedimentation-and-lease-protocol.ss")
   ics-project-opt-session-to-org-ssot
   ics-build-unified-causality-view
-  ics-hydrate-opt-session-into-gql-store!)
+  ics-hydrate-opt-session-into-gql-store!
+  ics-execute-dual-sedimentation-saga!
+  ics-verify-bitemporal-trunk-lease!)
 
 ;; Materialize every DReD-grounded surviving node of `opt-session` into a single
 ;; parser-verified `.org` SSOT strictly via `agentic-ai-lab`'s
@@ -167,3 +171,21 @@
     (values (ics-unified-causality-view-gql-store view)
             (ics-org-gql-node-count (ics-unified-causality-view-gql-store view))
             (ics-unified-causality-view-demoted-incumbent-count view))))
+
+;; Execute a verified three-phase atomic `PivotSaga` dual sedimentation over
+;; a sequence of protocol events (`stage-symbolic-org`, `pivot-commit-org`,
+;; `seal-neural-l0-crystal`, `abort-compensate`, `dred-bump-preempt`,
+;; `idempotent-retry-seal`), suppressing any unauthorized transition fail-closed.
+(def (ics-execute-dual-sedimentation-saga! (st : dual-sediment-state)
+                                           (events : :list))
+  (let lp ((evs events) (cur st) (suppressed 0))
+    (match evs
+      ([] (values (fx= suppressed 0) cur suppressed))
+      ([ev . rest]
+       (let-values (((ok? next) (dual-sediment-monitor-step cur ev)))
+         (lp rest next (if ok? suppressed (fx+ suppressed 1))))))))
+
+;; Verify and apply a bitemporal `ContextTrunk` delegation lease event under
+;; strict clock-skew uncertainty (`+bitemporal-skew-bound+ = 2`).
+(def (ics-verify-bitemporal-trunk-lease! (st : bitemporal-lease-state) event)
+  (bitemporal-lease-monitor-step st event))

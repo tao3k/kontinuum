@@ -1,0 +1,183 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 47.04 Unified Dual-Timescale Loop-Graph EDVM, Epistemic Evolution & Deterministic Verification Supply Chain
+#+PROPERTY: ARTIFACT_CLASS design
+#+PROPERTY: header-args :eval never-export
+
+* 47.04 Unified Dual-Timescale Loop-Graph EDVM, Epistemic Evolution & Deterministic Verification Supply Chain :design:settled:sdd:
+:PROPERTIES:
+:ID: kont-design-47-04-unified-loop-graph-edvm-and-epistemic-evolution
+:CUSTOM_ID: jd-47-04
+:JD_AREA: 40-49
+:JD_ID: 47.04
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.settled-spec.v1
+:CONTRACT_REF: kontinuum.settled-spec.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-adr-0247-unified-loop-graph-edvm-and-supply-chain][57.02 Unified Dual-Timescale Loop-Graph EDVM & Supply-Chain Decisions]]
+:SYSML_PACKAGE: KontinuumUnifiedLoopGraphEdvm
+:IMPL_INTERFACE: runtime/edvm/two-sided-spacetime.ss
+:SETTLEMENT_FIXTURE: dev/proofs/lean/BeyondTransformerEdvm/UnifiedLoopGraphEpistemicEvolutionLaw.lean
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/BeyondTransformerEdvm/UnifiedLoopGraphEpistemicEvolutionLaw.lean
+:QUINT_SPEC: dev/proofs/quint/beyond-transformer-edvm/unified_loop_graph_epistemic_evolution.qnt
+:END:
+
+:RELATIONS:
+- UPSTREAM_DECISION :: [[id:kont-adr-0247-unified-loop-graph-edvm-and-supply-chain][57.02 Unified Dual-Timescale Loop-Graph EDVM & Supply-Chain Decisions]]
+- UPSTREAM_RFC :: [[id:kont-rfc-0024][01.24 RFC-0024 Unified Dual-Timescale Loop-Graph EDVM & Epistemic Evolution]]
+- PEER_SECTION :: [[file:../40-49-specs/47.03-delc-epistemic-backbone-and-continuation-folding.org::#jd-47-03-10][47.03.10 DELC EMUU-KV Backbone & Reversible Continuations]]
+- SYSML_CONTRACT :: [[file:../../dev/sysml/compiler/structural-context/unified-loop-graph-edvm-and-epistemic-evolution.sysml::KontinuumUnifiedLoopGraphEdvm][KontinuumUnifiedLoopGraphEdvm]]
+- CODE_CONTRACT :: [[file:../../runtime/edvm/two-sided-spacetime.ss::edvm-run-neural-latent-loop!][edvm-run-neural-latent-loop!]]
+- CODE_DELIBERATION :: [[file:../../reasoning/temporal-causality/beyond-transformer-deliberation.ss::big-think-run-episode!][big-think-run-episode!]]
+- CODE_EVOLUTION :: [[file:../../reasoning/evolution/features/optimizer/graph-loop-projection.ss::opt-run-epistemic-graph-loop!][opt-run-epistemic-graph-loop!]]
+- CODE_CONTEXT :: [[file:../../runtime/inference-context/features/reasoning-causality/unified-causality-graph.ss::ics-build-unified-causality-view][ics-build-unified-causality-view]]
+- CODE_GOVERNOR :: [[file:../../reasoning/temporal-causality/unified-loop-graph-governor.ss::UnifiedLoopGraphGovernorProto.][UnifiedLoopGraphGovernorProto.]]
+- CODE_MICRO_LAWS :: [[file:../../runtime/edvm/unified-latent-loop-laws.ss::UnifiedLatentLoopLawProto.][UnifiedLatentLoopLawProto.]]
+- CODE_SAGA_LEASE :: [[file:../../runtime/inference-context/features/reasoning-causality/dual-sedimentation-and-lease-protocol.ss::DualSedimentationSagaProto.][DualSedimentationSagaProto.]]
+- CODE_SERVER_PLANE :: [[file:../../server/actor-protocol/features/epistemic-control/unified-dual-timescale-plane.ss::UnifiedDualTimescalePlane.][UnifiedDualTimescalePlane.]]
+- LEAN_C_ABI_ORACLE :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/DomainEquivalenceOracle/UnifiedLoopGraphEvolution.lean::kontEqUlgeUnifiedEpistemicHalt][kontEqUlgeUnifiedEpistemicHalt]]
+- SETTLEMENT_ORACLE_PBT :: [[file:../../t/yanxu/Runtime/lean-equivalence/unified-loop-graph-epistemic-evolution-oracle-test.ss::unified-loop-graph-epistemic-evolution-oracle-test][unified-loop-graph-epistemic-evolution-oracle-test]]
+- LEAN_THEOREM_CORE :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/UnifiedLoopGraphEpistemicEvolutionLaw/Core.lean::bounded_det_schedule_starvation_free][bounded_det_schedule_starvation_free]]
+- LEAN_THEOREM_SAGA :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/UnifiedLoopGraphEpistemicEvolutionLaw/BusinessProtocols.lean::dual_sedimentation_satisfies_pivot_saga_law][dual_sedimentation_satisfies_pivot_saga_law]]
+- LEAN_THEOREM_LEASE :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/UnifiedLoopGraphEpistemicEvolutionLaw/BusinessProtocols.lean::bitemporal_trunk_satisfies_strict_uncertainty_lease][bitemporal_trunk_satisfies_strict_uncertainty_lease]]
+- LEAN_THEOREM_QUORUM :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/UnifiedLoopGraphEpistemicEvolutionLaw/BusinessProtocols.lean::evolution_graduation_satisfies_weighted_quorum][evolution_graduation_satisfies_weighted_quorum]]
+- LEAN_THEOREM_PRODUCT :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/UnifiedLoopGraphEpistemicEvolutionLaw/StatefulProduct.lean::coupled_stateful_monitor_preserves_joint_inv_on_arbitrary_stream][coupled_stateful_monitor_preserves_joint_inv_on_arbitrary_stream]]
+- LEAN_THEOREM_CEGIS :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/UnifiedLoopGraphEpistemicEvolutionLaw/StrengtheningAndItf.lean::unified_cegis_strengthening_sound][unified_cegis_strengthening_sound]]
+- LEAN_THEOREM_ITF :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/UnifiedLoopGraphEpistemicEvolutionLaw/StrengtheningAndItf.lean::unified_itf_replay_disproves_stale_crystal_mutant][unified_itf_replay_disproves_stale_crystal_mutant]]
+- LEAN_THEOREM_MUTANTS :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/UnifiedLoopGraphEpistemicEvolutionLaw/SupplyChainAudit.lean::unified_nine_mutants_provably_refuted][unified_nine_mutants_provably_refuted]]
+- QUINT_MODEL :: [[file:../../dev/proofs/quint/beyond-transformer-edvm/unified_loop_graph_epistemic_evolution.qnt][unified_loop_graph_epistemic_evolution.qnt]]
+:END:
+
+Timeless, settled engineering specification operationalizing RFC-0024 and ADR 57.02 across all four coupled domains (Beyond-Transformer Loop-EDVM, Epistemic Evolution, Symbolic Reasoning Graph Engine, and Bitemporal Context Memory) with end-to-end =DeterministicEngineering= verification supply-chain closure.
+
+** 47.04.10 Dual-Timescale Architecture & Module Budget
+:PROPERTIES:
+:CUSTOM_ID: jd-47-04-10
+:END:
+
+#+begin_invariant
+Every micro-timescale GPU latent iteration, macro-timescale ASCENT/Evolution dispatch, atomic dual sedimentation commit, bitemporal branch lease, and deterministic verifier quorum transition MUST preserve `REQ-ULGE-1..8` fail-closed under both Lean 4 kernel proofs (`0 sorry`, `0 native_decide`, `<= 800` LOC per module) and live SSOT Quint simulation + mutant refutation.
+#+end_invariant
+
+| Module | Settled Architectural Role | Max Budget |
+|--------+----------------------------+------------|
+| =kernel/tile-pipeline/features/graph-ast/latent-loop-bellman-tiles.ss= | 5-backend =S-Tile-Lang= RMS sphere, period-$p \le 3$ cycle, Bellman gate | 600L |
+| =reasoning/temporal-causality/beyond-transformer-deliberation.ss= | Coupled Reasoning $\times$ Evolution deliberation & DReD rewind | 600L |
+| =reasoning/evolution/features/optimizer/graph-loop-projection.ss= | Epistemic graph-loop projection & halt lattice execution | 520L |
+| =runtime/edvm/two-sided-spacetime.ss= | Coordinate-frozen =gdn_ro_mode = 1= recurrence & spine sub-depth | 600L |
+| =runtime/inference-context/features/reasoning-causality/unified-causality-graph.ss= | =EpistemicOrgGraphIndex= recall, quarantine & bitemporal reopen | 520L |
+| =dev/proofs/lean/BeyondTransformerEdvm/UnifiedLoopGraphEpistemicEvolutionLaw/*.lean= | Modular Lean 4 proof stack (5 submodules + thin facade, each `<= 800L`) | 800L/file |
+| =dev/proofs/lean/QuintProjection/UnifiedLoopGraphEpistemicEvolutionSpec.lean= | SSOT =LeanPoo.Quint= positive spec + 7 oracle-preserving delta mutants | 800L |
+
+Governed SysML v2 package: =KontinuumUnifiedLoopGraphEdvm= ([[file:../../dev/sysml/compiler/structural-context/unified-loop-graph-edvm-and-epistemic-evolution.sysml][unified-loop-graph-edvm-and-epistemic-evolution.sysml]]).
+
+** 47.04.20 DeterministicEngineering Supply-Chain Closure Matrix
+:PROPERTIES:
+:CUSTOM_ID: jd-47-04-20
+:END:
+
+| Supply-Chain Layer | Mechanized Artifact | Verified Property / Gate |
+|--------------------+---------------------+--------------------------|
+| Unbounded Algebraic & Multi-Step Inductive Core | =Core.lean= | Coordinate freeze, Bellman & VOI scale invariance, =HysteresisBandLaw=, 4-axis Shannon staircase, conformal risk semiring, bounded-det starvation freedom |
+| Business-Protocol Algebra (=LeanPoo.Business=) | =BusinessProtocols.lean= | =PivotSagaLaw= atomic dual sedimentation, =StrictUncertaintyLeaseLaw= + =BoundedLeaseLaw= bitemporal leases, =WeightedQuorumLaw= (`AR01`/`AR05` SoD) + majority intersection |
+| Cross-Plane Product & Certified Runtime Monitor | =StatefulProduct.lean= | Stateful multi-step =BusinessSpec.product=, bilateral =SliceNonInterference=, =RuntimeMonitor.enforceTrace_preserves_inv= over arbitrary streams |
+| CEGIS Strengthening, Backward Oracle & ITF Replay | =StrengtheningAndItf.lean= | =Strengthening.runLoop_sound= (rejecting vacuous catch-all), =Oracle.fromBackwardSearch_sound=, =Oracle.verifyItf_disproves_safety= external Quint ITF replay, split-stage conformal risk refutation |
+| =DeterministicEngineering= Downstream Audit Suite | =SupplyChainAudit.lean= | 9 refuted business mutants, =DownstreamContractKit= / =DownstreamContractSuite= (`allPassed = true`), =DesignChallengeProbe= (`ofSplitBypass` + `ofWorkflowLiveness`), 5-backend =S-Tile-Lang= coverage, LOC gate (`<= 800`) |
+| SSOT Quint Projection & Live Model Checking | =UnifiedLoopGraphEpistemicEvolutionSpec.lean= -> =unified_loop_graph_epistemic_evolution.qnt= | Positive lifecycle test + 2,000-sample simulation PASS; all 7 oracle-preserving negative delta mutants trigger live `[violation]` |
+
+** 47.04.30 Requirements & Scenarios
+:PROPERTIES:
+:CUSTOM_ID: jd-47-04-30
+:END:
+
+*** Requirement: REQ-ULGE-1 — Coordinate-Frozen Latent Recurrence & Scale-Invariant Bellman Stopping
+:PROPERTIES:
+:ID: kont-design-47-04-req-ulge-1
+:SYSML_REQ: REQ-ULGE-1
+:REQ_MODALITY: MUST
+:END:
+Micro-timescale recurrent latent execution SHALL maintain =gdnRoMode = true= with =kvPos == gdnSteps == ropePos=, obey multiplicative scale-invariant Bellman stopping, and lift period-$p \le 3$ limit cycles into shared-KV =ContextTrunk= branches.
+**** Scenario: Verified Execution Under REQ-ULGE-1
+- WHEN a synthesis hole runs $k$ latent steps under =gdnRoMode = true= and hits a period-2 limit cycle
+- THEN coordinates remain invariant until exact-once crystallization or =bifurcateContextTrunk= lift, and any coordinate-mutating mutant is killed by Lean (=unified_nine_mutants_provably_refuted=) and Quint (=neg_coord_drift_in_latent_loop=).
+
+*** Requirement: REQ-ULGE-2 — Bounded Deterministic-First Precedence & Starvation-Free Synthesis Yield
+:PROPERTIES:
+:ID: kont-design-47-04-req-ulge-2
+:SYSML_REQ: REQ-ULGE-2
+:REQ_MODALITY: MUST
+:END:
+Macro-timescale scheduling SHALL dispatch ready deterministic graph/verifier tasks with `0` neural waves while =consecDet < maxDetConsec=, reject ungoverned cyclic Tarjan SCCs fail-closed, and yield to open synthesis holes within =maxDetConsec - consecDet + 1= steps.
+**** Scenario: Verified Execution Under REQ-ULGE-2
+- WHEN both deterministic and synthesis queues remain non-empty across unbounded steps
+- THEN =bounded_det_schedule_preserves_cap_unbounded= and =bounded_det_schedule_starvation_free= guarantee bounded runs and progress, while =neg_unbounded_det_starvation= triggers a live Quint violation.
+
+*** Requirement: REQ-ULGE-3 — Three-Phase Atomic Dual-Sedimentation Pivot Saga
+:PROPERTIES:
+:ID: kont-design-47-04-req-ulge-3
+:SYSML_REQ: REQ-ULGE-3
+:REQ_MODALITY: MUST
+:END:
+Sedimentation into symbolic =EpistemicOrgGraphIndex= and neural =L0= crystal TLB SHALL obey =PivotSagaLaw=, forbidding any state where =liveL0Crystal = true= while =liveOrgIndex = false= and restoring exact baseline observation on abort or DReD preemption.
+**** Scenario: Verified Execution Under REQ-ULGE-3
+- WHEN an untrusted event stream attempts to seal an =L0= crystal before symbolic Org pivot commit or across a DReD epoch bump
+- THEN =dualSedimentationMonitor= suppresses the illegal step, =dual_sedimentation_satisfies_pivot_saga_law= holds unconditionally, and =neg_half_sedimented_l0_without_org_index= plus =neg_stale_crystal_hit_after_dred_reopen= are refuted.
+
+*** Requirement: REQ-ULGE-4 — Bitemporal Strict-Uncertainty Leases & Zero-Zombie Revocation
+:PROPERTIES:
+:ID: kont-design-47-04-req-ulge-4
+:SYSML_REQ: REQ-ULGE-4
+:REQ_MODALITY: MUST
+:END:
+Bitemporal causal-cut and =ContextTrunk= delegation grants SHALL enforce =localKnowledgeTime + skewBound <= leaseExpiry= under symmetric clock uncertainty $\pm\text{skewBound}$ and zero out all subordinate branches upon parent revocation or =dredEpoch= increment.
+**** Scenario: Verified Execution Under REQ-ULGE-4
+- WHEN authoritative time passes =leaseExpiry= or parent grant is revoked during DReD reopen
+- THEN =bitemporal_trunk_rejects_expired_or_revoked_branch= blocks execution with zero post-expiry staleness, and =neg_zombie_subbranch_after_parent_revoke= triggers a live Quint violation.
+
+*** Requirement: REQ-ULGE-5 — Deterministic-Verifier Weighted Quorum & Role Separation of Duties
+:PROPERTIES:
+:ID: kont-design-47-04-req-ulge-5
+:SYSML_REQ: REQ-ULGE-5
+:REQ_MODALITY: MUST
+:END:
+Evolution candidate and cross-silicon =E_univ= lemma graduation SHALL require distinct eligible deterministic verifiers reaching weight threshold `>= 5`, rejecting =aiProposer=, =llmJudge=, and unilateral single-verifier commits.
+**** Scenario: Verified Execution Under REQ-ULGE-5
+- WHEN an AI proposer attempts self-certification or a single verifier repeats its signature
+- THEN =evolution_quorum_blocks_ai_self_cert_and_single_verifier= rejects admission fail-closed and =evolution_majority_quorums_intersect= guarantees common honest verifier overlap.
+
+*** Requirement: REQ-ULGE-6 — Cumulative Conformal Risk Ledger & Dual Surgical Rewind
+:PROPERTIES:
+:ID: kont-design-47-04-req-ulge-6
+:SYSML_REQ: REQ-ULGE-6
+:REQ_MODALITY: MUST
+:END:
+Multi-stage admission SHALL enforce cumulative risk conservation =admittedRisk + stageRisk <= tauCert= (105 mnats) and surgical $Cone^+(\text{culprit})$ excision preserving all orthogonal lemmas and =EMUU-KV= slabs.
+**** Scenario: Verified Execution Under REQ-ULGE-6
+- WHEN an adversary splits an inadmissible `120`-mnat step into `[65, 55]` stages
+- THEN =conformal_hardened_blocks_any_split_sequence= rejects stage 2, =conformal_hardened_preserves_legitimate_liveness= admits `[45, 35, 20]`, and =neg_split_stage_conformal_risk_overflow= fails in Quint.
+
+*** Requirement: REQ-ULGE-7 — Zero-ULP Sub-Depth Firewall & Hysteresis Deadband Stability
+:PROPERTIES:
+:ID: kont-design-47-04-req-ulge-7
+:SYSML_REQ: REQ-ULGE-7
+:REQ_MODALITY: MUST
+:END:
+Exact-lossless (=certRank >= 2=) computation SHALL disable MoE sub-depth shortcuts and =L0= hits fail-closed, and depth escalation/contraction SHALL obey =HysteresisBandLaw= (`3/2` vs `3/4`).
+**** Scenario: Verified Execution Under REQ-ULGE-7
+- WHEN =certRank >= 2= is active and a shortcut requests MoE sub-depth exit
+- THEN =statefulMicroMonitor= suppresses the transition, =depth_regime_escalation_and_contraction_disjoint= blocks ping-pong, and =neg_zero_ulp_subdepth_shortcut_leak= fails in Quint.
+
+*** Requirement: REQ-ULGE-8 — DeterministicEngineering Supply-Chain Closure
+:PROPERTIES:
+:ID: kont-design-47-04-req-ulge-8
+:SYSML_REQ: REQ-ULGE-8
+:REQ_MODALITY: MUST
+:END:
+All verification artifacts in this domain SHALL satisfy kernel CEGIS strengthening, backward-search synthesis, zero-trust Quint ITF replay, =DownstreamContractSuite=, 5-backend parity, and `<= 800` LOC module budgets.
+**** Scenario: Verified Execution Under REQ-ULGE-8
+- WHEN the formal verification suite executes end-to-end
+- THEN `unified_cegis_strengthening_sound`, `unified_itf_replay_disproves_stale_crystal_mutant`, `#guard unifiedDownstreamSuiteVerdict.allPassed == true`, and live Quint simulation + 7-mutant refutation SHALL all pass with `0 sorry` and `0` custom axioms.

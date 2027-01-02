@@ -26,10 +26,12 @@
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/runtime/inference-engine/model-objects
         :tao3k/kontinuum/runtime/inference-engine/forward-kernels
+        "./unified-latent-loop-laws.ss"
         "./latent-loop-controller.ss"
         "./manifold-state.ss")
 
 (export
+  (import: "./unified-latent-loop-laws.ss")
   EdvmTwoSidedSpacetimeProto.
   (struct-out neural-latent-spacetime-receipt)
   (struct-out neural-subdepth-step-receipt)
@@ -282,12 +284,11 @@
        (calm-cap-mbits : :fixnum)
        (margin-milli : :fixnum)
        (min-margin-milli : :fixnum)) => :boolean
-  (and (not exact-lossless?)
-       (not grammar-constrained?)
-       (fx> exit-layer 0)
-       (fx< exit-layer total-layers)
-       (fx<= entropy-mbits calm-cap-mbits)
-       (fx>= margin-milli min-margin-milli)))
+  (def cert-rank (if (or exact-lossless? grammar-constrained?) 2 0))
+  (< (spine-preserving-moe-layers
+       cert-rank total-layers exit-layer
+       entropy-mbits calm-cap-mbits margin-milli min-margin-milli)
+     total-layers))
 
 (def (edvm-step-spine-preserving-subdepth!
        m

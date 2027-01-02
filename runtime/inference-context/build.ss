@@ -117,6 +117,7 @@
         "features/pyramidal-index/interface"
         ;; Feature 7: Unified 3-Pillar Reasoning Causality (Temporal + Evidence + Lineage)
         "features/reasoning-causality/types"
+        "features/reasoning-causality/dual-sedimentation-and-lease-protocol"
         "features/reasoning-causality/unified-causality-graph"
         "features/reasoning-causality/objects"
         "features/reasoning-causality/interface"

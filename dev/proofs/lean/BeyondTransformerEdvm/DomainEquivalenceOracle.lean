@@ -1,4 +1,4 @@
-import BeyondTransformerEdvm.DomainEquivalenceOracle.RooflineAndShannon
+import BeyondTransformerEdvm.DomainEquivalenceOracle.UnifiedLoopGraphEvolution
 
 namespace BeyondTransformerEdvm.DomainEquivalenceOracle
 
@@ -25,7 +25,7 @@ private def oracleArgU8 (args : @& ByteArray) (idx : Nat) : UInt8 :=
   if oracleArgU64 args idx != 0 then 1 else 0
 
 @[export kont_eq_law_count]
-def kontEqLawCount : UInt32 := 162
+def kontEqLawCount : UInt32 := 192
 
 @[export kont_eq_resolve_law_id]
 def kontEqResolveLawId (name : String) : UInt32 :=
@@ -210,6 +210,18 @@ def kontEqResolveLawId (name : String) : UInt32 :=
   | "kont_eq_aswc_wave_eff_conf" => 178
   | "kont_eq_aswc_dyadic_fill_target" => 179
   | "kont_eq_aswc_velocity_x10" => 180
+  | "kont_eq_ulge_latent_loop_verdict" => 181
+  | "kont_eq_ulge_bellman_continue" => 182
+  | "kont_eq_ulge_spine_subdepth_moe_layers" => 183
+  | "kont_eq_ulge_unified_epistemic_halt" => 184
+  | "kont_eq_ulge_evolution_voi_continue" => 185
+  | "kont_eq_ulge_depth_hysteresis_regime" => 186
+  | "kont_eq_ulge_context_evidence_admitted" => 187
+  | "kont_eq_ulge_l0_crystal_hit_admissible" => 188
+  | "kont_eq_ulge_dual_sediment_auth" => 189
+  | "kont_eq_ulge_bitemporal_lease_auth" => 190
+  | "kont_eq_ulge_conformal_risk_admit" => 191
+  | "kont_eq_ulge_verifier_quorum_admitted" => 192
   | _ => 0
 
 @[export kont_eq_eval_law_u64]
@@ -395,6 +407,18 @@ def kontEqEvalLawU64 (lawId : UInt32) (args : ByteArray) : UInt64 :=
   | 178 => kontEqAswcWaveEffConf (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU8 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7)
   | 179 => kontEqAswcDyadicFillTarget (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2)
   | 180 => kontEqAswcVelocityX10 (oracleArgU64 args 0) (oracleArgU64 args 1)
+  | 181 => kontEqUlgeLatentLoopVerdict (oracleArgU64 args 0) (oracleArgU8 args 1) (oracleArgU8 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU8 args 7) (oracleArgU64 args 8) (oracleArgU64 args 9) (oracleArgU64 args 10) (oracleArgU64 args 11) (oracleArgU64 args 12)
+  | 182 => kontEqUlgeBellmanContinue (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4)
+  | 183 => kontEqUlgeSpineSubdepthMoeLayers (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6)
+  | 184 => kontEqUlgeUnifiedEpistemicHalt (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU8 args 2) (oracleArgU8 args 3) (oracleArgU8 args 4) (oracleArgU8 args 5) (oracleArgU8 args 6) (oracleArgU8 args 7) (oracleArgU8 args 8) (oracleArgU8 args 9) (oracleArgU64 args 10) (oracleArgU64 args 11) (oracleArgU64 args 12) (oracleArgU8 args 13) (oracleArgU64 args 14) (oracleArgU64 args 15) (oracleArgU64 args 16)
+  | 185 => kontEqUlgeEvolutionVoiContinue (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6)
+  | 186 => kontEqUlgeDepthHysteresisRegime (oracleArgU64 args 0) (oracleArgU64 args 1)
+  | 187 => kontEqUlgeContextEvidenceAdmitted (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU8 args 5) (oracleArgU8 args 6)
+  | 188 => kontEqUlgeL0CrystalHitAdmissible (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6)
+  | 189 => kontEqUlgeDualSedimentAuth (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU8 args 5) (oracleArgU8 args 6) (oracleArgU8 args 7) (oracleArgU8 args 8) (oracleArgU64 args 9)
+  | 190 => kontEqUlgeBitemporalLeaseAuth (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU8 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7)
+  | 191 => kontEqUlgeConformalRiskAdmit (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3)
+  | 192 => kontEqUlgeVerifierQuorumAdmitted (oracleArgU64 args 0)
   | _ => 0xFFFFFFFFFFFFFFFF
 
 end BeyondTransformerEdvm.DomainEquivalenceOracle

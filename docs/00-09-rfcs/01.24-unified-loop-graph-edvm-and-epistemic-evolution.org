@@ -1,0 +1,170 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 01.24 RFC-0024: Unified Dual-Timescale Loop-Graph EDVM Coupling Beyond-Transformer Recurrence, Epistemic Evolution, Reasoning, and Bitemporal Context Memory
+#+PROPERTY: header-args :eval never-export
+#+startup: overview
+#+PROPERTY: ARTIFACT_CLASS rfc
+
+* 01.24 RFC-0024: Unified Dual-Timescale Loop-Graph EDVM Coupling Beyond-Transformer Recurrence, Epistemic Evolution, Reasoning, and Bitemporal Context Memory :rfc:sdd:
+:PROPERTIES:
+:ID: kont-rfc-0024
+:CUSTOM_ID: jd-01-24
+:JD_AREA: 00-09
+:JD_ID: 01.24
+:CONTRACT_REF: kontinuum.rfc.v1
+:ARTIFACT_KIND: rfc
+:PROPERTY_SCHEMA: kontinuum.sdd.rfc.v1
+:SDD_KIND: capability
+:SDD_STATUS: review
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+:SYSML_PACKAGE: KontinuumUnifiedLoopGraphEdvm
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/BeyondTransformerEdvm/UnifiedLoopGraphEpistemicEvolutionLaw.lean
+:QUINT_SPEC: dev/proofs/quint/beyond-transformer-edvm/unified_loop_graph_epistemic_evolution.qnt
+:END:
+
+:RELATIONS:
+- UPSTREAM_INDEX :: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+- CONVERGED_ARCH_BLUEPRINT :: [[file:../30-39-architecture/31.10-beyond-transformer-edvm-open-evolution-blueprint.org::#jd-31-10][31.10 Beyond-Transformer EDVM Open-Ended Blueprint]]
+- RED_BLUE_AUDIT_ARCH :: [[file:../30-39-architecture/31.05-red-blue-paradigm-audit-and-formal-verification.org::#jd-31-05][31.05 Red-Blue Paradigm Falsification Matrix]]
+- BINDING_BT_DECISION :: [[file:../50-59-decisions/57.01-beyond-transformer-ascent-and-continuation-decisions.org::#jd-57-01][57.01 Beyond-Transformer Binding Architectural Decisions]]
+- BINDING_UNIFIED_DECISION :: [[id:kont-adr-0247-unified-loop-graph-edvm-and-supply-chain][57.02 Unified Dual-Timescale Loop-Graph EDVM & Supply-Chain Decisions]]
+- SETTLED_SPEC :: [[id:kont-design-47-04-unified-loop-graph-edvm-and-epistemic-evolution][47.04 Unified Dual-Timescale Loop-Graph EDVM Settled Specification]]
+- PEER_ICS_RFC :: [[id:kont-rfc-0006][01.06 RFC-0006 Inference Context System Algebra & Structural KV Hits]]
+- PEER_BELLMAN_RFC :: [[id:kont-rfc-0011][01.11 RFC-0011 Spectral Page-Fault Attention & Two-Sided Bellman Control]]
+- PEER_SPACETIME_RFC :: [[id:kont-rfc-0018][01.18 RFC-0018 3D Adaptive Compute Spacetime & 5-Tier Shannon Thermodynamic Hierarchy]]
+- PEER_OPEN_EVOLUTION_RFC :: [[id:kont-rfc-0020][01.20 RFC-0020 Preemptive SRFI-226 Micro-Quantum SLO & Open-Ended Pareto Evolution]]
+- PEER_FRONTIER_SUBSUMPTION_RFC :: [[id:kont-rfc-0023][01.23 RFC-0023 Frontier Hybrid-Attention, Memory-Retention, Shared-TTT & Block-Diffusion Falsification]]
+- SYSML_CONTRACT :: [[file:../../dev/sysml/compiler/structural-context/unified-loop-graph-edvm-and-epistemic-evolution.sysml::KontinuumUnifiedLoopGraphEdvm][KontinuumUnifiedLoopGraphEdvm]]
+- LEAN_COORD_FREEZE :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/UnifiedLoopGraphEpistemicEvolutionLaw/Core.lean::latent_loop_gdn_ro_preserves_coordinates_unbounded][latent_loop_gdn_ro_preserves_coordinates_unbounded]]
+- LEAN_BIFURCATION_DOM :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/UnifiedLoopGraphEpistemicEvolutionLaw/Core.lean::latent_cycle_bifurcation_strictly_dominates_blind_loop][latent_cycle_bifurcation_strictly_dominates_blind_loop]]
+- LEAN_HALT_LATTICE :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/UnifiedLoopGraphEpistemicEvolutionLaw/Core.lean::unified_halt_deterministic_first_zero_neural_waves][unified_halt_deterministic_first_zero_neural_waves]]
+- LEAN_HYSTERESIS :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/UnifiedLoopGraphEpistemicEvolutionLaw/Core.lean::depth_regime_escalation_and_contraction_disjoint][depth_regime_escalation_and_contraction_disjoint]]
+- LEAN_SURGICAL_REWIND :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/UnifiedLoopGraphEpistemicEvolutionLaw/Core.lean::dual_surgical_rewind_preserves_orthogonal_and_dominates_monolithic][dual_surgical_rewind_preserves_orthogonal_and_dominates_monolithic]]
+- LEAN_PIVOT_SAGA :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/UnifiedLoopGraphEpistemicEvolutionLaw/BusinessProtocols.lean::dual_sedimentation_satisfies_pivot_saga_law][dual_sedimentation_satisfies_pivot_saga_law]]
+- LEAN_STRICT_LEASE :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/UnifiedLoopGraphEpistemicEvolutionLaw/BusinessProtocols.lean::bitemporal_trunk_satisfies_strict_uncertainty_lease][bitemporal_trunk_satisfies_strict_uncertainty_lease]]
+- LEAN_WEIGHTED_QUORUM :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/UnifiedLoopGraphEpistemicEvolutionLaw/BusinessProtocols.lean::evolution_graduation_satisfies_weighted_quorum][evolution_graduation_satisfies_weighted_quorum]]
+- LEAN_STATEFUL_PRODUCT :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/UnifiedLoopGraphEpistemicEvolutionLaw/StatefulProduct.lean::coupled_stateful_monitor_preserves_joint_inv_on_arbitrary_stream][coupled_stateful_monitor_preserves_joint_inv_on_arbitrary_stream]]
+- LEAN_CEGIS_STRENGTHEN :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/UnifiedLoopGraphEpistemicEvolutionLaw/StrengtheningAndItf.lean::unified_cegis_strengthening_sound][unified_cegis_strengthening_sound]]
+- LEAN_ITF_REPLAY :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/UnifiedLoopGraphEpistemicEvolutionLaw/StrengtheningAndItf.lean::unified_itf_replay_disproves_stale_crystal_mutant][unified_itf_replay_disproves_stale_crystal_mutant]]
+- LEAN_NINE_MUTANTS :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/UnifiedLoopGraphEpistemicEvolutionLaw/SupplyChainAudit.lean::unified_nine_mutants_provably_refuted][unified_nine_mutants_provably_refuted]]
+- LEAN_SCALE_REFUTE :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/UnifiedLoopGraphEpistemicEvolutionLaw/SupplyChainAudit.lean::unified_hardcoded_bellman_ceiling_refuted][unified_hardcoded_bellman_ceiling_refuted]]
+- QUINT_SSOT_SPEC :: [[file:../../dev/proofs/quint/beyond-transformer-edvm/unified_loop_graph_epistemic_evolution.qnt][unified_loop_graph_epistemic_evolution.qnt]]
+- IMPL_LATENT_LOOP_TILES :: [[file:../../kernel/tile-pipeline/features/graph-ast/latent-loop-bellman-tiles.ss::emit-latent-loop-bellman-tiles-ast][emit-latent-loop-bellman-tiles-ast]]
+- IMPL_TWO_SIDED_EDVM :: [[file:../../runtime/edvm/two-sided-spacetime.ss::edvm-run-neural-latent-loop!][edvm-run-neural-latent-loop!]]
+- IMPL_DELIBERATION :: [[file:../../reasoning/temporal-causality/beyond-transformer-deliberation.ss::big-think-run-episode!][big-think-run-episode!]]
+- IMPL_EVOLUTION_LOOP :: [[file:../../reasoning/evolution/features/optimizer/graph-loop-projection.ss::opt-run-epistemic-graph-loop!][opt-run-epistemic-graph-loop!]]
+- IMPL_CONTEXT_CAUSALITY :: [[file:../../runtime/inference-context/features/reasoning-causality/unified-causality-graph.ss::ics-build-unified-causality-view][ics-build-unified-causality-view]]
+- IMPL_GOVERNOR :: [[file:../../reasoning/temporal-causality/unified-loop-graph-governor.ss::decide-unified-epistemic-halt][decide-unified-epistemic-halt]]
+- IMPL_MICRO_LAWS :: [[file:../../runtime/edvm/unified-latent-loop-laws.ss::decide-latent-loop-verdict][decide-latent-loop-verdict]]
+- IMPL_DUAL_SAGA_LEASE :: [[file:../../runtime/inference-context/features/reasoning-causality/dual-sedimentation-and-lease-protocol.ss::dual-sediment-monitor-step][dual-sediment-monitor-step]]
+- IMPL_SERVER_PLANE :: [[file:../../server/actor-protocol/features/epistemic-control/unified-dual-timescale-plane.ss::dual-timescale-plane-step!][dual-timescale-plane-step!]]
+- LEAN_C_ABI_ORACLE :: [[file:../../dev/proofs/lean/BeyondTransformerEdvm/DomainEquivalenceOracle/UnifiedLoopGraphEvolution.lean::kontEqUlgeLatentLoopVerdict][kontEqUlgeLatentLoopVerdict]]
+- TEST_LEAN_SCHEME_ORACLE :: [[file:../../t/yanxu/Runtime/lean-equivalence/unified-loop-graph-epistemic-evolution-oracle-test.ss::unified-loop-graph-epistemic-evolution-oracle-test][unified-loop-graph-epistemic-evolution-oracle-test]]
+:END:
+
+Establishes the unified, formally mechanized **Dual-Timescale Loop-Graph EDVM** architecture coupling four previously disjoint domains into one closed-loop neuro-symbolic virtual machine grounded in =DeterministicEngineeringLean= and =LeanPoo=: **(I) Beyond-Transformer Recurrent-Latent Execution** (subsuming weight-tied Loop Transformers under coordinate-frozen =gdn_ro_mode = 1= recurrence, RMS sphere guard, period-$p \le 3$ limit-cycle detection, and spine-preserving sub-depth exit), **(II) Epistemic Evolution Halting & Ceiling Calculus** (unifying the 12-outcome / 14-branch priority lattice, scale-invariant Bellman & VOI stopping, reachable-tier Roofline $\times$ Shannon infeasibility certificates, and hysteresis deadbands), **(III) Symbolic Reasoning & Graph Engine Control** (=agentic-ai-lab= ASCENT obligation fixpoint reconciler, Tarjan SCC cyclic-subgraph condensation, convergent shared-KV =ContextTrunk= trees, 60-bit Conformal Risk Semiring, and Worklist DReD surgical culprit rewind), and **(IV) Bitemporal Context Memory & Self-Accelerating Dual Sedimentation** (=EpistemicOrgGraphIndex= ISO GQL recall, Quarantine-Before-Recall, bitemporal causal-cone selective reopening, and DReD-epoch-bound =L0= morphism crystallization).
+
+** 01.24.10 Core Thesis: Subsuming Loop Transformers Through Dual-Timescale Graph-Latent Coupling
+:PROPERTIES:
+:CUSTOM_ID: jd-01-24-10
+:END:
+
+#+begin_invariant
+No weight-tied Loop Transformer running scalar hidden-state recurrence alone can prevent coordinate drift, limit-cycle oscillation waste, deterministic-work neural preemption, inadmissible plateau halting, monolithic rollback amnesia, or stale-premise recall without coupling its micro-timescale coordinate-frozen GPU recurrence directly to a macro-timescale declarative Epistemic Graph Engine (`ASCENT` obligation fixpoint + Tarjan SCC termination contracts + `ContextTrunk` shared-prefix branching + bitemporal `EpistemicOrgGraphIndex` memory).
+#+end_invariant
+
+Standard weight-tied Loop Transformers (iterating a shared core block $F_\theta$ for $k$ latent steps to replace verbose text Chain-of-Thought) solve static parameter bloat, yet fail on five structural boundaries that the coupled Kontinuum $\times$ =agentic-ai-lab= architecture closes simultaneously:
+
+1. *Uncalibrated / Hardcoded Halting & Oscillation*: Fixed-$k$ schedules and absolute-threshold halting gates violate multiplicative scale invariance and waste compute oscillating inside latent limit cycles. Kontinuum replaces them with division-free Bellman optimal stopping (proven scale-invariant via =DeterministicEngineering.ScaleInvariantPolicyLaw=) plus a rational hysteresis deadband (=HysteresisBandLaw=, escalation $\ge 3/2$ vs contraction $\le 3/4$) that provably prevents regime ping-pong.
+2. *Single-Track Scalar Recurrence Without Structural Bifurcation*: A standalone Loop Transformer cannot branch cleanly when latent representations bifurcate across competing hypotheses. When the single-CB GPU gate (=mg_latent_bellman_loop_gate=) detects a period-$p \le 3$ limit cycle (=bifurcateContextTrunk=), Kontinuum lifts the divergence into =agentic-ai-lab='s =ContextTrunk= as a =DivergentExplorationBranch= sharing the exact =kv-prefix-digest=, COW =emmu-seq=, and =SRFI-226= one-shot delimited continuation (`0` redundant prefill bytes).
+3. *Neural Preemption of Deterministic Work*: Running neural recurrence on graph lookups, DReD derivations, schema checks, or formal verifiers wastes silicon bandwidth. Under =decideUnifiedEpistemicHalt=, =ASCENT= =ready_deterministic_task= nodes hold strict bounded precedence over =candidate_synthesis_hole= nodes (`0` neural Loop-Transformer waves while improving deterministic tasks exist, with bounded consecutive yield guaranteeing starvation freedom).
+4. *Decoupled Evolution, Reasoning, and Context Memory*: Treating operator/policy Evolution halting, symbolic Reasoning deliberation, and bitemporal Context Memory as isolated loops breaks cross-turn causality. Unifying them shares one admissibility-guarded halt lattice (=Governance > Discharged > Ungoverned-SCC/Cycle > Ceiling > Infeasible > Lyapunov-Plateau > Human-Blocked > Bounded-Det-First > VOI > Quiescent > Epoch-Fuse > Synthesis-Hole=) and one bitemporal =dredEpoch=.
+5. *Irreversible Premise Pollution & Redundant Re-Looping*: Upon =UNSAT= or premise retraction, monolithic reset destroys orthogonal certified work. Dual surgical culprit rewind excises exclusively $Cone^+(\text{culprit})$ in both the symbolic =ObligationGraph= and physical =EMUU-KV=/GDN manifold (preserving $100\%$ of orthogonal certified lemmas and KV slabs), while certified SCCs sediment simultaneously into =EpistemicOrgGraphIndex= (ISO GQL structural recall) and =dredEpoch=-bound =L0= crystals (instantaneous fail-closed decrystallization upon any bitemporal reopening).
+
+** 01.24.20 Dual-Timescale Architecture & Strict Six-Layer Ownership
+:PROPERTIES:
+:CUSTOM_ID: jd-01-24-20
+:END:
+
+#+begin_src mermaid
+flowchart TD
+    In["Request / Long-Horizon Goal"] --> QGate["Context Quarantine Gate (Margin + Distinct Endorser + 0 Defeaters)"]
+    QGate --> Macro["Macro Plane: ASCENT ObligationGraph + Tarjan SCC + Evolution Halt Lattice"]
+    Macro -->|"ready_deterministic_task (0 Neural Waves)"| Det["Deterministic ISO GQL / DReD / Verifier / FunFlow"]
+    Det --> Macro
+    Macro -->|"candidate_synthesis_hole"| Micro["Micro Plane: Coordinate-Frozen GPU Core Loop (gdn_ro_mode = 1)"]
+    Micro --> Gate["1-CB On-Chip Gate: RMS Sphere + Period p<=3 Cycle + Bellman Stop"]
+    Gate -->|"continueLatent"| Micro
+    Gate -->|"bifurcateContextTrunk"| Trunk["ContextTrunk DivergentExplorationBranch (Shared COW KV + SRFI-226)"]
+    Trunk --> Macro
+    Gate -->|"crystallizeAndEmit / exactLosslessFallback"| Risk["60-Bit Conformal Risk Semiring & Lemma Condensation"]
+    Risk -->|"UNSAT / Retraction"| Rewind["Dual Surgical Rewind (Symbol Cone+ + Physical KV/GDN) + Bitemporal Reopen"]
+    Rewind --> Macro
+    Risk -->|"Certified (risk <= tau_cert)"| Sed["Dual Sedimentation: EpistemicOrgGraphIndex + dredEpoch-Bound L0 Crystal"]
+    Sed --> Macro
+    Macro -->|"haltObligationDischarged / Certified Halt"| Apex["ApexConvergenceReceipt"]
+#+end_src
+
+Strict acyclic six-layer ownership is preserved with zero upward imports:
+
+| Layer / Repository | Authority & Pure-Scheme Modules | Formal Ownership & Forbidden Coupling |
+|--------------------+---------------------------------+---------------------------------------|
+| Upstream Graph Engine (=tao3k/agentic-ai-lab=, read-only) | =modules/graph-engine/{ascent-reconciler,cyclic-subgraph,convergent-tree,epistemic-halt-calculus,epistemic-graph-loop}.ss= | Declarative POO + ASCENT fixpoint, Tarjan SCC condensation, shared-prefix convergent tree, 14-branch halt calculus; zero GPU/FFI dependencies. |
+| Plane 4 (=kernel/=) | =kernel/tile-pipeline/features/graph-ast/latent-loop-bellman-tiles.ss= | 5-backend (=metal=, =cuda=, =rocm=, =vulkan=, =ascend=) =S-Tile-Lang= RMS sphere tap, period-$p \le 3$ L2 reduction, indirect Bellman gate, DFlash drift gate; zero upward imports. |
+| Plane 6 (=reasoning/=) | =reasoning/temporal-causality/beyond-transformer-deliberation.ss=, =reasoning/evolution/features/optimizer/graph-loop-projection.ss=, =reasoning/lineage/=, =reasoning/evidence/= | Coupled Evolution $\times$ Reasoning halt lattice, Tarjan SCC obligation execution, 60-bit Conformal Risk Semiring, Worklist DReD surgical rewind; zero =runtime/*= or =kernel/*= imports. |
+| Plane 7 (=runtime/=) | =runtime/edvm/{latent-loop-controller,two-sided-spacetime,thinking-session,self-accelerating-session}.ss=, =runtime/wavefront/features/latent-depth-loop/=, =runtime/inference-context/features/reasoning-causality/= | Coordinate-frozen GPU recurrent core execution (Mode A pretrained sphere-guarded + Mode B trained recurrent adapter), spine-preserving MoE sub-depth, =EpistemicOrgGraphIndex= + F14 =org-packstore= + =L0= crystal dual sedimentation. |
+| Plane 9 (=server/=) | =server/actor-protocol/features/epistemic-control/=, =server/http-plane/= | Wires macro Graph-Evolution-Reasoning orchestration onto micro GPU latent-loop execution with =Std.Protocols.DispatchGuard= CLOS-MOP coherence and strict =0-ULP= exactness bypass. |
+
+** 01.24.30 Mechanized Laws & Requirements
+:PROPERTIES:
+:CUSTOM_ID: jd-01-24-30
+:END:
+
+*** Requirement: Coordinate-Frozen Recurrent Core, Scale-Invariant Bellman Stopping, and Limit-Cycle Bifurcation Lift
+:PROPERTIES:
+:ID: kont-rfc-0024-req-1
+:END:
+
+Micro-timescale latent recurrence SHALL enforce =gdn_ro_mode = 1= (zero intermediate =kvPos=, =gdnSteps=, or =ropePos= mutation across arbitrary $k$ steps), exact-once causal crystallization (+1 across all three coordinates), scale-invariant division-free Bellman stopping, Mode-A RMS sphere fail-closed fallback, exact-lossless (=certRank >= 2=) firewall, and period-$p \le 3$ limit-cycle lifting into =ContextTrunk= =DivergentExplorationBranch= with zero redundant prefill.
+
+**** Scenario: Period-2 Latent Limit Cycle During Multi-Hop Synthesis Hole
+- WHEN a synthesis hole enters GPU core recurrence under =gdn_ro_mode = 1= and triggers =cycleDetected = true= at step $s = 2 < K_{\max} = 6$ with live entropy exceeding =calmFloorMbits=
+- THEN =decideLatentLoopVerdict= SHALL emit =bifurcateContextTrunk=, preserve frozen coordinates across all steps, avoid $(K_{\max} - s) \cdot L_{\text{core}}$ wasted oscillating layers, and fork a shared-KV =ContextTrunk= branch with `0` redundant prefill bytes.
+
+*** Requirement: Coupled Evolution-Reasoning Priority Lattice, Tarjan SCC Governance, and Zero-Oscillation Hysteresis
+:PROPERTIES:
+:ID: kont-rfc-0024-req-2
+:END:
+
+Macro-timescale Evolution and Reasoning loops SHALL share =decideUnifiedEpistemicHalt=, enforcing fail-closed rejection of ungoverned cyclic SCCs (=cyclicScc && !hasTerminationContract=), admissibility-guarded certification (never halting as discharged/ceiling/infeasible/plateau when =admissible = false=), bounded deterministic-first zero-neural-wave dispatch preceding VOI halting, scale-invariant KV-discounted VOI, and mutually exclusive escalation/contraction hysteresis (=promoteNum * demoteDen = 12 > 6 = demoteNum * promoteDen=).
+
+**** Scenario: Ready Deterministic Verification Under Tight VOI Budget vs. Starvation-Free Synthesis Yield
+- WHEN governance is healthy, no halt condition holds, and a ready deterministic GQL/DReD verifier task exists within =detConsecSteps < maxDetConsec= even while =voiDominated = true=
+- THEN the scheduler SHALL execute the deterministic task with `0` neural Loop-Transformer waves, and SHALL yield to =dispatchSynthesisHole= once =detConsecSteps >= maxDetConsec= with an admissible non-VOI-dominated hole under the epoch fuse.
+
+*** Requirement: Quarantine-Before-Recall Context Memory, Dual Surgical Culprit Rewind, and Bitemporal L0 Decrystallization
+:PROPERTIES:
+:ID: kont-rfc-0024-req-3
+:END:
+
+Context memory ingestion SHALL quarantine self-endorsed (=proposerId == endorserId=), defeater-bearing (=openDefeaters > 0=), or sub-margin mutations; premise refutation SHALL execute dual surgical $Cone^+(\text{culprit})$ rewind preserving $100\%$ of orthogonal certified lemmas and =EMUU-KV= slabs; and bitemporal causal-cone reopening SHALL atomically increment =dredEpoch=, reset =epochSteps = 0= (preventing cumulative fuse starvation), and instantaneously invalidate all stale =L0= morphism crystals.
+
+**** Scenario: Premise Retraction Across Orthogonal Certified Lemmas and Cached L0 Crystals
+- WHEN a mid-episode contradiction refutes one premise while `3` orthogonal certified lemmas and `4` orthogonal KV slabs remain valid alongside a previously crystallized =L0= morphism from =dredEpoch = 1=
+- THEN dual surgical rewind SHALL drop culprit lemmas and slabs to `0`, retain all `3` orthogonal lemmas and `4` KV slabs, advance =dredEpoch -> 2=, reset =epochSteps -> 0=, and reject any subsequent =L0= hit bound to =crystalEpoch = 1=.
+
+** 01.24.40 Formal Verification & DeterministicEngineering Supply-Chain Closure
+:PROPERTIES:
+:CUSTOM_ID: jd-01-24-40
+:END:
+
+- *Core Unbounded Algebraic & Multi-Step Inductive Laws* ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/UnifiedLoopGraphEpistemicEvolutionLaw/Core.lean][Core.lean]], `690` LOC $\le 800$): proves coordinate freeze, exact-once crystallization, division-free Bellman & KV-VOI multiplicative scale invariance (=ScaleInvariantPolicyLaw=), escalation/contraction mutual exclusion (=HysteresisBandLaw=), limit-cycle bifurcation dominance, spine-preserving sub-depth =0-ULP= exactness, admissibility sanctity, ungoverned SCC fail-closed rejection, deterministic-first zero-neural-wave precedence, unbounded bounded-det starvation freedom (=bounded_det_schedule_starvation_free=), multi-branch conformal risk semiring & surgical excision reduction, 4-axis Shannon self-acceleration staircase, quarantine gate soundness, and bitemporal =L0= decrystallization.
+- *Challenging Stateful Business Protocols* ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/UnifiedLoopGraphEpistemicEvolutionLaw/BusinessProtocols.lean][BusinessProtocols.lean]], `598` LOC $\le 800$, and [[file:../../dev/proofs/lean/BeyondTransformerEdvm/UnifiedLoopGraphEpistemicEvolutionLaw/StatefulProduct.lean][StatefulProduct.lean]], `295` LOC $\le 800$): proves three-phase atomic dual-sedimentation =PivotSagaLaw= (=dual_sedimentation_satisfies_pivot_saga_law=), zero-staleness bitemporal =StrictUncertaintyLeaseLaw= + =BoundedLeaseLaw= (=bitemporal_trunk_satisfies_strict_uncertainty_lease=), `AR01`/`AR05` deterministic-verifier =WeightedQuorumLaw= + constructive majority quorum intersection (=evolution_majority_quorums_intersect=), and stateful multi-step =BusinessSpec.product= bilateral =SliceNonInterference= with certified suppression =RuntimeMonitor=s over arbitrary untrusted streams.
+- *CEGIS Strengthening, Backward Oracle, Zero-Trust Quint ITF Replay & Downstream Supply Chain* ([[file:../../dev/proofs/lean/BeyondTransformerEdvm/UnifiedLoopGraphEpistemicEvolutionLaw/StrengtheningAndItf.lean][StrengtheningAndItf.lean]], `335` LOC $\le 800$, [[file:../../dev/proofs/lean/BeyondTransformerEdvm/UnifiedLoopGraphEpistemicEvolutionLaw/SupplyChainAudit.lean][SupplyChainAudit.lean]], `540` LOC $\le 800$, and thin facade [[file:../../dev/proofs/lean/BeyondTransformerEdvm/UnifiedLoopGraphEpistemicEvolutionLaw.lean][UnifiedLoopGraphEpistemicEvolutionLaw.lean]], `99` LOC $\le 800$, `0 sorry`, `0 native_decide`, `0` custom axioms):
+  1. Certifies kernel CEGIS monotonic strengthening (=unified_cegis_strengthening_sound=) rejecting vacuous catch-all predicates fail-closed, synthesizes minimal multi-step counterexamples via =Oracle.fromBackwardSearch_sound=, replays external Quint ITF counterexamples inside the Lean 4 kernel (=unified_itf_replay_disproves_stale_crystal_mutant=), and refutes split-stage conformal risk exhaustion (=conformal_split_stage_refutes_per_stage_mutant=) while proving unbounded multi-step conservation and mandatory liveness;
+  2. Refutes `9` business-logic mutants (=unified_nine_mutants_provably_refuted=), kills hardcoded ceilings via =ScaleInvariantPolicyLaw.rejects_absolute_ceiling= and =SensitivityProbe=, passes =DownstreamContractKit= & =DownstreamContractSuite= (`allPassed = true`) with real =BackwardProbe=, =MutantProbe=, and =DesignChallengeProbe=s (`ofSplitBypass` + `ofWorkflowLiveness`), certifies 5-backend =S-Tile-Lang= parity, and enforces strict `<= 800` LOC module budgets;
+  3. Emits SSOT Quint model [[file:../../dev/proofs/quint/beyond-transformer-edvm/unified_loop_graph_epistemic_evolution.qnt][unified_loop_graph_epistemic_evolution.qnt]] from [[file:../../dev/proofs/lean/QuintProjection/UnifiedLoopGraphEpistemicEvolutionSpec.lean][UnifiedLoopGraphEpistemicEvolutionSpec.lean]] (`276` LOC) and verifies positive lifecycle + 2,000-sample simulation plus `7/7` kernel-checked oracle-preserving negative delta mutants under live Quint.

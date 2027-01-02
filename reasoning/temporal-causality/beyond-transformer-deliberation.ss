@@ -34,9 +34,11 @@
         "epistemic-graph-query-engine.ss"
         "epistemic-memory-belief-revision.ss"
         "epistemic-causal-cut.ss"
-        "think-risk-semiring.ss")
+        "think-risk-semiring.ss"
+        "unified-loop-graph-governor.ss")
 
-(export BigThinkPolicy.
+(export (import: "unified-loop-graph-governor.ss")
+        BigThinkPolicy.
         (struct-out big-think-evidence-proposal)
         (struct-out big-think-subgoal)
         (struct-out big-think-lemma)
@@ -176,21 +178,34 @@
                   open-defeaters: (big-think-evidence-proposal-open-defeaters prop)
                   proposer: (big-think-evidence-proposal-proposer prop))))
     (cond
-      ((< (big-think-evidence-proposal-margin-bp prop) min-m)
-       (values #f 'quarantined 'speech-act-margin-below-threshold))
-      ((string=? (big-think-evidence-proposal-proposer prop)
-                 (big-think-evidence-proposal-endorser prop))
-       (values #f 'quarantined 'self-endorsement-forbidden))
-      ((pair? (big-think-evidence-proposal-open-defeaters prop))
-       (values #f 'quarantined 'open-defeaters-block-promotion))
+      ((not (context-evidence-admitted?
+              (big-think-evidence-proposal-margin-bp prop)
+              min-m
+              (if (string=? (big-think-evidence-proposal-proposer prop)
+                            (big-think-evidence-proposal-endorser prop))
+                1 1)
+              (if (string=? (big-think-evidence-proposal-proposer prop)
+                            (big-think-evidence-proposal-endorser prop))
+                1 2)
+              (length (big-think-evidence-proposal-open-defeaters prop))
+              (eq? (big-think-evidence-proposal-origin-trust prop) 'trusted-internal)
+              (and endorsement-opt #t)))
+       (cond
+         ((< (big-think-evidence-proposal-margin-bp prop) min-m)
+          (values #f 'quarantined 'speech-act-margin-below-threshold))
+         ((string=? (big-think-evidence-proposal-proposer prop)
+                    (big-think-evidence-proposal-endorser prop))
+          (values #f 'quarantined 'self-endorsement-forbidden))
+         ((pair? (big-think-evidence-proposal-open-defeaters prop))
+          (values #f 'quarantined 'open-defeaters-block-promotion))
+         (else
+          (values #f 'quarantined 'missing-independent-endorsement))))
       (endorsement-opt
        (let ((dec (agentic-ai-lab-ai-agentic-context-admit-memory-promotion
                     cand (big-think-evidence-proposal-live-cut prop) endorsement-opt)))
          (values (.ref dec 'promoted?) (.ref dec 'memory-tier) (.ref dec 'reason))))
-      ((eq? (big-think-evidence-proposal-origin-trust prop) 'trusted-internal)
-       (values #t 'recallable 'trusted-internal-admitted))
       (else
-       (values #f 'quarantined 'missing-independent-endorsement)))))
+       (values #t 'recallable 'trusted-internal-admitted)))))
 
 ;;; Theorem 75 exact decision lattice.
 (def (big-think-decide-action

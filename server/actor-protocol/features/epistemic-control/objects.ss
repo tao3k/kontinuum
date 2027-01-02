@@ -6,7 +6,9 @@
 
 (import (only-in :clan/poo/object .def .o object? force-object)
         (only-in :tao3k/kontinuum/std/contracts/objects
-                 ShannonSourceChannelContractMixin.))
+                 ShannonSourceChannelContractMixin.)
+        (only-in "./unified-dual-timescale-plane.ss"
+                 UnifiedDualTimescalePlane.))
 
 (export EpistemicControlPolicy.
         EpistemicControlExports
@@ -23,7 +25,8 @@
   (force-object
     (.o (feature := 'epistemic-control)
         (implementation := 'byte-dfa-dag-think-substrate-control)
-        (policy := EpistemicControlPolicy.))))
+        (policy := EpistemicControlPolicy.)
+        (dual-timescale-plane := UnifiedDualTimescalePlane.))))
 
 (def (EnableEpistemicControl (inherited :~ object?))
   (.o (:: self inherited)

@@ -13,6 +13,7 @@
         "types"
         "component-laws-and-telemetry"
         "objects"
+        "unified-latent-loop-laws"
         "latent-loop-controller"
         "oestm-single-flight"
         "micro-quantum-pareto-governor"
