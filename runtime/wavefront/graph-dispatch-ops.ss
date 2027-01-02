@@ -26,6 +26,8 @@
                  wavefront-gqa-regshare-admissible?)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/superwave-roofline-policy
                  router-proj-amx-occupancy-admissible?)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/contiguous-q6k-shortlist-and-dual-slot-policy
+                 q6k-gpu-lmhead-dispatch-admissible?)
         "graph-dispatch-spec.ss"
         "unified-wave-compiler.ss"
         "graph-tape-core.ss")
@@ -481,7 +483,17 @@
                                   sl-buf sl-len sl-q4-buf sl-q4-len V tt H (fxmin 16 lmB))))
                 (sl-q4-v16 (and sl-q4-ok? (fx>= lmB 9) (%pso enc 1 "mg_lmhead_q4gpu_frspec_m16")))
                 (sl-q4-pid (or sl-q4-v16 (and sl-q4-ok? (%pso enc 1 "mg_lmhead_q4gpu_frspec_m8"))))
-                (sl-amx-ok? (and (not sl-q4-pid)
+                (sl-q6-buf (graph-tape-shortlist-q6kgpu-buf-id enc)) (sl-q6-len (graph-tape-shortlist-q6kgpu-len enc))
+                (sl-q6-env (getenv "KONTINUUM_Q6K_GPU_SHORTLIST" #f))
+                (sl-q6-ok? (and (not sl-q4-pid)
+                                (not (and (string? sl-q6-env) (string=? sl-q6-env "0")))
+                                (q6k-gpu-lmhead-dispatch-admissible?
+                                  (dispatch-policy-snapshot-enable-shortlist? ps)
+                                  (fx>= sl-buf 0) (fx>= sl-q6-buf 0)
+                                  sl-len sl-q6-len V tt H lmB)))
+                (sl-q6-v16 (and sl-q6-ok? (fx>= lmB 9) (%pso enc 1 "mg_lmhead_q6kgpu_frspec_m16")))
+                (sl-q6-pid (or sl-q6-v16 (and sl-q6-ok? (%pso enc 1 "mg_lmhead_q6kgpu_frspec_m8"))))
+                (sl-amx-ok? (and (not sl-q4-pid) (not sl-q6-pid)
                                  (lmhead-shortlist-amx-admissible?
                                    (dispatch-policy-snapshot-enable-shortlist? ps) sl-buf sl-len V tt H lmB)))
                 (sl-km-ok?  (and sl-amx-ok? (fx= tt 14) (fx= (fxand H 255) 0)))
@@ -516,6 +528,11 @@
                               (tm (if sl-q4-v16 16 8)))
                           (%emit-btg! enc col sl-q4-pid nb (%ceil-div lmB tm) 256
                                       `((0 ,(%h-scratch sl-q4-buf)) (1 ,(%h-scratch b0) ,x-off) (2 ,(%h-scratch sl-buf)) (3 ,(%h-scratch b2)) (4 ,(%h-scratch b3)))
+                                      `((5 ,sl-len) (6 ,H) (7 ,lmB) (8 ,f0) (9 ,nb)) 184 tm) (emit-red! nb #f)))
+             (sl-q6-pid (let ((nb (%ceil-div sl-len 64))
+                              (tm (if sl-q6-v16 16 8)))
+                          (%emit-btg! enc col sl-q6-pid nb (%ceil-div lmB tm) 256
+                                      `((0 ,(%h-scratch sl-q6-buf)) (1 ,(%h-scratch b0) ,x-off) (2 ,(%h-scratch sl-buf)) (3 ,(%h-scratch b2)) (4 ,(%h-scratch b3)))
                                       `((5 ,sl-len) (6 ,H) (7 ,lmB) (8 ,f0) (9 ,nb)) 184 tm) (emit-red! nb #f)))
              (sl-amx-pid (let ((nb (%ceil-div sl-len sl-amx-bn)))
                            (%emit-btg! enc col sl-amx-pid nb (%ceil-div lmB sl-amx-tm) 256

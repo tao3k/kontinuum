@@ -27,6 +27,8 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/adaptive-swizzle-and-wave-confidence-policy
                  adaptive-hot-expert-swizzle-slots-per-layer
                  swizzle-wks-hot-moe-admissible?)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/contiguous-q6k-shortlist-and-dual-slot-policy
+                 quiescent-swizzle-refresh-admissible?)
         "device-program.ss")
 
 (export
@@ -35,12 +37,14 @@
   expert-slab-hot-swizzle-arena-attach!
   expert-slab-hot-swizzle-arena-observe-top-ids!
   expert-slab-hot-swizzle-arena-pack-top-k!
+  expert-slab-hot-swizzle-arena-quiescent-refresh-admissible?
   expert-slab-hot-swizzle-arena-close!
   expert-slab-hot-swizzle-arena-stats)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
 (def +coal-swizzle-arenas+ (make-concurrent-table 16 eq? eq?-hash))
+(def +swizzle-last-refresh-obs+ (make-concurrent-table 16 eq? eq?-hash))
 
 (def (%h-dev (bid : :fixnum)) => :fixnum (bitwise-ior +dev-buf-device+ bid))
 (def (%now-ms) (* 1000.0 (host-clock-now-s)))
@@ -96,8 +100,8 @@
       (let ((n (string->number e)))
         (if (and (fixnum? n) (fx>= (:- n :fixnum) 0) (fx<= (:- n :fixnum) 60))
           (:- n :fixnum)
-          25))
-      25)))
+          12))
+      12)))
 
 ;; Attach adaptive UMA-budget-gated Top-K Hot-Expert `Q4_0_GPU` Swizzle Arena to `coal-st`.
 ;; Returns `#f` (`0 B` allocated) on `Over-RAM`, OS pressure, swapouts, non-`Q4_0`, or env opt-out.
@@ -296,12 +300,28 @@
         (when ok?
           (set! a.populated? #t)
           (set! a.pack-count (fx+ a.pack-count 1))
-          (set! a.pack-ms (fl- (%now-ms) t0)))
+          (set! a.pack-ms (fl- (%now-ms) t0))
+          (concurrent-table-set! +swizzle-last-refresh-obs+ arena a.obs-total))
         ok?))))
+
+;; Pure Lean-bound quiescent steady-state swizzle refresh check:
+;; strictly forbids active turns, OS pressure, swapouts, or > 2 repacks.
+(def (expert-slab-hot-swizzle-arena-quiescent-refresh-admissible?
+       (arena : expert-slab-hot-swizzle-arena) (active-turns : :fixnum := 0)) => :boolean
+  (using (a arena :- expert-slab-hot-swizzle-arena)
+    (if (or a.closed? (not a.populated?))
+      #f
+      (let* ((tel   (host-os-detailed-memory-telemetry))
+             (lobs  (:- (concurrent-table-ref +swizzle-last-refresh-obs+ arena 0) :fixnum)))
+        (quiescent-swizzle-refresh-admissible?
+          #t a.populated? active-turns a.obs-total lobs 30720 a.pack-count 2
+          (host-memory-telemetry-kernel-pressure-level tel)
+          (host-memory-telemetry-swapout-pages-per-s tel))))))
 
 (def (expert-slab-hot-swizzle-arena-close! coal-st prog) => :void
   (let ((a (and coal-st (concurrent-table-ref +coal-swizzle-arenas+ coal-st #f))))
     (when coal-st (concurrent-table-delete! +coal-swizzle-arenas+ coal-st))
+    (when a (concurrent-table-delete! +swizzle-last-refresh-obs+ a))
     (when (and (expert-slab-hot-swizzle-arena? a)
                (not (expert-slab-hot-swizzle-arena-closed? (:- a expert-slab-hot-swizzle-arena))))
       (using (ar a :- expert-slab-hot-swizzle-arena)

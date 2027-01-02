@@ -31,10 +31,12 @@
                  model-session-eos-ids)
         (only-in :tao3k/kontinuum/runtime/wavefront/device-program
                  gpu-prog-pos gpu-prog-op-count
+                 gpu-program-stage-slot gpu-prog-set-stage-slot!
                  gpu-program-last-plan-linear?
                  gpu-program-last-plan-linear?-set!)
         (only-in :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
-                 graph-tape-encoder? graph-tape-set-shortlist! graph-tape-clear-shortlist!
+                 graph-tape-encoder? graph-tape-set-shortlist! graph-tape-set-shortlist-q6kgpu! graph-tape-clear-shortlist!
+                 graph-tape-set-rewriter-subtag!
                  graph-tape-compile-or-patch-range!
                  graph-tape-encoder-pre-submit-hook graph-tape-run-pre-submit!
                  graph-tape-encoder-cache-hits graph-tape-encoder-cache-hits-set!
@@ -245,75 +247,122 @@
                                                      (inram-shortlist-prewarm-positions (and cs32 #t)))
                                                     (ir? '(0 256))
                                                     (else '(0))))
+                                (q6-bid       (:- ((.@ jl dflash-fr-q6kgpu-bid) df) :fixnum))
+                                (q6-len       (:- ((.@ jl dflash-fr-q6kgpu-len) df) :fixnum))
+                                (old-slot     (:- (gpu-program-stage-slot prog) :fixnum))
                                 (lays-p       (and (not ir?) (pre-wired-expert-slab-driver-layers pdrv)))
                                 (tail-lo      (if (and (vector? lays-p) (fx> (vector-length lays-p) 0))
                                                 (pre-wired-slab-layer-merge-lo
                                                   (vector-ref lays-p (fx- (vector-length lays-p) 1)))
-                                                0)))
+                                                0))
+                                (warm-pass!
+                                  (lambda ()
+                                    (for-each
+                                      (lambda (pos-h)
+                                        (unless (yielded?)
+                                          (for-each
+                                            (lambda (bw)
+                                              (unless (yielded?)
+                                                (for-each
+                                                  (lambda (lin?)
+                                                    (unless (yielded?)
+                                                      (let ((body (lambda ()
+                                                                    (set! (gpu-program-last-plan-linear? prog) lin?)
+                                                                    (if ir?
+                                                                      (pre-wired-expert-slab-driver-prewarm-inram-ind-cache!
+                                                                        pdrv tenc (list bw) (list pos-h))
+                                                                      (graph-tape-compile-or-patch-range!
+                                                                        tenc tail-lo (:- (gpu-prog-op-count prog) :fixnum) bw pos-h #t 0)))))
+                                                        (if (and cs32 (procedure? with-mode!)
+                                                                 (or (shortlist-prewarm-mode-tag-required? #t pos-h) #t))
+                                                          (with-mode! cs32 tenc #t lin? bw pos-h body)
+                                                          (let ((nops (:- (gpu-prog-op-count prog) :fixnum)))
+                                                            (dynamic-wind
+                                                              (lambda () (graph-tape-run-pre-submit! tenc 0 nops bw pos-h #t 0))
+                                                              body
+                                                              (lambda () (graph-tape-run-pre-submit! tenc 0 nops 1 0 #t 0))))))))
+                                                  (if ((.@ (.@ FullRtWorkerFeatures. silence-warm) linear-plan-prewarm-admissible?) bw)
+                                                    '(#f #t)
+                                                    '(#f)))))
+                                            sl-widths)))
+                                      sl-pos))))
                            (dynamic-wind
-                             (lambda () (graph-tape-set-shortlist! tenc slbid kfr))
                              (lambda ()
-                               (for-each
-                                 (lambda (pos-h)
-                                   (unless (yielded?)
-                                     (for-each
-                                       (lambda (bw)
-                                         (unless (yielded?)
-                                           (for-each
-                                             (lambda (lin?)
-                                               (unless (yielded?)
-                                                 (let ((body (lambda ()
-                                                               (set! (gpu-program-last-plan-linear? prog) lin?)
-                                                               (if ir?
-                                                                 (pre-wired-expert-slab-driver-prewarm-inram-ind-cache!
-                                                                   pdrv tenc (list bw) (list pos-h))
-                                                                 (graph-tape-compile-or-patch-range!
-                                                                   tenc tail-lo (:- (gpu-prog-op-count prog) :fixnum) bw pos-h #t 0)))))
-                                                   (if (and cs32 (procedure? with-mode!)
-                                                            (or (shortlist-prewarm-mode-tag-required? #t pos-h) #t))
-                                                     (with-mode! cs32 tenc #t lin? bw pos-h body)
-                                                     (let ((nops (:- (gpu-prog-op-count prog) :fixnum)))
-                                                       (dynamic-wind
-                                                         (lambda () (graph-tape-run-pre-submit! tenc 0 nops bw pos-h #t 0))
-                                                         body
-                                                         (lambda () (graph-tape-run-pre-submit! tenc 0 nops 1 0 #t 0))))))))
-                                             (if ((.@ (.@ FullRtWorkerFeatures. silence-warm) linear-plan-prewarm-admissible?) bw)
-                                               '(#f #t)
-                                               '(#f)))))
-                                       sl-widths)))
-                                 sl-pos)
-                               ;; Complete `Q4_0_GPU` shortlist prewarm across `(8 16)` + `4` x `(8192 16384 32768 65536)`
-                               ;; and `pos in (0 256)` (`amx-gqa-tier = 0/1`) so `B=4/8/16` dynamic FR-Spec
-                               ;; bucket shifts and mid-turn tier flips incur `0` cold tape stalls.
+                               (if (and (fx>= q6-bid 0) (fx>= q6-len kfr))
+                                 (graph-tape-set-shortlist-q6kgpu! tenc slbid kfr q6-bid q6-len)
+                                 (graph-tape-set-shortlist! tenc slbid kfr)))
+                             (lambda ()
+                               ;; Dual-slot (`stage-slot 0` AND `stage-slot 1`) prewarm parity:
+                               ;; 3-stage pipeline alternates `0 <-> 1` every wave, so warming both
+                               ;; slots eliminates `31`-subrange mid-turn cold compile cascades.
+                               (gpu-prog-set-stage-slot! prog 0)
+                               (warm-pass!)
+                               (when (and ir? (not (yielded?)))
+                                 (gpu-prog-set-stage-slot! prog 1)
+                                 (warm-pass!))
+                               ;; Complete `BoundedKl` (`fp16-amx = #t`) shortlist prewarm across `(8 16)`
+                               ;; x `pos in (0 256)` x `stage-slot in (0 1)` for `Q6_K_GPU` prefixes
+                               ;; (or `Q4_0_GPU` / indirect `Q6_K` fallback), eliminating Turn-1 `BKL` cold misses!
                                (let ((q4-bid (:- ((.@ jl dflash-fr-q4gpu-bid) df) :fixnum))
-                                     (kdrf   (:- ((.@ jl dflash-k-fr-draft) df) :fixnum)))
-                                 (when (and ir? (fx>= q4-bid 0) (fx>= kdrf 8192))
-                                   (for-each
-                                     (lambda (k-eff)
-                                       (when (and (not (yielded?)) (fx<= k-eff kdrf))
+                                     (kdrf   (:- ((.@ jl dflash-k-fr-draft) df) :fixnum))
+                                     (warm-bkl-fp16!
+                                       (lambda (set-sl-fn!)
                                          (dynamic-wind
-                                           (lambda () (graph-tape-set-shortlist! tenc slbid k-eff q4-bid k-eff))
+                                           (lambda ()
+                                             (set-sl-fn!)
+                                             (graph-tape-set-rewriter-subtag! tenc 'fp16-amx #t))
                                            (lambda ()
                                              (for-each
-                                               (lambda (bw)
+                                               (lambda (sl)
                                                  (unless (yielded?)
-                                                   (let ((body (lambda ()
-                                                                 (set! (gpu-program-last-plan-linear? prog) #f)
-                                                                 (pre-wired-expert-slab-driver-prewarm-inram-ind-cache!
-                                                                   pdrv tenc (list bw) '(0)
-                                                                   certs-opt: '(bounded-kl)))))
-                                                     (if (and cs32 (procedure? with-mode!)
-                                                              (or (shortlist-prewarm-mode-tag-required? #t 0) #t))
-                                                       (with-mode! cs32 tenc #t #f bw 0 body)
-                                                       (let ((nops (:- (gpu-prog-op-count prog) :fixnum)))
-                                                         (dynamic-wind
-                                                           (lambda () (graph-tape-run-pre-submit! tenc 0 nops bw 0 #t 0))
-                                                           body
-                                                           (lambda () (graph-tape-run-pre-submit! tenc 0 nops 1 0 #t 0))))))))
-                                               '(8 16)))
-                                           (lambda () (graph-tape-clear-shortlist! tenc)))))
-                                     '(8192 16384 32768 65536)))))
+                                                   (gpu-prog-set-stage-slot! prog sl)
+                                                   (for-each
+                                                     (lambda (pos-h)
+                                                       (unless (yielded?)
+                                                         (for-each
+                                                           (lambda (bw)
+                                                             (unless (yielded?)
+                                                               (let ((body (lambda ()
+                                                                             (set! (gpu-program-last-plan-linear? prog) #f)
+                                                                             (pre-wired-expert-slab-driver-prewarm-inram-ind-cache!
+                                                                               pdrv tenc (list bw) (list pos-h)
+                                                                               certs-opt: '(bounded-kl)))))
+                                                                 (if (and cs32 (procedure? with-mode!)
+                                                                          (or (shortlist-prewarm-mode-tag-required? #t pos-h) #t))
+                                                                   (with-mode! cs32 tenc #t #f bw pos-h body)
+                                                                   (let ((nops (:- (gpu-prog-op-count prog) :fixnum)))
+                                                                     (dynamic-wind
+                                                                       (lambda () (graph-tape-run-pre-submit! tenc 0 nops bw pos-h #t 0))
+                                                                       body
+                                                                       (lambda () (graph-tape-run-pre-submit! tenc 0 nops 1 0 #t 0))))))))
+                                                           '(8 16))))
+                                                     '(0 256))))
+                                               '(0 1)))
+                                           (lambda ()
+                                             (graph-tape-set-rewriter-subtag! tenc 'fp16-amx #f)
+                                             (graph-tape-clear-shortlist! tenc))))))
+                                 (when (and ir? (not (yielded?)))
+                                   (cond
+                                     ((and (fx>= q6-bid 0) (fx>= q6-len kfr))
+                                      (for-each
+                                        (lambda (k-eff)
+                                          (when (and (not (yielded?)) (fx<= k-eff q6-len))
+                                            (warm-bkl-fp16!
+                                              (lambda () (graph-tape-set-shortlist-q6kgpu! tenc slbid k-eff q6-bid q6-len)))))
+                                        (list 8192 16384 32768 65536 kfr)))
+                                     ((and (fx>= q4-bid 0) (fx>= kdrf 8192))
+                                      (warm-bkl-fp16! (lambda () (graph-tape-set-shortlist! tenc slbid kfr)))
+                                      (for-each
+                                        (lambda (k-eff)
+                                          (when (and (not (yielded?)) (fx<= k-eff kdrf))
+                                            (warm-bkl-fp16!
+                                              (lambda () (graph-tape-set-shortlist! tenc slbid k-eff q4-bid k-eff)))))
+                                        '(8192 16384 32768 65536)))
+                                     (else
+                                      (warm-bkl-fp16! (lambda () (graph-tape-set-shortlist! tenc slbid kfr))))))))
                              (lambda ()
+                               (gpu-prog-set-stage-slot! prog old-slot)
+                               (graph-tape-set-rewriter-subtag! tenc 'fp16-amx #f)
                                (graph-tape-clear-shortlist! tenc)
                                (set! (gpu-program-last-plan-linear? prog) saved-lin?)
                                (set! (graph-tape-encoder-cache-hits tenc) saved-hits)

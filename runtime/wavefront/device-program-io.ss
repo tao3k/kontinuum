@@ -44,7 +44,18 @@
   %dev-copy-mmap-stripes-async!
   %dev-poll-async-io-tickets!
   %dev-await-async-io-tickets!
-  %build-op-u32vector)
+  %build-op-u32vector
+  %pso-cache-load-library!
+  %pso-cache-compile!
+  %pso-cache-register-amx!
+  %pso-cache-resolve!
+  %oopp-zero-lkv!
+  %oopp-fill-lkv!
+  %oopp-shift-lkv!
+  %oopp-advance-lkv!
+  %oopp-snapshot-lkv
+  %oopp-restore-lkv!
+  %submit-blit-pairs!)
 
 (def +io-none-buf+              #xFFFFFFFF)
 (def +batch-scratch-cap+        (* 512 1024))
@@ -280,3 +291,79 @@
         (when (< bid nb)
           (u32vector-set! v (+ 37 i) (bitwise-and (vector-ref strides bid) #xFFFFFFFF)))))
     v))
+
+;; Pure PSO library/cache management helpers extracted from `device-program.ss`.
+(def (%pso-cache-load-library! dev pso-cache amx-cache lib-slot shader-src fast-math)
+  (let ((rc (blind-gpu-dev-load-library! dev lib-slot shader-src fast-math)))
+    (when (= rc 0)
+      (hash-clear! pso-cache)
+      (when (= lib-slot 1)
+        (hash-clear! amx-cache)))
+    rc))
+
+(def (%pso-cache-compile! dev shader-src fn-name)
+  (let ((rc (blind-gpu-dev-load-library! dev 7 shader-src 0)))
+    (if (< rc 0) rc (blind-gpu-dev-resolve-pso! dev 7 fn-name 0 0 0 0))))
+
+(def (%pso-cache-register-amx! dev amx-cache spec-kind tt shader-src fn-name)
+  (let ((pid (%pso-cache-compile! dev shader-src fn-name)))
+    (if (< pid 0)
+      pid
+      (begin
+        (hash-put! amx-cache (cons spec-kind tt) pid)
+        0))))
+
+(def (%pso-cache-resolve! dev pso-cache amx-cache lib-slot fn-name spec-kind has-tt tt has-b64 b64)
+  (let ((amx-hit (and (>= spec-kind 0) (hash-get amx-cache (cons spec-kind tt)))))
+    (if amx-hit
+      amx-hit
+      (let* ((key (list lib-slot fn-name has-tt tt has-b64 b64))
+             (hit (hash-get pso-cache key)))
+        (if hit
+          hit
+          (let ((pid (blind-gpu-dev-resolve-pso! dev lib-slot fn-name has-tt tt has-b64 b64)))
+            (when (>= pid 0)
+              (hash-put! pso-cache key pid)
+              (when (>= spec-kind 0)
+                (hash-put! amx-cache (cons spec-kind tt) pid)))
+            pid))))))
+
+;; Pure OOPP per-layer KV cursor helpers & batch blit tape builder.
+(def (%oopp-zero-lkv! lkv)
+  (do ((i 0 (+ i 1))) ((= i (u32vector-length lkv))) (u32vector-set! lkv i 0)))
+
+(def (%oopp-fill-lkv! lkv val)
+  (do ((i 0 (+ i 1))) ((= i (u32vector-length lkv))) (u32vector-set! lkv i val)))
+
+(def (%oopp-shift-lkv! lkv delta)
+  (do ((i 0 (+ i 1))) ((= i (u32vector-length lkv)))
+    (u32vector-set! lkv i (max 0 (+ (u32vector-ref lkv i) delta)))))
+
+(def (%oopp-advance-lkv! lkv cb layer-tokens-vec comp?)
+  (let ((nl (min (u32vector-length lkv) (vector-length layer-tokens-vec)))
+        (c? comp?))
+    (do ((l 0 (+ l 1))) ((= l nl))
+      (let ((bl (vector-ref layer-tokens-vec l)))
+        (u32vector-set! lkv l (+ (u32vector-ref lkv l) bl))
+        (when (< bl cb) (set! c? #t))))
+    c?))
+
+(def (%oopp-snapshot-lkv src)
+  (let* ((len (u32vector-length src))
+         (cp  (make-u32vector len 0)))
+    (do ((i 0 (+ i 1))) ((= i len)) (u32vector-set! cp i (u32vector-ref src i)))
+    cp))
+
+(def (%oopp-restore-lkv! dst np lkv-snap)
+  (if (u32vector? lkv-snap)
+    (let ((n (min (u32vector-length dst) (u32vector-length lkv-snap))))
+      (do ((i 0 (+ i 1))) ((= i n)) (u32vector-set! dst i (u32vector-ref lkv-snap i))))
+    (%oopp-fill-lkv! dst np)))
+
+(def (%submit-blit-pairs! dev pairs wait-fn)
+  (if (null? pairs) 0
+    (let* ((nd (length pairs)) (tape (make-u8vector (* nd 256) 0)))
+      (let lp ((xs pairs) (i 0))
+        (when (pair? xs) (%write-blit-copy! tape i (caar xs) (cdar xs)) (lp (cdr xs) (+ i 1))))
+      (let ((tk (blind-gpu-dev-submit-tape! dev tape nd)))
+        (if (< tk 0) -2 (begin (wait-fn tk) 0))))))

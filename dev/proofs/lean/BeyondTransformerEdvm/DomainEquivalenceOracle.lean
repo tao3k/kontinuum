@@ -25,7 +25,7 @@ private def oracleArgU8 (args : @& ByteArray) (idx : Nat) : UInt8 :=
   if oracleArgU64 args idx != 0 then 1 else 0
 
 @[export kont_eq_law_count]
-def kontEqLawCount : UInt32 := 192
+def kontEqLawCount : UInt32 := 201
 
 @[export kont_eq_resolve_law_id]
 def kontEqResolveLawId (name : String) : UInt32 :=
@@ -222,6 +222,15 @@ def kontEqResolveLawId (name : String) : UInt32 :=
   | "kont_eq_ulge_bitemporal_lease_auth" => 190
   | "kont_eq_ulge_conformal_risk_admit" => 191
   | "kont_eq_ulge_verifier_quorum_admitted" => 192
+  | "kont_eq_q6sl_arena_bytes" => 193
+  | "kont_eq_q6sl_arena_admissible" => 194
+  | "kont_eq_q6sl_lmhead_sram_bytes" => 195
+  | "kont_eq_q6sl_lmhead_dispatch_admissible" => 196
+  | "kont_eq_q6sl_width_norm_conf_lb" => 197
+  | "kont_eq_q6sl_width_norm_eff_conf" => 198
+  | "kont_eq_q6sl_quiescent_swiz_refresh" => 199
+  | "kont_eq_q6sl_contig_tau16_prior" => 200
+  | "kont_eq_q6sl_velocity_x10" => 201
   | _ => 0
 
 @[export kont_eq_eval_law_u64]
@@ -419,6 +428,15 @@ def kontEqEvalLawU64 (lawId : UInt32) (args : ByteArray) : UInt64 :=
   | 190 => kontEqUlgeBitemporalLeaseAuth (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU8 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7)
   | 191 => kontEqUlgeConformalRiskAdmit (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3)
   | 192 => kontEqUlgeVerifierQuorumAdmitted (oracleArgU64 args 0)
+  | 193 => kontEqQ6slArenaBytes (oracleArgU64 args 0) (oracleArgU64 args 1)
+  | 194 => (kontEqQ6slArenaAdmissible (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7) (oracleArgU64 args 8)).toUInt64
+  | 195 => kontEqQ6slLmHeadSramBytes (oracleArgU64 args 0)
+  | 196 => (kontEqQ6slLmHeadDispatchAdmissible (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU8 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7) (oracleArgU64 args 8)).toUInt64
+  | 197 => kontEqQ6slWidthNormConfLb (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2)
+  | 198 => kontEqQ6slWidthNormEffConf (oracleArgU8 args 0) (oracleArgU64 args 1) (oracleArgU8 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7)
+  | 199 => (kontEqQ6slQuiescentSwizRefresh (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU64 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4) (oracleArgU64 args 5) (oracleArgU64 args 6) (oracleArgU64 args 7) (oracleArgU64 args 8) (oracleArgU64 args 9)).toUInt64
+  | 200 => kontEqQ6slContigTau16Prior (oracleArgU8 args 0) (oracleArgU8 args 1) (oracleArgU8 args 2) (oracleArgU64 args 3) (oracleArgU64 args 4)
+  | 201 => kontEqQ6slVelocityX10 (oracleArgU64 args 0) (oracleArgU64 args 1) (oracleArgU64 args 2)
   | _ => 0xFFFFFFFFFFFFFFFF
 
 end BeyondTransformerEdvm.DomainEquivalenceOracle

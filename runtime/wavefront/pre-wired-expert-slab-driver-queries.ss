@@ -38,6 +38,7 @@
                  expert-slab-hot-swizzle-arena-for-coal
                  expert-slab-hot-swizzle-arena-observe-top-ids!
                  expert-slab-hot-swizzle-arena-pack-top-k!
+                 expert-slab-hot-swizzle-arena-quiescent-refresh-admissible?
                  expert-slab-hot-swizzle-arena-stats)
         "./pre-wired-expert-slab-driver-core.ss"
         (only-in "./pre-wired-expert-slab-driver-finalize.ss"
@@ -385,7 +386,9 @@
                (K     (pre-wired-slab-layer-top-k (:- (vector-ref lays 0) pre-wired-slab-layer))))
           (expert-slab-hot-swizzle-arena-observe-top-ids!
             arena lays pre-wired-slab-layer-b-top-ids n-rows K)
-          (if (or force? (not (expert-slab-hot-swizzle-arena-populated? arena)))
+          (if (or force?
+                  (not (expert-slab-hot-swizzle-arena-populated? arena))
+                  (expert-slab-hot-swizzle-arena-quiescent-refresh-admissible? arena 0))
             (expert-slab-hot-swizzle-arena-pack-top-k!
               arena
               (expert-slab-ind-table-e2addr-gu-bufs tfi)

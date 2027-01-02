@@ -503,42 +503,19 @@
 ;; -------------------------------------------------------------------------
 
 (def (gpu-prog-load-library! prog lib-slot shader-src (fast-math 1))
-  (let ((rc (blind-gpu-dev-load-library! (gpu-program-dev prog) lib-slot shader-src fast-math)))
-    (when (= rc 0)
-      (hash-clear! (gpu-program-pso-cache prog))
-      (when (= lib-slot 1)
-        (hash-clear! (gpu-program-amx-pso-cache prog))))
-    rc))
+  (%pso-cache-load-library! (gpu-program-dev prog) (gpu-program-pso-cache prog)
+                            (gpu-program-amx-pso-cache prog) lib-slot shader-src fast-math))
 
 (def (gpu-prog-compile-pso! prog shader-src fn-name)
-  (let* ((dev (gpu-program-dev prog))
-         (rc  (blind-gpu-dev-load-library! dev 7 shader-src 0)))
-    (if (< rc 0) rc (blind-gpu-dev-resolve-pso! dev 7 fn-name 0 0 0 0))))
+  (%pso-cache-compile! (gpu-program-dev prog) shader-src fn-name))
 
 (def (gpu-prog-register-amx-pso! prog spec-kind tt shader-src fn-name)
-  (let ((pid (gpu-prog-compile-pso! prog shader-src fn-name)))
-    (if (< pid 0)
-      pid
-      (begin
-        (hash-put! (gpu-program-amx-pso-cache prog) (cons spec-kind tt) pid)
-        0))))
+  (%pso-cache-register-amx! (gpu-program-dev prog) (gpu-program-amx-pso-cache prog)
+                            spec-kind tt shader-src fn-name))
 
 (def (gpu-prog-resolve-pso! prog lib-slot fn-name spec-kind has-tt tt has-b64 b64)
-  (let ((amx-hit (and (>= spec-kind 0)
-                      (hash-get (gpu-program-amx-pso-cache prog) (cons spec-kind tt)))))
-    (if amx-hit
-      amx-hit
-      (let* ((key (list lib-slot fn-name has-tt tt has-b64 b64))
-             (hit (hash-get (gpu-program-pso-cache prog) key)))
-        (if hit
-          hit
-          (let ((pid (blind-gpu-dev-resolve-pso!
-                       (gpu-program-dev prog) lib-slot fn-name has-tt tt has-b64 b64)))
-            (when (>= pid 0)
-              (hash-put! (gpu-program-pso-cache prog) key pid)
-              (when (>= spec-kind 0)
-                (hash-put! (gpu-program-amx-pso-cache prog) (cons spec-kind tt) pid)))
-            pid))))))
+  (%pso-cache-resolve! (gpu-program-dev prog) (gpu-program-pso-cache prog)
+                       (gpu-program-amx-pso-cache prog) lib-slot fn-name spec-kind has-tt tt has-b64 b64))
 
 ;; -------------------------------------------------------------------------
 ;; 4. Pure-Scheme Reset, Recurrent Scanning, KV Epochs & OOPP Wave Cursors
@@ -552,8 +529,7 @@
   (gpu-prog-bump-emuu-kv-compaction-epoch! prog)
   (gpu-prog-bump-emuu-kv-prefix-epoch! prog)
   (set! (gpu-program-stage-slot prog) 0)
-  (let ((lkv (gpu-program-layer-emuu-kv-pos prog)))
-    (do ((i 0 (+ i 1))) ((= i (u32vector-length lkv))) (u32vector-set! lkv i 0)))
+  (%oopp-zero-lkv! (gpu-program-layer-emuu-kv-pos prog))
   (set! (gpu-program-oopp-compacted? prog) #f)
   (set! (gpu-program-last-plan-linear? prog) #f)
   (set! (gpu-program-recur-inputs-saved? prog) #f)
@@ -676,15 +652,13 @@
         (else (gpu-prog-bump-emuu-kv-tail-epoch! prog)))
       (cond
         ((= np 0)
-         (do ((i 0 (+ i 1))) ((= i len)) (u32vector-set! lkv i 0))
+         (%oopp-zero-lkv! lkv)
          (set! (gpu-program-oopp-compacted? prog) #f)
          (set! (gpu-program-last-plan-linear? prog) #f))
         ((not (gpu-program-oopp-compacted? prog))
-         (do ((i 0 (+ i 1))) ((= i len)) (u32vector-set! lkv i np)))
+         (%oopp-fill-lkv! lkv np))
         (else
-         (let ((delta (- np old)))
-           (do ((i 0 (+ i 1))) ((= i len))
-             (u32vector-set! lkv i (max 0 (+ (u32vector-ref lkv i) delta))))))))))
+         (%oopp-shift-lkv! lkv (- np old)))))))
 
 (def (%active-toks-buf prog)
   (if (= (gpu-program-stage-slot prog) 1) (gpu-program-toks-buf-alt prog) (gpu-program-toks-buf prog)))
@@ -707,34 +681,23 @@
 
 (def (gpu-prog-advance-oopp-pos! prog cb layer-tokens-vec)
   (set! (gpu-program-pos prog) (+ (gpu-program-pos prog) cb))
-  (let* ((lkv (gpu-program-layer-emuu-kv-pos prog))
-         (nl  (min (u32vector-length lkv) (vector-length layer-tokens-vec)))
-         (comp? (gpu-program-oopp-compacted? prog)))
-    (do ((l 0 (+ l 1))) ((= l nl))
-      (let ((bl (vector-ref layer-tokens-vec l)))
-        (u32vector-set! lkv l (+ (u32vector-ref lkv l) bl))
-        (when (< bl cb) (set! comp? #t))))
-    (if comp?
-      (begin
-        (set! (gpu-program-oopp-compacted? prog) #t)
-        (gpu-prog-invalidate-emuu-kv-from! prog 0))
-      (gpu-prog-bump-emuu-kv-tail-epoch! prog))))
+  (if (%oopp-advance-lkv! (gpu-program-layer-emuu-kv-pos prog) cb layer-tokens-vec (gpu-program-oopp-compacted? prog))
+    (begin
+      (set! (gpu-program-oopp-compacted? prog) #t)
+      (gpu-prog-invalidate-emuu-kv-from! prog 0))
+    (gpu-prog-bump-emuu-kv-tail-epoch! prog)))
 
 (def (gpu-prog-snapshot-oopp-cursors prog)
-  (let* ((src (gpu-program-layer-emuu-kv-pos prog)) (len (u32vector-length src)) (cp (make-u32vector len 0)))
-    (do ((i 0 (+ i 1))) ((= i len)) (u32vector-set! cp i (u32vector-ref src i)))
-    (values (gpu-program-pos prog) cp (gpu-program-oopp-compacted? prog))))
+  (values (gpu-program-pos prog)
+          (%oopp-snapshot-lkv (gpu-program-layer-emuu-kv-pos prog))
+          (gpu-program-oopp-compacted? prog)))
 
 (def (gpu-prog-restore-oopp-cursors! prog np lkv-snap compacted?)
   (when (and (>= np 0) (< np (gpu-program-max-seq prog)))
     (set! (gpu-program-pos prog) np)
     (gpu-prog-invalidate-emuu-kv-from! prog 0)
-    (let ((dst (gpu-program-layer-emuu-kv-pos prog)))
-      (if (u32vector? lkv-snap)
-        (let ((n (min (u32vector-length dst) (u32vector-length lkv-snap))))
-          (do ((i 0 (+ i 1))) ((= i n)) (u32vector-set! dst i (u32vector-ref lkv-snap i))))
-        (do ((i 0 (+ i 1))) ((= i (u32vector-length dst))) (u32vector-set! dst i np)))
-      (set! (gpu-program-oopp-compacted? prog) (and compacted? #t)))))
+    (%oopp-restore-lkv! (gpu-program-layer-emuu-kv-pos prog) np lkv-snap)
+    (set! (gpu-program-oopp-compacted? prog) (and compacted? #t))))
 
 (def (gpu-prog-max-seq prog) (gpu-program-max-seq prog))
 (def (gpu-prog-vocab-size prog) (gpu-program-vocab-size prog))
@@ -783,12 +746,7 @@
   (if (and (>= h 0) (< h (gpu-program-n-bufs prog))) (vector-ref (gpu-program-buf-bytes prog) h) 0))
 
 (def (gpu-prog-blit-pairs! prog pairs)
-  (if (null? pairs) 0
-    (let* ((nd (length pairs)) (tape (make-u8vector (* nd +dev-disp-bytes+) 0)))
-      (let lp ((xs pairs) (i 0))
-        (when (pair? xs) (%write-blit-copy! tape i (caar xs) (cdar xs)) (lp (cdr xs) (+ i 1))))
-      (let ((tk (blind-gpu-dev-submit-tape! (gpu-program-dev prog) tape nd)))
-        (if (< tk 0) -2 (begin (gpu-prog-wait-ticket! prog tk) 0))))))
+  (%submit-blit-pairs! (gpu-program-dev prog) pairs (lambda (tk) (gpu-prog-wait-ticket! prog tk))))
 
 (register-gpu-prog-staging-capability!
   (make-gpu-prog-staging-capability 'runtime-device-program-staging gpu-prog-load-library! gpu-prog-register-amx-pso!))

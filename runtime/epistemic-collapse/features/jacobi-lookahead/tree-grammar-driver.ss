@@ -515,23 +515,43 @@
                                        (let* ((df (:- s.dflash-opt dflash-block-engine))
                                               (tp (dflash-block-engine-taps df))
                                               (q4-bid (dflash-block-engine-fr-q4gpu-bid df))
+                                              (q6-bid (dflash-engine-fr-q6kgpu-bid df))
+                                              (q6-len (dflash-engine-fr-q6kgpu-len df))
+                                              (k-fr-t (dflash-block-engine-K-fr df))
                                               (k-drf  (dflash-block-engine-K-fr-draft df))
                                               (k-eff  (dflash-engine-active-frspec-k
                                                         df crk
                                                         (if (pre-wired-expert-slab-driver? pdrv-r)
                                                           (pre-wired-expert-slab-driver-live-entropy-mbits pdrv-r)
                                                           -1)))
-                                              (use-q4-sl? (and (fx= (eagle-hidden-taps-lm-dtype tp) 2)
+                                              (lm-dt  (eagle-hidden-taps-lm-dtype tp))
+                                              (use-q4-sl? (and (fx= lm-dt 2)
                                                                (fx>= q4-bid 0)
                                                                (fx>= k-drf 65536)
                                                                (fx>= k-eff 8192)
                                                                (fx>= eff-vn 2)
-                                                               (fx<= eff-vn 32))))
+                                                               (fx<= eff-vn 32)))
+                                              (use-q6-sl? (and (fx= lm-dt 14)
+                                                               (fx>= q6-bid 0)
+                                                               (fx>= q6-len k-fr-t)
+                                                               (fx>= k-fr-t 64)
+                                                               (fx>= eff-vn 2)
+                                                               (fx<= eff-vn 32)))
+                                              (k-q6       (if (and (fx= crk 0)
+                                                                   (fx>= k-eff 8192)
+                                                                   (fx= (fxand k-eff 63) 0)
+                                                                   (fx<= k-eff q6-len))
+                                                            k-eff
+                                                            k-fr-t)))
                                          (dynamic-wind
                                            (lambda ()
-                                             (if use-q4-sl?
-                                               (graph-tape-set-shortlist! tenc (dflash-block-engine-frspec-ids-bid df) k-eff q4-bid k-eff)
-                                               (graph-tape-set-shortlist! tenc (dflash-block-engine-frspec-ids-bid df) (dflash-block-engine-K-fr df))))
+                                             (cond
+                                               (use-q4-sl?
+                                                (graph-tape-set-shortlist! tenc (dflash-block-engine-frspec-ids-bid df) k-eff q4-bid k-eff))
+                                               (use-q6-sl?
+                                                (graph-tape-set-shortlist-q6kgpu! tenc (dflash-block-engine-frspec-ids-bid df) k-q6 q6-bid q6-len))
+                                               (else
+                                                (graph-tape-set-shortlist! tenc (dflash-block-engine-frspec-ids-bid df) k-fr-t))))
                                            (lambda ()
                                              (jacobi-device-exec-wave!
                                                d s.v-toks-buf s.v-pars-buf v-n out-accepted 0 eff-cap 0

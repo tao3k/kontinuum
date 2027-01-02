@@ -13,6 +13,8 @@
         :tao3k/kontinuum/std/algorithms/entropy-tree-governor
         (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp current-epistemic-collapse-think-oopp-spec)
         :tao3k/kontinuum/runtime/wavefront/device-program
+        (prefix-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/contiguous-q6k-shortlist-and-dual-slot-policy
+                   q6sl.)
         "eagle-keg3-codec.ss"
         (only-in "dflash-config-and-taps.ss" DFlashDrafterPolicy. dflash-coord-rollback-plan)
         "speculative-roi-gate.ss"
@@ -35,11 +37,36 @@
   %cbn-pso-for-dtype
   dflash-engine-create
   dflash-engine-wks-lin-flags
+  dflash-engine-fr-q6kgpu-bid
+  dflash-engine-fr-q6kgpu-len
+  dflash-engine-fr-q6kgpu-pack-pso
+  dflash-engine-set-fr-q6kgpu-arena!
+  dflash-engine-apply-contig-tau16-prior!
   dflash-engine-sync-regime!
   dflash-engine-rollback-ctx!
   dflash-engine-clear-telemetry!)
 
 (def +dflash-wks-lin-flags+ (make-concurrent-table 16 eq? eq?-hash))
+(def +dflash-fr-q6kgpu-arenas+ (make-concurrent-table 16 eq? eq?-hash))
+
+(def (dflash-engine-fr-q6kgpu-bid eng) => :fixnum
+  (let ((v (and eng (concurrent-table-ref +dflash-fr-q6kgpu-arenas+ eng #f))))
+    (if (and (vector? v) (fx>= (vector-length v) 3)) (:- (vector-ref v 0) :fixnum) -1)))
+
+(def (dflash-engine-fr-q6kgpu-len eng) => :fixnum
+  (let ((v (and eng (concurrent-table-ref +dflash-fr-q6kgpu-arenas+ eng #f))))
+    (if (and (vector? v) (fx>= (vector-length v) 3)) (:- (vector-ref v 1) :fixnum) 0)))
+
+(def (dflash-engine-fr-q6kgpu-pack-pso eng) => :fixnum
+  (let ((v (and eng (concurrent-table-ref +dflash-fr-q6kgpu-arenas+ eng #f))))
+    (if (and (vector? v) (fx>= (vector-length v) 3)) (:- (vector-ref v 2) :fixnum) -1)))
+
+(def (dflash-engine-set-fr-q6kgpu-arena! eng (bid : :fixnum) (len : :fixnum) (pack-pso : :fixnum)) => :void
+  (when eng
+    (if (and (fx>= bid 0) (fx> len 0))
+      (concurrent-table-set! +dflash-fr-q6kgpu-arenas+ eng (vector bid len pack-pso))
+      (concurrent-table-delete! +dflash-fr-q6kgpu-arenas+ eng)))
+  (void))
 
 (def +dflash-max-ram-mb+ 384) (def +dflash-default-block-size+ 8)
 (def +dflash-tap-max-rows+ 128) (def +dflash-real-tap-max-rows+ 448)
@@ -377,14 +404,23 @@
             (let* ((sl? (dflash-shortlist-tau-prior-active? k (fx>= e.frspec-ids-bid 0) e.K-fr vsz))
                    (b8  (dflash-init-tau-for-regime ir? cr? k 8 sl?))
                    (b16 (dflash-init-tau-for-regime ir? cr? k 16 sl?))
-                   (t16 (if (and ir? cr?)
-                          (fl/ (exact->inexact
-                                 (dflash-zpr-resident-coal-init-tau16-milli
-                                   sl? k
-                                   (inexact->exact (round (fl* b8 1000.0)))
-                                   (inexact->exact (round (fl* b16 1000.0)))))
-                               1000.0)
-                          b16)))
+                   (t160 (if (and ir? cr?)
+                           (fl/ (exact->inexact
+                                  (dflash-zpr-resident-coal-init-tau16-milli
+                                    sl? k
+                                    (inexact->exact (round (fl* b8 1000.0)))
+                                    (inexact->exact (round (fl* b16 1000.0)))))
+                                1000.0)
+                           b16))
+                   (has-ctg? (or (fx>= (dflash-engine-fr-q6kgpu-bid eng) 0)
+                                 (and (fx= (eagle-hidden-taps-lm-dtype e.taps) 2)
+                                      (fx>= e.fr-q4gpu-bid 0))))
+                   (t16 (fl/ (exact->inexact
+                               (q6sl.shannon-contiguous-lmhead-tau16-prior-milli
+                                 ir? cr? (and sl? has-ctg?)
+                                 (inexact->exact (round (fl* b8 1000.0)))
+                                 (inexact->exact (round (fl* t160 1000.0)))))
+                             1000.0)))
               (f64vector-set! e.tau-b2-by-cert  k (dflash-init-tau-for-regime ir? cr? k 2 sl?))
               (f64vector-set! e.tau-b4-by-cert  k (dflash-init-tau-for-regime ir? cr? k 4 sl?))
               (f64vector-set! e.tau-b8-by-cert  k b8)
@@ -393,6 +429,30 @@
         (set! e.roi-gate
           (make-speculative-roi-gate-from-policy
             (if ir? InramDflashSpeculativeRoiPolicy. DflashSpeculativeRoiPolicy.))))))
+  (void))
+
+;; Apply scale-invariant contiguous-shortlist `tau16` prior once `fr-q6kgpu-bid`
+;; (or `Q4_0` `fr-q4gpu-bid`) is packed & published (`0` hardcoded ms, Over-RAM identity).
+(def (dflash-engine-apply-contig-tau16-prior! (eng : dflash-block-engine)) => :void
+  (using (e eng :- dflash-block-engine)
+    (let* ((ir?  (%dflash-inram-strided? e.prog))
+           (cr?  (%dflash-coal-ready? e.prog))
+           (vsz  (eagle-hidden-taps-vocab-size e.taps))
+           (ctg? (or (fx>= (dflash-engine-fr-q6kgpu-bid eng) 0)
+                     (and (fx= (eagle-hidden-taps-lm-dtype e.taps) 2)
+                          (fx>= e.fr-q4gpu-bid 0)))))
+      (when (and ir? cr? ctg?)
+        (do ((k 0 (fx+ k 1))) ((fx>= k 3))
+          (let* ((sl? (dflash-shortlist-tau-prior-active? k (fx>= e.frspec-ids-bid 0) e.K-fr vsz))
+                 (b8  (f64vector-ref e.tau-b8-by-cert k))
+                 (b16 (f64vector-ref e.tau-b16-by-cert k))
+                 (t16 (fl/ (exact->inexact
+                             (q6sl.shannon-contiguous-lmhead-tau16-prior-milli
+                               ir? cr? sl?
+                               (inexact->exact (round (fl* b8 1000.0)))
+                               (inexact->exact (round (fl* b16 1000.0)))))
+                           1000.0)))
+            (f64vector-set! e.tau-b16-by-cert k t16))))))
   (void))
 
 ;; Coordinate-aligned rollback (`ADS-DF-2` + `SB-20`) preserving `base-pos + ctx-len + pending-stash <= target-pos`.

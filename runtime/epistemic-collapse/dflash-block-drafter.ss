@@ -32,6 +32,8 @@
                    wmd.)
         (prefix-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/adaptive-swizzle-and-wave-confidence-policy
                    aswc.)
+        (prefix-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/contiguous-q6k-shortlist-and-dual-slot-policy
+                   q6sl.)
         :std/sync/concurrent
         "dflash-tree-builder.ss"
         "dflash-real-ckpt-loader.ss"
@@ -52,6 +54,7 @@
         dflash-select-entropy-gated-span dflash-build-entropy-tree!
         dflash-build-synthetic-safetensors dflash-resolve-companion-path
         dflash-engine-create dflash-engine-load-safetensors!
+        dflash-engine-fr-q6kgpu-bid dflash-engine-fr-q6kgpu-len
         dflash-engine-set-frspec-shortlist! dflash-engine-preplan-frspec-async! dflash-engine-refresh-frspec!
         dflash-engine-active-frspec-k
         dflash-engine-observe-emitted-oov!
@@ -514,8 +517,8 @@
                            (wc-on? (let ((ev (getenv "KONTINUUM_WAVE_CONF_BLEND" #f)))
                                      (not (and (string? ev) (string=? ev "0")))))
                            (eff-ep (if wc-on?
-                                     (aswc.shannon-wave-effective-confidence-milli
-                                       res-zm? ck-rk #t h-mb em-m ts-p1 e.block-size e.recent-oov-waves)
+                                     (q6sl.shannon-width-normalized-effective-confidence-milli
+                                       res-zm? ck-rk #t h-mb em-m ts-p1 (fxmax 1 (fx- e.block-size 1)) e.recent-oov-waves)
                                      em-m)))
                       (set! e.last-shannon-h-mbits h-mb)
                       (concurrent-table-set! +dflash-eff-emp-p-milli+ eng eff-ep)
@@ -730,7 +733,7 @@
 (def (dflash-engine-stats (eng : dflash-block-engine)) => :list
   (using (e eng :- dflash-block-engine)
     `((has-weights? . ,e.has-weights?) (real-mtap? . ,e.real-mtap?) (packed-q4gpu? . ,e.packed-q4gpu?)
-      (fr-q4gpu? . ,(fx>= e.fr-q4gpu-bid 0)) (k-fr . ,e.K-fr) (k-fr-draft . ,e.K-fr-draft) (use-full-vocab? . ,e.use-full-vocab?)
+      (fr-q4gpu? . ,(fx>= e.fr-q4gpu-bid 0)) (fr-q6kgpu? . ,(fx>= (dflash-engine-fr-q6kgpu-bid eng) 0)) (k-fr . ,e.K-fr) (k-fr-draft . ,e.K-fr-draft) (use-full-vocab? . ,e.use-full-vocab?)
       (fc-in-mult . ,e.fc-in-mult) (block-size . ,e.block-size) (head-dim . ,e.hd) (n-layers . ,e.n-layers) (ram-mb . ,e.ram-mb)
       (base-pos . ,e.base-pos) (ctx-len . ,e.ctx-len) (pending-stash . ,e.pending-stash) (ctx-epoch . ,e.ctx-epoch)
       (ctx-rebases . ,e.ctx-rebases) (loop-vetoes . ,e.loop-vetoes) (total-blocks . ,e.total-blocks) (total-proposed . ,e.total-proposed)

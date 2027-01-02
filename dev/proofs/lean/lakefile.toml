@@ -10,7 +10,7 @@ weakLeanArgs = ["-j2", "-M2048"]
 name = "DeterministicEngineeringLean"
 git = "https://github.com/tao3k/deterministic-engineering.git"
 subDir = "languages-engineering/lean"
-rev = "bd82d0b6d6021f923c77a3d331bcdf45586b9469"
+rev = "94b279b8591dddc7492a9b0f10fa46c2eaaae059"
 
 [[lean_lib]]
 name = "DomainEquivalenceOracle"
@@ -61,6 +61,9 @@ roots = [
   "BeyondTransformerEdvm.AdaptiveSwizzleAndWaveConfidenceLaw.Core",
   "BeyondTransformerEdvm.AdaptiveSwizzleAndWaveConfidenceLaw.ProtocolDiscovery",
   "BeyondTransformerEdvm.AdaptiveSwizzleAndWaveConfidenceLaw",
+  "BeyondTransformerEdvm.ContiguousQ6kShortlistAndDualSlotRooflineLaw.Core",
+  "BeyondTransformerEdvm.ContiguousQ6kShortlistAndDualSlotRooflineLaw.ProtocolDiscovery",
+  "BeyondTransformerEdvm.ContiguousQ6kShortlistAndDualSlotRooflineLaw",
   "BeyondTransformerEdvm.DomainEquivalenceOracle.SpacetimeAndFederation",
   "BeyondTransformerEdvm.DomainEquivalenceOracle.ElasticWavefrontSurge",
   "BeyondTransformerEdvm.DomainEquivalenceOracle.RooflineAndShannon",

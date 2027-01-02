@@ -1,6 +1,7 @@
 import BeyondTransformerEdvm.DomainEquivalenceOracle.ElasticWavefrontSurge
 import BeyondTransformerEdvm.WarpAutonomousMoeAndDualPassSuperwaveLaw
 import BeyondTransformerEdvm.AdaptiveSwizzleAndWaveConfidenceLaw
+import BeyondTransformerEdvm.ContiguousQ6kShortlistAndDualSlotRooflineLaw
 
 namespace BeyondTransformerEdvm.DomainEquivalenceOracle
 
@@ -38,6 +39,7 @@ open BeyondTransformerEdvm.RegisterDirectRooflineAndShannonVelocityLaw
 open BeyondTransformerEdvm.QuadShuffleRooflineAndRenewalVelocityLaw
 open BeyondTransformerEdvm.WarpAutonomousMoeAndDualPassSuperwaveLaw
 open BeyondTransformerEdvm.AdaptiveSwizzleAndWaveConfidenceLaw
+open BeyondTransformerEdvm.ContiguousQ6kShortlistAndDualSlotRooflineLaw
 
 
 @[export kont_eq_zpr_pruner_calibrated_mbits]
@@ -498,6 +500,60 @@ def kontEqAswcDyadicFillTarget (resZm : UInt8) (curN capEff : UInt64) : UInt64 :
 @[export kont_eq_aswc_velocity_x10]
 def kontEqAswcVelocityX10 (enMilli waveMsX10 : UInt64) : UInt64 :=
   UInt64.ofNat (shannonSwizzledRooflineVelocityToksX10 enMilli.toNat waveMsX10.toNat)
+
+@[export kont_eq_q6sl_arena_bytes]
+def kontEqQ6slArenaBytes (kFr H : UInt64) : UInt64 :=
+  UInt64.ofNat (q6kGpuShortlistArenaBytes kFr.toNat H.toNat)
+
+@[export kont_eq_q6sl_arena_admissible]
+def kontEqQ6slArenaAdmissible
+    (resZm : UInt8) (lmDt H kFr avail floorM share prs swp : UInt64) : UInt8 :=
+  if q6kGpuShortlistArenaAdmissible
+      (resZm != 0) lmDt.toNat H.toNat kFr.toNat avail.toNat floorM.toNat share.toNat prs.toNat swp.toNat
+  then 1 else 0
+
+@[export kont_eq_q6sl_lmhead_sram_bytes]
+def kontEqQ6slLmHeadSramBytes (bm : UInt64) : UInt64 :=
+  UInt64.ofNat (q6kGpuLmHeadSramBytes bm.toNat)
+
+@[export kont_eq_q6sl_lmhead_dispatch_admissible]
+def kontEqQ6slLmHeadDispatchAdmissible
+    (enSl slOk q6Ok : UInt8) (slLen q6Len V lmDt H lmB : UInt64) : UInt8 :=
+  if q6kGpuLmHeadDispatchAdmissible
+      (enSl != 0) (slOk != 0) (q6Ok != 0)
+      slLen.toNat q6Len.toNat V.toNat lmDt.toNat H.toNat lmB.toNat
+  then 1 else 0
+
+@[export kont_eq_q6sl_width_norm_conf_lb]
+def kontEqQ6slWidthNormConfLb (lh ts spineLen : UInt64) : UInt64 :=
+  UInt64.ofNat (shannonWidthNormalizedConfidenceLb lh.toNat ts.toNat spineLen.toNat)
+
+@[export kont_eq_q6sl_width_norm_eff_conf]
+def kontEqQ6slWidthNormEffConf
+    (resZm : UInt8) (rk : UInt64) (lhVal : UInt8)
+    (lh ep ts spineLen oov : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (shannonWidthNormalizedEffectiveConfidence
+      (resZm != 0) rk.toNat (lhVal != 0) lh.toNat ep.toNat ts.toNat spineLen.toNat oov.toNat)
+
+@[export kont_eq_q6sl_quiescent_swiz_refresh]
+def kontEqQ6slQuiescentSwizRefresh
+    (resZm pop : UInt8) (act obs lastObs minD refC maxR prs swp : UInt64) : UInt8 :=
+  if quiescentSwizzleRefreshAdmissible
+      (resZm != 0) (pop != 0)
+      act.toNat obs.toNat lastObs.toNat minD.toNat refC.toNat maxR.toNat prs.toNat swp.toNat
+  then 1 else 0
+
+@[export kont_eq_q6sl_contig_tau16_prior]
+def kontEqQ6slContigTau16Prior
+    (resZm coal contig : UInt8) (b8 b16 : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (shannonContiguousLmHeadTau16PriorMilli
+      (resZm != 0) (coal != 0) (contig != 0) b8.toNat b16.toNat)
+
+@[export kont_eq_q6sl_velocity_x10]
+def kontEqQ6slVelocityX10 (enMilli bodyMsX10 lmMsX10 : UInt64) : UInt64 :=
+  UInt64.ofNat (shannonContiguousRooflineVelocityToksX10 enMilli.toNat bodyMsX10.toNat lmMsX10.toNat)
 
 /-- `encodeResyncAction` is injective across all 4 `ResyncAction` constructors. -/
 theorem encode_resync_action_injective (a b : ResyncAction)

@@ -157,6 +157,7 @@
         "features/graph-ast/q4gpu-wks-and-dualrate-amx-tiles"
         "features/graph-ast/wks-hot-moe-q40-tiles"
         "features/graph-ast/swizzled-hot-moe-q4gpu-tiles"
+        "features/graph-ast/q6k-gpu-shortlist-tiles"
         "features/graph-ast/q4gpu-register-direct-roofline-tiles"
         "features/graph-ast/mimo-dark-slot-tiles"
         "features/graph-ast/grouped-verify-attn-tiles"

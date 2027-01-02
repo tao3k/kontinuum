@@ -20,7 +20,7 @@
 (export +gpu-disp-bytes+ +gpu-disp-tg+ +gpu-disp-threads+ +gpu-disp-indirect+ +gpu-disp-blit-copy+ +gpu-disp-blit-zero+
         +gpu-buf-scratch+ +gpu-buf-weight+ +gpu-buf-none+ +gpu-op-meta-u32s+ DispatchPolicy. (struct-out graph-tape-encoder)
         new-graph-tape-encoder graph-tape-set-policy! graph-tape-adapt-residency! graph-tape-invalidate-library! graph-tape-invalidate-tapes! graph-tape-invalidate-b1-tapes! graph-tape-cache-stats
-        graph-tape-set-shortlist! graph-tape-clear-shortlist! graph-tape-shortlist-q4gpu-buf-id graph-tape-shortlist-q4gpu-len graph-tape-set-op-rewriter! graph-tape-clear-op-rewriter! current-graph-tape-pos0 graph-tape-set-rewriter-subtag! graph-tape-clear-rewriter-subtag! graph-tape-rewriter-subtags
+        graph-tape-set-shortlist! graph-tape-set-shortlist-q6kgpu! graph-tape-clear-shortlist! graph-tape-shortlist-q4gpu-buf-id graph-tape-shortlist-q4gpu-len graph-tape-shortlist-q6kgpu-buf-id graph-tape-shortlist-q6kgpu-len graph-tape-set-op-rewriter! graph-tape-clear-op-rewriter! current-graph-tape-pos0 graph-tape-set-rewriter-subtag! graph-tape-clear-rewriter-subtag! graph-tape-rewriter-subtags
         graph-tape-set-post-op-hook! graph-tape-clear-post-op-hook! graph-tape-set-pre-submit-hook! graph-tape-clear-pre-submit-hook! graph-tape-run-pre-submit!
         graph-tape-set-range-submit-hook! graph-tape-clear-range-submit-hook! graph-tape-has-range-submit-hook?
         graph-tape-set-oopp-moe-hook! graph-tape-clear-oopp-moe-hook! graph-tape-oopp-moe-hook graph-tape-append-raw-tape!
@@ -217,6 +217,8 @@
                (sl-l   (if run-lm? (graph-tape-encoder-shortlist-len enc) 0))
                (sl-q4b (if run-lm? (graph-tape-shortlist-q4gpu-buf-id enc) -1))
                (sl-q4l (if run-lm? (graph-tape-shortlist-q4gpu-len enc) 0))
+               (sl-q6b (if run-lm? (graph-tape-shortlist-q6kgpu-buf-id enc) -1))
+               (sl-q6l (if run-lm? (graph-tape-shortlist-q6kgpu-len enc) 0))
                (tokb   (%rt-slot enc 0)) (mtmp (%rt-slot enc 3)) (gdn0 (if (fx= op-start 0) 0 (graph-tape-encoder-gdn-idx enc)))
                (rh-b   (graph-tape-encoder-moe-rho-buf-id enc))
                (vc-tag (let ((vc (graph-tape-encoder-moe-verify-count enc)))
@@ -225,8 +227,8 @@
                          (and (or rw ph st) (if st (vector (and rw (car rw)) (and ph (car ph)) st) (cons (and rw (car rw)) (and ph (car ph)))))))
                (lm-tag (if run-lm? (fp-lmhead-row-offset B) 0))
                (aq-tag (amx-verify-gqa-pos-tier B pos0))
-               (dkey   (list 'dyadic op-start op-end b-cls run-lm? akb sl-b sl-l sl-q4b sl-q4l save-r gdn-ro tokb mtmp gdn0 rh-b vc-tag rw-tag (prefill-audit-exact?) comp? lm-tag aq-tag))
-               (ekey   (list 'exact  op-start op-end B     run-lm? akb sl-b sl-l sl-q4b sl-q4l save-r gdn-ro tokb mtmp gdn0 rh-b vc-tag rw-tag (prefill-audit-exact?) comp? lm-tag aq-tag))
+               (dkey   (list 'dyadic op-start op-end b-cls run-lm? akb sl-b sl-l sl-q4b sl-q4l save-r gdn-ro tokb mtmp gdn0 rh-b vc-tag rw-tag (prefill-audit-exact?) comp? lm-tag aq-tag sl-q6b sl-q6l))
+               (ekey   (list 'exact  op-start op-end B     run-lm? akb sl-b sl-l sl-q4b sl-q4l save-r gdn-ro tokb mtmp gdn0 rh-b vc-tag rw-tag (prefill-audit-exact?) comp? lm-tag aq-tag sl-q6b sl-q6l))
                (ht     (graph-tape-encoder-tape-cache enc)) (hit (or (hash-get ht dkey) (hash-get ht ekey))))
           (if hit
             (begin

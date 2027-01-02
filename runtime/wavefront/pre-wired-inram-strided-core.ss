@@ -374,7 +374,9 @@
          (if lm? (graph-tape-shortlist-q4gpu-len enc) 0)
          (if lm? (fp-lmhead-row-offset B) 0)
          (graph-tape-encoder-moe-verify-count enc) (graph-tape-encoder-moe-confine-buf-id enc)
-         (rb-at 0) (rb-at 1) (rb-at 3) (rb-at 8) bk-buf]))))
+         (rb-at 0) (rb-at 1) (rb-at 3) (rb-at 8) bk-buf
+         (if lm? (graph-tape-shortlist-q6kgpu-buf-id enc) -1)
+         (if lm? (graph-tape-shortlist-q6kgpu-len enc) 0)]))))
 
 ;; Tape-cached 1-CB All-Layer Grouped-GEMM (fused + split-GU).
 (def (%submit-grouped-gemm-1cb!

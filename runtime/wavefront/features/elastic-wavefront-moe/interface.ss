@@ -28,7 +28,8 @@
         "./register-direct-roofline-shannon-policy.ss"
         "./quad-shuffle-roofline-renewal-policy.ss"
         "./wks-moe-dual-pass-policy.ss"
-        "./adaptive-swizzle-and-wave-confidence-policy.ss")
+        "./adaptive-swizzle-and-wave-confidence-policy.ss"
+        "./contiguous-q6k-shortlist-and-dual-slot-policy.ss")
 
 (export Feature
         (import: "./types.ss" "./objects.ss" "./coexistent-spacetime-policy.ss"
@@ -52,7 +53,8 @@
                  "./register-direct-roofline-shannon-policy.ss"
                  "./quad-shuffle-roofline-renewal-policy.ss"
                  "./wks-moe-dual-pass-policy.ss"
-                 "./adaptive-swizzle-and-wave-confidence-policy.ss"))
+                 "./adaptive-swizzle-and-wave-confidence-policy.ss"
+                 "./contiguous-q6k-shortlist-and-dual-slot-policy.ss"))
 
 (.def Feature
   requires: '(wavefront/expert-planner wavefront/wavefront-runtime wavefront/spine-lda-wavefront)

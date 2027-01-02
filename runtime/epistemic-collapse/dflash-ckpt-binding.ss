@@ -18,6 +18,13 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner current-oopp-active-tail-cap)
         (only-in :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
                  c4-register-post-tap-hook! c4-register-pre-submit-hook!)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
+                 host-os-detailed-memory-telemetry
+                 host-memory-telemetry-effective-avail-mib
+                 host-memory-telemetry-kernel-pressure-level
+                 host-memory-telemetry-swapout-pages-per-s)
+        (prefix-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/contiguous-q6k-shortlist-and-dual-slot-policy
+                   q6sl.)
         "eagle-keg3-codec.ss"
         "eagle-safetensors-loader.ss"
         "dflash-tree-builder.ss"
@@ -55,6 +62,25 @@
     (let ((tk (gpu-prog-submit-tape! e.prog e.tape-u8 1)))
       (when (fx>= tk 0) (gpu-prog-wait-ticket! e.prog tk))
       (gpu-prog-release-tickets! e.prog)))
+  (void))
+
+;; Repack contiguous lossless `Q6_K_GPU` target shortlist rows (`[tn-base .. tn-base + gx)`)
+;; keeping `fr-q6kgpu-bid` 100% coherent with `frspec-ids-bid` on startup, refresh, and OOV pins.
+(def (%dflash-repack-q6kgpu-shortlist! (eng : dflash-block-engine) (tn-base : :fixnum) (gx : :fixnum) (sync? : :boolean)) => :void
+  (using (e eng :- dflash-block-engine)
+    (let ((q6-bid (dflash-engine-fr-q6kgpu-bid eng))
+          (q6-len (dflash-engine-fr-q6kgpu-len eng))
+          (q6-pso (dflash-engine-fr-q6kgpu-pack-pso eng)))
+      (when (and (fx>= q6-bid 0) (fx>= q6-pso 0) (fx> gx 0) (fx>= e.frspec-ids-bid 0) (fx> q6-len 0))
+        (let ((tp e.taps))
+          (%pack2d! e.tape-u8 0 q6-pso gx (fxquotient e.H 64) 128
+                    `((0 ,(%h-w (eagle-hidden-taps-lm-wid tp))) (1 ,(%h-dev e.frspec-ids-bid)) (2 ,(%h-dev q6-bid)))
+                    `((3 ,(u32s->u8v-le (list q6-len))) (4 ,(u32s->u8v-le (list e.H))) (5 ,(u32s->u8v-le (list tn-base)))))
+          (let ((tk (gpu-prog-submit-tape! e.prog e.tape-u8 1)))
+            (when (fx>= tk 0)
+              (if sync?
+                (begin (gpu-prog-wait-ticket! e.prog tk) (gpu-prog-release-tickets! e.prog))
+                (set! e.pending-ground-tk tk))))))))
   (void))
 
 ;; Zero-training HuggingFace `.safetensors` + `config.json` loader (legacy 3-tap & real M-tap).
@@ -276,6 +302,35 @@
                               (let ((fbid (dflash-pack-any-lmhead-q4gpu! e.prog (eagle-hidden-taps-lm-wid tp) (eagle-hidden-taps-lm-dtype tp)
                                             e.frspec-ids-u32 e.K-fr-draft H e.p-embed e.p-f32-q4 e.p-pack-q4gpu bf16-tmp max-16 q4-tmp e.tape-u8)))
                                 (when (fx>= fbid 0) (set! e.fr-q4gpu-bid fbid))))))
+                        ;; Adaptive UMA-headroom lossless `0-ULP` contiguous `Q6_K_GPU` target shortlist
+                        ;; arena (`q6kGpuShortlistArenaAdmissible` + pack-fence before publish):
+                        ;; strictly `0 B` on Over-RAM / LUMI / pressure / swapouts / non-Q6_K.
+                        (let* ((q6-env (getenv "KONTINUUM_Q6K_GPU_SHORTLIST" #f))
+                               (q6-on? (not (and (string? q6-env) (string=? q6-env "0"))))
+                               (ir?    (%dflash-inram-strided? e.prog))
+                               (tel    (and q6-on? ir? (fx= (eagle-hidden-taps-lm-dtype tp) 14)
+                                            (host-os-detailed-memory-telemetry)))
+                               (q6-ok? (and tel
+                                            (q6sl.q6k-gpu-shortlist-arena-admissible?
+                                              ir? (eagle-hidden-taps-lm-dtype tp) H e.K-fr
+                                              (host-memory-telemetry-effective-avail-mib tel)
+                                              2048 25
+                                              (host-memory-telemetry-kernel-pressure-level tel)
+                                              (host-memory-telemetry-swapout-pages-per-s tel))))
+                               (p-pkq6 (if q6-ok? (%pso1 e.prog "mg_pack_frspec_q6k_gpu") -1)))
+                          (when (and q6-ok? (fx>= p-pkq6 0) (fx>= e.frspec-ids-bid 0))
+                            (let* ((q6-bytes (q6sl.q6k-gpu-shortlist-arena-bytes e.K-fr H))
+                                   (q6-bid   (gpu-prog-alloc-raw-buf! e.prog q6-bytes 0)))
+                              (when (fx>= q6-bid 0)
+                                (%pack2d! e.tape-u8 0 p-pkq6 (%cdiv e.K-fr 32) (fxquotient H 64) 128
+                                          `((0 ,(%h-w (eagle-hidden-taps-lm-wid tp))) (1 ,(%h-dev e.frspec-ids-bid)) (2 ,(%h-dev q6-bid)))
+                                          `((3 ,(u32s->u8v-le (list e.K-fr))) (4 ,(u32s->u8v-le (list H))) (5 ,(u32s->u8v-le '(0)))))
+                                (let ((tk (gpu-prog-submit-tape! e.prog e.tape-u8 1)))
+                                  (when (fx>= tk 0) (gpu-prog-wait-ticket! e.prog tk))
+                                  (gpu-prog-release-tickets! e.prog))
+                                ;; Strict pack-before-publish fence (`q6slArenaPublishProtocol`)!
+                                (dflash-engine-set-fr-q6kgpu-arena! eng q6-bid e.K-fr p-pkq6)))))
+                        (dflash-engine-apply-contig-tau16-prior! eng)
                         (when (fx>= bf16-tmp 0) (gpu-prog-free-buf! e.prog bf16-tmp)) (when (fx>= q4-tmp 0) (gpu-prog-free-buf! e.prog q4-tmp))
                         (set! e.base-pos 0) (set! e.ctx-len 0) (set! e.pending-stash 0) (set! e.has-weights? #t)
                         ;; `SC-14`: buffers stay allocated at `e.max-block-size` (`16`) and both `8`/`16`
@@ -365,6 +420,7 @@
               (let ((tk (gpu-prog-submit-tape! e.prog e.tape-u8 1)))
                 (when (fx>= tk 0) (gpu-prog-wait-ticket! e.prog tk))
                 (gpu-prog-release-tickets! e.prog))
+              (%dflash-repack-q6kgpu-shortlist! eng 0 (%cdiv (dflash-engine-fr-q6kgpu-len eng) 32) #t)
               (%dflash-warm-prime-all-regimes! eng)))
           #t)))))
 
@@ -477,6 +533,7 @@
                    (let ((tk (gpu-prog-submit-tape! e.prog e.tape-u8 1)))
                      (when (fx>= tk 0)
                        (set! e.pending-ground-tk tk)))
+                   (%dflash-repack-q6kgpu-shortlist! eng tn-base gx #f)
                    (set! e.frspec-tail-repacks (fx+ e.frspec-tail-repacks 1))
                    (%sync-frspec-tail-set! e))))))))))
   (void))
@@ -556,6 +613,7 @@
                           (let ((tk (gpu-prog-submit-tape! e.prog e.tape-u8 1)))
                             (when (fx>= tk 0)
                               (set! e.pending-ground-tk tk)))
+                          (%dflash-repack-q6kgpu-shortlist! eng tn-base gx #f)
                           (set! e.frspec-tail-repacks (fx+ e.frspec-tail-repacks 1))
                           (%sync-frspec-tail-set! e))))))))
             added))))))
