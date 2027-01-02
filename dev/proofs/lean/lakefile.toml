@@ -58,5 +58,6 @@ roots = [
   "BeyondTransformerEdvm.DomainEquivalenceOracle.SpacetimeAndFederation",
   "BeyondTransformerEdvm.DomainEquivalenceOracle.ElasticWavefrontSurge",
   "BeyondTransformerEdvm.DomainEquivalenceOracle.RooflineAndShannon",
+  "BeyondTransformerEdvm.PendingCommitSagaDraftArbiterAndResidencyGovernanceLaw",
   "BeyondTransformerEdvm.DomainEquivalenceOracle"
 ]

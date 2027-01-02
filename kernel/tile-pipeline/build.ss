@@ -109,6 +109,7 @@
         "features/msl-staging/kernels"
         "features/msl-staging/msl-staging-fwht"
         "features/msl-staging/shader-bundle-core"
+        "features/tile-op-lattice/tile-op-contracts-and-schedules"
         "features/tile-op-lattice/tile-op-mixins"
         "features/unary-quant-ast/quant-ext-ast"
         "features/attention-moe-ast/flash-gqa-ast"

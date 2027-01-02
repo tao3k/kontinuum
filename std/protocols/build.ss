@@ -12,4 +12,5 @@
         "syntax"
         "decoding-contract"
         "objects"
+        "dispatch-guard"
         "interface")))

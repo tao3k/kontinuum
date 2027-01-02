@@ -26,13 +26,13 @@
                  +gpu-flag-concurrent+
                  u8-ref-u32-le
                  pack-gpu-barrier-256b!
-                 tape-record-set-concurrent!))
+                 tape-record-set-concurrent!)
+        "concurrent-tape-dag-ops.ss")
 
 (export
+  (import: "concurrent-tape-dag-ops.ss")
   (struct-out dag-access)
   (struct-out dag-node)
-  dag-region-overlap?
-  dag-mutable-device-handle?
   dag-access-overlap?
   dag-access-list-overlap?
   dag-nodes-conflict?
@@ -40,21 +40,12 @@
   dag-compute-levels
   dag-compute-alap-levels
   dag-compute-body-aligned-levels
-  dag-remap-patch-byte-offset
-  dag-remap-patch-u32vector
-  dag-remap-patch-vector
-  dag-remap-batch-quads
   dag-compile-concurrent-tape!
   dag-compile-concurrent-tape-with-patches!
-  dag-concurrent-profitable?
-  dag-tape-concurrent?
   dag-compile-adaptive-tape-with-patches!
-  dag-fuse-concurrent-tapes-with-barrier!
-  dag-fuse-adaptive-tapes!
   dag-compile-segmented-concurrent-tape!
   dag-compile-segmented-concurrent-template!
   dag-compile-concurrent-blocks-with-marks!
-  dual-norm-merge-fusion-admissible?
   ConcurrentTapeDagCompiler.)
 
 ;; ============================================================================
@@ -77,16 +68,6 @@
   transparent: #t
   final: #t
   id: tao3k/kontinuum/std#dag-node)
-
-(def (dag-region-overlap? (r1 : :t) (r2 : :t)) => :boolean
-  (or (eq? r1 'all) (eq? r2 'all) (eq? r1 r2)))
-
-;; Mutable device buffer iff high 4-bit tag == 0 (not weight `0x10000000`)
-;; and handle != dummy sentinel (`0x0FFFFFFF`).
-(def (dag-mutable-device-handle? (h : :fixnum)) => :boolean
-  (and (fx>= h 0)
-       (fx= (fxand h #xF0000000) 0)
-       (not (fx= h #x0FFFFFFF))))
 
 (def (dag-access-overlap? (a : dag-access) (b : dag-access)) => :boolean
   (let ((ha (dag-access-buf-id a)))
@@ -212,47 +193,8 @@
                         best)))))))))))
 
 ;; ============================================================================
-;; 3. Pos-Patch Bijection & Single-Block Concurrent Tape Compiler
+;; 3. Single-Block Concurrent Tape Compiler (Remap/Fusion in `concurrent-tape-dag-ops.ss`)
 ;; ============================================================================
-
-(def (dag-remap-patch-byte-offset (out-idx : :s32vector) (old-byte-off : :fixnum)) => :fixnum
-  (let* ((old-rec (fxarithmetic-shift-right old-byte-off 8))
-         (field   (fxand old-byte-off 255))
-         (new-rec (if (and (fx>= old-rec 0) (fx< old-rec (s32vector-length out-idx)))
-                    (s32vector-ref out-idx old-rec)
-                    old-rec)))
-    (fxior (fxarithmetic-shift-left new-rec 8) field)))
-
-(def (dag-remap-patch-u32vector (out-idx : :s32vector) (offs : :u32vector)) => :u32vector
-  (let* ((m   (u32vector-length offs))
-         (res (make-u32vector m 0)))
-    (do ((k 0 (fx+ k 1))) ((fx>= k m) res)
-      (u32vector-set! res k (dag-remap-patch-byte-offset out-idx (u32vector-ref offs k))))))
-
-(def (dag-remap-patch-vector (out-idx : :s32vector) (offs : :vector)) => :vector
-  (let* ((m   (vector-length offs))
-         (res (make-vector m 0)))
-    (do ((k 0 (fx+ k 1))) ((fx>= k m) res)
-      (vector-set! res k (dag-remap-patch-byte-offset out-idx (:- (vector-ref offs k) :fixnum))))))
-
-;; Bijectively remap stride-4 packed `compiled-tape-template` batch-patch quads
-;; `[byte-off kind arg1 arg2 ...]`, preserving `kind`/`arg1`/`arg2` verbatim.
-(def (dag-remap-batch-quads (out-idx : :s32vector) (bt-quads : :u32vector)) => :u32vector
-  (let* ((qlen (u32vector-length bt-quads))
-         (res  (make-u32vector qlen 0)))
-    (do ((j 0 (fx+ j 4))) ((fx>= j qlen) res)
-      (u32vector-set! res j         (dag-remap-patch-byte-offset out-idx (u32vector-ref bt-quads j)))
-      (u32vector-set! res (fx+ j 1) (u32vector-ref bt-quads (fx+ j 1)))
-      (u32vector-set! res (fx+ j 2) (u32vector-ref bt-quads (fx+ j 2)))
-      (u32vector-set! res (fx+ j 3) (u32vector-ref bt-quads (fx+ j 3))))))
-
-(def (%record-is-compute? (tape : :u8vector) (rec-idx : :fixnum)) => :boolean
-  (let ((k (u8-ref-u32-le tape (fxarithmetic-shift-left rec-idx 8))))
-    (or (fx= k 0) (fx= k 1) (fx= k 2))))
-
-(def (%record-wants-concurrent-flag? (tape : :u8vector) (rec-idx : :fixnum)) => :boolean
-  (let ((k (u8-ref-u32-le tape (fxarithmetic-shift-left rec-idx 8))))
-    (or (fx= k 0) (fx= k 1) (fx= k 2) (fx= k 5))))
 
 ;; Compile one contiguous tape slice `[0..n-1]` into a concurrent Metal/GPU tape:
 ;;   - Groups records into topological levels `0..max-level` (preserving relative order
@@ -340,29 +282,6 @@
           (vector-set! rv k (u32vector-ref new-p0 k)))
         (values out cur rv nbars nsav)))))
 
-;; Profitability law for Metal `MTLDispatchTypeConcurrent` vs `MTLDispatchTypeSerial`
-;; (`Pillar5ExactDiffusionDagDynamicConfigAndAstLaw.lean` Theorems 3-4):
-;; strictly rejects serial chains (`saved == 0`, eliminating ~11 us/barrier flush tax).
-(def (dag-concurrent-profitable?
-       (n-cmp : :fixnum) (n-bars : :fixnum) (min-saved-pct : :fixnum := 10)) => :boolean
-  (let* ((serial-bars (fxmax 0 (fx- n-cmp 1)))
-         (saved       (fxmax 0 (fx- serial-bars n-bars))))
-    (and (fx>= n-cmp 2)
-         (fx>= saved 1)
-         (>= (* saved 100) (* n-cmp (fxmax 0 min-saved-pct))))))
-
-;; Inspect whether any compute record in `tape[0..nd)` has `+gpu-flag-concurrent+` set.
-(def (dag-tape-concurrent? (tape : :u8vector) (nd : :fixnum)) => :boolean
-  (let lp ((i 0))
-    (if (fx>= i nd)
-      #f
-      (if (and (%record-is-compute? tape i)
-               (not (fx= (fxand (##u8vector-ref tape (fx+ (fxarithmetic-shift-left i 8) 42))
-                                +gpu-flag-concurrent+)
-                         0)))
-        #t
-        (lp (fx+ i 1))))))
-
 ;; Exact-DAG Profitability-Gated Adaptive Compiler
 ;; (`Pillar5ExactDiffusionDagDynamicConfigAndAstLaw.lean` Section 1):
 ;; Runs exact read/write slice DAG hazard analysis; emits concurrent tape ONLY when
@@ -388,50 +307,6 @@
               (when (%record-wants-concurrent-flag? cp i)
                 (tape-record-set-concurrent! cp i #f))))
           (values cp n patch-offs 0 0 #f))))))
-
-;; Fuse two compiled tapes (`a-tape[0..a-nd)`, `b-tape[0..b-nd)`) into destination
-;; buffer `dst-tape` with an explicit `+gpu-disp-barrier+` record strictly iff BOTH
-;; segments run in a shared concurrent encoder (`Pillar5ExactDiffusionDagDynamicConfigAndAstLaw.lean`
-;; Theorem 5). Mode switches (`conc -> serial` or `serial -> conc`) rely on Metal's
-;; guaranteed inter-encoder hazard ordering with zero redundant barrier record!
-(def (dag-fuse-adaptive-tapes!
-       (dst-tape : :u8vector)
-       (a-tape : :u8vector) (a-nd : :fixnum) (a-conc? : :boolean)
-       (b-tape : :u8vector) (b-nd : :fixnum) (b-conc? : :boolean)) => :fixnum
-  (if (and a-conc? b-conc?)
-    (dag-fuse-concurrent-tapes-with-barrier! dst-tape a-tape a-nd b-tape b-nd)
-    (let* ((tot   (fx+ a-nd b-nd))
-           (cap-d (fxquotient (u8vector-length dst-tape) +gpu-dispatch-record-bytes+)))
-      (if (or (fx< a-nd 0) (fx< b-nd 0) (fx> tot cap-d))
-        -1
-        (begin
-          (when (fx> a-nd 0)
-            (subu8vector-move! a-tape 0 (fx* a-nd +gpu-dispatch-record-bytes+) dst-tape 0))
-          (when (fx> b-nd 0)
-            (subu8vector-move! b-tape 0 (fx* b-nd +gpu-dispatch-record-bytes+)
-                               dst-tape (fx* a-nd +gpu-dispatch-record-bytes+)))
-          tot)))))
-
-;; Fuse two compiled concurrent tapes (`a-tape[0..a-nd)`, `b-tape[0..b-nd)`) into destination
-;; buffer `dst-tape` with one explicit `+gpu-disp-barrier+` record between them
-;; (`MultiSlicePatchDagAndActuatorCacheLaw.lean` Section 4), preserving zero encoder switches.
-;; Returns total record count `a-nd + 1 + b-nd`, or `-1` if `dst-tape` is too small.
-(def (dag-fuse-concurrent-tapes-with-barrier!
-       (dst-tape : :u8vector)
-       (a-tape : :u8vector) (a-nd : :fixnum)
-       (b-tape : :u8vector) (b-nd : :fixnum)) => :fixnum
-  (let* ((tot   (fx+ a-nd 1 b-nd))
-         (cap-d (fxquotient (u8vector-length dst-tape) +gpu-dispatch-record-bytes+)))
-    (if (or (fx< a-nd 0) (fx< b-nd 0) (fx> tot cap-d))
-      -1
-      (begin
-        (when (fx> a-nd 0)
-          (subu8vector-move! a-tape 0 (fx* a-nd +gpu-dispatch-record-bytes+) dst-tape 0))
-        (pack-gpu-barrier-256b! dst-tape a-nd)
-        (when (fx> b-nd 0)
-          (subu8vector-move! b-tape 0 (fx* b-nd +gpu-dispatch-record-bytes+)
-                             dst-tape (fx* (fx+ a-nd 1) +gpu-dispatch-record-bytes+)))
-        tot))))
 
 ;; ============================================================================
 ;; 4. Segmented Multi-Core Parallel Block DAG Compiler (SMP-Ready Pure Combinator)
@@ -748,22 +623,6 @@
                       m))))
               (subu8vector-move! out-tape 0 (fx* cur +gpu-dispatch-record-bytes+) trimmed 0)
               (values trimmed cur new-p0 new-p1 new-ex new-mk tot-bars tot-sav))))))))
-
-;; ============================================================================
-;; 5. Fused Dual-Norm + Merge-Norm-Scale Peephole Admissibility (Lean Section 4)
-;; ============================================================================
-
-(def (dual-norm-merge-fusion-admissible?
-       (yd-norm-ref-count : :fixnum) (ym-norm-ref-count : :fixnum)
-       (yd-norm-buf : :fixnum) (ym-norm-buf : :fixnum) (x-buf : :fixnum)
-       (eps1-eq-eps2? : :boolean) (eps2-eq-eps-post? : :boolean)) => :boolean
-  (and (fx= yd-norm-ref-count 1)
-       (fx= ym-norm-ref-count 1)
-       (not (fx= yd-norm-buf ym-norm-buf))
-       (not (fx= yd-norm-buf x-buf))
-       (not (fx= ym-norm-buf x-buf))
-       eps1-eq-eps2?
-       eps2-eq-eps-post?))
 
 (.def (ConcurrentTapeDagCompiler. self [AlgorithmEngineBase.])
   feature-name:        'concurrent-tape-dag-compiler

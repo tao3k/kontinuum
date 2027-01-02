@@ -31,6 +31,7 @@
         (only-in :clan/poo/object/slot-observation without-observation)
         (only-in :clan/poo/mop .defgeneric .defmethod)
         :tao3k/kontinuum/std/contracts/objects
+        :tao3k/kontinuum/std/protocols/dispatch-guard
         :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-coupling
         "suffix-tree-drafter.ss")
 
@@ -38,7 +39,9 @@
   DraftFederationArbiter.
   QuotientDraftFederationArbiter.
   draft-federation-arbitrate          draft-federation-arbitrate$clos-generic
+  draft-federation-arbitrate-guarded
   draft-federation-arbitrate-depth    draft-federation-arbitrate-depth$clos-generic
+  draft-federation-arbitrate-depth-guarded
   draft-federation-select-wave!)
 
 (.def (DraftFederationArbiter. self [AlgorithmEngineBase. ReactiveConfigLensMixin.])
@@ -110,6 +113,31 @@
         (:- tj-len :fixnum) (:- tj-tier :symbol)
         (cond ((eq? tj-tier 'hi6) 6) ((eq? tj-tier 'lo4) 4) (else 0))))))
 
+;; O(1) `< 20 ns` revision-guarded inline-cache dispatch via `Std.Protocols.DispatchGuard`
+;; preserving 100% live `.defmethod` / `:around` extensibility.
+(def %draft-arbiter-guard
+  (make-clos-revision-guard draft-federation-arbitrate$clos-generic))
+(def %draft-arbiter-depth-guard
+  (make-clos-revision-guard draft-federation-arbitrate-depth$clos-generic))
+
+(def (draft-federation-arbitrate-depth-guarded arbiter (sn : :fixnum) (sb : :fixnum) (sd : :fixnum)
+                                               (tn : :fixnum) (tj-tier : :symbol) (tw : :fixnum)) => :symbol
+  (if (and (or (eq? arbiter DraftFederationArbiter.)
+               (eq? arbiter QuotientDraftFederationArbiter.))
+           (clos-dispatch-guard-coherent? %draft-arbiter-depth-guard))
+    (%default-arbitrate-depth sn sb sd tn tj-tier tw)
+    (:- (draft-federation-arbitrate-depth arbiter sn sb sd tn tj-tier tw) :symbol)))
+
+(def (draft-federation-arbitrate-guarded arbiter (sn : :fixnum) (sb : :fixnum)
+                                         (tn : :fixnum) (tj-tier : :symbol)) => :symbol
+  (if (and (or (eq? arbiter DraftFederationArbiter.)
+               (eq? arbiter QuotientDraftFederationArbiter.))
+           (clos-dispatch-guard-coherent? %draft-arbiter-guard))
+    (%default-arbitrate-depth
+      sn sb 6 tn tj-tier
+      (cond ((eq? tj-tier 'hi6) 6) ((eq? tj-tier 'lo4) 4) (else 0)))
+    (:- (draft-federation-arbitrate arbiter sn sb tn tj-tier) :symbol)))
+
 ;; Arbitrate between an already-staged `SuffixTreeDrafter` proposal in
 ;; `v-toks-buf`/`v-pars-buf` and an optional `TraceJitWaveBridge.` cascade peek.
 ;; Returns `(values winner v-n br-cnt tj-hit?)` where `winner` is `'suffix`,
@@ -145,11 +173,8 @@
                        (trace-jit-bridge-tier-window
                          (:- trace-jit-opt trace-jit-wave-bridge) tier)
                        0))
-             (winner (if (or (eq? arbiter DraftFederationArbiter.)
-                             (eq? arbiter QuotientDraftFederationArbiter.))
-                       (%default-arbitrate-depth sx-n-eff sx-br-eff sx-ml-eff tj-n tier tj-w)
-                       (draft-federation-arbitrate-depth
-                         arbiter sx-n-eff sx-br-eff sx-ml-eff tj-n tier tj-w))))
+             (winner (draft-federation-arbitrate-depth-guarded
+                       arbiter sx-n-eff sx-br-eff sx-ml-eff tj-n tier tj-w)))
         (cond
           ((and (eq? winner 'trace-jit) (trace-jit-wave-bridge? trace-jit-opt))
            (let-values (((wn hit?)

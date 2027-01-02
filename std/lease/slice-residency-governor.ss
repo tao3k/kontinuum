@@ -31,6 +31,7 @@
         (only-in :clan/poo/object .def .o .@ .call .has?)
         (only-in :clan/poo/mop .defgeneric prototype)
         (only-in :tao3k/kontinuum/std/protocols/objects defmethod/tracked)
+        :tao3k/kontinuum/std/protocols/dispatch-guard
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
         (only-in :tao3k/kontinuum/std/contracts/substrate-residency-port-capability
                  make-slice-residency-port-capability
@@ -50,6 +51,10 @@
   SliceResidencyBase.
   SliceResidencyPolicy.
   DefaultSliceResidencyPolicy.
+  slice-residency-classify-mode      slice-residency-classify-mode$clos-generic      slice-residency-classify-mode-guarded
+  slice-residency-project-kv-slice   slice-residency-project-kv-slice$clos-generic   slice-residency-project-kv-slice-guarded
+  slice-residency-project-spec-cap   slice-residency-project-spec-cap$clos-generic   slice-residency-project-spec-cap-guarded
+  slice-residency-project-kdt-sram   slice-residency-project-kdt-sram$clos-generic   slice-residency-project-kdt-sram-guarded
   classify-slice-residency-mode
   slice-residency-register-horizon-probe!
   slice-residency-horizon-probe
@@ -209,6 +214,66 @@
      ((fx= lvl 1)  (fxmin base wcap))
      (else         base))))
 
+;; O(1) `< 20 ns` revision-guarded dispatch via `Std.Protocols.DispatchGuard`
+;; preserving full live `.defmethod` and `defmethod/tracked` extensibility.
+(def %srg-classify-guard (make-clos-revision-guard slice-residency-classify-mode$clos-generic))
+(def %srg-kv-slice-guard (make-clos-revision-guard slice-residency-project-kv-slice$clos-generic))
+(def %srg-spec-cap-guard (make-clos-revision-guard slice-residency-project-spec-cap$clos-generic))
+(def %srg-kdt-sram-guard (make-clos-revision-guard slice-residency-project-kdt-sram$clos-generic))
+(def %srg-default-kv-warn-cap   (:- (.@ DefaultSliceResidencyPolicy. kv-slice-warn-cap) :fixnum))
+(def %srg-default-kv-hard-cap   (:- (.@ DefaultSliceResidencyPolicy. kv-slice-hard-cap) :fixnum))
+(def %srg-default-spec-warn-cap (:- (.@ DefaultSliceResidencyPolicy. spec-verify-warn-cap) :fixnum))
+(def %srg-default-kdt-warn-cap  (:- (.@ DefaultSliceResidencyPolicy. kdt-sram-warn-cap) :fixnum))
+(def %srg-default-kdt-hard-cap  (:- (.@ DefaultSliceResidencyPolicy. kdt-sram-hard-cap) :fixnum))
+
+(def (slice-residency-classify-mode-guarded pol admit-gpu? pressure-level mem-admit? zero-gpu?) => :symbol
+  (if (and (eq? pol DefaultSliceResidencyPolicy.)
+           (clos-dispatch-guard-coherent? %srg-classify-guard))
+    (let ((lvl (if (fixnum? pressure-level) (:- pressure-level :fixnum) 3)))
+      (cond
+       (zero-gpu? 'l0-zero-gpu-relief)
+       ((or (not admit-gpu?) (not mem-admit?) (fx>= lvl 3)) 'fail-closed-deny)
+       ((fx>= lvl 2) 'offload-reclaim-only)
+       ((fx= lvl 1)  'pressure-contracted)
+       (else         'adaptive-pareto)))
+    (:- (slice-residency-classify-mode pol admit-gpu? pressure-level mem-admit? zero-gpu?) :symbol)))
+
+(def (slice-residency-project-kv-slice-guarded pol base-slabs admit-gpu? pressure-level mem-admit?) => :fixnum
+  (if (and (eq? pol DefaultSliceResidencyPolicy.)
+           (clos-dispatch-guard-coherent? %srg-kv-slice-guard))
+    (let ((base (if (fixnum? base-slabs) (fxmax 0 (:- base-slabs :fixnum)) 0))
+          (lvl  (if (fixnum? pressure-level) (:- pressure-level :fixnum) 3)))
+      (cond
+       ((or (not admit-gpu?) (not mem-admit?) (fx>= lvl 3)) 0)
+       ((fx>= lvl 2) (fxmin base %srg-default-kv-hard-cap))
+       ((fx= lvl 1)  (fxmin base %srg-default-kv-warn-cap))
+       (else         base)))
+    (:- (slice-residency-project-kv-slice pol base-slabs admit-gpu? pressure-level mem-admit?) :fixnum)))
+
+(def (slice-residency-project-spec-cap-guarded pol req-w admit-gpu? pressure-level mem-admit?) => :fixnum
+  (if (and (eq? pol DefaultSliceResidencyPolicy.)
+           (clos-dispatch-guard-coherent? %srg-spec-cap-guard))
+    (let ((w   (if (fixnum? req-w) (fxmax 0 (:- req-w :fixnum)) 0))
+          (lvl (if (fixnum? pressure-level) (:- pressure-level :fixnum) 3)))
+      (cond
+       ((or (not admit-gpu?) (not mem-admit?) (fx>= lvl 3)) -1)
+       ((fx>= lvl 2) 0)
+       ((fx= lvl 1)  (fxmin w %srg-default-spec-warn-cap))
+       (else         w)))
+    (:- (slice-residency-project-spec-cap pol req-w admit-gpu? pressure-level mem-admit?) :fixnum)))
+
+(def (slice-residency-project-kdt-sram-guarded pol base-sram admit-gpu? pressure-level mem-admit?) => :fixnum
+  (if (and (eq? pol DefaultSliceResidencyPolicy.)
+           (clos-dispatch-guard-coherent? %srg-kdt-sram-guard))
+    (let ((base (if (fixnum? base-sram) (fxmax 0 (:- base-sram :fixnum)) 0))
+          (lvl  (if (fixnum? pressure-level) (:- pressure-level :fixnum) 3)))
+      (cond
+       ((or (not admit-gpu?) (not mem-admit?) (fx>= lvl 3)) 0)
+       ((fx>= lvl 2) (fxmin base %srg-default-kdt-hard-cap))
+       ((fx= lvl 1)  (fxmin base %srg-default-kdt-warn-cap))
+       (else         base)))
+    (:- (slice-residency-project-kdt-sram pol base-sram admit-gpu? pressure-level mem-admit?) :fixnum)))
+
 ;;; =========================================================================
 ;;; 3. Pure Typed Hotpath Predicates & Projections (..)
 ;;; =========================================================================
@@ -217,9 +282,8 @@
                                     (pressure-level : :fixnum)
                                     (mem-admit? : :boolean)
                                     (zero-gpu? : :boolean := #f)) => :symbol
-  (:- (slice-residency-classify-mode
-        DefaultSliceResidencyPolicy. admit-gpu? pressure-level mem-admit? zero-gpu?)
-      :symbol))
+  (slice-residency-classify-mode-guarded
+    DefaultSliceResidencyPolicy. admit-gpu? pressure-level mem-admit? zero-gpu?))
 
 ;; Layer-slice Metal execution & lookahead prefetch gates.
 (def (slice-residency-segment-admissible? (admit-gpu? : :boolean)
@@ -248,9 +312,8 @@
                                    (admit-gpu? : :boolean)
                                    (pressure-level : :fixnum)
                                    (mem-admit? : :boolean)) => :fixnum
-  (:- (slice-residency-project-kv-slice
-        DefaultSliceResidencyPolicy. base-slabs admit-gpu? pressure-level mem-admit?)
-      :fixnum))
+  (slice-residency-project-kv-slice-guarded
+    DefaultSliceResidencyPolicy. base-slabs admit-gpu? pressure-level mem-admit?))
 
 (def (slice-residency-kv-offload-cap (base-slabs : :fixnum)
                                      (pressure-level : :fixnum)) => :fixnum
@@ -277,9 +340,8 @@
                                       (admit-gpu? : :boolean)
                                       (pressure-level : :fixnum)
                                       (mem-admit? : :boolean)) => :fixnum
-  (:- (slice-residency-project-spec-cap
-        DefaultSliceResidencyPolicy. requested-w admit-gpu? pressure-level mem-admit?)
-      :fixnum))
+  (slice-residency-project-spec-cap-guarded
+    DefaultSliceResidencyPolicy. requested-w admit-gpu? pressure-level mem-admit?))
 
 (def (slice-residency-worker-fanout (requested-workers : :fixnum)
                                     (admit-gpu? : :boolean)
@@ -301,9 +363,8 @@
                                        (admit-gpu? : :boolean)
                                        (pressure-level : :fixnum)
                                        (mem-admit? : :boolean)) => :fixnum
-  (:- (slice-residency-project-kdt-sram
-        DefaultSliceResidencyPolicy. base-sram admit-gpu? pressure-level mem-admit?)
-      :fixnum))
+  (slice-residency-project-kdt-sram-guarded
+    DefaultSliceResidencyPolicy. base-sram admit-gpu? pressure-level mem-admit?))
 
 ;; 4D credit admission & background VSync frame quantum admission.
 (def (slice-residency-credit-admissible? (admit-gpu? : :boolean)

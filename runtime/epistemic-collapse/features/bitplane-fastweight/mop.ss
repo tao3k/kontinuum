@@ -14,6 +14,7 @@
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
+        :tao3k/kontinuum/std/protocols/dispatch-guard
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/algorithms/self-evolving-verifier
         :tao3k/kontinuum/std/algorithms/margin-certified-depth-exit
@@ -246,21 +247,17 @@
          (eq? (sev-fast-decide-state sev (symbolic-fast-weight-rule-sev-state-id rule))
               'fast-verified))))
 
-(def %select-bitplane-epoch-box (clos-epoch-box-for 'select-bitplane-precision))
-(def %select-bitplane-base-epoch
-  (atomic-fxbox-ref %select-bitplane-epoch-box (memory-order acquire)))
-(def %admit-moe-epoch-box (clos-epoch-box-for 'admit-moe-expert-prune?))
-(def %admit-moe-base-epoch
-  (atomic-fxbox-ref %admit-moe-epoch-box (memory-order acquire)))
-(def %admit-fw-epoch-box (clos-epoch-box-for 'admit-symbolic-fastweight-rule?))
-(def %admit-fw-base-epoch
-  (atomic-fxbox-ref %admit-fw-epoch-box (memory-order acquire)))
+(def %select-bitplane-guard
+  (make-clos-dual-channel-guard 'select-bitplane-precision select-bitplane-precision$clos-generic))
+(def %admit-moe-guard
+  (make-clos-dual-channel-guard 'admit-moe-expert-prune? admit-moe-expert-prune?$clos-generic))
+(def %admit-fw-guard
+  (make-clos-dual-channel-guard 'admit-symbolic-fastweight-rule? admit-symbolic-fastweight-rule?$clos-generic))
 (def %bitplane-clos-fallback-mu (make-completion-fifo-gate 'bitplane-clos-fallback))
 
 (def (select-bitplane-precision-fast engine regime (probe : msb-plane-probe)) => :symbol
   (if (and (eq? engine BitPlaneFastWeightEngine.)
-           (##fx= (atomic-fxbox-ref %select-bitplane-epoch-box (memory-order acquire))
-                  %select-bitplane-base-epoch))
+           (clos-dispatch-guard-coherent? %select-bitplane-guard))
     (if (certify-msb-zero-ulp-skip?
           (msb-plane-probe-top-logit probe)
           (msb-plane-probe-runner-logit probe)
@@ -273,8 +270,7 @@
 
 (def (admit-moe-expert-prune?-fast engine regime (decision : moe-prune-decision)) => :boolean
   (if (and (eq? engine BitPlaneFastWeightEngine.)
-           (##fx= (atomic-fxbox-ref %admit-moe-epoch-box (memory-order acquire))
-                  %admit-moe-base-epoch))
+           (clos-dispatch-guard-coherent? %admit-moe-guard))
     (and (moe-prune-decision-pruned? decision)
          (fx> (moe-prune-decision-pruned-experts decision) 0)
          (fx> (moe-prune-decision-margin decision)
@@ -289,8 +285,7 @@
                                            (inv-cone : :fixnum)
                                            (sev : sev-store)) => :boolean
   (if (and (eq? engine BitPlaneFastWeightEngine.)
-           (##fx= (atomic-fxbox-ref %admit-fw-epoch-box (memory-order acquire))
-                  %admit-fw-base-epoch))
+           (clos-dispatch-guard-coherent? %admit-fw-guard))
     (and (not (fx= (symbolic-fast-weight-rule-proposer-id rule)
                    (symbolic-fast-weight-rule-endorser-id rule)))
          (fx= (symbolic-fast-weight-rule-dred-epoch rule) cur-ep)

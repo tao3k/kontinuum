@@ -60,5 +60,6 @@
         "shm-slab-engine"
         "emmu-slab-sharded-pool"
         "emmu-slab-storage"
+        "emmu-slab-seq-access"
         "emmu-slab-arena"
         "interface")))

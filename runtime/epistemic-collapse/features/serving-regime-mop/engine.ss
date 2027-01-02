@@ -14,6 +14,7 @@
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
+        :tao3k/kontinuum/std/protocols/dispatch-guard
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/lease/objects
         :tao3k/kontinuum/std/algorithms/suffix-automaton
@@ -591,35 +592,32 @@
 ;; 4. Lock-Free Atomic CLOS Epoch Fast Paths (<10 ns, 0 B/op)
 ;; ============================================================================
 
-(def %classify-epoch-box (clos-epoch-box-for 'classify-serving-regime))
-(def %classify-base-epoch
-  (atomic-fxbox-ref %classify-epoch-box (memory-order acquire)))
-(def %admit-wave-epoch-box (clos-epoch-box-for 'admit-serving-wave?))
-(def %admit-wave-base-epoch
-  (atomic-fxbox-ref %admit-wave-epoch-box (memory-order acquire)))
+(def %classify-guard
+  (make-clos-dual-channel-guard 'classify-serving-regime classify-serving-regime$clos-generic))
+(def %admit-wave-guard
+  (make-clos-dual-channel-guard 'admit-serving-wave? admit-serving-wave?$clos-generic))
 (def %default-max-vsync-wave-us
   (:- (.@ SpanServingAdmissionPolicyBase. max-vsync-wave-us) :fixnum))
 (def %serving-regime-clos-mu (make-completion-fifo-gate 'serving-regime-clos-fallback))
 
 (def (classify-serving-regime-fast engine (summary : request-signal-summary))
-  (let ((cur-ep (atomic-fxbox-ref %classify-epoch-box (memory-order acquire))))
-    (if (and (eq? engine DefaultSpanServingEngine.) (##fx= cur-ep %classify-base-epoch))
-      (using (s summary :- request-signal-summary)
-        (cond
-         (s.explicit-cold?                                     ColdNoveltyRegime.)
-         ((or s.has-tools? s.has-response-format?)             ToolCallRegime.)
-         ((or s.has-diff-markers? (fx>= s.code-fence-count 1)) CodingEditRegime.)
-         ((or s.enable-thinking? (fx>= s.message-count 3))     OpenReasoningRegime.)
-         (else                                                 ColdNoveltyRegime.)))
-      (with-completion-fifo-gate %serving-regime-clos-mu
-        (classify-serving-regime engine summary)))))
+  (if (and (eq? engine DefaultSpanServingEngine.)
+           (clos-dispatch-guard-coherent? %classify-guard))
+    (using (s summary :- request-signal-summary)
+      (cond
+       (s.explicit-cold?                                     ColdNoveltyRegime.)
+       ((or s.has-tools? s.has-response-format?)             ToolCallRegime.)
+       ((or s.has-diff-markers? (fx>= s.code-fence-count 1)) CodingEditRegime.)
+       ((or s.enable-thinking? (fx>= s.message-count 3))     OpenReasoningRegime.)
+       (else                                                 ColdNoveltyRegime.)))
+    (with-completion-fifo-gate %serving-regime-clos-mu
+      (classify-serving-regime engine summary))))
 
-;; Lock-free concurrent-actor safe wave admission fast path eliminating POO
+;; Lock-free concurrent-actor safe wave admission guarded dispatch eliminating POO
 ;; lazy-slot races while preserving open CLOS-MOP extensibility on overrides.
 (def (admit-serving-wave?-fast pol lease-ledger (wave-req : wave-admission-request)) => :boolean
   (if (and (eq? pol SpanServingAdmissionPolicyBase.)
-           (##fx= (atomic-fxbox-ref %admit-wave-epoch-box (memory-order acquire))
-                  %admit-wave-base-epoch))
+           (clos-dispatch-guard-coherent? %admit-wave-guard))
     (using (w wave-req :- wave-admission-request)
       (let ((ok? (and w.backbone-safe?
                       (fx> w.vsync-us 0)

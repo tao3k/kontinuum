@@ -211,6 +211,7 @@
         "certificate-morph-and-swap-guard-policy"
         "expert-slab-single-cb-and-cold-boot-policy"
         "wave-residency-convergence"
+        "concurrent-tape-dag-ops"
         "concurrent-tape-dag"
         "actor-wave-pipeline"
         "utf-bpe-normalizer"

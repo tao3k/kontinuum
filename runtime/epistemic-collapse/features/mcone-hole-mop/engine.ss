@@ -15,6 +15,7 @@
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
+        :tao3k/kontinuum/std/protocols/dispatch-guard
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/lease/objects
         :tao3k/kontinuum/runtime/epistemic-collapse/features/serving-regime-mop/types
@@ -448,19 +449,19 @@
 
 ;; Lock-free atomic CLOS epoch fast paths preserving open extensibility on overrides.
 (def %mcone-clos-fallback-mu (make-completion-fifo-gate 'mcone-clos-fallback))
-(def %verify-hole-epoch-box  (clos-epoch-box-for 'verify-hole-type-contract))
-(def %verify-hole-base-epoch (atomic-fxbox-ref %verify-hole-epoch-box (memory-order acquire)))
-(def %admit-mcone-epoch-box  (clos-epoch-box-for 'admit-mcone-parallel-batch?))
-(def %admit-mcone-base-epoch (atomic-fxbox-ref %admit-mcone-epoch-box (memory-order acquire)))
+(def %verify-hole-guard
+  (make-clos-dual-channel-guard 'verify-hole-type-contract verify-hole-type-contract$clos-generic))
+(def %admit-mcone-guard
+  (make-clos-dual-channel-guard 'admit-mcone-parallel-batch? admit-mcone-parallel-batch?$clos-generic))
 (def %mcone-default-max-vsync-us (:- (.@ MConeBatchAdmissionPolicy. max-vsync-wave-us) :fixnum))
 
 (def (verify-hole-type-contract-fast regime (hspec : typed-hole-spec) (txt : :string)) => :boolean
-  (let ((cur-ep (atomic-fxbox-ref %verify-hole-epoch-box (memory-order acquire))))
+  (let ((coherent? (clos-dispatch-guard-coherent? %verify-hole-guard)))
     (cond
-     ((and (fx= cur-ep %verify-hole-base-epoch)
+     ((and coherent?
            (or (eq? regime MConeCodingEditRegime.) (eq? regime CodingEditRegime.)))
       (%verify-hole-contract-coding hspec txt))
-     ((and (fx= cur-ep %verify-hole-base-epoch)
+     ((and coherent?
            (or (eq? regime MConeToolCallRegime.) (eq? regime ToolCallRegime.)))
       (%verify-hole-contract-tool hspec txt))
      (else
@@ -469,13 +470,12 @@
            #t)))))
 
 (def (admit-mcone-parallel-batch?-fast policy ledger (req : mcone-batch-admission-req)) => :boolean
-  (let ((cur-ep (atomic-fxbox-ref %admit-mcone-epoch-box (memory-order acquire))))
-    (if (and (fx= cur-ep %admit-mcone-base-epoch)
-             (eq? policy MConeBatchAdmissionPolicy.))
-      (%admit-mcone-batch-core %mcone-default-max-vsync-us ledger req)
-      (and (with-completion-fifo-gate %mcone-clos-fallback-mu
-             (admit-mcone-parallel-batch? policy ledger req))
-           #t))))
+  (if (and (eq? policy MConeBatchAdmissionPolicy.)
+           (clos-dispatch-guard-coherent? %admit-mcone-guard))
+    (%admit-mcone-batch-core %mcone-default-max-vsync-us ledger req)
+    (and (with-completion-fifo-gate %mcone-clos-fallback-mu
+           (admit-mcone-parallel-batch? policy ledger req))
+         #t)))
 
 (implement MconeHoleRegimeIface mcone-hole-regime-adapter
   (parse-template

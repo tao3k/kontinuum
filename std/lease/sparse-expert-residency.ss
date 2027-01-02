@@ -13,6 +13,7 @@
         (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/protocols/objects defmethod/tracked)
+        :tao3k/kontinuum/std/protocols/dispatch-guard
         "moe-exfold-tripath.ss"
         (only-in :tao3k/kontinuum/std/contracts/substrate-residency-port-capability
                  make-sparse-expert-residency-port-capability
@@ -31,9 +32,9 @@
   HotRegimeLfuMixin.
   WavePinnedResidencyMixin.
   SparseExpertResidencyGovernor.
-  sparse-residency-tier-evictable?
-  sparse-residency-thrash-window
-  sparse-residency-thrash-cooldown
+  sparse-residency-tier-evictable?  sparse-residency-tier-evictable?$clos-generic  sparse-residency-tier-evictable?-guarded
+  sparse-residency-thrash-window    sparse-residency-thrash-window$clos-generic    sparse-residency-thrash-window-guarded
+  sparse-residency-thrash-cooldown  sparse-residency-thrash-cooldown$clos-generic  sparse-residency-thrash-cooldown-guarded
   partition-micro-waves
   confine-jacobi-lookahead-experts
   execute-sparse-expert-routed-waves!
@@ -167,6 +168,36 @@
                     (pol (prototype WarmPrefetchMixin.)))
   (.@ pol thrash-cooldown-waves))
 
+;; O(1) `< 20 ns` revision-guarded dispatch via `Std.Protocols.DispatchGuard`
+;; eliminating per-slot CLOS overhead inside `%pick-c4-victim` while preserving `.defmethod`.
+(def %ser-evictable-guard (make-clos-revision-guard sparse-residency-tier-evictable?$clos-generic))
+(def %ser-thrash-win-guard (make-clos-revision-guard sparse-residency-thrash-window$clos-generic))
+(def %ser-thrash-cd-guard  (make-clos-revision-guard sparse-residency-thrash-cooldown$clos-generic))
+(def %ser-default-thrash-win (:- (.@ SparseExpertResidencyGovernor. thrash-window-epochs) :fixnum))
+(def %ser-default-thrash-cd  (:- (.@ SparseExpertResidencyGovernor. thrash-cooldown-waves) :fixnum))
+
+(def (sparse-residency-tier-evictable?-guarded pol (tier-rank : :fixnum)) => :boolean
+  (if (and (eq? pol SparseExpertResidencyGovernor.)
+           (clos-dispatch-guard-coherent? %ser-evictable-guard))
+    (if (or (fx= tier-rank +tier-spine-locked+)
+            (fx= tier-rank +tier-wave-pinned+))
+      #f
+      (or (fx= tier-rank +tier-warm-prefetch+)
+          (fx= tier-rank +tier-hot-regime+)))
+    (and (sparse-residency-tier-evictable? pol tier-rank) #t)))
+
+(def (sparse-residency-thrash-window-guarded pol) => :fixnum
+  (if (and (eq? pol SparseExpertResidencyGovernor.)
+           (clos-dispatch-guard-coherent? %ser-thrash-win-guard))
+    %ser-default-thrash-win
+    (:- (sparse-residency-thrash-window pol) :fixnum)))
+
+(def (sparse-residency-thrash-cooldown-guarded pol) => :fixnum
+  (if (and (eq? pol SparseExpertResidencyGovernor.)
+           (clos-dispatch-guard-coherent? %ser-thrash-cd-guard))
+    %ser-default-thrash-cd
+    (:- (sparse-residency-thrash-cooldown pol) :fixnum)))
+
 ;; ============================================================================
 ;; 3. Unbounded Greedy Micro-Wave Partitioner (`SparseExpertResidencySafety.lean`)
 ;; ============================================================================
@@ -254,7 +285,7 @@
         (let ((sl (:- v sparse-expert-slot)))
           (when (and (sparse-expert-slot-resident? sl)
                      (fx= (sparse-expert-slot-pin-count sl) 0)
-                     (sparse-residency-tier-evictable? pol (sparse-expert-slot-tier-rank sl)))
+                     (sparse-residency-tier-evictable?-guarded pol (sparse-expert-slot-tier-rank sl)))
             (when (or (not best)
                       (let ((bsl (:- best sparse-expert-slot)))
                         (or (fx< (sparse-expert-slot-tier-rank sl)
@@ -318,8 +349,8 @@
                   (let* ((ht     (sparse-expert-controller-slots-ht ctrl))
                          (pol    (sparse-expert-controller-policy ctrl))
                          (ep     (fx+ (sparse-expert-controller-epoch ctrl) 1))
-                         (tw     (:- (sparse-residency-thrash-window pol) :fixnum))
-                         (tc     (:- (sparse-residency-thrash-cooldown pol) :fixnum))
+                         (tw     (sparse-residency-thrash-window-guarded pol))
+                         (tc     (sparse-residency-thrash-cooldown-guarded pol))
                          (budget (sparse-expert-controller-expert-budget-bytes ctrl))
                          (seen   (make-hash-table))
                          (slots  (let lp ((ks expert-keys) (acc '()))
