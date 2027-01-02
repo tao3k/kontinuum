@@ -672,6 +672,11 @@ static int kont_pk_ensure_oracle_cold(void) {
                 &g_kont_pk_oracle_state, &expected, 1, memory_order_acq_rel, memory_order_acquire)) {
             memset(&g_kont_orc, 0, sizeof(g_kont_orc));
 #if defined(__APPLE__)
+            const char *de_cands[4] = {
+                getenv("KONTINUUM_DE_DYLIB"),
+                ".gerbil/runtime/libDeterministicEngineeringLean_DeterministicEngineering.dylib",
+                ".gerbil/smp-home/runtime/libDeterministicEngineeringLean_DeterministicEngineering.dylib",
+                "dev/proofs/lean/.lake/packages/DeterministicEngineeringLean/languages-engineering/lean/.lake/build/lib/libDeterministicEngineeringLean_DeterministicEngineering.dylib"};
             const char *cands[5] = {
                 getenv("KONTINUUM_ORACLE_DYLIB"),
                 ".gerbil/runtime/libKontinuumProofs_DomainEquivalenceOracle.dylib",
@@ -679,6 +684,11 @@ static int kont_pk_ensure_oracle_cold(void) {
                 "dev/proofs/lean/.lake/build/lib/libKontinuumProofs_DomainEquivalenceOracle.dylib",
                 "libKontinuumProofs_DomainEquivalenceOracle.dylib"};
 #else
+            const char *de_cands[4] = {
+                getenv("KONTINUUM_DE_DYLIB"),
+                ".gerbil/runtime/libDeterministicEngineeringLean_DeterministicEngineering.so",
+                ".gerbil/smp-home/runtime/libDeterministicEngineeringLean_DeterministicEngineering.so",
+                "dev/proofs/lean/.lake/packages/DeterministicEngineeringLean/languages-engineering/lean/.lake/build/lib/libDeterministicEngineeringLean_DeterministicEngineering.so"};
             const char *cands[5] = {
                 getenv("KONTINUUM_ORACLE_DYLIB"),
                 ".gerbil/runtime/libKontinuumProofs_DomainEquivalenceOracle.so",
@@ -686,6 +696,10 @@ static int kont_pk_ensure_oracle_cold(void) {
                 "dev/proofs/lean/.lake/build/lib/libKontinuumProofs_DomainEquivalenceOracle.so",
                 "libKontinuumProofs_DomainEquivalenceOracle.so"};
 #endif
+            for (size_t di = 0u; di < 4u; ++di) {
+                if (de_cands[di] == NULL || de_cands[di][0] == '\0') continue;
+                if (dlopen(de_cands[di], RTLD_NOW | RTLD_GLOBAL) != NULL) break;
+            }
             int ok = 0;
             for (size_t i = 0u; i < 5u && !ok; ++i) {
                 if (cands[i] == NULL || cands[i][0] == '\0') continue;

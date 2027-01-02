@@ -26,8 +26,8 @@
                    ewm.)
         (prefix-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/hardware-roofline-shannon-policy
                    hrs.)
-        (prefix-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/register-direct-roofline-shannon-policy
-                   rdr.)
+        (prefix-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/quad-shuffle-roofline-renewal-policy
+                   qsr.)
         "dflash-tree-builder.ss"
         "dflash-real-ckpt-loader.ss"
         (only-in "dflash-config-and-taps.ss" dflash-effective-step-obs-ms)
@@ -163,7 +163,7 @@
                         ((fx>= e.last-shannon-h-mbits 0) e.last-shannon-h-mbits)
                         (else 4000)))
            (ep-m  (inexact->exact (round (fl* (flmax 0.0 (flmin 1.0 e.emp-p-ewma)) 1000.0)))))
-      (hrs.shannon-adaptive-frspec-k cert-rank eff-h ep-m e.recent-oov-waves e.K-fr-draft))))
+      (qsr.shannon-hyper-calm-frspec-k cert-rank eff-h ep-m e.recent-oov-waves e.K-fr-draft))))
 
 (def (dflash-engine-propose-block! (eng : dflash-block-engine) (anchor-tok : :fixnum) (out-toks : :s32vector) (max-j : :fixnum) (force-unthrottled? : :boolean := #f)) => :fixnum
   (using (e eng :- dflash-block-engine)
@@ -393,7 +393,7 @@
                         (pre-wired-expert-slab-driver-set-live-entropy-mbits! pdrv h-mb)
                         (pre-wired-expert-slab-driver-set-live-emp-p-milli! pdrv em-m))
                       (set! e.active-k-fr-draft
-                        (hrs.shannon-adaptive-frspec-k ck-rk h-mb em-m e.recent-oov-waves e.K-fr-draft)))
+                        (qsr.shannon-hyper-calm-frspec-k ck-rk h-mb em-m e.recent-oov-waves e.K-fr-draft)))
                     (let-values (((vn0 br0 el0)
                                   (dflash-build-entropy-tree! anchor-tok e.host-toks e.host-meta e.block-size out-toks out-pars cap dt-ms
                                     (entropy-tree-governor-t1-ms-ewma e.governor) (lambda (B) (%dflash-tau-for-width e B))
@@ -536,8 +536,11 @@
                                 (t16-m   (if t16-cal?
                                            (inexact->exact (round (fl* (flmax 0.0 (%dflash-tau-for-width e 16)) 1000.0)))
                                            0))
-                                (prom    (rdr.shannon-calibrated-superwave-block
-                                           res-zm? nblk1 eff-mb ep-m t8-m t16-m)))
+                                (cd-m    (inexact->exact (round (fl* (flmax 0.0 c-d) 1000.0))))
+                                (cd8-m   (if (fx> e.block-size 8) (quotient (* cd-m 86) 100) cd-m))
+                                (cd16-m  (if (fx> e.block-size 8) cd-m (quotient (* cd-m 116) 100)))
+                                (prom    (qsr.shannon-renewal-superwave-block
+                                           res-zm? nblk1 eff-mb ep-m t8-m t16-m cd8-m cd16-m)))
                            (if res-zm? prom nblk1))))
           (set! e.emp-p-ewma next-p)
           (set! e.diff-cal-b2-q16 (dflash-update-decoupled-b2-cal-q16 e.diff-cal-b2-q16 core-acc (fl+ 1.0 e.last-p1-prob) core-sw))

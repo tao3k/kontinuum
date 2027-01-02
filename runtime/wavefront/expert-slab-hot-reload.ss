@@ -57,8 +57,8 @@
                  superwave-speculative-union-cap)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/hardware-roofline-shannon-policy
                  shannon-roofline-union-cap-pct)
-        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/register-direct-roofline-shannon-policy
-                 shannon-ultra-low-entropy-union-cap-pct)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/quad-shuffle-roofline-renewal-policy
+                 shannon-hyper-calm-union-cap-pct)
         (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.)
         (only-in :tao3k/kontinuum/runtime/config/active-snapshot active-headroom-bkl-single-cb-min-cap-pct)
         (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy
@@ -346,7 +346,7 @@
          (def live-h   (:- (current-fused-ind-live-h-mbits) :fixnum))
          (def live-ep  (:- (current-fused-ind-live-emp-p-milli) :fixnum))
          (def ad-pct   (if full-cov?
-                         (shannon-ultra-low-entropy-union-cap-pct
+                         (shannon-hyper-calm-union-cap-pct
                            B ck-rk #t (fx>= live-h 0) (fxmax 0 live-h) (fxmax 0 live-ep)
                            (wavefront-inram-effective-union-cap-pct))
                          (wavefront-inram-mi-preserving-union-cap-pct

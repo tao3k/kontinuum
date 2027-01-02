@@ -1,0 +1,519 @@
+import LeanPoo.Verification.AlgorithmicRefutation
+import BeyondTransformerEdvm.MconeSessionCoherentNeuralResyncSoundness
+import BeyondTransformerEdvm.MconeNeuralSpineHorizonAndAsyncPrefetchSoundness
+import BeyondTransformerEdvm.MconeConcurrentRecurrenceAndNeuralForkSoundness
+import BeyondTransformerEdvm.MconeStreamingCalibratorAndZeroAllocTreeSoundness
+import BeyondTransformerEdvm.UnifiedSpeculativeSpacetimeAndCoexistentElasticMoeLaw
+import BeyondTransformerEdvm.QuaternaryGpuManifoldAndL0MorphismLaw
+import BeyondTransformerEdvm.Bucket3GpuFailoverAndHeterogeneousFederationLaw
+import BeyondTransformerEdvm.CrossVocabTargetedMarginAndFederatedL0Law
+import BeyondTransformerEdvm.BidirectionalFederationAndFailoverCadenceLaw
+import BeyondTransformerEdvm.ColdExpertTrimAndDaemonFederationLaw
+import BeyondTransformerEdvm.AsyncColdTrimAndGatewayFederationLaw
+import BeyondTransformerEdvm.WorkerTier1TrimAndCadenceLaw
+import BeyondTransformerEdvm.LumiBoundedRssAndNocacheSlabLaw
+import BeyondTransformerEdvm.OntologyIntentElasticHotloadLaw
+import BeyondTransformerEdvm.SplitSurgeAndSessionOntologyLaw
+import BeyondTransformerEdvm.SurgeRefreshAndMtpWaveLaw
+import BeyondTransformerEdvm.ElasticSurgeDflashAndMtpWidthLaw
+import BeyondTransformerEdvm.SurgeWaveUnionDagAndMidturnBlitLaw
+import BeyondTransformerEdvm.ElasticQ2DualTierSurgeLaw
+import BeyondTransformerEdvm.AdaptiveWaterfillQ2SpilloverLaw
+import BeyondTransformerEdvm.RateDistortionQ3SurgeAndGdnPrefixLaw
+import BeyondTransformerEdvm.TriTierZeroMissPyramidAndMmaSurgeLaw
+import BeyondTransformerEdvm.ZeroPingPongCalibratedPrunerAndResidentDflashLaw
+import BeyondTransformerEdvm.AcceptancePreservingUnionCapAndSunkCostSpecLaw
+import BeyondTransformerEdvm.PyramidConservingSwapAndUnbiasedTau16Law
+import BeyondTransformerEdvm.EntropyBackoffSanctityAndPrunerCoherenceLaw
+import BeyondTransformerEdvm.EdvmControlPlaneSafetyAndRefutationLaw
+import BeyondTransformerEdvm.SingleStreamSuperwaveRooflineLaw
+import BeyondTransformerEdvm.HardwareRooflineAndShannonBreakthroughLaw
+import BeyondTransformerEdvm.RegisterDirectRooflineAndShannonVelocityLaw
+import BeyondTransformerEdvm.QuadShuffleRooflineAndRenewalVelocityLaw
+
+/-!
+SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+In-Process Zero-JSON C-ABI Differential Equivalence Oracle
+(`dev/proofs/lean/BeyondTransformerEdvm/DomainEquivalenceOracle.lean`).
+
+Exports unboxed scalar `@[export kont_eq_*]` C-ABI entrypoints directly from
+the mechanized `BeyondTransformerEdvm.*` theorem definitions so compiled Gerbil
+Scheme (`dev/verify-lean-scheme-equivalence.ss`) can cross-check live production
+Scheme classifiers/allocators against the exact Lean 4 specification at native
+C call speed (`~15 ns/call`, `0` JSON serialization, `0` manual copy-paste).
+-/
+
+namespace BeyondTransformerEdvm.DomainEquivalenceOracle
+
+open LeanPoo.Verification
+open BeyondTransformerEdvm.MconeSessionCoherentNeuralResyncSoundness
+open BeyondTransformerEdvm.MconeNeuralSpineHorizonAndAsyncPrefetchSoundness
+open BeyondTransformerEdvm.MconeConcurrentRecurrenceAndNeuralForkSoundness
+open BeyondTransformerEdvm.MconeStreamingCalibratorAndZeroAllocTreeSoundness
+open BeyondTransformerEdvm.UnifiedSpeculativeSpacetimeAndCoexistentElasticMoeLaw
+open BeyondTransformerEdvm.QuaternaryGpuManifoldAndL0MorphismLaw
+open BeyondTransformerEdvm.Bucket3GpuFailoverAndHeterogeneousFederationLaw
+open BeyondTransformerEdvm.CrossVocabTargetedMarginAndFederatedL0Law
+open BeyondTransformerEdvm.BidirectionalFederationAndFailoverCadenceLaw
+open BeyondTransformerEdvm.ColdExpertTrimAndDaemonFederationLaw
+open BeyondTransformerEdvm.AsyncColdTrimAndGatewayFederationLaw
+open BeyondTransformerEdvm.WorkerTier1TrimAndCadenceLaw
+open BeyondTransformerEdvm.LumiBoundedRssAndNocacheSlabLaw
+open BeyondTransformerEdvm.OntologyIntentElasticHotloadLaw
+open BeyondTransformerEdvm.SplitSurgeAndSessionOntologyLaw
+open BeyondTransformerEdvm.SurgeRefreshAndMtpWaveLaw
+open BeyondTransformerEdvm.ElasticSurgeDflashAndMtpWidthLaw
+open BeyondTransformerEdvm.SurgeWaveUnionDagAndMidturnBlitLaw
+open BeyondTransformerEdvm.ElasticQ2DualTierSurgeLaw
+open BeyondTransformerEdvm.AdaptiveWaterfillQ2SpilloverLaw
+open BeyondTransformerEdvm.RateDistortionQ3SurgeAndGdnPrefixLaw
+open BeyondTransformerEdvm.TriTierZeroMissPyramidAndMmaSurgeLaw
+open BeyondTransformerEdvm.ZeroPingPongCalibratedPrunerAndResidentDflashLaw
+open BeyondTransformerEdvm.AcceptancePreservingUnionCapAndSunkCostSpecLaw
+open BeyondTransformerEdvm.PyramidConservingSwapAndUnbiasedTau16Law
+open BeyondTransformerEdvm.EntropyBackoffSanctityAndPrunerCoherenceLaw
+open BeyondTransformerEdvm.EdvmControlPlaneSafetyAndRefutationLaw
+open BeyondTransformerEdvm.SingleStreamSuperwaveRooflineLaw
+open BeyondTransformerEdvm.HardwareRooflineAndShannonBreakthroughLaw
+open BeyondTransformerEdvm.RegisterDirectRooflineAndShannonVelocityLaw
+open BeyondTransformerEdvm.QuadShuffleRooflineAndRenewalVelocityLaw
+
+/-- Canonical 2-bit C-ABI encoding of `ResyncAction`:
+    `0 = noop`, `1 = syncPrefill`, `2 = rollbackPrefix`, `3 = purgeReset`. -/
+def encodeResyncAction : ResyncAction -> UInt64
+  | .noop => 0
+  | .syncPrefill => 1
+  | .rollbackPrefix => 2
+  | .purgeReset => 3
+
+@[export kont_eq_resync_action]
+def kontEqResyncAction
+    (sameOwner extSynced contig : UInt8)
+    (dfBase dfAbs targetPos : UInt64) : UInt64 :=
+  encodeResyncAction
+    (classifyResyncAction
+      (sameOwner != 0) (extSynced != 0) (contig != 0)
+      dfBase.toNat dfAbs.toNat targetPos.toNat)
+
+@[export kont_eq_adaptive_root_width]
+def kontEqAdaptiveRootWidth
+    (desiredRoots minRoots slotCap primaryDepth marginBps compressMarginBps nForks : UInt64)
+    (enabled : UInt8) : UInt64 :=
+  let effMin := Nat.max 2 minRoots.toNat
+  UInt64.ofNat
+    (adaptiveRootWidth
+      desiredRoots.toNat effMin slotCap.toNat primaryDepth.toNat
+      marginBps.toNat compressMarginBps.toNat nForks.toNat (enabled != 0))
+
+@[export kont_eq_neural_horizon_depth]
+def kontEqNeuralHorizonDepth
+    (isRecurrent : UInt8)
+    (p1Bps marginBps ewmaBps proposedLen : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (neuralHorizonDepth
+      (isRecurrent != 0)
+      p1Bps.toNat marginBps.toNat ewmaBps.toNat proposedLen.toNat)
+
+@[export kont_eq_adaptive_scratch_width]
+def kontEqAdaptiveScratchWidth
+    (curWidth nAcc platCap nGdn rowBytes byteBudget : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (adaptiveScratchWidth
+      curWidth.toNat nAcc.toNat platCap.toNat
+      nGdn.toNat rowBytes.toNat byteBudget.toNat)
+
+@[export kont_eq_ewma_update_bps]
+def kontEqEwmaUpdateBps (curBps obsBps alphaBps : UInt64) : UInt64 :=
+  let c := Nat.min 10000 curBps.toNat
+  let o := Nat.min 10000 obsBps.toNat
+  let a := Nat.max 1000 (Nat.min 8000 alphaBps.toNat)
+  UInt64.ofNat (ewmaUpdateBps c o a)
+
+@[export kont_eq_calibrator_regime]
+def kontEqCalibratorRegime (ewmaBps lowThreshBps highThreshBps : UInt64) : UInt64 :=
+  let lo := Nat.min 9999 lowThreshBps.toNat
+  let hi := Nat.max (lo + 1) (Nat.min 10000 highThreshBps.toNat)
+  UInt64.ofNat (calibratorRegime ewmaBps.toNat lo hi)
+
+@[export kont_eq_sc3_union_cap]
+def kontEqSc3UnionCap
+    (isOverRam : UInt8) (B K E entropyMbits : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (sc3SpeculativeUnionCap (isOverRam != 0) B.toNat K.toNat E.toNat entropyMbits.toNat)
+
+@[export kont_eq_quotient_prefix_accept]
+def kontEqQuotientPrefixAccept
+    (exactOnly : UInt8)
+    (dt wt dc wc cu bh dl wl eps : UInt64) : UInt64 :=
+  if quotientPrefixAccept (exactOnly != 0)
+       dt.toNat wt.toNat dc.toNat wc.toNat cu.toNat bh.toNat dl.toNat wl.toNat eps.toNat
+  then 1 else 0
+
+@[export kont_eq_coexistent_budget_and_quantum]
+def kontEqCoexistentBudgetAndQuantum
+    (totalRamMib availMib modelQ4Mib nLayers fullWaveMs quantumMs swapoutsPerS pressureLevel : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (coexistentBudgetAndQuantumPack
+      totalRamMib.toNat availMib.toNat modelQ4Mib.toNat nLayers.toNat
+      fullWaveMs.toNat quantumMs.toNat swapoutsPerS.toNat pressureLevel.toNat)
+
+@[export kont_eq_latent_bellman_verdict]
+def kontEqLatentBellmanVerdict
+    (trainedAdapter : UInt8)
+    (rc ra md d1 d2 d3 eps si ms lh ch tc sc ca mg bw : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (latentBellmanVerdict
+      (trainedAdapter != 0)
+      rc.toNat ra.toNat md.toNat d1.toNat d2.toNat d3.toNat eps.toNat
+      si.toNat ms.toNat lh.toNat ch.toNat tc.toNat sc.toNat ca.toNat mg.toNat bw.toNat)
+
+@[export kont_eq_sgpt_fault_dispatch_mode]
+def kontEqSgptFaultDispatchMode (gramRes vMax deltaTol : UInt64) : UInt64 :=
+  UInt64.ofNat (sgptFaultDispatchMode gramRes.toNat vMax.toNat deltaTol.toNat)
+
+@[export kont_eq_cot_turn_compaction_plan]
+def kontEqCotTurnCompactionPlan
+    (hasThinkSpan slotValid : UInt8)
+    (thinkStart unifiedFloor bodyLen : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (cotTurnCompactionPlan
+      (hasThinkSpan != 0) (slotValid != 0)
+      thinkStart.toNat unifiedFloor.toNat bodyLen.toNat)
+
+@[export kont_eq_plasticity_quiescent_commit_gate]
+def kontEqPlasticityQuiescentCommitGate
+    (quiescent ascentOk baseUntouched : UInt8)
+    (riskMnats tauCertMnats deltaNormSq trustRadiusSq closePendingMask fullOblMask : UInt64) : UInt64 :=
+  if plasticityQuiescentCommitGate
+       (quiescent != 0) (ascentOk != 0) (baseUntouched != 0)
+       riskMnats.toNat tauCertMnats.toNat deltaNormSq.toNat trustRadiusSq.toNat
+       closePendingMask.toNat fullOblMask.toNat
+  then 1 else 0
+
+@[export kont_eq_l0_morphism_admissible]
+def kontEqL0MorphismAdmissible
+    (detReq noStopOrBan notContam : UInt8)
+    (entryDred liveDred entryPlast livePlast residual riskMnats tauCertMnats : UInt64) : UInt64 :=
+  if l0MorphismAdmissible
+       (detReq != 0) (noStopOrBan != 0) (notContam != 0)
+       entryDred.toNat liveDred.toNat entryPlast.toNat livePlast.toNat
+       residual.toNat riskMnats.toNat tauCertMnats.toNat
+  then 1 else 0
+
+@[export kont_eq_bucket3_split_merkle_slab_admitted]
+def kontEqBucket3SplitMerkleSlabAdmitted
+    (weightOk layoutOk fnvOk spineOk : UInt8)
+    (activeSlot stagedSlot slabIdx totalSlabs payloadBytes riskMnats tauCertMnats : UInt64) : UInt64 :=
+  if bucket3SplitMerkleSlabAdmitted
+       (weightOk != 0) (layoutOk != 0) (fnvOk != 0) (spineOk != 0)
+       activeSlot.toNat stagedSlot.toNat slabIdx.toNat totalSlabs.toNat
+       payloadBytes.toNat riskMnats.toNat tauCertMnats.toNat
+  then 1 else 0
+
+@[export kont_eq_bucket3_pingpong_takeover_select]
+def kontEqBucket3PingpongTakeoverSelect
+    (slot0Ok slot1Ok : UInt8) (gen0 gen1 : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (bucket3PingPongTakeoverSelect (slot0Ok != 0) (slot1Ok != 0) gen0.toNat gen1.toNat)
+
+@[export kont_eq_bucket3_failover_replay_plan]
+def kontEqBucket3FailoverReplayPlan
+    (cutComplete weightOk layoutOk : UInt8)
+    (cutPos targetPos snapDred tombDred tailCap : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (bucket3FailoverReplayPlan
+      (cutComplete != 0) (weightOk != 0) (layoutOk != 0)
+      cutPos.toNat targetPos.toNat snapDred.toNat tombDred.toNat tailCap.toNat)
+
+@[export kont_eq_bucket1_heterogeneous_cartridge_verdict]
+def kontEqBucket1HeterogeneousCartridgeVerdict
+    (isUniversal macOk sameVocab sameWeightLayout hasTier0Ascent ascentVerified : UInt8)
+    (encodingKind payloadBytes claimedRisk tauCert biasedRecvMargin epsHwMilli : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (bucket1HeterogeneousCartridgeVerdict
+      (isUniversal != 0) encodingKind.toNat payloadBytes.toNat (macOk != 0)
+      claimedRisk.toNat tauCert.toNat (sameVocab != 0) (sameWeightLayout != 0)
+      (hasTier0Ascent != 0) (ascentVerified != 0) biasedRecvMargin.toNat epsHwMilli.toNat)
+
+@[export kont_eq_targeted_margin_mode]
+def kontEqTargetedMarginMode
+    (targetTok top1Tok vocabSize blockWidth : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (targetedMarginProbeMode
+      targetTok.toNat top1Tok.toNat vocabSize.toNat blockWidth.toNat)
+
+@[export kont_eq_cross_vocab_seq_step]
+def kontEqCrossVocabSeqStep
+    (hasPrev : UInt8)
+    (prevBiasedMin curBiasedMargin epsHwMilli : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (crossVocabSeqMarginStep
+      (hasPrev != 0) prevBiasedMin.toNat curBiasedMargin.toNat epsHwMilli.toNat)
+
+@[export kont_eq_cross_vocab_seq_verdict]
+def kontEqCrossVocabSeqVerdict
+    (tokenCount maxTokensCap biasedMinMargin epsHwMilli : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (crossVocabSeqMarginVerdict
+      tokenCount.toNat maxTokensCap.toNat biasedMinMargin.toNat epsHwMilli.toNat)
+
+@[export kont_eq_federated_l0_promotion_admitted]
+def kontEqFederatedL0PromotionAdmitted
+    (promptNonEmpty lemmaNonEmpty : UInt8)
+    (verdictCode claimedRisk tauCert cartDred liveDred cartPlast livePlast : UInt64) : UInt64 :=
+  if federatedL0PromotionAdmitted
+       verdictCode.toNat (promptNonEmpty != 0) (lemmaNonEmpty != 0)
+       claimedRisk.toNat tauCert.toNat
+       cartDred.toNat liveDred.toNat cartPlast.toNat livePlast.toNat
+  then 1 else 0
+
+@[export kont_eq_template_prefix_align_action]
+def kontEqTemplatePrefixAlignAction
+    (top1MatchesLemma0 top1IsPureWhitespace : UInt8)
+    (prefixConsumed maxPrefixCap curBiasedMargin epsHwMilli : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (templatePrefixAlignAction
+      prefixConsumed.toNat maxPrefixCap.toNat
+      (top1MatchesLemma0 != 0) (top1IsPureWhitespace != 0)
+      curBiasedMargin.toNat epsHwMilli.toNat)
+
+@[export kont_eq_bucket3_cutset_cadence_action]
+def kontEqBucket3CutsetCadenceAction
+    (tokensSinceCut cutInterval tailLimit dirtyBytes maxSlabPayload : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (bucket3CutsetCadenceAction
+      tokensSinceCut.toNat cutInterval.toNat tailLimit.toNat
+      dirtyBytes.toNat maxSlabPayload.toNat)
+
+@[export kont_eq_bucket3_lease_retry_action]
+def kontEqBucket3LeaseRetryAction
+    (transientContention staticImpossible : UInt8)
+    (attempt maxAttempts baseBackoffMs capBackoffMs : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (bucket3TakeoverLeaseRetryAction
+      attempt.toNat maxAttempts.toNat
+      (transientContention != 0) (staticImpossible != 0)
+      baseBackoffMs.toNat capBackoffMs.toNat)
+
+@[export kont_eq_live_federation_boot_admitted]
+def kontEqLiveFederationBootAdmitted
+    (hasShmPath : UInt8)
+    (cutInterval tailLimit epsHwMilli leaseMaxRetries : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (liveFederationBootAdmitted
+      (hasShmPath != 0) cutInterval.toNat tailLimit.toNat
+      epsHwMilli.toNat leaseMaxRetries.toNat)
+
+@[export kont_eq_cold_expert_trim_action]
+def kontEqColdExpertTrimAction
+    (isMoeReceiver activeDecodeWave : UInt8)
+    (harvestVerifiesDone trimCadence rssMib rssSoftCapMib vmPressureLevel : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (coldExpertTrimAction
+      (isMoeReceiver != 0) (activeDecodeWave != 0)
+      harvestVerifiesDone.toNat trimCadence.toNat
+      rssMib.toNat rssSoftCapMib.toNat vmPressureLevel.toNat)
+
+@[export kont_eq_daemon_tier1_verify_admission]
+def kontEqDaemonTier1VerifyAdmission
+    (shuttingDown tier1ProbeEnabled : UInt8)
+    (vmPressureLevel activeReqs maxBgActiveReqs inflightGpuSlots : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (daemonTier1VerifyAdmission
+      (shuttingDown != 0) (tier1ProbeEnabled != 0)
+      vmPressureLevel.toNat activeReqs.toNat maxBgActiveReqs.toNat inflightGpuSlots.toNat)
+
+@[export kont_eq_bucket3_cadence_telemetry_healthy]
+def kontEqBucket3CadenceTelemetryHealthy
+    (cutInterval tailLimit tokensSinceCut maxTailObserved : UInt64) : UInt64 :=
+  if bucket3CadenceTelemetryHealthy
+       cutInterval.toNat tailLimit.toNat tokensSinceCut.toNat maxTailObserved.toNat
+  then 1 else 0
+
+@[export kont_eq_contention_backoff_total_budget_ms]
+def kontEqContentionBackoffTotalBudgetMs
+    (maxAttempts baseMs capMs : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (contentionBackoffTotalBudgetMs maxAttempts.toNat baseMs.toNat capMs.toNat)
+
+@[export kont_eq_cold_expert_trim_dispatch_mode]
+def kontEqColdExpertTrimDispatchMode
+    (hasAsyncActor : UInt8)
+    (baseAction vmPressureLevel rssMib rssSoftCapMib : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (coldExpertTrimDispatchMode
+      baseAction.toNat (hasAsyncActor != 0)
+      vmPressureLevel.toNat rssMib.toNat rssSoftCapMib.toNat)
+
+@[export kont_eq_cold_expert_stride_selected_count]
+def kontEqColdExpertStrideSelectedCount
+    (isUrgent : UInt8)
+    (totalSpans strideK epochIdx : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (coldExpertStrideSelectedCount
+      totalSpans.toNat strideK.toNat epochIdx.toNat (isUrgent != 0))
+
+@[export kont_eq_delimited_gateway_pre_gpu_route]
+def kontEqDelimitedGatewayPreGpuRoute
+    (optOut hasTools isWaterfill hasDefeaters detReq noStopBan l0MorphismHit eccL0Hit : UInt8) : UInt64 :=
+  UInt64.ofNat
+    (delimitedGatewayPreGpuRoute
+      (optOut != 0) (hasTools != 0) (isWaterfill != 0) (hasDefeaters != 0)
+      (detReq != 0) (noStopBan != 0) (l0MorphismHit != 0) (eccL0Hit != 0))
+
+@[export kont_eq_dag_desc_digest_match_admitted]
+def kontEqDagDescDigestMatchAdmitted
+    (req0 : UInt8)
+    (loweredDigest computedDigest flags knownMask require0ulpBit fastOnlyMask : UInt64) : UInt64 :=
+  if dagDescDigestMatchAdmitted
+       loweredDigest.toNat computedDigest.toNat flags.toNat
+       knownMask.toNat require0ulpBit.toNat fastOnlyMask.toNat (req0 != 0)
+  then 1 else 0
+
+@[export kont_eq_worker_tier1_probe_admission]
+def kontEqWorkerTier1ProbeAdmission
+    (shuttingDown slotLoaded progReady : UInt8)
+    (activeTurns vmPressure promptBytes lemmaBytes maxPromptBytes maxLemmaBytes : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (workerTier1ProbeAdmission
+      (shuttingDown != 0) (slotLoaded != 0) (progReady != 0)
+      activeTurns.toNat vmPressure.toNat promptBytes.toNat lemmaBytes.toNat
+      maxPromptBytes.toNat maxLemmaBytes.toNat)
+
+@[export kont_eq_worker_trim_snapshot_accept]
+def kontEqWorkerTrimSnapshotAccept
+    (prevTrims prevBytesMib prevSpans
+     candTrims candAsync candSync candUrgent candBytesMib candSpans : UInt64) : UInt64 :=
+  if workerTrimSnapshotAccept
+       prevTrims.toNat prevBytesMib.toNat prevSpans.toNat
+       candTrims.toNat candAsync.toNat candSync.toNat candUrgent.toNat
+       candBytesMib.toNat candSpans.toNat
+  then 1 else 0
+
+@[export kont_eq_gateway_bucket3_cadence_step]
+def kontEqGatewayBucket3CadenceStep
+    (tokensBefore cutInterval tailLimit emittedTokens : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (gatewayBucket3CadenceStep
+      tokensBefore.toNat cutInterval.toNat tailLimit.toNat emittedTokens.toNat)
+
+@[export kont_eq_lumi_bounded_rss_plan_pack]
+def kontEqLumiBoundedRssPlanPack
+    (totalRamMib availMib budgetCapMib denseMib kvBaseMib
+     nLayers nExperts topK sliceKib pressureLevel swapoutPps : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (lumiBoundedRssPlanPack
+      totalRamMib.toNat availMib.toNat budgetCapMib.toNat denseMib.toNat kvBaseMib.toNat
+      nLayers.toNat nExperts.toNat topK.toNat sliceKib.toNat
+      pressureLevel.toNat swapoutPps.toNat)
+
+@[export kont_eq_lumi_slab_replace_action]
+def kontEqLumiSlabReplaceAction
+    (slotPinned isPrefill victimDecodeTouched : UInt8)
+    (slotGpuEpoch completedEpoch victimUtility candUtility hysteresis : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (lumiSlabReplaceAction
+      (slotPinned != 0) (isPrefill != 0) (victimDecodeTouched != 0)
+      slotGpuEpoch.toNat completedEpoch.toNat victimUtility.toNat
+      candUtility.toNat hysteresis.toNat)
+
+@[export kont_eq_lumi_shannon_expert_utility]
+def kontEqLumiShannonExpertUtility
+    (baseCoreMember reasoningPhaseMatch : UInt8)
+    (routingMassQ16 distinctWaveHits entropyMbits : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (lumiShannonExpertUtility
+      (baseCoreMember != 0) (reasoningPhaseMatch != 0)
+      routingMassQ16.toNat distinctWaveHits.toNat entropyMbits.toNat)
+
+@[export kont_eq_host_os_probe_cache_action]
+def kontEqHostOsProbeCacheAction
+    (hasSnapshot refreshInflight : UInt8)
+    (ageMs ttlMs staleHardMs : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (hostOsProbeCacheAction
+      (hasSnapshot != 0) (refreshInflight != 0)
+      ageMs.toNat ttlMs.toNat staleHardMs.toNat)
+
+@[export kont_eq_oeh_adaptive_envelope_pack]
+def kontEqOehAdaptiveEnvelopePack
+    (totalRamMib availMib denseMib kvBaseMib
+     nLayers nExperts topK sliceKib
+     pressureLevel swapoutPps intentDemandBps : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (oehAdaptiveEnvelopePack
+      totalRamMib.toNat availMib.toNat denseMib.toNat kvBaseMib.toNat
+      nLayers.toNat nExperts.toNat topK.toNat sliceKib.toNat
+      pressureLevel.toNat swapoutPps.toNat intentDemandBps.toNat)
+
+@[export kont_eq_oeh_ontology_residency_action]
+def kontEqOehOntologyResidencyAction
+    (isBaseCore dredDefeated clauseClosed : UInt8)
+    (rolePlane gqlHop inflightPins affinityQ16 minPreloadQ16 : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (oehOntologyResidencyAction
+      (isBaseCore != 0) rolePlane.toNat gqlHop.toNat
+      (dredDefeated != 0) (clauseClosed != 0)
+      inflightPins.toNat affinityQ16.toNat minPreloadQ16.toNat)
+
+@[export kont_eq_oeh_continuous_hotreload_decision]
+def kontEqOehContinuousHotReloadDecision
+    (slotPinned isPrefill victimDecodeTouched isOntologyPredicted inTier2Ring : UInt8)
+    (slotIdx baseCoreCap slotGpuEpoch completedEpoch candHits victimFreq hyst : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (oehContinuousHotReloadDecision
+      (slotPinned != 0) (isPrefill != 0) (victimDecodeTouched != 0)
+      (isOntologyPredicted != 0) (inTier2Ring != 0)
+      slotIdx.toNat baseCoreCap.toNat slotGpuEpoch.toNat completedEpoch.toNat
+      candHits.toNat victimFreq.toNat hyst.toNat)
+
+@[export kont_eq_oeh_overlap_amortization_pack]
+def kontEqOehOverlapAmortizationPack
+    (ringHit : UInt8)
+    (tGpuUs tAsyncIoUs batchWidth uniqueColdExperts sliceKib : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (oehOverlapAmortizationPack
+      tGpuUs.toNat tAsyncIoUs.toNat batchWidth.toNat
+      uniqueColdExperts.toNat sliceKib.toNat (ringHit != 0))
+
+@[export kont_eq_sso_split_surge_admissible]
+def kontEqSsoSplitSurgeAdmissible
+    (closed splitIndReady t2Ready indGateReady compactPlanReady hasSaveRes : UInt8)
+    (hasRecurrent gatedRecReady gatedBatchRecReady : UInt8)
+    (batch maxIndB gdnRo cooldownLeft surgeLive effLive nExperts topK : UInt64) : UInt64 :=
+  if splitSurgeSingleCbAdmissible
+       (closed != 0) (splitIndReady != 0) (t2Ready != 0)
+       (indGateReady != 0) (compactPlanReady != 0) (hasSaveRes != 0)
+       (hasRecurrent != 0) (gatedRecReady != 0) (gatedBatchRecReady != 0)
+       batch.toNat maxIndB.toNat gdnRo.toNat cooldownLeft.toNat
+       surgeLive.toNat effLive.toNat nExperts.toNat topK.toNat
+  then 1 else 0
+
+@[export kont_eq_sso_lumi_defer_evict]
+def kontEqSsoLumiDeferEvict
+    (hasLumiSlab splitT2Direct isPrefill : UInt8) : UInt64 :=
+  if lumiMidDecodeDeferEvict (hasLumiSlab != 0) (splitT2Direct != 0) (isPrefill != 0)
+  then 1 else 0
+
+@[export kont_eq_sso_session_lease_pack]
+def kontEqSsoSessionLeasePack
+    (sameConcept surgeActive hasLearnedAffinity : UInt8)
+    (eventKind availRamMib totalRamMib pressureLevel swapoutPps idleSec : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (sessionLeasePack
+      eventKind.toNat (sameConcept != 0)
+      availRamMib.toNat totalRamMib.toNat pressureLevel.toNat swapoutPps.toNat idleSec.toNat
+      (surgeActive != 0) (hasLearnedAffinity != 0))
+
+@[export kont_eq_sso_wave_union_kib_per_tok]
+def kontEqSsoWaveUnionKibPerTok
+    (allResident : UInt8)
+    (batchWidth uniqueColdExperts sliceKib : UInt64) : UInt64 :=
+  UInt64.ofNat
+    (waveUnionAmortizedColdKibPerTok
+      batchWidth.toNat uniqueColdExperts.toNat sliceKib.toNat (allResident != 0))
+
+
+end BeyondTransformerEdvm.DomainEquivalenceOracle

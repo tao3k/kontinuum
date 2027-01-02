@@ -48,8 +48,8 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/hardware-roofline-shannon-policy
                  fp16-amx-speculative-admissible?
                  shannon-roofline-union-cap-pct)
-        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/register-direct-roofline-shannon-policy
-                 shannon-ultra-low-entropy-union-cap-pct)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/quad-shuffle-roofline-renewal-policy
+                 shannon-hyper-calm-union-cap-pct)
         "device-program.ss"
         "graph-dispatch-encoder.ss"
         "expert-slab-coalesced-ind.ss"
@@ -360,16 +360,18 @@
                         (def base-pct (wavefront-inram-effective-union-cap-pct))
                         (def (cap-for armed? h-mb ep-m)
                           (superwave-speculative-union-cap wu? fl-spec B K E0
-                            (shannon-ultra-low-entropy-union-cap-pct B ck-rank #t armed? h-mb ep-m base-pct)))
+                            (shannon-hyper-calm-union-cap-pct B ck-rank #t armed? h-mb ep-m base-pct)))
                         (def allow-f16? (fp16-amx-speculative-admissible? ck-rank B #f))
                         (def u-hi (cap-for #f 0 0))
                         (def u-md (cap-for #t 2000 0))
                         (def u-lo (cap-for #t 500 0))
                         (def u-ul (cap-for #t 500 800))
+                        (def u-hc (cap-for #t 250 850))
                         (def u-caps (let* ((a [u-hi])
                                            (b (if (memv u-md a) a (cons u-md a)))
-                                           (c (if (memv u-lo b) b (cons u-lo b))))
-                                      (if (memv u-ul c) c (cons u-ul c))))
+                                           (c (if (memv u-lo b) b (cons u-lo b)))
+                                           (d (if (memv u-ul c) c (cons u-ul c))))
+                                      (if (memv u-hc d) d (cons u-hc d))))
                         (def use-coal-b?
                           (and (not sp?) coal?
                                (if wu?
@@ -491,7 +493,7 @@
         (def ck-rk   (match ck ('zero-ulp-exact 2) ('argmax-invariant 1) (_ 0)))
         (def fl-spec (acp-resident-spec-floor-q16 #t ck-rk B fl-spec0))
         (def kmin    (if (fx>= fl-spec 65536) K (ect-moe-shannon-k-min K fl-spec)))
-        (def ad-pct  (shannon-ultra-low-entropy-union-cap-pct
+        (def ad-pct  (shannon-hyper-calm-union-cap-pct
                        B ck-rk #t (fx>= live-h-mbits 0) (fxmax 0 live-h-mbits)
                        (fxmax 0 live-emp-p-milli)
                        (wavefront-inram-effective-union-cap-pct)))

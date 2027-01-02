@@ -7,9 +7,10 @@ defaultTargets = []
 weakLeanArgs = ["-j2", "-M2048"]
 
 [[require]]
-name = "LeanPoo"
-git = "https://github.com/tao3k/lean-poo.git"
-rev = "0882b0a1bd3d7e80ea321ecc629b0af64ba6631f"
+name = "DeterministicEngineeringLean"
+git = "https://github.com/tao3k/deterministic-engineering.git"
+subDir = "languages-engineering/lean"
+rev = "21c3e1115938afb4885717a6a17153f058f1616d"
 
 [[lean_lib]]
 name = "DomainEquivalenceOracle"
@@ -43,9 +44,19 @@ roots = [
   "BeyondTransformerEdvm.EntropyBackoffSanctityAndPrunerCoherenceLaw",
   "BeyondTransformerEdvm.ResidencyLifecycleCacheAndStep0RefutationLaw",
   "BeyondTransformerEdvm.DualChannelClosCoherenceAndDflashTicketLaw",
+  "BeyondTransformerEdvm.EdvmControlPlaneSafetyAndRefutationLaw.CertAndCanary",
+  "BeyondTransformerEdvm.EdvmControlPlaneSafetyAndRefutationLaw.PyramidAndSlab",
   "BeyondTransformerEdvm.EdvmControlPlaneSafetyAndRefutationLaw",
+  "BeyondTransformerEdvm.SingleStreamSuperwaveRooflineLaw.Core",
   "BeyondTransformerEdvm.SingleStreamSuperwaveRooflineLaw",
+  "BeyondTransformerEdvm.HardwareRooflineAndShannonBreakthroughLaw.Core",
   "BeyondTransformerEdvm.HardwareRooflineAndShannonBreakthroughLaw",
+  "BeyondTransformerEdvm.RegisterDirectRooflineAndShannonVelocityLaw.Core",
   "BeyondTransformerEdvm.RegisterDirectRooflineAndShannonVelocityLaw",
+  "BeyondTransformerEdvm.QuadShuffleRooflineAndRenewalVelocityLaw.Core",
+  "BeyondTransformerEdvm.QuadShuffleRooflineAndRenewalVelocityLaw",
+  "BeyondTransformerEdvm.DomainEquivalenceOracle.SpacetimeAndFederation",
+  "BeyondTransformerEdvm.DomainEquivalenceOracle.ElasticWavefrontSurge",
+  "BeyondTransformerEdvm.DomainEquivalenceOracle.RooflineAndShannon",
   "BeyondTransformerEdvm.DomainEquivalenceOracle"
 ]

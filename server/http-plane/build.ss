@@ -26,7 +26,8 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      `("serve-boot-config"
+      `("serve-boot-controls"
+        "serve-boot-config"
         "features/short-circuit/handler"
         "jepa-duplex-serving"
         "jepa-cluster-session-eviction"

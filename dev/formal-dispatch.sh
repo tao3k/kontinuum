@@ -20,6 +20,9 @@ else
 fi
 LP_BIN="$LP_BUILD/bin/leanpoo-verify"
 LP_LIB="$LP_BUILD/lib/lean"
+DE_LIB="$LP/.lake/packages/DeterministicEngineeringLean/languages-engineering/lean/.lake/build/lib/lean"
+LP_LEAN_PATH="$LP_LIB"
+[ -d "$DE_LIB" ] && LP_LEAN_PATH="$DE_LIB:$LP_LIB"
 LP_DYLIB_DIR="$LP_BUILD/lib"
 POL="$ROOT/dev/proofs/quint/quint-policy.json"
 OLEAN="$ROOT/.cache/lean-olean"
@@ -29,9 +32,10 @@ has_lp_bin() { [ -x "$LP_BIN" ]; }
 has_lp_full() { [ -x "$LP_BIN" ] && [ -d "$LP_LIB" ]; }
 ensure_lake_deps() {
   if [ -f "$LP/lakefile.toml" ] && [ -f "$LP/lake-manifest.json" ]; then
-    if [ ! -x "$LP_BIN" ] || { [ ! -f "$LP_DYLIB_DIR/libLeanPoo_LeanPoo.dylib" ] && [ ! -f "$LP_DYLIB_DIR/libLeanPoo_LeanPoo.so" ]; }; then
-      (cd "$LP" && lake build LeanPoo:shared leanpoo-verify)
+    if [ ! -x "$LP_BIN" ] || [ ! -d "$DE_LIB" ] || { [ ! -f "$LP_DYLIB_DIR/libLeanPoo_LeanPoo.dylib" ] && [ ! -f "$LP_DYLIB_DIR/libLeanPoo_LeanPoo.so" ]; }; then
+      (cd "$LP" && lake build DeterministicEngineering DeterministicEngineering:shared LeanPoo:shared leanpoo-verify)
     fi
+    [ -d "$DE_LIB" ] && LP_LEAN_PATH="$DE_LIB:$LP_LIB"
   fi
 }
 require_lp_bin() { ensure_lake_deps; has_lp_bin || { echo "ERROR: Missing $LP_BIN (run: just sync-lean-deps)" >&2; exit 1; }; }
@@ -48,11 +52,11 @@ run_funflow() {
 build_quint_oleans() {
   require_lp_full
   "$LP_BIN" --lean-scan "$ROOT/dev/proofs/lean" --lean-subdir QuintProjection \
-    --lean-path "$LP_LIB" --olean-dir "$OLEAN" --cache-dir "$LCACHE" --workers "$WORKERS" --quiet
+    --lean-path "$LP_LEAN_PATH" --olean-dir "$OLEAN" --cache-dir "$LCACHE" --workers "$WORKERS" --quiet
 }
 
 run_quint_main() {
-  (cd "$LP" && lake env env LEAN_PATH="$LP_LIB:$OLEAN" \
+  (cd "$LP" && lake env env LEAN_PATH="$LP_LEAN_PATH:$OLEAN" \
     lean --run "$ROOT/dev/proofs/lean/QuintProjection/Main.lean" "$@")
 }
 
@@ -60,7 +64,7 @@ cmd="${1:-help}"; shift || true
 case "$cmd" in
   lean)
     if has_lp_full; then
-      "$LP_BIN" --lean-scan "$ROOT/dev/proofs/lean" --lean-path "$LP_LIB" \
+      "$LP_BIN" --lean-scan "$ROOT/dev/proofs/lean" --lean-path "$LP_LEAN_PATH" \
         --olean-dir "$OLEAN" --cache-dir "$LCACHE" --workers "$WORKERS" --quiet "$@"
       echo "KONTINUUM_LEAN_ALL_VERIFY_OK"
     else
@@ -74,7 +78,7 @@ case "$cmd" in
       if [ -f "$t" ]; then flag=(--lean-file "${t#dev/proofs/lean/}")
       elif [ -f "$ROOT/dev/proofs/lean/$t" ]; then flag=(--lean-file "$t")
       else flag=(--lean-only "$s"); fi
-      "$LP_BIN" --lean-scan "$ROOT/dev/proofs/lean" "${flag[@]}" --lean-path "$LP_LIB" \
+      "$LP_BIN" --lean-scan "$ROOT/dev/proofs/lean" "${flag[@]}" --lean-path "$LP_LEAN_PATH" \
         --olean-dir "$OLEAN" --cache-dir "$LCACHE" --workers "$WORKERS" "$@"
     else
       run_funflow lean --filter "lean/${s}" "$@"
@@ -131,7 +135,7 @@ case "$cmd" in
 
   audit)
     require_lp_full
-    "$LP_BIN" --audit --root "$ROOT" --scan dev/proofs/quint --lean-scan dev/proofs/lean --lean-path "$LP_LIB" "$@" ;;
+    "$LP_BIN" --audit --root "$ROOT" --scan dev/proofs/quint --lean-scan dev/proofs/lean --lean-path "$LP_LEAN_PATH" "$@" ;;
 
   conformance)
     require_lp_bin
@@ -195,7 +199,7 @@ case "$cmd" in
 
   sync-lean-deps)
     [ -f "$LP/lakefile.toml" ] || { echo "ERROR: Missing $LP/lakefile.toml" >&2; exit 1; }
-    (cd "$LP" && lake build LeanPoo:shared leanpoo-verify)
+    (cd "$LP" && lake build DeterministicEngineering DeterministicEngineering:shared LeanPoo:shared leanpoo-verify)
     echo "KONTINUUM_LEAN_LAKE_DEPS_OK (lp=$LP)" ;;
 
   build-leanpoo-ffi)
@@ -242,11 +246,13 @@ case "$cmd" in
   lean-scheme-equivalence)
     LP_ABS="$(cd "$LP" && pwd)"
     ORACLE_LIB="$LP_ABS/.lake/build/lib/libKontinuumProofs_DomainEquivalenceOracle"
-    if [ ! -f "${ORACLE_LIB}.dylib" ] && [ ! -f "${ORACLE_LIB}.so" ]; then
-      (cd "$LP_ABS" && lake build DomainEquivalenceOracle:shared)
+    DE_SHARED="$LP_ABS/.lake/packages/DeterministicEngineeringLean/languages-engineering/lean/.lake/build/lib/libDeterministicEngineeringLean_DeterministicEngineering"
+    if { [ ! -f "${DE_SHARED}.dylib" ] && [ ! -f "${DE_SHARED}.so" ]; } \
+      || { [ ! -f "${ORACLE_LIB}.dylib" ] && [ ! -f "${ORACLE_LIB}.so" ]; }; then
+      (cd "$LP_ABS" && lake build DeterministicEngineering:shared DomainEquivalenceOracle:shared)
     elif { [ -f "${ORACLE_LIB}.dylib" ] && [ "$LP_ABS/BeyondTransformerEdvm/DomainEquivalenceOracle.lean" -nt "${ORACLE_LIB}.dylib" ]; } \
       || { [ -f "${ORACLE_LIB}.so" ] && [ "$LP_ABS/BeyondTransformerEdvm/DomainEquivalenceOracle.lean" -nt "${ORACLE_LIB}.so" ]; }; then
-      (cd "$LP_ABS" && lake build DomainEquivalenceOracle:shared)
+      (cd "$LP_ABS" && lake build DeterministicEngineering:shared DomainEquivalenceOracle:shared)
     fi
     GPATH="${GERBIL_PATH:-$ROOT/.gerbil/smp-home}"
     (cd "$ROOT" && \

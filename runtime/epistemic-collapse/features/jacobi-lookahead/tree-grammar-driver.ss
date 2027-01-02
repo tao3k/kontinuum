@@ -524,7 +524,7 @@
                                               (use-q4-sl? (and (fx= (eagle-hidden-taps-lm-dtype tp) 2)
                                                                (fx>= q4-bid 0)
                                                                (fx>= k-drf 65536)
-                                                               (fx>= k-eff 16384)
+                                                               (fx>= k-eff 8192)
                                                                (fx>= eff-vn 2)
                                                                (fx<= eff-vn 32))))
                                          (dynamic-wind

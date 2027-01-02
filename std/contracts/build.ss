@@ -22,6 +22,7 @@
         "blind-gpu-device-capability"
         "blind-interconnect-port-capability"
         "host-thread-port-capability"
+        "host-hermetic-vfs-storage"
         "host-io-clock-port-capability"
         "host-os-port-capability"
         "host-device-port-capability"

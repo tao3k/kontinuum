@@ -25,7 +25,8 @@
         "./control-plane-safety-policy.ss"
         "./superwave-roofline-policy.ss"
         "./hardware-roofline-shannon-policy.ss"
-        "./register-direct-roofline-shannon-policy.ss")
+        "./register-direct-roofline-shannon-policy.ss"
+        "./quad-shuffle-roofline-renewal-policy.ss")
 
 (export Feature
         (import: "./types.ss" "./objects.ss" "./coexistent-spacetime-policy.ss"
@@ -46,7 +47,8 @@
                  "./control-plane-safety-policy.ss"
                  "./superwave-roofline-policy.ss"
                  "./hardware-roofline-shannon-policy.ss"
-                 "./register-direct-roofline-shannon-policy.ss"))
+                 "./register-direct-roofline-shannon-policy.ss"
+                 "./quad-shuffle-roofline-renewal-policy.ss"))
 
 (.def Feature
   requires: '(wavefront/expert-planner wavefront/wavefront-runtime wavefront/spine-lda-wavefront)

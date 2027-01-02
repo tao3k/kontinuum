@@ -25,6 +25,8 @@
                  superwave-coalesced-moe-admissible?
                  compressed-cold-split-admissible?
                  compressed-cold-split-dispatch-count)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/quad-shuffle-roofline-renewal-policy
+                 hot-moe-fp32-single-barrier-admissible?)
         "device-program.ss"
         "graph-dispatch-encoder.ss"
         "expert-slab-coalesced-ind-pf-cache.ss")
@@ -390,6 +392,20 @@
                             (wavefront-coal-hot-pk-w4-v16-admissible? chunk-B H ff-e)
                             (let ((p (s32vector-ref (expert-slab-coal-ind-state-pso-hot-w4-v16-f16-dn-v s) li)))
                               (and (fx>= p 0) p))))
+         (q40-f32-1bar-gu-p
+           (and (not f16-hot-gu-p)
+                (or (eq? hm 'w4) (eq? hm 'reg))
+                (fx>= (s32vector-ref (expert-slab-coal-ind-state-pso-hot-km-w8-v16-f16-gu-v s) li) 0)
+                (hot-moe-fp32-single-barrier-admissible? 2 B H ff-e)
+                (let ((p (s32vector-ref (expert-slab-coal-ind-state-pso-hot-km-w8-v16-gu-v s) li)))
+                  (and (fx>= p 0) p))))
+         (q40-f32-1bar-dn-p
+           (and (not f16-hot-dn-p)
+                (or (eq? hm 'w4) (eq? hm 'reg))
+                (fx>= (s32vector-ref (expert-slab-coal-ind-state-pso-hot-w4-v16-f16-dn-v s) li) 0)
+                (hot-moe-fp32-single-barrier-admissible? 2 B H ff-e)
+                (let ((p (s32vector-ref (expert-slab-coal-ind-state-pso-hot-pk-w4-v16-dn-v s) li)))
+                  (and (fx>= p 0) p))))
          (km-w8-v16-gu-p (and (not w4?)
                               (or (eq? hm 'w4) (eq? hm 'reg))
                               (wavefront-coal-hot-km-w8-v16-admissible? chunk-B H ff-e)
@@ -454,6 +470,7 @@
     (let* ((w8-b128-p (and (not reg-gu-p) w4?
                            (wavefront-coal-hot-pk-w8-bk128-bn32-admissible? B H ff-e)
                            (or f16-hot-gu-p
+                               q40-f32-1bar-gu-p
                                (let ((p (s32vector-ref (expert-slab-coal-ind-state-pso-hot-pk-w8-bk128-bn32-gu-v s) li)))
                                  (and (fx>= p 0) p)))))
            (gu-tg  (if reg-gu-p 128 (if (or w8-b128-p (and w4-v16? km-w8-v16-gu-p) pk? sx?) 256 128)))
@@ -470,7 +487,7 @@
                          (pk? (s32vector-ref (expert-slab-coal-ind-state-pso-hot-pk-gu-v s) li))
                          (else (s32vector-ref (expert-slab-coal-ind-state-pso-hot-gu-v s) li))))
            (dn-pso (cond (reg-dn-p reg-dn-p)
-                         (w4? (or f16-hot-dn-p (s32vector-ref (expert-slab-coal-ind-state-pso-hot-pk-w4-dn-v s) li)))
+                         (w4? (or f16-hot-dn-p q40-f32-1bar-dn-p (s32vector-ref (expert-slab-coal-ind-state-pso-hot-pk-w4-dn-v s) li)))
                          (w4-v16? w4-v16-dn-p)
                          (pk? (s32vector-ref (expert-slab-coal-ind-state-pso-hot-pk-dn-v s) li))
                          (else (s32vector-ref (expert-slab-coal-ind-state-pso-hot-dn-v s) li))))

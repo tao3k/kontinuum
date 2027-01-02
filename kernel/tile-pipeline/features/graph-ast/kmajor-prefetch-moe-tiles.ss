@@ -30,11 +30,36 @@
 
 (export
   emit-q4-0-magic-kmajor-half
+  emit-q4-0-quad-shuffle-load
   emit-q5-magic-kmajor-half
   emit-q6k-kmajor-half-lo
   emit-q6k-kmajor-half-hi
   emit-q6k-load-half
   emit-kmajor-prefetch-moe-tiles-ast)
+
+;; Aligned `uint32` Quad-Load + Warp-Shuffle `Q4_0` 2-block (`36 B`, `K = 64`) loader:
+;; Replaces `24` unaligned scalar `ushort` loads/row with `9` aligned `uint32` loads/row
+;; (`2.67x` fewer global load instructions, `0 B` extra SRAM, `0-ULP` bit-exact, 5-backend portable).
+;; Precondition: `ptr-expr` is 4-byte aligned (`K % 64 == 0`, `addr % 4 == 0`) & warp-uniform entry.
+(def (emit-q4-0-quad-shuffle-load L ptr-expr wq-sym d0-sym q40-sym d1-sym q41-sym)
+  (tile-ir-stmts L
+    (scope
+      (decl (gptr-ro uint) q_bu (cast-ro uint ,ptr-expr))
+      (decl uint q_ua  (ref q_bu ,wq-sym))
+      (decl uint q_ub  (ref q_bu (+ ,wq-sym (u 5))))
+      (decl uint q_u4  (?: (== ,wq-sym (u 0)) (ref q_bu (u 4)) (u 0)))
+      (decl uint q_d01 (?: (== ,wq-sym (u 0))
+                         (bit-or (bit-and q_ua (u 65535)) (bit-and q_u4 (u 4294901760)))
+                         (u 0)))
+      (set! q_d01 (bit-or q_d01 (warp-xor q_d01 (u 1))))
+      (set! q_d01 (bit-or q_d01 (warp-xor q_d01 (u 2))))
+      (decl uint q_u4h (warp-xor q_u4 (u 3)))
+      (decl uint q_unx (warp-down q_ua (u 1)))
+      (decl uint q_uhi (?: (== ,wq-sym (u 3)) q_u4h q_unx))
+      (set! ,d0-sym  (u16-as-f16r (call ushort (bit-and q_d01 (u 65535)))))
+      (set! ,q40-sym (bit-or (shr q_ua (int 16)) (shl q_uhi (int 16))))
+      (set! ,d1-sym  (u16-as-f16r (call ushort (shr q_d01 (int 16)))))
+      (set! ,q41-sym q_ub))))
 
 (def (%emit-moe-gu-ind-hot-kmajor-pf-w8-q4k L)
   (tile-kernel-2d-tid L 'mg_moe_gu_ind_hot_kmajor_pf_w8_f32_q4_k
