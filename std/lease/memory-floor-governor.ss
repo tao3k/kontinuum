@@ -20,6 +20,8 @@
         (only-in :clan/poo/mop .defgeneric prototype)
         (only-in :clan/poo/type element?)
         (only-in :tao3k/kontinuum/std/protocols/objects defmethod/tracked)
+        (only-in :tao3k/kontinuum/std/protocols/dispatch-guard
+                 make-clos-dual-channel-guard clos-dispatch-guard-coherent?)
         (only-in "types.ss"
                  lease-decision-admitted? lease-decision-reason
                  lease-decision-handle lease-handle-held-vec)
@@ -44,6 +46,8 @@
         memory-floor-governor?
         floor-governor-closed?
         floor-governor-admit-spec
+        floor-governor-admit-spec$clos-generic
+        floor-governor-admit-spec-guarded
         make-memory-floor-governor
         floor-governor-update-telemetry!
         floor-governor-register-delc-slab!
@@ -370,10 +374,7 @@
   (when coresid? (%inc-box! (memory-floor-gov-coresidency-block-box gov)))
   (make-floor-admission-verdict #f reason mid smib rec-mib (%free-floor-mib gov) trace))
 
-(defmethod/tracked (floor-governor-admit-spec
-                     (_eng (prototype UnifiedMemoryFloorGovernorEngine.))
-                     gov
-                     spec)
+(def (%floor-governor-admit-spec-core gov spec)
   (using (s spec :- floor-model-spec)
     (let* ((mid s.model-id) (role s.role)
            (sp-mib s.weight-spine-mib) (sl-mib s.layer-slice-mib) (sc-mib s.scratch-mib)
@@ -471,9 +472,24 @@
                                (make-floor-admission-verdict
                                  #t 'admitted mid smib rec-mib (%free-floor-mib gov) rtrace)))))))))))))))))
 
+(defmethod/tracked (floor-governor-admit-spec
+                     (_eng (prototype UnifiedMemoryFloorGovernorEngine.))
+                     gov
+                     spec)
+  (%floor-governor-admit-spec-core gov spec))
+
+(def %floor-governor-admit-spec-guard
+  (make-clos-dual-channel-guard 'floor-governor-admit-spec floor-governor-admit-spec$clos-generic))
+
+(def (floor-governor-admit-spec-guarded eng gov spec)
+  (if (and (eq? eng UnifiedMemoryFloorGovernorEngine.)
+           (clos-dispatch-guard-coherent? %floor-governor-admit-spec-guard))
+    (%floor-governor-admit-spec-core gov spec)
+    (floor-governor-admit-spec eng gov spec)))
+
 (def (floor-governor-admit-model! (gov : memory-floor-gov) (spec : floor-model-spec))
   => floor-admission-verdict
-  (floor-governor-admit-spec UnifiedMemoryFloorGovernorEngine. gov spec))
+  (floor-governor-admit-spec-guarded UnifiedMemoryFloorGovernorEngine. gov spec))
 
 (def (floor-governor-release-model! (gov : memory-floor-gov) (model-id : :symbol)) => :boolean
   (if (floor-governor-closed? gov)

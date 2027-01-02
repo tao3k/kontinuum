@@ -21,9 +21,11 @@
 ;;; ZERO hardcoded `/tmp` paths, ZERO raw `box`/mutex!
 
 (import :std/sync/atomic
-        (only-in :clan/poo/object .def .@)
+        (only-in :clan/poo/object .def .@ object?)
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
         (only-in :tao3k/kontinuum/std/contracts/objects trace-slot-dependencies)
+        (only-in :tao3k/kontinuum/std/protocols/dispatch-guard
+                 make-clos-revision-guard clos-dispatch-guard-coherent?)
         (only-in :tao3k/kontinuum/std/algorithms/serve-startup-budget-policy
                  uma-zero-ghost-wait-should-reject-now?)
         :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
@@ -48,9 +50,17 @@
   (struct-out host-uma-lease-handle)
   HostUmaCrossProcessGuard.
   host-uma-windowserver-reserve-mib
+  host-uma-windowserver-reserve-mib$clos-generic
+  host-uma-windowserver-reserve-mib-guarded
   host-uma-effective-cap-mib
+  host-uma-effective-cap-mib$clos-generic
+  host-uma-effective-cap-mib-guarded
   host-uma-classify-admission
+  host-uma-classify-admission$clos-generic
+  host-uma-classify-admission-guarded
   host-uma-classify-admission-with-profile
+  host-uma-classify-admission-with-profile$clos-generic
+  host-uma-classify-admission-with-profile-guarded
   host-uma-classify-admission-with-elastic-profile
   host-uma-bg-reload-pressure-safe?
   host-uma-estimate-session-profile
@@ -141,9 +151,7 @@
 (.defgeneric host-uma-classify-admission-with-profile
   (policy telemetry alive-leases role weight-profile at-fifo-head? remaining-wait-s))
 
-(.defmethod (host-uma-windowserver-reserve-mib
-              (p (prototype HostUmaCrossProcessGuard.))
-              total-ram-mib unified?)
+(def (%host-uma-windowserver-reserve-mib-core p total-ram-mib unified?) => :fixnum
   (let ((ram (fxmax 0 total-ram-mib)))
     (if unified?
       (let* ((pct (fxquotient (fx* ram (.@ p min-os-reserve-pct)) 100))
@@ -151,37 +159,33 @@
         (if (fx>= ram 12288) (fxmax pct flr) pct))
       (fxquotient (fx* ram (.@ p discrete-os-reserve-pct)) 100))))
 
-(.defmethod (host-uma-effective-cap-mib
-              (p (prototype HostUmaCrossProcessGuard.))
-              telemetry)
+(def (%host-uma-effective-cap-mib-core p telemetry) => :fixnum
   (using (t telemetry :- host-memory-telemetry)
-    (let* ((res   (host-uma-windowserver-reserve-mib p t.total-ram-mib t.unified-memory?))
+    (let* ((res   (host-uma-windowserver-reserve-mib-guarded p t.total-ram-mib t.unified-memory?))
            (flcap (fxmax 0 (fx- t.total-ram-mib res))))
       (if (fx> t.gpu-working-set-cap-mib 0)
         (fxmin flcap t.gpu-working-set-cap-mib)
         flcap))))
 
-(.defmethod (host-uma-classify-admission
-              (p (prototype HostUmaCrossProcessGuard.))
-              telemetry alive-leases role req-mib at-fifo-head? remaining-wait-s)
+(def (%host-uma-classify-admission-core
+       p telemetry alive-leases role req-mib at-fifo-head? remaining-wait-s)
   (let* ((rm (if (fixnum? req-mib) (:- req-mib :fixnum) 0))
          (wp (make-host-uma-weight-profile rm 0 rm rm rm #f #f #f 0 0 "")))
-    (host-uma-classify-admission-with-profile
+    (host-uma-classify-admission-with-profile-guarded
       p telemetry alive-leases role wp at-fifo-head? remaining-wait-s)))
 
-;; `UM-2b`: Profile-aware admission enforcing ALL FOUR orthogonal inequalities:
+;; Profile-aware admission enforcing ALL FOUR orthogonal inequalities:
 ;;   (A) Cross-process committed pool cap (`aliveReserved + committedPool <= cap`)
 ;;       + Single-Primary cross-process mutex (`activePrimaries == 0`) — ZERO weakening!
 ;;   (B) Live active working-set headroom (`activeWorkingSet + margin <= effectiveAvail`)
 ;;   (C) Zero-swap dirty KV/scratch cushion (`kvScratch + margin <= zeroSwapAvail`)
 ;;   (D) Kernel pressure / active swap circuit breaker (`pressure < 2`, `swapout == 0`, `pageout == 0`).
-(.defmethod (host-uma-classify-admission-with-profile
-              (p (prototype HostUmaCrossProcessGuard.))
-              telemetry alive-leases role weight-profile at-fifo-head? remaining-wait-s)
+(def (%host-uma-classify-admission-with-profile-core
+       p telemetry alive-leases role weight-profile at-fifo-head? remaining-wait-s)
   (using ((t telemetry :- host-memory-telemetry)
           (wp weight-profile :- host-uma-weight-profile))
-    (let* ((res-mib   (host-uma-windowserver-reserve-mib p t.total-ram-mib t.unified-memory?))
-           (cap-mib   (host-uma-effective-cap-mib p telemetry))
+    (let* ((res-mib   (host-uma-windowserver-reserve-mib-guarded p t.total-ram-mib t.unified-memory?))
+           (cap-mib   (host-uma-effective-cap-mib-guarded p telemetry))
            (margin    (let ((pct (fxquotient (fx* (fxmax 0 t.total-ram-mib) 5) 100)))
                         (if (fx>= t.total-ram-mib 12288) (fxmin 2048 (fxmax 512 pct)) pct)))
            (al-res    (let lp ((xs alive-leases) (acc 0))
@@ -230,10 +234,6 @@
                        (kv-blk?             'dirty-kv-exceeds-zero-swap-cushion)
                        ((not at-fifo-head?) 'awaiting-fifo-queue-turn)
                        (else                'transient-uma-contention)))
-                ;; Zero-Ghost-Wait Liveness (`UM-1f`): if ZERO Kontinuum peers hold UMA
-                ;; memory (`al-res = 0`, `al-prim = 0`, at FIFO head) and there is NO active
-                ;; swap/pressure spike, waiting 300s in a FIFO queue cannot be unblocked by
-                ;; any peer lease release — fail closed immediately with exact diagnostics!
                 (no-peer-headroom?
                   (uma-zero-ghost-wait-should-reject-now?
                     at-fifo-head? pres-bad? swap-bad? al-res al-prim live-blk? kv-blk?)))
@@ -241,11 +241,76 @@
              (if (and can-wait? (not no-peer-headroom?)) 'queue-fifo-wait 'reject-timeout)
              rsn pool-proj cap-mib res-mib al-res al-prim 0)))))))
 
-;; `EA-1..EA-3`: Scale-invariant elastic admission for `PreWiredExpertSlabDriver` Sparse-MoE
+(.defmethod (host-uma-windowserver-reserve-mib
+              (p (prototype HostUmaCrossProcessGuard.))
+              total-ram-mib unified?)
+  (%host-uma-windowserver-reserve-mib-core p total-ram-mib unified?))
+
+(.defmethod (host-uma-effective-cap-mib
+              (p (prototype HostUmaCrossProcessGuard.))
+              telemetry)
+  (%host-uma-effective-cap-mib-core p telemetry))
+
+(.defmethod (host-uma-classify-admission
+              (p (prototype HostUmaCrossProcessGuard.))
+              telemetry alive-leases role req-mib at-fifo-head? remaining-wait-s)
+  (%host-uma-classify-admission-core
+    p telemetry alive-leases role req-mib at-fifo-head? remaining-wait-s))
+
+(.defmethod (host-uma-classify-admission-with-profile
+              (p (prototype HostUmaCrossProcessGuard.))
+              telemetry alive-leases role weight-profile at-fifo-head? remaining-wait-s)
+  (%host-uma-classify-admission-with-profile-core
+    p telemetry alive-leases role weight-profile at-fifo-head? remaining-wait-s))
+
+(def %host-uma-ws-reserve-guard
+  (make-clos-revision-guard host-uma-windowserver-reserve-mib$clos-generic))
+(def %host-uma-eff-cap-guard
+  (make-clos-revision-guard host-uma-effective-cap-mib$clos-generic))
+(def %host-uma-classify-admit-guard
+  (make-clos-revision-guard host-uma-classify-admission$clos-generic))
+(def %host-uma-classify-profile-guard
+  (make-clos-revision-guard host-uma-classify-admission-with-profile$clos-generic))
+
+(def (host-uma-windowserver-reserve-mib-guarded p total-ram-mib unified?)
+  (if (and (object? p) (clos-dispatch-guard-coherent? %host-uma-ws-reserve-guard))
+    (%host-uma-windowserver-reserve-mib-core p total-ram-mib unified?)
+    (host-uma-windowserver-reserve-mib p total-ram-mib unified?)))
+
+(def (host-uma-effective-cap-mib-guarded p telemetry)
+  (if (and (object? p)
+           (clos-dispatch-guard-coherent? %host-uma-eff-cap-guard)
+           (clos-dispatch-guard-coherent? %host-uma-ws-reserve-guard))
+    (%host-uma-effective-cap-mib-core p telemetry)
+    (host-uma-effective-cap-mib p telemetry)))
+
+(def (host-uma-classify-admission-guarded
+       p telemetry alive-leases role req-mib at-fifo-head? remaining-wait-s)
+  (if (and (object? p)
+           (clos-dispatch-guard-coherent? %host-uma-classify-admit-guard)
+           (clos-dispatch-guard-coherent? %host-uma-classify-profile-guard)
+           (clos-dispatch-guard-coherent? %host-uma-eff-cap-guard)
+           (clos-dispatch-guard-coherent? %host-uma-ws-reserve-guard))
+    (%host-uma-classify-admission-core
+      p telemetry alive-leases role req-mib at-fifo-head? remaining-wait-s)
+    (host-uma-classify-admission
+      p telemetry alive-leases role req-mib at-fifo-head? remaining-wait-s)))
+
+(def (host-uma-classify-admission-with-profile-guarded
+       p telemetry alive-leases role weight-profile at-fifo-head? remaining-wait-s)
+  (if (and (object? p)
+           (clos-dispatch-guard-coherent? %host-uma-classify-profile-guard)
+           (clos-dispatch-guard-coherent? %host-uma-eff-cap-guard)
+           (clos-dispatch-guard-coherent? %host-uma-ws-reserve-guard))
+    (%host-uma-classify-admission-with-profile-core
+      p telemetry alive-leases role weight-profile at-fifo-head? remaining-wait-s)
+    (host-uma-classify-admission-with-profile
+      p telemetry alive-leases role weight-profile at-fifo-head? remaining-wait-s)))
+
+;; Scale-invariant elastic admission for `PreWiredExpertSlabDriver` Sparse-MoE
 ;; sessions (`pre-wired-elastic? = #t`): schedules `inram-full` / `elastic-warm` /
-;; `elastic-compact` / `elastic-min` strictly from machine capacity & live headroom,
-;; truthfully reserving `eff-ws-mib` in the UMA ledger while preserving every WindowServer
-;; anti-swap, single-primary, and zero-swap KV invariant!
+;; `elastic-compact` / `elastic-min` strictly against `remaining-cap = max(0, cap-mib - al-res)`
+;; and live headroom so co-resident peers never trigger false contention stalls.
 ;; Returns `(values verdict regime eff-reserved-mib)`.
 (def (host-uma-classify-admission-with-elastic-profile
        policy telemetry alive-leases role weight-profile at-fifo-head? remaining-wait-s
@@ -253,15 +318,15 @@
   (using ((t telemetry :- host-memory-telemetry)
           (wp weight-profile :- host-uma-weight-profile))
     (if (not (and pre-wired-elastic? wp.verified-sparse-moe?))
-      (let* ((v   (host-uma-classify-admission-with-profile
+      (let* ((v   (host-uma-classify-admission-with-profile-guarded
                     policy telemetry alive-leases role weight-profile at-fifo-head? remaining-wait-s))
-             (cap (host-uma-effective-cap-mib policy telemetry))
+             (cap (host-uma-effective-cap-mib-guarded policy telemetry))
              (rm  (if (and wp.verified-sparse-moe? (fx> wp.committed-pool-mib cap))
                     wp.active-working-set-mib
                     wp.committed-pool-mib)))
         (values v 'standard rm))
-      (let* ((res-mib (host-uma-windowserver-reserve-mib policy t.total-ram-mib t.unified-memory?))
-             (cap-mib (host-uma-effective-cap-mib policy telemetry))
+      (let* ((res-mib (host-uma-windowserver-reserve-mib-guarded policy t.total-ram-mib t.unified-memory?))
+             (cap-mib (host-uma-effective-cap-mib-guarded policy telemetry))
              (margin  (let ((pct (fxquotient (fx* (fxmax 0 t.total-ram-mib) 5) 100)))
                         (if (fx>= t.total-ram-mib 12288) (fxmin 2048 (fxmax 512 pct)) pct)))
              (al-res  (let lp ((xs alive-leases) (acc 0))
@@ -273,10 +338,11 @@
                           (lp (cdr xs)
                               (fx+ acc (if (eq? (host-uma-process-reservation-role
                                                   (:- (car xs) host-uma-process-reservation))
-                                                'primary) 1 0)))))))
+                                                'primary) 1 0))))))
+             (rem-cap (fxmax 0 (fx- cap-mib al-res))))
         (let-values (((regime _burst eff-ws)
                       (host-uma-select-elastic-residency
-                        wp cap-mib t.effective-avail-mib margin
+                        wp rem-cap t.effective-avail-mib margin
                         t.kernel-pressure-level t.swapout-pages-per-s)))
           (let* ((pool-proj (fx+ al-res eff-ws))
                  (live-need (fx+ eff-ws margin))
@@ -287,7 +353,7 @@
                  (pres-bad? (fx>= t.kernel-pressure-level 2))
                  (prim-blk? (and (eq? role 'primary) (fx>= al-prim (.@ policy max-active-primaries))))
                  (pool-blk? (fx> pool-proj cap-mib))
-                 (live-blk? (or (eq? regime 'reject-insufficient)
+                 (live-blk? (or (and (eq? regime 'reject-insufficient) (not pool-blk?))
                                 (fx> live-need t.effective-avail-mib)))
                  (kv-blk?   (fx> kv-need t.zero-swap-avail-mib))
                  (can-wait? (fl> (exact->inexact remaining-wait-s) 0.0)))
@@ -323,14 +389,14 @@
                            rsn pool-proj cap-mib res-mib al-res al-prim 0)
                          regime eff-ws))))))))))
 
-;; `UM-1c` + `[RED-NEG-UM-7]`: Live pressure gate for background Host-RAM cold reloads!
+;; Live pressure gate for background Host-RAM cold reloads!
 (def (host-uma-bg-reload-pressure-safe?
        telemetry: (tel-opt : :t := #f)
        policy:    (policy  : :t := HostUmaCrossProcessGuard.)) => :boolean
   (let* ((t   (if (host-memory-telemetry? tel-opt)
                 (:- tel-opt host-memory-telemetry)
                 (host-os-detailed-memory-telemetry)))
-         (res (host-uma-windowserver-reserve-mib
+         (res (host-uma-windowserver-reserve-mib-guarded
                 policy
                 (host-memory-telemetry-total-ram-mib t)
                 (host-memory-telemetry-unified-memory? t)))

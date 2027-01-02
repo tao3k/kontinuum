@@ -134,6 +134,7 @@
         "coherent-serving-lease-governor"
         "content-packstore"
         "features/content-packstore/objects"
+        "counterfactual-causal-refutation-codec"
         "counterfactual-causal-refutation"
         "csr-graph"
         "features/csr-graph/objects"

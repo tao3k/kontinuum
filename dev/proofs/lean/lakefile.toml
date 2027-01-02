@@ -68,5 +68,6 @@ roots = [
   "BeyondTransformerEdvm.PendingCommitSagaDraftArbiterAndResidencyGovernanceLaw",
   "BeyondTransformerEdvm.EpochQuorumMonotonicitySessionCacheAndTieringDispatchLaw",
   "BeyondTransformerEdvm.HandlePoolLivenessScratchSagaAndEntropyQuotaLaw",
+  "BeyondTransformerEdvm.MemoryFloorReclaimSagaHostUmaElasticAndHybridRouterLaw",
   "BeyondTransformerEdvm.DomainEquivalenceOracle"
 ]

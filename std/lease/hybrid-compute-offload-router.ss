@@ -430,6 +430,9 @@
          (gu     (hybrid-router-gpu-pagein-us eb nt reuse imbs gmbs evp gdisp ptg))
          (xn     (hybrid-router-crossover-tokens eb reuse mcb cmbs imbs gmbs evp cdisp gdisp ptc ptg))
          (bp-st  (hybrid-router-bitplane-state router layer eid))
+         (res-b  (with-completion-fifo-gate (.@ router mu)
+                   (atomic-box-ref (.@ router resident-bytes-box))))
+         (bud-b  (.@ router floor-budget-bytes))
          (inf    (atomic-fxbox-ref (.@ router cpu-inflight-box) (memory-order acquire)))
          (lcap   (.@ router cpu-lane-cap))
          (cpu-ok (and (fx<= nt mcb) (fx< inf lcap)))
@@ -439,15 +442,23 @@
                     res-tier)))
     (let-values (((v-route v-zero-evict? v-reason)
                   (cond
-                    ;; 1. Already resident at full or high precision -> GPU resident fast path
+                    ;; 0. Fail closed on out-of-range `(layer, eid)` with ZERO telemetry pollution.
+                    ((eq? bp-st 'invalid)
+                     (values 'invalid-slot #t 'invalid-layer-or-expert-slot))
+                    ;; 1. Already resident at full or high precision -> GPU resident path
                     ((or (eq? eff-res 'q4-hot) (eq? eff-res 'q2-eora) (eq? eff-res 'plane0+1))
                      (values 'gpu-resident #t 'already-resident-high))
                     ;; 2. Resident at Plane-0 (`10B/32`): either execute Plane-0 directly or
-                    ;;    stream ONLY `+8B/32` Plane-1 residual when router importance is high!
+                    ;;    stream ONLY `+8B/32` Plane-1 residual when router importance is high
+                    ;;    AND `resident_bytes + p1_bytes <= floor_budget_bytes`!
                     ((or (eq? eff-res 'plane0) (eq? eff-res 'q2-warm))
-                     (if (and (fx>= rw-bps 7000) (fx= pres 0))
-                       (values 'bitplane-upgrade-plane1 #t 'high-importance-progressive-p1)
-                       (values 'gpu-resident-plane0 #t 'coarse-plane0-sufficient)))
+                     (cond
+                       ((and (fx>= rw-bps 7000) (fx= pres 0) (<= (+ res-b p1b) bud-b))
+                        (values 'bitplane-upgrade-plane1 #t 'high-importance-progressive-p1))
+                       ((and (fx>= rw-bps 7000) (fx= pres 0))
+                        (values 'gpu-resident-plane0 #t 'plane1-budget-saturated-keep-plane0))
+                       (else
+                        (values 'gpu-resident-plane0 #t 'coarse-plane0-sufficient))))
                     ;; 3. Admissible ExFold donor already resident -> 0B I/O, 0 FLOP
                     (exfold?
                      (atomic-fxbox-fetch-add! (.@ router exfold-routed-box) 1 (memory-order relaxed))

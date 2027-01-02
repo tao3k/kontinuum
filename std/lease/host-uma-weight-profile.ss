@@ -17,9 +17,11 @@
 ;;; model-name heuristics, ZERO raw `box`/mutex!
 
 (import :std/sync/atomic
-        (only-in :clan/poo/object .def .@)
+        (only-in :clan/poo/object .def .@ object?)
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
         (only-in :tao3k/kontinuum/std/contracts/objects trace-slot-dependencies)
+        (only-in :tao3k/kontinuum/std/protocols/dispatch-guard
+                 make-clos-revision-guard clos-dispatch-guard-coherent?)
         :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
         :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
@@ -38,7 +40,11 @@
   (struct-out host-uma-weight-profile)
   HostUmaWeightResidencyEstimator.
   host-uma-verified-sparse-moe?
+  host-uma-verified-sparse-moe?$clos-generic
+  host-uma-verified-sparse-moe?-guarded
   host-uma-compute-weight-profile
+  host-uma-compute-weight-profile$clos-generic
+  host-uma-compute-weight-profile-guarded
   host-uma-elastic-working-set-mib
   host-uma-pressure-throttle-pct
   host-uma-effective-elastic-budget-mib
@@ -102,9 +108,8 @@
     (let ((q (quotient (+ (max 0 a) (- b 1)) b)))
       (if (fixnum? q) (:- q :fixnum) (fxmax 0 0)))))
 
-(.defmethod (host-uma-verified-sparse-moe?
-              (_est (prototype HostUmaWeightResidencyEstimator.))
-              read-only-mmap? per-expert-sliced-gpu? expert-count expert-used-count)
+(def (%host-uma-verified-sparse-moe-core
+       read-only-mmap? per-expert-sliced-gpu? expert-count expert-used-count) => :boolean
   (and (and read-only-mmap? #t)
        (and per-expert-sliced-gpu? #t)
        (fixnum? expert-count)
@@ -113,9 +118,9 @@
        (fx>= expert-used-count 1)
        (fx< expert-used-count expert-count)))
 
-(.defmethod (host-uma-compute-weight-profile
-              (est (prototype HostUmaWeightResidencyEstimator.))
-              file-mib kv-scratch-mib read-only-mmap? per-expert-sliced-gpu? expert-count expert-used-count arch-name)
+(def (%host-uma-compute-weight-profile-core
+       est file-mib kv-scratch-mib read-only-mmap? per-expert-sliced-gpu?
+       expert-count expert-used-count arch-name) => host-uma-weight-profile
   (let* ((f-mib   (fxmax 0 (if (fixnum? file-mib) file-mib 0)))
          (k-mib   (fxmax 0 (if (fixnum? kv-scratch-mib) kv-scratch-mib 0)))
          (ec      (fxmax 0 (if (fixnum? expert-count) expert-count 0)))
@@ -123,7 +128,7 @@
          (mmap?   (and read-only-mmap? #t))
          (sliced? (and per-expert-sliced-gpu? #t))
          (arch    (if (string? arch-name) arch-name ""))
-         (sparse? (host-uma-verified-sparse-moe? est mmap? sliced? ec eu))
+         (sparse? (host-uma-verified-sparse-moe?-guarded est mmap? sliced? ec eu))
          (comm    (fx+ f-mib k-mib))
          (act-w
            (if (not sparse?)
@@ -140,6 +145,45 @@
          (act-ws  (fx+ act-w k-mib)))
     (make-host-uma-weight-profile
       f-mib k-mib comm act-w act-ws mmap? sliced? sparse? ec eu arch)))
+
+(.defmethod (host-uma-verified-sparse-moe?
+              (_est (prototype HostUmaWeightResidencyEstimator.))
+              read-only-mmap? per-expert-sliced-gpu? expert-count expert-used-count)
+  (%host-uma-verified-sparse-moe-core
+    read-only-mmap? per-expert-sliced-gpu? expert-count expert-used-count))
+
+(.defmethod (host-uma-compute-weight-profile
+              (est (prototype HostUmaWeightResidencyEstimator.))
+              file-mib kv-scratch-mib read-only-mmap? per-expert-sliced-gpu? expert-count expert-used-count arch-name)
+  (%host-uma-compute-weight-profile-core
+    est file-mib kv-scratch-mib read-only-mmap? per-expert-sliced-gpu?
+    expert-count expert-used-count arch-name))
+
+(def %host-uma-verified-sparse-moe-guard
+  (make-clos-revision-guard host-uma-verified-sparse-moe?$clos-generic))
+(def %host-uma-compute-weight-profile-guard
+  (make-clos-revision-guard host-uma-compute-weight-profile$clos-generic))
+
+(def (host-uma-verified-sparse-moe?-guarded
+       est read-only-mmap? per-expert-sliced-gpu? expert-count expert-used-count)
+  (if (and (object? est) (clos-dispatch-guard-coherent? %host-uma-verified-sparse-moe-guard))
+    (%host-uma-verified-sparse-moe-core
+      read-only-mmap? per-expert-sliced-gpu? expert-count expert-used-count)
+    (host-uma-verified-sparse-moe?
+      est read-only-mmap? per-expert-sliced-gpu? expert-count expert-used-count)))
+
+(def (host-uma-compute-weight-profile-guarded
+       est file-mib kv-scratch-mib read-only-mmap? per-expert-sliced-gpu?
+       expert-count expert-used-count arch-name)
+  (if (and (object? est)
+           (clos-dispatch-guard-coherent? %host-uma-compute-weight-profile-guard)
+           (clos-dispatch-guard-coherent? %host-uma-verified-sparse-moe-guard))
+    (%host-uma-compute-weight-profile-core
+      est file-mib kv-scratch-mib read-only-mmap? per-expert-sliced-gpu?
+      expert-count expert-used-count arch-name)
+    (host-uma-compute-weight-profile
+      est file-mib kv-scratch-mib read-only-mmap? per-expert-sliced-gpu?
+      expert-count expert-used-count arch-name)))
 
 ;; Scale-invariant elastic working set (MiB) at burst multiplier `b in {1, 2, 3}` (`EA-1`, `EA-2`):
 ;; strictly derived from GGUF file size, dense spine floor, `min(E, b*K)/E`, and KV — ZERO hardcoded GiB!
@@ -310,7 +354,7 @@
                   (if mmap?
                     (host-uma-probe-gguf-header-moe gguf-path estimator: est)
                     (values "" 0 0))))
-      (host-uma-compute-weight-profile est file-mib kv-scratch-mib mmap? sliced? ec eu arch))))
+      (host-uma-compute-weight-profile-guarded est file-mib kv-scratch-mib mmap? sliced? ec eu arch))))
 
 (def (host-uma-weight-profile-slot-dependencies
        (est : :t := HostUmaWeightResidencyEstimator.)) => :list
